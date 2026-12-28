@@ -39,10 +39,10 @@ const CODE_FILE_RE =
   /^(?:.*[\\/])?([\p{L}\p{N}_-]+)(?:\.(?:test|spec|d))?\.(?:[jt]sx?|mjs|cjs|py|rs|go|rb|css|scss|html|json|yaml|yml|md|sh|sql|java|cpp|c|h|swift|kt)$/iu;
 
 /** Human role name for an agent: turns bare filenames like `physics.js` into `Physics`, leaves non-filenames as they are. */
-const FILLER_PREFIX_RE = /^(?:(?:write|build|create|implement|add|make)\s+(?:the\s+|a\s+|an\s+)?|the\s+)/iu;
-const DANGLING_END_RE = /\s+(?:with|for|of|and|the|to|in|on)$/iu;
+const FILLER_PREFIX_RE = /^(?:(?:write|build|create|implement|add|make)\s+(?!and\b)(?:the\s+|a\s+|an\s+)?|the\s+)/iu;
+const DANGLING_END_RE = /\s+(?:with|for|of|and|the|to)$/iu;
 
-export function humanAgentName(name: string): string {
+function shortenAgentName(name: string): string {
   const trimmed = name.trim();
   if (!CODE_FILE_RE.test(trimmed)) {
     if (!/[ -]/u.test(trimmed)) return name;
@@ -69,6 +69,45 @@ export function humanAgentName(name: string): string {
   if (/^[A-Z0-9]{2,6}$/u.test(words)) return words;
   const lower = words.toLowerCase();
   return `${lower.charAt(0).toUpperCase()}${lower.slice(1)}`;
+}
+
+/**
+ * Resolve human role names for sibling agents, preserving original names whenever shortening
+ * two distinct names would collide (e.g. `Write tests` vs `Build tests`).
+ */
+export function humanAgentNames(names: readonly string[]): ReadonlyMap<string, string> {
+  const rawByShort = new Map<string, Set<string>>();
+  const shortened = new Map<string, string>();
+  for (const name of names) {
+    const short = shortenAgentName(name);
+    shortened.set(name, short);
+    const key = short.trim().toLowerCase();
+    let originals = rawByShort.get(key);
+    if (originals === undefined) {
+      originals = new Set<string>();
+      rawByShort.set(key, originals);
+    }
+    originals.add(name.trim().toLowerCase());
+  }
+  const resolved = new Map<string, string>();
+  for (const name of names) {
+    const short = shortened.get(name) ?? name;
+    const originals = rawByShort.get(short.trim().toLowerCase());
+    resolved.set(name, originals !== undefined && originals.size > 1 ? name.trim() : short);
+  }
+  return resolved;
+}
+
+export function humanAgentName(name: string, siblings?: readonly string[]): string {
+  const short = shortenAgentName(name);
+  if (siblings === undefined || siblings.length < 2) return short;
+  const shortKey = short.trim().toLowerCase();
+  const ownKey = name.trim().toLowerCase();
+  for (const other of siblings) {
+    if (other.trim().toLowerCase() === ownKey) continue;
+    if (shortenAgentName(other).trim().toLowerCase() === shortKey) return name.trim();
+  }
+  return short;
 }
 
 /** Token usage of one agent when known (`14k`, `≥ 33k`), undefined before the first usage report. */
@@ -261,7 +300,22 @@ export function chooseRows(asked: RowsAsked): RowsChosen {
   }
   const rows = shown.flatMap((job) => {
     const own = below.get(job)!;
-    return [jobRow(job, now, { opened, below: own }), ...own];
+    let disambiguated = own;
+    if (own.length > 1) {
+      const rawNames = own
+        .map((row) => rawAgentNameByRow.get(row))
+        .filter((name): name is string => name !== undefined);
+      if (rawNames.length > 1) {
+        const labels = humanAgentNames(rawNames);
+        disambiguated = own.map((row) => {
+          const raw = rawAgentNameByRow.get(row);
+          if (raw === undefined) return row;
+          const nextName = safe(labels.get(raw) ?? raw);
+          return nextName === row.name ? row : { ...row, name: nextName };
+        });
+      }
+    }
+    return [jobRow(job, now, { opened, below: disambiguated }), ...disambiguated];
   });
   return { rows: hasAll ? rows : [...rows, moreRow(jobs.filter((job) => !kept!.has(job)))], held };
 }
@@ -569,10 +623,12 @@ export function agentDoes(helper: TeamHelper, now?: number): readonly string[] {
 }
 const capital = (text: string): string => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 
+const rawAgentNameByRow = new WeakMap<AgentRow, string>();
+
 function agentRow(job: Job, helper: TeamHelper, now: number): AgentRow {
   const is = agentStateOf(helper);
   const { open } = job;
-  return {
+  const row: AgentRow = {
     id: `${job.id}#${helper.id}`,
     opens: "task" in open ? open : { ...open, agent: helper.id },
     name: safe(humanAgentName(helper.name)),
@@ -584,6 +640,8 @@ function agentRow(job: Job, helper: TeamHelper, now: number): AgentRow {
       is === "needs you" ? now - (helper.needs?.at ?? now) : timeOfHelper(helper, now),
     ),
   };
+  rawAgentNameByRow.set(row, helper.name);
+  return row;
 }
 
 function stepRow(job: Job, step: JobStep, now: number): AgentRow {

@@ -4735,7 +4735,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             ? `That work ended before ${reader} read this. It goes as a message of its own.`
             : `The answer was done before ${reader} read this. It goes as a message of its own.`
           : formatTuiTurnQueueAddRefusal(queued),
-        ...(steer.echoId !== undefined ? { steerEchoId: steer.echoId } : {}),
+        ...(queued.accepted && steer.echoId !== undefined ? { steerEchoId: steer.echoId } : {}),
       });
     }
   };

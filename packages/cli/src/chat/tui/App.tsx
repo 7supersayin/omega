@@ -148,7 +148,7 @@ import {
 import type { TuiSlashCommandInfo } from "./slash.js";
 import type { TuiManagedControlAction } from "./types.js";
 import { allSlashCommandEntries, registeredSlashTokens, unlistedSlashTokens, withOwnSlashCommands } from "./slash.js"; import { ownSlashCommands, setOwnSlashCommands } from "./slash-newer-commands.js"; import { readOwnSlashCommands } from "../own-slash-commands.js";
-import { applyTuiEvent, initialTuiState, partitionActiveTurnEchoes, type TuiAppState, type TuiEvent } from "./state.js";
+import { applyTuiEvent, boundPendingBusyEchoes, initialTuiState, partitionActiveTurnEchoes, type TuiAppState, type TuiEvent } from "./state.js";
 import { filesTouchedInDiffs, writerCardDiffs } from "./turn-summary.js";
 import { endLine, stoppedWithChat } from "./work-beside.js";
 import { isFileWriterTool } from "./tool-diff-evidence.js";
@@ -3345,6 +3345,10 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const { history: committedMessages, pending: pendingBusyEchoes } = useMemo(
     () => partitionActiveTurnEchoes(state.messages, turnActiveForEchoes),
     [state.messages, turnActiveForEchoes],
+  );
+  const boundedPendingEchoes = useMemo(
+    () => boundPendingBusyEchoes(pendingBusyEchoes, rows, cols),
+    [pendingBusyEchoes, rows, cols],
   );
   const drawnMessages = useMemo(() => (fullscreen ? fromTheStart(isRaw ? committedMessages : drawnOnOwnScreen(committedMessages, remoteOrigin === undefined)) : committedMessages), [committedMessages, fullscreen, isRaw, remoteOrigin]); const focusedMessages = useMemo(() => focusMessages(drawnMessages), [drawnMessages]);
   // Where every step is drawn, a long run of them is drawn in pieces.
@@ -7744,9 +7748,14 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         columns={cols}
         buildActivity={(input) => liveActivity.handle.source({ ...input, verbose, aboutModel: tally.aboutModel(input.room), awaitsFirstWord: tally.awaitsFirstWord(), waitingFor: localModelWait(state.status.model) ?? answerCheckWait(), answerWait: ownWait() ?? unansweredRequest(), toolWait: oldestToolWait() })}
       />
-      {pendingBusyEchoes.length > 0 && !pageInPlace ? (
+      {boundedPendingEchoes.visible.length > 0 && !pageInPlace ? (
         <Box flexDirection="column" flexShrink={0}>
-          {pendingBusyEchoes.map((message) => (
+          {boundedPendingEchoes.hiddenCount > 0 ? (
+            <Box {...wordMargins(cols)}>
+              <Text color={theme.dim} wrap="truncate-end">{`(+${boundedPendingEchoes.hiddenCount} more waiting)`}</Text>
+            </Box>
+          ) : null}
+          {boundedPendingEchoes.visible.map((message) => (
             <MessageLine
               key={message.id}
               theme={theme}
@@ -7755,7 +7764,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
               {...(fullscreen ? { fullscreen: true } : {})}
               {...(plain ? { plain: true } : {})}
               {...(isRead ? { saysWho: true } : {})}
-              {...(isLowWindow(rows) ? { isLow: true } : {})}
+              {...(isLowWindow(rows) || rows <= 36 || boundedPendingEchoes.hiddenCount > 0 ? { isLow: true } : {})}
             />
           ))}
         </Box>

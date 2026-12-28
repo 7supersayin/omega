@@ -17,6 +17,7 @@ import {
   agentDoes,
   helperElapsed,
   humanAgentName,
+  humanAgentNames,
   liveWords,
   rowsWanted,
   longestName,
@@ -558,6 +559,17 @@ describe("helperElapsed, humanAgentName, and narrow below-box polish", () => {
     expect(humanAgentName("HTTP/1.1")).toBe("HTTP/1.1");
     expect(humanAgentName("server log")).toBe("server log");
     expect(humanAgentName("polish")).toBe("polish");
+    // Do not strip a verb followed by `and`, keep trailing `in`/`on`, and preserve colliding sibling names.
+    expect(humanAgentName("Build and test")).toBe("Build and test");
+    expect(humanAgentName("Write and verify")).toBe("Write and verify");
+    expect(humanAgentName("sign in")).toBe("sign in");
+    expect(humanAgentName("log on")).toBe("log on");
+    expect(humanAgentName("Write tests", ["Write tests", "Build tests"])).toBe("Write tests");
+    expect(humanAgentName("Build tests", ["Write tests", "Build tests"])).toBe("Build tests");
+    const disambiguated = humanAgentNames(["Write tests", "Build tests", "Write physics"]);
+    expect(disambiguated.get("Write tests")).toBe("Write tests");
+    expect(disambiguated.get("Build tests")).toBe("Build tests");
+    expect(disambiguated.get("Write physics")).toBe("Physics");
     expect(agentDoes({ ...working, name: "hash-chained", task: "Write the hash-chained ledger" })).toEqual(["Starting"]);
   });
 
@@ -571,5 +583,24 @@ describe("helperElapsed, humanAgentName, and narrow below-box polish", () => {
     const [top = ""] = draw([repeated], 120, 34);
     expect(top).toContain("Make Neon District");
     expect(top).not.toContain("Make Neon District realistic");
+  });
+
+  it("keeps distinct original names in chooseRows when two agents would shorten to the same label", () => {
+    const [checkout] = scene("two swarms").jobs;
+    const [sample] = [...checkout!.agents()];
+    const { end: _e, endedAt: _ea, queued: _q, ...running } = sample!;
+    const helpers = [
+      { ...running, id: "a1", name: "Write tests", task: "Write tests" },
+      { ...running, id: "a2", name: "Build tests", task: "Build tests" },
+      { ...running, id: "a3", name: "Write physics", task: "Write physics" },
+    ];
+    const swarm: Job = {
+      ...checkout!,
+      numbers: { ...checkout!.numbers, all: 3, working: 3, done: 0, waiting: 0, failed: 0, needsYou: 0 },
+      agents: () => [...helpers].reverse(),
+    };
+    const chosen = chooseRows(asked([swarm], 6));
+    const names = chosen.rows.filter((r) => r.isBelow).map((r) => r.name);
+    expect(names).toEqual(expect.arrayContaining(["Write tests", "Build tests", "Physics"]));
   });
 });

@@ -1,4 +1,25 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { EventEmitter } from "node:events";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+
+const savedCiEnv = vi.hoisted(() => {
+  const saved = {
+    CI: process.env.CI,
+    CONTINUOUS_INTEGRATION: process.env.CONTINUOUS_INTEGRATION,
+  };
+  process.env.CI = "false";
+  process.env.CONTINUOUS_INTEGRATION = "false";
+  return saved;
+});
+
+import { Terminal } from "@xterm/headless";
+import { render as inkRender } from "ink";
+
+afterAll(() => {
+  for (const [key, value] of Object.entries(savedCiEnv)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+});
 import { ChatApp } from "./App.js";
 import { createTrackedInkRenderer } from "./ink-test-renderer.test-helper.js";
 import { createTuiTurnQueue, type TuiTurnQueue } from "./turn-queue.js";
@@ -9,7 +30,7 @@ import {
   type SteerTarget,
   type TuiSteerAck,
 } from "../steer-delivery.js";
-import { applyTuiEvent, initialTuiState, partitionActiveTurnEchoes } from "./state.js";
+import { applyTuiEvent, boundPendingBusyEchoes, initialTuiState, partitionActiveTurnEchoes } from "./state.js";
 import { omegaBegins } from "./who-speaks.js";
 import { questionAbove } from "./use-question-under-list.js";
 import type { ChatTuiController, TuiEventHandlers, TuiStatus } from "./types.js";
@@ -567,12 +588,311 @@ describe("Live busy chat message delivery (Section 3.1)", () => {
     const settledFrame = stripAnsi(app.lastFrame() ?? "");
     const u1 = settledFrame.indexOf("Read spec/db-requirements.md");
     const a1 = settledFrame.indexOf("Turn 1 finished reading the spec.");
+    const steer = settledFrame.indexOf("focus on physics");
     const u2 = settledFrame.indexOf("why did few failed?");
     const a2 = settledFrame.indexOf("Two agents hit the context limit.");
     expect(u1).toBeGreaterThanOrEqual(0);
     expect(a1).toBeGreaterThan(u1);
-    expect(u2).toBeGreaterThan(a1);
+    expect(steer).toBeGreaterThan(a1);
+    expect(u2).toBeGreaterThan(steer);
     expect(a2).toBeGreaterThan(u2);
+  });
+
+  it("keeps delivered mid-turn steers chronologically after Turn 1 answer and before queued Turn 2 across streamEnd and status settle", () => {
+    // Path 1: Turn 1 settles via streamEnd + status.
+    let s1 = initialTuiState({ ...READY_STATUS, busy: true });
+    s1 = applyTuiEvent(s1, { type: "localEcho", text: "Turn 1 prompt", echoId: "e1" });
+    s1 = applyTuiEvent(s1, { type: "streamDelta", text: "Turn 1 answer" });
+    s1 = applyTuiEvent(s1, { type: "localEcho", text: "Queued Turn 2", echoId: "e2", delivery: "waiting" });
+    s1 = applyTuiEvent(s1, { type: "localEcho", text: "Mid-turn steer", echoId: "e3", delivery: "steering", steered: true });
+    s1 = applyTuiEvent(s1, { type: "updateLocalEcho", echoId: "e3", delivery: "delivered" });
+    s1 = applyTuiEvent(s1, {
+      type: "message",
+      message: { id: "r-deliv", role: "system", text: "Omega read this.", steerEchoId: "e3" },
+    });
+    // While Turn 1 is still active, delivered steer stays below live work and ahead of queued Turn 2.
+    const live = partitionActiveTurnEchoes(s1.messages, true);
+    expect(live.history.map((m) => m.text)).toEqual(["Turn 1 prompt"]);
+    expect(live.pending.map((m) => m.text)).toEqual(["Mid-turn steer", "Omega read this.", "Queued Turn 2"]);
+    // Settle Turn 1 -> prompt -> answer -> steer -> queued (and delivery receipt pruned).
+    s1 = applyTuiEvent(s1, { type: "streamEnd" });
+    s1 = applyTuiEvent(s1, { type: "status", status: { busy: false, settledTurn: true } });
+    expect(s1.messages.map((m) => `${m.role}:${m.text}`)).toEqual([
+      "user:Turn 1 prompt",
+      "assistant:Turn 1 answer",
+      "user:Mid-turn steer",
+      "user:Queued Turn 2",
+    ]);
+    // Drain Turn 2 and settle.
+    s1 = applyTuiEvent(s1, { type: "updateLocalEcho", echoId: "e2", delivery: "delivered" });
+    s1 = applyTuiEvent(s1, { type: "status", status: { busy: true } });
+    s1 = applyTuiEvent(s1, { type: "streamDelta", text: "Turn 2 answer" });
+    s1 = applyTuiEvent(s1, { type: "streamEnd" });
+    expect(s1.messages.map((m) => `${m.role}:${m.text}`)).toEqual([
+      "user:Turn 1 prompt",
+      "assistant:Turn 1 answer",
+      "user:Mid-turn steer",
+      "user:Queued Turn 2",
+      "assistant:Turn 2 answer",
+    ]);
+
+    // Path 2: Turn 1 commits via assistant `message` + `status` (no streamEnd).
+    let s2 = initialTuiState({ ...READY_STATUS, busy: true });
+    s2 = applyTuiEvent(s2, { type: "localEcho", text: "Prompt 1", echoId: "p1" });
+    s2 = applyTuiEvent(s2, { type: "localEcho", text: "Queued 2", echoId: "p2", delivery: "waiting" });
+    s2 = applyTuiEvent(s2, { type: "localEcho", text: "Steer 1", echoId: "p3", delivery: "steering", steered: true });
+    s2 = applyTuiEvent(s2, { type: "updateLocalEcho", echoId: "p3", delivery: "delivered" });
+    s2 = applyTuiEvent(s2, { type: "message", message: { id: "a-1", role: "assistant", text: "Answer 1" } });
+    s2 = applyTuiEvent(s2, { type: "status", status: { busy: false, settledTurn: true } });
+    expect(s2.messages.map((m) => `${m.role}:${m.text}`)).toEqual([
+      "user:Prompt 1",
+      "assistant:Answer 1",
+      "user:Steer 1",
+      "user:Queued 2",
+    ]);
+  });
+
+  it("bounds pending echoes at 80x24 with 12 queued messages so composer and footer remain visible", async () => {
+    const queue = createTuiTurnQueue();
+    const harness = createHarnessController(queue, { steerable: () => true });
+    const app = render(
+      <ChatApp
+        controller={harness.controller}
+        initialStatus={READY_STATUS}
+        columns={80}
+        rows={24}
+        fullscreen
+      />,
+    );
+    await tick();
+
+    // Start an active turn.
+    app.stdin.write("active turn");
+    await tick();
+    app.stdin.write("\r");
+    await vi.waitFor(() => expect(harness.submitted).toEqual(["active turn"]));
+
+    // Queue 12 follow-up messages while busy.
+    for (let i = 1; i <= 12; i += 1) {
+      app.stdin.write(`queued item ${i}`);
+      await tick(10);
+      app.stdin.write("\r");
+      await vi.waitFor(() => expect(queue.size()).toBe(i));
+    }
+    await tick(60);
+
+    const frame = stripAnsi(app.lastFrame() ?? "");
+    expect(frame.split("\n").length).toBeLessThanOrEqual(24);
+    // Compact overflow summary line + latest 2 pending echoes shown.
+    expect(frame).toContain("(+10 more waiting)");
+    expect(frame).toContain("queued item 11");
+    expect(frame).toContain("queued item 12");
+    // Composer queue box and StatusBar footer MUST remain visible inside the 80x24 viewport!
+    expect(frame).toContain("goes out next");
+    expect(frame).toContain("Write here");
+    expect(frame).toContain("Opus 4.8");
+    expect(frame).toContain("main");
+
+    // Verify helper directly across heights while keeping linked steer receipts paired.
+    const synthetic = Array.from({ length: 12 }, (_, idx) => ({
+      id: `q-${idx + 1}`,
+      role: "user" as const,
+      text: `queued ${idx + 1}`,
+      echoId: `e-${idx + 1}`,
+      delivery: "waiting" as const,
+      pendingTurn: true as const,
+    }));
+    expect(boundPendingBusyEchoes(synthetic, 12, 40)).toMatchObject({ hiddenCount: 11 });
+    expect(boundPendingBusyEchoes(synthetic, 24, 80)).toMatchObject({ hiddenCount: 10 });
+    expect(boundPendingBusyEchoes(synthetic, 24, 80).visible.map((m) => m.text)).toEqual([
+      "queued 11",
+      "queued 12",
+    ]);
+    expect(boundPendingBusyEchoes(synthetic, 34, 120)).toMatchObject({ hiddenCount: 10 });
+    expect(boundPendingBusyEchoes(synthetic, 42, 120)).toMatchObject({ hiddenCount: 9 });
+  });
+
+  it("bounds and truncates long waiting echoes at 40x12 and 120x34 so composer and footer never clip", async () => {
+    // 40x12 with a 120-char waiting message: single-line truncation keeps composer and bottom row visible.
+    const qSmall = createTuiTurnQueue();
+    const hSmall = createHarnessController(qSmall, { steerable: () => true });
+    const appSmall = render(
+      <ChatApp
+        controller={hSmall.controller}
+        initialStatus={READY_STATUS}
+        columns={40}
+        rows={12}
+        fullscreen
+      />,
+    );
+    await tick();
+    appSmall.stdin.write("start");
+    await tick();
+    appSmall.stdin.write("\r");
+    await vi.waitFor(() => expect(hSmall.submitted).toEqual(["start"]));
+    const longMsg = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega";
+    expect(longMsg.length).toBeGreaterThanOrEqual(120);
+    appSmall.stdin.write(longMsg);
+    await tick(15);
+    appSmall.stdin.write("\r");
+    await vi.waitFor(() => expect(qSmall.size()).toBe(1));
+    await tick(60);
+    const frameSmall = stripAnsi(appSmall.lastFrame() ?? "");
+    expect(frameSmall.split("\n").length).toBeLessThanOrEqual(12);
+    expect(frameSmall).toContain("…");
+    expect(frameSmall).toContain("Opus 4.8");
+
+    // 120x34 with 8 long queued messages: bounded to 2 compact lines + overflow count, composer & footer stay visible.
+    const qMed = createTuiTurnQueue();
+    const hMed = createHarnessController(qMed, { steerable: () => true });
+    const appMed = render(
+      <ChatApp
+        controller={hMed.controller}
+        initialStatus={READY_STATUS}
+        columns={120}
+        rows={34}
+        fullscreen
+      />,
+    );
+    await tick();
+    appMed.stdin.write("start");
+    await tick();
+    appMed.stdin.write("\r");
+    await vi.waitFor(() => expect(hMed.submitted).toEqual(["start"]));
+    for (let i = 1; i <= 8; i += 1) {
+      appMed.stdin.write(`item-${i} ${longMsg}`);
+      await tick(10);
+      appMed.stdin.write("\r");
+      await vi.waitFor(() => expect(qMed.size()).toBe(i));
+    }
+    await tick(60);
+    const frameMed = stripAnsi(appMed.lastFrame() ?? "");
+    expect(frameMed.split("\n").length).toBeLessThanOrEqual(34);
+    expect(frameMed).toContain("(+6 more waiting)");
+    expect(frameMed).toContain("goes out next");
+    expect(frameMed).toContain("Opus 4.8");
+  });
+
+  it("inline mode bumps rowRewrites on delivered steer settlement so rows never vanish or duplicate, and keeps refused steer reasons", async () => {
+    // 1. Reducer unit check: rowRewrites bumps when settling delivered steer, and refused steer reason survives settle!
+    let s = initialTuiState({ ...READY_STATUS, busy: true });
+    s = applyTuiEvent(s, { type: "localEcho", text: "Prompt 1", echoId: "e1" });
+    s = applyTuiEvent(s, { type: "streamDelta", text: "Answer 1" });
+    s = applyTuiEvent(s, { type: "localEcho", text: "Steer 1", echoId: "e2", delivery: "steering", steered: true });
+    s = applyTuiEvent(s, { type: "updateLocalEcho", echoId: "e2", delivery: "delivered" });
+    const beforeSettle = s.rowRewrites;
+    s = applyTuiEvent(s, { type: "streamEnd" });
+    expect(s.rowRewrites).toBeGreaterThan(beforeSettle);
+
+    // Refused steer reason MUST NOT be deleted at settle (both with and without steerEchoId).
+    let r = initialTuiState({ ...READY_STATUS, busy: true });
+    r = applyTuiEvent(r, { type: "localEcho", text: "Prompt 1", echoId: "r1" });
+    r = applyTuiEvent(r, { type: "localEcho", text: "Late steer", echoId: "r2", delivery: "steering", steered: true });
+    r = applyTuiEvent(r, { type: "updateLocalEcho", echoId: "r2", delivery: "refused" });
+    r = applyTuiEvent(r, {
+      type: "message",
+      message: { id: "refuse-reason", role: "system", text: "Queue is full (max 12).", steerEchoId: "r2" },
+    });
+    r = applyTuiEvent(r, { type: "status", status: { busy: false, settledTurn: true } });
+    expect(r.messages.some((m) => m.text.includes("Queue is full"))).toBe(true);
+
+    // 2. Inline-mode (fullscreen=false) real-terminal check via @xterm/headless:
+    // clearScreen() + <Static key={resetKey}> redraws cleanly so the You line never vanishes and later rows never duplicate.
+    const terminal = new Terminal({ cols: 100, rows: 30, scrollback: 200, allowProposedApi: true, convertEol: true });
+    class InlineOut extends EventEmitter {
+      readonly isTTY = true;
+      readonly columns = 100;
+      readonly rows = 30;
+      write = (chunk: string): boolean => {
+        terminal.write(chunk);
+        return true;
+      };
+    }
+    class InlineIn extends EventEmitter {
+      readonly isTTY = true;
+      #buf: string | null = null;
+      setRawMode(): void {}
+      setEncoding(): void {}
+      ref(): void {}
+      unref(): void {}
+      resume(): void {}
+      pause(): void {}
+      read(): string | null {
+        const chunk = this.#buf;
+        this.#buf = null;
+        return chunk;
+      }
+      send(chunk: string): void {
+        this.#buf = chunk;
+        this.emit("readable");
+      }
+    }
+    const stdout = new InlineOut();
+    const stdin = new InlineIn();
+    const readTerminal = async (): Promise<string> => {
+      await new Promise<void>((resolve) => terminal.write("", resolve));
+      const buf = terminal.buffer.active;
+      const lines: string[] = [];
+      for (let i = 0; i < buf.length; i += 1) {
+        lines.push(buf.getLine(i)?.translateToString(true) ?? "");
+      }
+      return lines.join("\n");
+    };
+    const queue = createTuiTurnQueue();
+    const harness = createHarnessController(queue, { steerable: () => true });
+    const inst = inkRender(
+      <ChatApp controller={harness.controller} initialStatus={READY_STATUS} columns={100} rows={30} fullscreen={false} />,
+      {
+        stdout: stdout as unknown as NodeJS.WriteStream,
+        stdin: stdin as unknown as NodeJS.ReadStream,
+        stderr: stdout as unknown as NodeJS.WriteStream,
+        exitOnCtrlC: false,
+        patchConsole: false,
+      },
+    );
+    try {
+      await tick(60);
+      stdin.send("inline prompt one");
+      await tick(30);
+      stdin.send("\r");
+      await vi.waitFor(() => expect(harness.submitted).toEqual(["inline prompt one"]));
+      harness.handlers()?.onStreamDelta("Inline working.");
+      await tick(40);
+      stdin.send("inline queued two");
+      await tick(30);
+      stdin.send("\r");
+      await vi.waitFor(() => expect(queue.size()).toBe(1));
+      stdin.send("inline steer note");
+      await tick(30);
+      stdin.send("\x13");
+      await vi.waitFor(async () => expect(await readTerminal()).toContain("inline steer note"));
+      harness.deliverSteers();
+      await tick(40);
+      harness.settleTurn(" Inline answer one.");
+      await vi.waitFor(() => expect(harness.submitted).toEqual(["inline prompt one", "inline queued two"]));
+      await tick(40);
+      harness.settleTurn("Inline answer two.");
+      await tick(100);
+
+      const out = await readTerminal();
+      const u1 = out.indexOf("inline prompt one");
+      const a1 = out.indexOf("Inline answer one.");
+      const st = out.indexOf("inline steer note");
+      const u2 = out.indexOf("inline queued two");
+      const a2 = out.indexOf("Inline answer two.");
+      expect(u1).toBeGreaterThanOrEqual(0);
+      expect(a1).toBeGreaterThan(u1);
+      expect(st).toBeGreaterThan(a1);
+      expect(u2).toBeGreaterThan(st);
+      expect(a2).toBeGreaterThan(u2);
+      expect(out.match(/inline prompt one/gu) ?? []).toHaveLength(1);
+      expect(out.match(/inline steer note/gu) ?? []).toHaveLength(1);
+      expect(out.match(/inline queued two/gu) ?? []).toHaveLength(1);
+    } finally {
+      inst.unmount();
+      inst.cleanup();
+      terminal.dispose();
+    }
   });
 
   it("reducer keeps permanent chronological order for waiting and deferred-steer turns and prunes stale steer receipts", () => {

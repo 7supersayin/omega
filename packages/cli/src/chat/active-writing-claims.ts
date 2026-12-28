@@ -9,7 +9,7 @@
  *   - settlement (`bringTheFilesIn`) runs under a canonical per-folder mutex so concurrent settles
  *     never race (even across symlinked workspace paths).
  */
-import { realpathSync } from "node:fs";
+import { readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { JsonObject, RuntimeMiddleware } from "@omega/core";
@@ -118,20 +118,33 @@ interface StoredClaim {
  * walk upward to the nearest existing ancestor, resolve it via `realpathSync.native`, and re-join tail segments.
  */
 export function canonicalRealPath(target: string): string {
-  const resolved = path.resolve(target);
-  const tail: string[] = [];
-  let cursor = resolved;
-  for (;;) {
-    try {
-      const real = realpathSync.native(cursor);
-      return tail.length === 0 ? real : path.join(real, ...tail);
-    } catch {
-      const parent = path.dirname(cursor);
-      if (parent === cursor) return resolved;
-      tail.unshift(path.basename(cursor));
-      cursor = parent;
+  let resolved = path.resolve(target);
+  for (let hops = 0; hops < 32; hops += 1) {
+    const tail: string[] = [];
+    let cursor = resolved;
+    let redirected = false;
+    for (;;) {
+      try {
+        const real = realpathSync.native(cursor);
+        return tail.length === 0 ? real : path.join(real, ...tail);
+      } catch {
+        try {
+          const linkTarget = readlinkSync(cursor);
+          const nextCursor = path.resolve(path.dirname(cursor), linkTarget);
+          resolved = tail.length === 0 ? nextCursor : path.join(nextCursor, ...tail);
+          redirected = true;
+          break;
+        } catch {
+          const parent = path.dirname(cursor);
+          if (parent === cursor) return resolved;
+          tail.unshift(path.basename(cursor));
+          cursor = parent;
+        }
+      }
     }
+    if (!redirected) return resolved;
   }
+  return resolved;
 }
 
 function normalizePathKey(resolved: string): string {
@@ -237,18 +250,54 @@ const SHELL_NOOP_KEYWORDS: ReadonlySet<string> = new Set([
   "false",
 ]);
 
+/** Only pure display/locale env prefixes are allowed ahead of read-only commands; fail closed on GIT_*, PATH, LD_*, etc. */
+const SAFE_READ_ONLY_ENV_ASSIGNMENT =
+  /^(?:LC_[A-Za-z0-9_]*|LANG|TZ|NO_COLOR|CLICOLOR|TERM|COLUMNS|LINES)=/u;
+
+/** Match GNU getopt abbreviated long options (e.g. `--in-pl` for `--in-place`, `--outp` for `--output`). */
+function matchesLongOptPrefix(arg: string, fullOpt: string, minLen = 4): boolean {
+  if (!arg.startsWith("--")) return false;
+  const eq = arg.indexOf("=");
+  const name = eq >= 0 ? arg.slice(0, eq) : arg;
+  return name.length >= minLen && fullOpt.startsWith(name);
+}
+
+/** Fail closed on any sed `w`/`W` file write or GNU `e`/`E` command execution (including custom delimiters and no-space targets). */
+function hasMutatingSedScript(script: string): boolean {
+  // Check `s<delim>...<delim>...<delim><flags>` for `w`/`W`/`e`/`E` flags with any delimiter.
+  const subPattern = /(?:^|[;\s0-9,$!{}])s([^\s\\])(?:\\.|(?!\1).)*\1(?:\\.|(?!\1).)*\1([A-Za-z0-9]*)/gu;
+  let stripped = script.replace(subPattern, (match, _delim: string, flags: string) =>
+    /[wWeE]/u.test(flags) ? match : ";",
+  );
+  if (/(?:^|[;\s0-9,$!{}])s([^\s\\])(?:\\.|(?!\1).)*\1(?:\\.|(?!\1).)*\1[A-Za-z0-9]*[wWeE]/u.test(stripped)) {
+    return true;
+  }
+  // Collapse `/regex/` addresses so regex bodies (like `/error/p`) don't false-match while `/pat/w out` and `/pat/e` still match.
+  stripped = stripped.replace(/\/(?:\\.|[^/])*\//gu, "/");
+  return /(?:^|[;\s0-9,$!{}/])[wWeE]/u.test(stripped);
+}
+
 function isReadOnlyCommandSegment(tokens: readonly string[]): boolean {
   if (tokens.length === 0) return true;
   let index = 0;
-  // Skip leading shell control-flow keywords and simple VAR=VALUE env assignments.
-  while (
-    index < tokens.length &&
-    (SHELL_PREFIX_KEYWORDS.has(tokens[index]!) || /^[A-Za-z_][A-Za-z0-9_]*=/u.test(tokens[index]!))
-  ) {
-    index += 1;
+  // Skip leading shell control-flow keywords and strictly safe locale/display VAR=VALUE env assignments.
+  while (index < tokens.length) {
+    const token = tokens[index]!;
+    if (SHELL_PREFIX_KEYWORDS.has(token)) {
+      index += 1;
+      continue;
+    }
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/u.test(token)) {
+      if (!SAFE_READ_ONLY_ENV_ASSIGNMENT.test(token)) return false;
+      index += 1;
+      continue;
+    }
+    break;
   }
   if (index >= tokens.length) return true;
-  const bin = path.posix.basename(tokens[index]!);
+  const bin = tokens[index]!;
+  // Only bare command names with NO path separators may match the read-only allowlist (blocks `./test`, `scripts/test`, `./ls`, `./true`, `./python`, `./[`).
+  if (bin === "" || bin.includes("/") || bin.includes("\\")) return false;
   const args = tokens.slice(index + 1);
   if (SHELL_NOOP_KEYWORDS.has(bin) && args.length === 0) return true;
   if (bin === "[" || bin === "test") return true;
@@ -264,15 +313,38 @@ function isReadOnlyCommandSegment(tokens: readonly string[]): boolean {
     let subIndex = 0;
     while (subIndex < args.length && args[subIndex]!.startsWith("-")) {
       const flag = args[subIndex]!;
-      // `-c`, `-C`, `--git-dir`, `--work-tree` take a following arg; fail closed on `-c` config mutation.
-      if (flag === "-c" || flag.startsWith("-c=")) return false;
-      if (flag === "-C" || flag === "--git-dir" || flag === "--work-tree") subIndex += 2;
+      // Fail closed on `-c`, `--config-env`, and `--exec-path`.
+      if (
+        flag === "-c" ||
+        flag.startsWith("-c=") ||
+        matchesLongOptPrefix(flag, "--config-env", 4) ||
+        matchesLongOptPrefix(flag, "--exec-path", 4)
+      ) {
+        return false;
+      }
+      if (flag === "-C" || flag === "--git-dir" || flag === "--work-tree" || flag === "--namespace") subIndex += 2;
       else subIndex += 1;
     }
     const sub = args[subIndex];
     if (sub === undefined || !READ_ONLY_GIT_SUBCOMMANDS.has(sub)) return false;
-    // Reject `--output=...` or `-o` file writes even on `git diff`/`git log`.
-    if (args.some((arg) => arg === "--output" || arg.startsWith("--output="))) return false;
+    // Check subcommand flags up to `--`: reject `--output`, `--config-env`, `--ext-diff`, and `git grep -O` / `--open-files-in-pager`.
+    for (let i = subIndex + 1; i < args.length; i += 1) {
+      const arg = args[i]!;
+      if (arg === "--") break;
+      if (
+        matchesLongOptPrefix(arg, "--output", 5) ||
+        matchesLongOptPrefix(arg, "--config-env", 4) ||
+        arg === "--ext-diff"
+      ) {
+        return false;
+      }
+      if (
+        sub === "grep" &&
+        (/^-[^-]*O/u.test(arg) || matchesLongOptPrefix(arg, "--open-files-in-pager", 6))
+      ) {
+        return false;
+      }
+    }
     return true;
   }
   if (bin === "find") {
@@ -287,26 +359,87 @@ function isReadOnlyCommandSegment(tokens: readonly string[]): boolean {
     return args.length === 1 && (args[0] === "-v" || args[0] === "--version");
   }
   if (bin === "sed") {
-    // Reject in-place `-i`, script files `-f`, GNU `e` command execution, or any sed `w`/`W` write command
-    // (including addressed forms like `1w file`, `$w file`, `1,5w file`, `/pat/w file`, or `s/.../.../w file`).
-    return !args.some(
-      (arg) =>
-        /^-[^-]*[if]/u.test(arg) ||
-        arg === "--in-place" ||
-        arg.startsWith("--in-place=") ||
-        arg === "--file" ||
-        arg.startsWith("--file=") ||
-        /(?:^|[;\s/$0-9,}])[wWeE](?:\s+\S|$)/u.test(arg) ||
-        /\/[gip0-9]*[wWeE](?:\s+\S|$)/u.test(arg),
-    );
+    // Reject in-place `-i`/`--in-pl*`, script files `-f`/`--fi*`, and any sed script containing `w`/`W`/`e`/`E`.
+    const scripts: string[] = [];
+    const positionals: string[] = [];
+    let endOfFlags = false;
+    for (let i = 0; i < args.length; i += 1) {
+      const arg = args[i]!;
+      if (!endOfFlags && arg === "--") {
+        endOfFlags = true;
+        continue;
+      }
+      if (!endOfFlags && arg.startsWith("-") && arg !== "-") {
+        if (
+          /^-[^-]*[if]/u.test(arg) ||
+          matchesLongOptPrefix(arg, "--in-place", 4) ||
+          matchesLongOptPrefix(arg, "--file", 4)
+        ) {
+          return false;
+        }
+        if (arg === "-e" || (matchesLongOptPrefix(arg, "--expression", 4) && !arg.includes("="))) {
+          const next = args[i + 1];
+          if (next === undefined) return false;
+          scripts.push(next);
+          i += 1;
+          continue;
+        }
+        if (arg.startsWith("-e") && arg.length > 2) {
+          scripts.push(arg.slice(2));
+          continue;
+        }
+        if (matchesLongOptPrefix(arg, "--expression", 4) && arg.includes("=")) {
+          scripts.push(arg.slice(arg.indexOf("=") + 1));
+          continue;
+        }
+        if (/^-[^-]+e$/u.test(arg)) {
+          const next = args[i + 1];
+          if (next === undefined) return false;
+          scripts.push(next);
+          i += 1;
+          continue;
+        }
+        continue;
+      }
+      positionals.push(arg);
+    }
+    if (scripts.length === 0 && positionals.length > 0) scripts.push(positionals[0]!);
+    return !scripts.some(hasMutatingSedScript);
   }
   if (!READ_ONLY_SIMPLE_BINARIES.has(bin)) return false;
-  // `sort -o` and `tree -o` write files.
-  if (
-    (bin === "sort" || bin === "tree") &&
-    args.some((arg) => arg === "-o" || arg.startsWith("-o") || arg === "--output" || arg.startsWith("--output="))
-  ) {
-    return false;
+  // `sort` mutating flags: `-o`, `-uo`, `--outp*`, `--compress-program*` (`--comp*`).
+  if (bin === "sort") {
+    for (const arg of args) {
+      if (arg === "--") break;
+      if (
+        /^-[^-]*o/u.test(arg) ||
+        matchesLongOptPrefix(arg, "--output", 4) ||
+        matchesLongOptPrefix(arg, "--compress-program", 4)
+      ) {
+        return false;
+      }
+    }
+  }
+  // `tree` mutating flags: `-o`, `-ao`, `--outp*`.
+  if (bin === "tree") {
+    for (const arg of args) {
+      if (arg === "--") break;
+      if (/^-[^-]*o/u.test(arg) || matchesLongOptPrefix(arg, "--output", 4)) return false;
+    }
+  }
+  // `file -C` / `--compile` writes compiled magic files in cwd.
+  if (bin === "file") {
+    for (const arg of args) {
+      if (arg === "--") break;
+      if (/^-[^-]*C/u.test(arg) || matchesLongOptPrefix(arg, "--compile", 5)) return false;
+    }
+  }
+  // `rg --pre` executes an arbitrary preprocessor command.
+  if (bin === "rg") {
+    for (const arg of args) {
+      if (arg === "--") break;
+      if (arg === "--pre" || arg.startsWith("--pre=")) return false;
+    }
   }
   // `uniq [opts] [input [output]]`: a 2nd positional argument writes to `output`.
   if (bin === "uniq") {
@@ -376,8 +509,13 @@ export function isStrictlyReadOnlyShellCommand(command: string): boolean {
     }
     if (quote === '"') {
       if (ch === '"') quote = undefined;
+      else if (ch === "$") return false;
       current += ch;
       continue;
+    }
+    if (ch === "$" || ch === "{" || ch === "}" || ch === "(" || ch === ")") {
+      // Fail closed on `$'...'`, `$VAR`, `${VAR}`, `$(...)`, `{a,b}` brace expansion, and subshells.
+      return false;
     }
     if (ch === "'" || ch === '"') {
       quote = ch;
@@ -407,18 +545,22 @@ export function isStrictlyReadOnlyShellCommand(command: string): boolean {
   return true;
 }
 
-/** Extract candidate path tokens from a shell command (arguments and redirection targets — never command names or keywords). */
+/** Matches file-writing redirections including bash `>&file`, `&>file`, and `&>>file`, excluding pure fd duplications (`2>&1`). */
+const SHELL_REDIR_TARGET_RE =
+  /(?:&>>?|\d*>>?\|?|<>|\d*>&(?!\d+(?:$|[\s;|&()<>])))\s*(?:"([^"]+)"|'([^']+)'|([^\s;|&()<>]+))/gu;
+
+/** Extract candidate path tokens from a shell command (arguments, redirection targets, and path-qualified executables). */
 function shellPathCandidates(command: string): readonly string[] {
   const found: string[] = [];
-  // Capture explicit redirection targets first (e.g., `> src/physics.js`, `>>out.txt`).
-  for (const match of command.matchAll(/(?:\d*>>?\|?|<>)\s*(?:"([^"]+)"|'([^']+)'|([^\s;|&()<>]+))/gu)) {
+  // Capture explicit redirection targets first (e.g., `> src/physics.js`, `>>out.txt`, `>&/proj/file`, `&>/proj/file`).
+  for (const match of command.matchAll(SHELL_REDIR_TARGET_RE)) {
     const target = (match[1] ?? match[2] ?? match[3] ?? "").trim();
     if (target !== "" && !target.startsWith("-") && target !== "/dev/null" && !/^&\d+$/u.test(target)) {
       found.push(target);
     }
   }
-  // Split into command segments and skip each segment's leading keywords, env assignments, and binary name.
-  const stripped = command.replace(/(?:\d*>>?\|?|<>)\s*(?:"[^"]+"|'[^']+'|[^\s;|&()<>]+)/gu, " ");
+  // Split into command segments and skip each segment's leading keywords, env assignments, and bare binary name.
+  const stripped = command.replace(SHELL_REDIR_TARGET_RE, " ");
   for (const rawSegment of stripped.split(/[;|&()\n\r]+/u)) {
     const segment = rawSegment.trim();
     if (segment === "") continue;
@@ -432,8 +574,11 @@ function shellPathCandidates(command: string): readonly string[] {
     ) {
       index += 1;
     }
-    // Skip the command binary itself (e.g. `cd`, `rm`, `mv`, `echo`) so it is never reported as a file path.
-    index += 1;
+    // Skip bare command names (e.g. `cd`, `rm`, `mv`, `echo`), but keep path-qualified scripts/binaries (`../proj/clean.sh`).
+    const binToken = tokens[index];
+    if (binToken !== undefined && !binToken.includes("/") && !binToken.includes("\\")) {
+      index += 1;
+    }
     for (; index < tokens.length; index += 1) {
       const token = tokens[index]!;
       if (
@@ -451,16 +596,52 @@ function shellPathCandidates(command: string): readonly string[] {
   return found;
 }
 
-function shellArgsOf(args: unknown): { readonly command: string; readonly cwd?: string } | undefined {
+interface ParsedShellArgs {
+  readonly command: string;
+  readonly argv?: readonly string[];
+  readonly unsafeArgv?: true;
+  readonly cwd?: string;
+}
+
+function shellArgsOf(args: unknown): ParsedShellArgs | undefined {
   if (args === null || typeof args !== "object" || Array.isArray(args)) return undefined;
   const obj = args as JsonObject;
   const rawCommand = ownField(obj, "command") ?? ownField(obj, "cmd") ?? ownField(obj, "script");
   if (typeof rawCommand !== "string" || rawCommand.trim() === "") return undefined;
+  const rawArgv = ownField(obj, "args") ?? ownField(obj, "argv");
+  let argv: readonly string[] | undefined;
+  let unsafeArgv = false;
+  if (rawArgv !== undefined) {
+    if (!Array.isArray(rawArgv)) {
+      unsafeArgv = true;
+    } else if (rawArgv.length > 0) {
+      const collected: string[] = [];
+      for (const item of rawArgv) {
+        if (typeof item === "string") collected.push(item);
+        else unsafeArgv = true;
+      }
+      if (collected.length > 0) argv = collected;
+    }
+  }
   const rawCwd = ownField(obj, "cwd") ?? ownField(obj, "workdir") ?? ownField(obj, "workingDirectory");
   return {
     command: rawCommand,
+    ...(argv !== undefined ? { argv } : {}),
+    ...(unsafeArgv ? { unsafeArgv: true as const } : {}),
     ...(typeof rawCwd === "string" && rawCwd.trim() !== "" ? { cwd: rawCwd.trim() } : {}),
   };
+}
+
+function isStrictlyReadOnlyShellCall(shell: ParsedShellArgs): boolean {
+  if (shell.unsafeArgv === true) return false;
+  if (shell.argv !== undefined && shell.argv.length > 0) {
+    const trimmedCmd = shell.command.trim();
+    if (/[>`\n\r${}()|;&]/u.test(trimmedCmd)) return false;
+    const cmdTokens = tokenizeSegment(trimmedCmd);
+    if (cmdTokens === undefined || cmdTokens.length !== 1) return false;
+    return isReadOnlyCommandSegment([cmdTokens[0]!, ...shell.argv]);
+  }
+  return isStrictlyReadOnlyShellCommand(shell.command);
 }
 
 export class ActiveWritingClaims {
@@ -514,18 +695,30 @@ export class ActiveWritingClaims {
     if (this.claims.size === 0) return undefined;
     if (SHELL_TOOLS.has(toolName)) {
       const shell = shellArgsOf(args);
-      if (shell === undefined || isStrictlyReadOnlyShellCommand(shell.command)) return undefined;
+      if (shell === undefined || isStrictlyReadOnlyShellCall(shell)) return undefined;
       const effectiveCwd = shell.cwd !== undefined
         ? path.resolve(workspaceRoot, shell.cwd)
         : path.resolve(workspaceRoot);
       const cwdKey = normalizePathKey(effectiveCwd);
-      const candidates = shellPathCandidates(shell.command);
+      const baseCandidates = shellPathCandidates(shell.command);
+      const argvCandidates =
+        shell.argv !== undefined
+          ? shell.argv.filter(
+              (token) =>
+                token !== "" &&
+                !token.startsWith("-") &&
+                token !== "]" &&
+                !SHELL_PREFIX_KEYWORDS.has(token) &&
+                !SHELL_NOOP_KEYWORDS.has(token),
+            )
+          : [];
+      const candidates = argvCandidates.length > 0 ? [...baseCandidates, ...argvCandidates] : baseCandidates;
       // 1a. Prefer exact/descendant claimed file paths first (so `cd /ws && rm src/physics.js` names `src/physics.js`).
       for (const candidate of candidates) {
         const key = resolveCandidate(effectiveCwd, candidate);
         if (key === undefined) continue;
         for (const existing of this.claims.values()) {
-          if (existing.keys.some((claimed) => key === claimed || key.startsWith(`${claimed}${path.sep}`))) {
+          if (existing.keys.some((claimed) => key === claimed || key.startsWith(`${claimed}/`))) {
             return {
               ownerId: existing.id,
               file: candidate,
@@ -550,9 +743,8 @@ export class ActiveWritingClaims {
           }
         }
       }
-      // 1c. Check explicit path-like arguments targeting a claimed folder.
+      // 1c. Check any argument (including bare symlink names like `rm -rf lnk`) resolving into a claimed folder.
       for (const candidate of candidates) {
-        if (!/[/.~\\]/u.test(candidate)) continue;
         const key = resolveCandidate(effectiveCwd, candidate);
         if (key === undefined) continue;
         for (const existing of this.claims.values()) {

@@ -7,7 +7,7 @@
  * row that one scrolls. A painted row is kept until its words change, so for a scrolled row two strings are joined.
  */
 import { stripVTControlCharacters } from "node:util";
-import { cellWidth, cutToCells, frameSigns, widthMayVary } from "../cell-width.js";
+import { cellWidth, cutToCells, frameSigns, headOf as headCells, widthMayVary } from "../cell-width.js";
 import { sanitizeExternalTerminalText } from "../terminal-text-sanitizer.js";
 import {
   type AgentState,
@@ -21,7 +21,7 @@ import {
   shortName,
   sumWords,
 } from "./agent-groups.js";
-import { agentDoes, helperElapsed, helperTokens, humanAgentName } from "./agent-rows.js";
+import { agentDoes, helperElapsed, helperTokens, humanAgentName, humanAgentNames } from "./agent-rows.js";
 import { bidiVisualText } from "./bidi.js";
 import type { MouseButtonEvent } from "./mouse.js";
 import { FROM_COLUMNS, FROM_ROWS, surfaceEdge, surfaceWidth, withoutMark } from "./page.js";
@@ -148,9 +148,10 @@ function agentRowOf(
   room: number,
   now: number | undefined,
   marked: boolean,
+  displayName?: string,
 ): SideRow {
   const { agentMost, column } = namesIn(room);
-  const words = fittedName(humanAgentName(helper.name), agentMost);
+  const words = fittedName(displayName ?? humanAgentName(helper.name), agentMost);
   const state = agentStateOf(helper);
   const opens = pageOf(job, helper);
   const base = {
@@ -322,8 +323,8 @@ function agentRows(
   activeMark: JobPage | undefined,
 ): Body {
   const { numbers, open } = job;
-  const row = (helper: TeamHelper): SideRow =>
-    agentRowOf(helper, job, room, now, samePage(pageOf(job, helper), activeMark));
+  const row = (helper: TeamHelper, labels?: ReadonlyMap<string, string>): SideRow =>
+    agentRowOf(helper, job, room, now, samePage(pageOf(job, helper), activeMark), labels?.get(helper.name));
 
   if (numbers.all < PARTS_FROM && numbers.all <= most) {
     const all = [...job.agents()];
@@ -352,9 +353,10 @@ function agentRows(
     const missingDone = Math.max(0, numbers.done - doneSeen);
     const extraLumps = (missingWaiting > 0 ? 1 : 0) + (missingDone > 0 ? 1 : 0);
     let spare = Math.max(0, most - ordered.length - extraLumps);
+    const labels = humanAgentNames(ordered.map((helper) => helper.name));
     const out: SideRow[] = [];
     for (const helper of ordered) {
-      out.push(row(helper));
+      out.push(row(helper, labels));
       if (spare > 0 && agentStateOf(helper) === "failed") {
         const why = failedReasonRow(helper, job, room, now);
         if (why !== undefined) {
@@ -392,24 +394,27 @@ function agentRows(
   const urgent = [...needsYou, ...stopping, ...(isLumped.stopped ? [] : stopped)];
   isLumped.failed = failed.length > 1 && urgent.length + failed.length + lumps.length + 1 > most;
   const failedList = isLumped.failed ? [] : [...failed].reverse();
-  const fixed: SideRow[] = [
-    ...needsYou.map(row),
-    ...(isLumped.failed ? [lump(failed.length, "failed", "failed", open)] : failedList.map(row)),
-    ...stopping.map(row),
-    ...(isLumped.stopped ? [] : [...stopped].reverse().map(row)),
-  ];
-  const free = Math.max(0, most - fixed.length - lumps.length);
+  const stoppedShown = isLumped.stopped ? [] : [...stopped].reverse();
+  const fixedCount =
+    needsYou.length +
+    (isLumped.failed ? 1 : failedList.length) +
+    stopping.length +
+    stoppedShown.length;
+  const free = Math.max(0, most - fixedCount - lumps.length);
   const shown = working.length <= free ? working.length : Math.max(0, free - 1);
   const seen = inTheirRows(working, shown, before);
   const rest = working.length - seen.length;
-  const totalBase = fixed.length + seen.length + (rest > 0 ? 1 : 0) + lumps.length;
+  const totalBase = fixedCount + seen.length + (rest > 0 ? 1 : 0) + lumps.length;
   let spare = Math.max(0, most - totalBase);
+  const visibleHelpers = [...needsYou, ...failedList, ...stopping, ...stoppedShown, ...seen];
+  const labels = humanAgentNames(visibleHelpers.map((helper) => helper.name));
+  const rowNamed = (helper: TeamHelper): SideRow => row(helper, labels);
   const expandedFixed: SideRow[] = [
-    ...needsYou.map(row),
+    ...needsYou.map(rowNamed),
     ...(isLumped.failed
       ? [lump(failed.length, "failed", "failed", open)]
       : failedList.flatMap((helper) => {
-          const item = row(helper);
+          const item = rowNamed(helper);
           if (spare > 0) {
             const why = failedReasonRow(helper, job, room, now);
             if (why !== undefined) {
@@ -419,13 +424,13 @@ function agentRows(
           }
           return [item];
         })),
-    ...stopping.map(row),
-    ...(isLumped.stopped ? [] : [...stopped].reverse().map(row)),
+    ...stopping.map(rowNamed),
+    ...stoppedShown.map(rowNamed),
   ];
   return {
     rows: [
       ...expandedFixed,
-      ...seen.map(row),
+      ...seen.map(rowNamed),
       ...(rest > 0 ? [lump(rest, seen.length > 0 ? "more working" : "working", "soft", open)] : []),
       ...lumps,
     ],
@@ -564,17 +569,20 @@ function progressRow(job: Job, room: number, now?: number): SideRow {
   if (room - cellWidth(countText) - 2 < 8 && failed > 0) {
     countText = `${plainNumber(done)}/${plainNumber(total)} done`;
   }
-  const barWidth = Math.max(8, Math.min(18, room - cellWidth(countText) - 2));
+  const fittedCount = fitted(countText, Math.max(0, room - 10));
+  const barWidth = Math.max(0, Math.min(18, room - cellWidth(fittedCount) - 2));
   const filled =
-    total > 0 ? Math.min(barWidth, Math.max(done > 0 ? 1 : 0, Math.round((done / total) * barWidth))) : 0;
+    barWidth > 0 && total > 0
+      ? Math.min(barWidth, Math.max(done > 0 ? 1 : 0, Math.round((done / total) * barWidth)))
+      : 0;
   const rest = barWidth - filled;
   const bar: Words[] = [
     ...(filled > 0 ? [{ text: frameSigns("━".repeat(filled)), look: (allGood ? "done" : "barDone") as Look }] : []),
     ...(rest > 0 ? [{ text: frameSigns("━".repeat(rest)), look: "barRest" as const }] : []),
   ];
   return {
-    left: [{ text: countText, look: allGood ? "done" : "soft" }],
-    right: bar,
+    left: [{ text: fittedCount, look: allGood ? "done" : "soft" }],
+    ...(bar.length > 0 ? { right: bar } : {}),
     opens: open,
   };
 }
@@ -765,52 +773,97 @@ export function paintSide(
   // Without a surface only words are written.
   const empty =
     ground === "" ? "" : `${RESET}${toColumn(from)}${ground}${" ".repeat(columns)}${RESET}`;
+  const restGlyph = !roles.hasColour && cellWidth("·") === 1 ? "·" : ".";
+  const isBarLook = (look: Look): boolean => look === "barDone" || look === "barRest" || look === "done";
+  const substitutePiece = (piece: Words): Words =>
+    piece.look === "barRest" && !roles.hasColour
+      ? { ...piece, text: piece.text.replaceAll("━", restGlyph).replaceAll("-", restGlyph) }
+      : piece;
+  const contentLimit = Math.max(0, columns - PAD);
   const paint = ({ left, setIn = 0, does, right, marked }: SideRow): string => {
     if (left.length === 0) return empty;
     const rowGround = marked === true && ground !== "" ? plate : ground;
     let painted = `${RESET}${toColumn(from)}${rowGround}`;
     let [at, before, isBold, isSure] = [0, "", false, true];
-    const write = ({ text: words, look }: Words, column: number): void => {
+    const write = ({ text: rawWords, look }: Words, targetColumn: number, maxEnd = contentLimit): void => {
+      const start = Math.max(at, targetColumn);
+      const avail = maxEnd - start;
+      if (avail <= 0) return;
+      let words = rawWords;
+      if (cellWidth(words) > avail) {
+        words = isBarLook(look) ? headCells(words, avail) : cutToCells(words, avail);
+      }
+      const width = cellWidth(words);
+      if (width === 0 || width > avail) return;
       const [colour, bold = false] = looks[look];
       const code = inColour(colour, false) ?? DEFAULT_COLOUR;
-      painted += " ".repeat(Math.max(0, column - at));
+      painted += " ".repeat(start - at);
       // Behind a sign that the terminal may draw wider or narrower than was counted the column is told, so all stands straight.
-      if (!isSure) painted += toColumn(from + column);
+      if (!isSure) painted += toColumn(from + start);
       if (bold !== isBold) painted += bold ? BOLD : NOT_BOLD;
       if (code !== before) painted += code;
       painted += bidiVisualText(words);
       [before, isBold, isSure] = [code, bold, isSure && !widthMayVary(words)];
-      at = column + cellWidth(words);
+      at = start + width;
     };
     let cursor = PAD + setIn;
     if (marked === true) {
       if (setIn >= 2) write({ text: "❯", look: "mark" }, PAD + setIn - 2);
       else {
         write({ text: "❯ ", look: "mark" }, PAD);
-        cursor = PAD + 2;
+        cursor = at;
       }
     }
+    const renderedRight: readonly Words[] =
+      right === undefined ? [] : (Array.isArray(right) ? right : [right]).map(substitutePiece);
+    const rawRightWidth = renderedRight.reduce((sum, piece) => sum + cellWidth(piece.text), 0);
     for (const piece of left) {
       write(piece, cursor);
       cursor = at;
     }
-    if (does !== undefined) write(does, PAD + Math.max(column, at - PAD + 2));
-    if (right !== undefined) {
-      const rightPieces: readonly Words[] = Array.isArray(right) ? right : [right];
-      const rendered = rightPieces.map((piece) =>
-        piece.look === "barRest" && !roles.hasColour
-          ? { ...piece, text: piece.text.replaceAll("━", "·").replaceAll("-", "·") }
-          : piece,
-      );
-      const rightWidth = rendered.reduce((sum, piece) => sum + cellWidth(piece.text), 0);
-      let rightAt = columns - PAD - rightWidth;
-      for (const piece of rendered) {
+    if (does !== undefined) {
+      const doesStart = PAD + Math.max(column, at - PAD + 2);
+      const doesLimit =
+        renderedRight.length > 0 && contentLimit - rawRightWidth - 2 >= doesStart
+          ? contentLimit - rawRightWidth - 2
+          : contentLimit;
+      write(does, doesStart, doesLimit);
+    }
+    if (renderedRight.length > 0) {
+      const minRightStart = at > PAD ? at + 1 : PAD;
+      const maxRightWidth = Math.max(0, contentLimit - minRightStart);
+      let clampedRight: Words[] = [];
+      if (rawRightWidth <= maxRightWidth) {
+        clampedRight = [...renderedRight];
+      } else if (maxRightWidth > 0) {
+        const isBar = renderedRight.every((piece) => isBarLook(piece.look));
+        let remaining = maxRightWidth;
+        for (const piece of renderedRight) {
+          if (remaining <= 0) break;
+          const width = cellWidth(piece.text);
+          if (width <= remaining) {
+            clampedRight.push(piece);
+            remaining -= width;
+          } else {
+            const trimmed = isBar ? headCells(piece.text, remaining) : cutToCells(piece.text, remaining);
+            if (trimmed !== "") {
+              clampedRight.push({ ...piece, text: trimmed });
+              remaining -= cellWidth(trimmed);
+            }
+            break;
+          }
+        }
+      }
+      const rightWidth = clampedRight.reduce((sum, piece) => sum + cellWidth(piece.text), 0);
+      let rightAt = Math.max(minRightStart, contentLimit - rightWidth);
+      for (const piece of clampedRight) {
         write(piece, rightAt);
         rightAt = at;
       }
     }
-    if (rowGround !== "") {
-      painted += " ".repeat(Math.max(0, columns - at - 1));
+    if (rowGround !== "" && at < columns) {
+      const pad = columns - at - 1;
+      if (pad > 0) painted += " ".repeat(pad);
       // The last cell of the surface is told its column too.
       painted += `${isSure ? "" : toColumn(from + columns - 1)} `;
     }

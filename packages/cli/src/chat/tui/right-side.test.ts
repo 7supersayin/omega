@@ -1,4 +1,5 @@
 import { stripVTControlCharacters } from "node:util";
+import { cellWidth, countWideSigns } from "../cell-width.js";
 import { Terminal } from "@xterm/headless";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Job, type JobsNow, madeUpJobs, sumOf } from "./agent-groups.js";
@@ -493,5 +494,83 @@ describe("right-side agent row alignment and metadata polish", () => {
     // Monochrome fallback draws · for unfilled bar cells:
     const mono = text(await read(paintSide(rows, room, 30, plainTuiTheme), 221));
     expect(mono).toMatch(/1\/4 done · 1 failed +[━-]+·+/u);
+  });
+
+  it("never exceeds panelWidth at 221x61 after monochrome bar substitution even with wide ambiguous characters", async () => {
+    const [base] = madeUpJobs("two swarms").jobs;
+    const room = sideRoom(221, 61)!;
+    expect(room.columns).toBe(48);
+    countWideSigns({ isWide: () => true, isTold: false });
+    try {
+      for (const doneCount of [1, 2, 3]) {
+        const swarm: Job = {
+          ...base!,
+          name: "Make Neon District",
+          about: "Make Neon District",
+          numbers: {
+            all: 4,
+            working: Math.max(0, 3 - doneCount),
+            waiting: 0,
+            done: doneCount,
+            failed: 1,
+            stopped: 0,
+            stopping: 0,
+            needsYou: 0,
+          },
+          agents: () => [],
+        };
+        const { rows } = layOutSide(only([swarm]), { columns: room.columns, rows: 30 }, undefined, new Map(), 60_000);
+        for (const theme of [plainTuiTheme, defaultTuiTheme]) {
+          const painted = paintSide(rows, room, 30, theme);
+          for (const row of painted) {
+            expect(cellWidth(stripVTControlCharacters(row))).toBeLessThanOrEqual(room.columns);
+          }
+          const lines = await read(painted, 221);
+          for (const line of lines) {
+            expect(line.trimEnd().length).toBeLessThanOrEqual(room.from + room.columns);
+          }
+        }
+      }
+      // Even an explicitly over-wide barRest row containing 2-cell `·` clamps strictly within 48 cells.
+      const forcedWide = paintSide(
+        [
+          {
+            left: [{ text: "2/4 done · 1 failed", look: "soft" }],
+            right: [
+              { text: "---------", look: "barDone" },
+              { text: "·········", look: "barRest" },
+            ],
+          },
+        ],
+        room,
+        1,
+        plainTuiTheme,
+      );
+      expect(cellWidth(stripVTControlCharacters(forcedWide[0]!))).toBeLessThanOrEqual(room.columns);
+    } finally {
+      countWideSigns(undefined);
+    }
+  });
+
+  it("preserves distinct original names in right-side agent rows when shortened names collide", async () => {
+    const [base] = madeUpJobs("two swarms").jobs;
+    const [sample] = [...base!.agents()];
+    const { end: _e, endedAt: _ea, queued: _q, ...running } = sample!;
+    const agents = [
+      { ...running, id: "h1", name: "Write tests", task: "Write tests" },
+      { ...running, id: "h2", name: "Build tests", task: "Build tests" },
+      { ...running, id: "h3", name: "Write physics", task: "Write physics" },
+    ];
+    const swarm: Job = {
+      ...base!,
+      name: "Verify release",
+      about: "Verify release",
+      numbers: { all: 3, working: 3, waiting: 0, done: 0, failed: 0, stopped: 0, stopping: 0, needsYou: 0 },
+      agents: () => [...agents].reverse(),
+    };
+    const out = text(await shown(only([swarm]), [221, 61]));
+    expect(out).toContain("Write tests");
+    expect(out).toContain("Build tests");
+    expect(out).toContain("Physics");
   });
 });

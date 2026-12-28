@@ -369,6 +369,37 @@ describe("ActiveWritingClaims — shell collision guard, symlink canonicalizatio
     expect(isStrictlyReadOnlyShellCommand("sed '1w src/physics.js' src/a.js")).toBe(false);
     expect(isStrictlyReadOnlyShellCommand("sed 's/a/b/w src/physics.js' src/a.js")).toBe(false);
     expect(isStrictlyReadOnlyShellCommand("node -e 'fs.writeFileSync(\"src/physics.js\", \"x\")'")).toBe(false);
+    // Any executable path containing `/` must NEVER pass via basename matching.
+    expect(isStrictlyReadOnlyShellCommand("./test target")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("scripts/test target")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("./ls")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("./true")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("./python --version")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("./[ -d src ]")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("./tools/python3 --version")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("../bin/ls")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("/bin/ls src")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("/usr/bin/git status")).toBe(false);
+    // Shell expansions, unsafe env prefixes, and mutating flags must fail closed.
+    expect(isStrictlyReadOnlyShellCommand("echo $'hi\nrm -rf .'")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("echo $CMD")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("uniq src/{a,b}.js")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("PATH=./tools python3 --version")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("GIT_TRACE=/tmp/out git status")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("GIT_EXTERNAL_DIFF=./evil.sh git diff")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("git --config-env=diff.external=EVIL diff")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("git grep -O vim foo")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("sed --in-pl 's/a/b/' src/physics.js")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("sed 'wout.txt' src/a.js")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("sed 's|a|b|e' src/a.js")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("sed -n '/error/p' src/a.js")).toBe(true);
+    expect(isStrictlyReadOnlyShellCommand("sed 's/hello/world/g' src/a.js")).toBe(true);
+    expect(isStrictlyReadOnlyShellCommand("sort -uo src/physics.js src/a.js")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("sort --outp=src/physics.js src/a.js")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("sort --compress-program=sh src/a.js")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("file -C")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("rg --pre=sh foo src")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("tree -ao src/physics.js")).toBe(false);
 
     const claims = new ActiveWritingClaims();
     const acquired = claims.acquire({
@@ -425,6 +456,43 @@ describe("ActiveWritingClaims — shell collision guard, symlink canonicalizatio
       {} as never,
     );
     expect(termMut && "result" in termMut && termMut.result?.ok).toBe(false);
+
+    // Local executables sharing names with read-only commands MUST be blocked inside claimed folders!
+    const relTest = await mw.beforeTool!(
+      { id: "s2b", name: "shell", arguments: { command: "./test target" } },
+      {} as never,
+    );
+    expect(relTest && "result" in relTest && relTest.result?.ok).toBe(false);
+    const relPy = await mw.beforeTool!(
+      { id: "s2c", name: "shell", arguments: { command: "./tools/python3 --version" } },
+      {} as never,
+    );
+    expect(relPy && "result" in relPy && relPy.result?.ok).toBe(false);
+
+    // `terminal_exec` separate `args` array MUST be inspected for mutating flags!
+    for (const [id, command, args] of [
+      ["s2d", "find", ["src", "-delete"]],
+      ["s2e", "sed", ["-i", "s/a/b/", "src/physics.js"]],
+      ["s2f", "sort", ["-o", "src/physics.js", "src/a.js"]],
+    ] as const) {
+      const blocked = await mw.beforeTool!(
+        { id, name: "terminal_exec", arguments: { command, args: [...args] } },
+        {} as never,
+      );
+      expect(blocked && "result" in blocked && blocked.result?.ok).toBe(false);
+    }
+
+    // Outside-cwd attacks (`>&/proj/...`, `../proj/clean.sh`) MUST be blocked!
+    const redirAmp = await mw.beforeTool!(
+      { id: "s2g", name: "shell", arguments: { command: "echo x >&/tmp/ws-shell/src/physics.js", cwd: "/tmp/unrelated-folder" } },
+      {} as never,
+    );
+    expect(redirAmp && "result" in redirAmp && redirAmp.result?.ok).toBe(false);
+    const relScript = await mw.beforeTool!(
+      { id: "s2h", name: "shell", arguments: { command: "../ws-shell/clean.sh", cwd: "/tmp/unrelated-folder" } },
+      {} as never,
+    );
+    expect(relScript && "result" in relScript && relScript.result?.ok).toBe(false);
 
     // Strictly read-only shell command -> ALLOWED!
     const ro = await mw.beforeTool!(
@@ -485,6 +553,17 @@ describe("ActiveWritingClaims — shell collision guard, symlink canonicalizatio
       {} as never,
     );
     expect(blockedShell && "result" in blockedShell && blockedShell.result?.ok).toBe(false);
+
+    // Outside-cwd `rm -rf lnk` targeting a bare symlink into the claimed folder -> REFUSED!
+    const outsideDir = path.join(base, "outside");
+    mkdirSync(outsideDir, { recursive: true });
+    mkdirSync(path.join(realWs, "other"), { recursive: true });
+    symlinkSync(path.join(realWs, "other"), path.join(outsideDir, "lnk"), "dir");
+    const blockedSymlinkRm = await mw.beforeTool!(
+      { id: "w2b", name: "shell", arguments: { command: "rm -rf lnk", cwd: outsideDir } },
+      {} as never,
+    );
+    expect(blockedSymlinkRm && "result" in blockedSymlinkRm && blockedSymlinkRm.result?.ok).toBe(false);
 
     // Merge lock serializes realWs vs linkWs onto the exact same lock!
     const order: string[] = [];

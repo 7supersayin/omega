@@ -25,6 +25,7 @@ import { Terminal } from "@xterm/headless";
 import { render as inkRender } from "ink";
 import { ChatApp } from "./App.js";
 import { messageBoxAt, messageBoxText } from "./message-box.test-helper.js";
+import { sideRoom } from "./right-side.js";
 import type { ChatTuiController, TuiEventHandlers, TuiStatus } from "./types.js";
 
 // The rows wait three seconds after a key, and a machine can be busy.
@@ -257,11 +258,28 @@ async function open({ columns = 120, rows = 34, verbose = true, more = {} }: Ope
     lane("bg-1", "Read the docs");
     done("run-1", 1, "mail");
   };
-  const rowsAreThere = (): Promise<void> =>
-    vi.waitFor(
-      () => expect(columns >= 200 && rows >= 30 ? frame() : below().join("\n")).toMatch(/swarm of|working/u),
-      ROWS_COME,
+  const rightSide = (): string[] => {
+    const room = sideRoom(columns, rows);
+    if (room === undefined) return [];
+    const buffer = terminal.buffer.active;
+    return Array.from(
+      { length: rows },
+      (_, at) =>
+        buffer
+          .getLine(buffer.baseY + at)
+          ?.translateToString(true, room.from, room.from + room.columns)
+          .trimEnd() ?? "",
     );
+  };
+  const rowsAreThere = (): Promise<void> =>
+    vi.waitFor(() => {
+      if (sideRoom(columns, rows) !== undefined) {
+        const panel = rightSide().join("\n");
+        expect(panel).toMatch(/\d+ swarms?|\d+ agents? working/u);
+        return;
+      }
+      expect(below().join("\n")).toMatch(/swarm of|working/u);
+    }, ROWS_COME);
   return {
     screen,
     frame,
