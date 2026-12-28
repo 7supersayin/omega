@@ -193,12 +193,14 @@ function targetPathsOfTool(toolName: string, args: unknown): readonly string[] {
 function tokenizeSegment(segment: string): readonly string[] | undefined {
   const tokens: string[] = [];
   let current = "";
+  let hasToken = false;
   let quote: "'" | '"' | undefined;
   let escaped = false;
   for (let i = 0; i < segment.length; i += 1) {
     const ch = segment[i]!;
     if (escaped) {
       current += ch;
+      hasToken = true;
       escaped = false;
       continue;
     }
@@ -209,6 +211,7 @@ function tokenizeSegment(segment: string): readonly string[] | undefined {
     }
     if (ch === "\\") {
       escaped = true;
+      hasToken = true;
       continue;
     }
     if (quote === '"') {
@@ -218,19 +221,22 @@ function tokenizeSegment(segment: string): readonly string[] | undefined {
     }
     if (ch === "'" || ch === '"') {
       quote = ch;
+      hasToken = true;
       continue;
     }
     if (/\s/u.test(ch)) {
-      if (current !== "") {
+      if (hasToken) {
         tokens.push(current);
         current = "";
+        hasToken = false;
       }
       continue;
     }
     current += ch;
+    hasToken = true;
   }
   if (quote !== undefined || escaped) return undefined;
-  if (current !== "") tokens.push(current);
+  if (hasToken) tokens.push(current);
   return tokens;
 }
 
@@ -348,10 +354,12 @@ function isSafeSedArgs(args: readonly string[]): boolean {
     const arg = args[i];
     if (arg === undefined) continue;
     if (!endOfFlags && arg === "--") {
+      if (positionals.length > 0) return false;
       endOfFlags = true;
       continue;
     }
     if (!endOfFlags && arg.startsWith("-") && arg !== "-") {
+      if (positionals.length > 0) return false;
       if (arg === "-e" || arg === "--expression") {
         const next = args[i + 1];
         if (next === undefined) return false;

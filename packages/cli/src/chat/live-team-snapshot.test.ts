@@ -411,8 +411,12 @@ describe("ActiveWritingClaims — shell collision guard, symlink canonicalizatio
     expect(isStrictlyReadOnlyShellCommand("sed -l 5 'w FILE' src/a.js")).toBe(false);
     expect(isStrictlyReadOnlyShellCommand("sed -n -l 5 'w FILE' src/a.js")).toBe(false);
     expect(isStrictlyReadOnlyShellCommand("git grep --op=PROGRAM foo")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("git grep -e '' --op=PROGRAM")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand('git grep -e "" --op=PROGRAM')).toBe(false);
     expect(isStrictlyReadOnlyShellCommand("git grep --open-files-in-pager=vim foo")).toBe(false);
     expect(isStrictlyReadOnlyShellCommand("git grep --unknown-opt foo")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("sed -n 'w FILE' -e 1p")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("sed -n '1p' src/a.js -e 1p")).toBe(false);
     expect(isStrictlyReadOnlyShellCommand("git grep -n -i -C 2 -e foo -- src")).toBe(true);
     expect(isStrictlyReadOnlyShellCommand("git diff --o=src/physics.js")).toBe(false);
     expect(isStrictlyReadOnlyShellCommand("tree --o=src/physics.js")).toBe(false);
