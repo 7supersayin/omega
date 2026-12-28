@@ -18779,7 +18779,7 @@ export function compileForgedToolDefinition(record: ForgedToolRecord, healthSink
 // @public
 export function compileImplementation(code: string): ((input: JsonObject) => unknown) | null;
 
-// @public (undocumented)
+// @public
 export function compileSwarmChannelPolicy(plan: SwarmChannelPlan, options?: SwarmChannelPolicyOptions): SwarmChannelPolicy;
 
 // @public (undocumented)
@@ -26448,7 +26448,7 @@ export interface CreateSurfaceParityAttestationInput {
 // @public
 export function createSwarm(options: OmegaSwarmOptions): OmegaSwarm;
 
-// @public (undocumented)
+// @public
 export function createSwarmChannelPolicyRestriction(policy: SwarmChannelPolicy): (from: string, to: string) => string | undefined;
 
 // @public
@@ -33795,7 +33795,7 @@ export function evaluateAnswerRelevancy(options: AnswerRelevancyOptions): Promis
 // @public
 export function evaluateC3bCustodyFirewall(change: DataOnlyFileChange): C3bFirewallDecision;
 
-// @public (undocumented)
+// @public
 export function evaluateChannelMessage(policy: SwarmChannelPolicy, message: SwarmChannelMessage, options?: {
     readonly nowMs?: number;
     readonly now?: number;
@@ -38971,7 +38971,7 @@ export function getSocietyRegionLeaseStats(result: object | undefined): SocietyR
 // @public
 export function getStreamWriter(name?: string): StreamWriter;
 
-// @public (undocumented)
+// @public
 export function getSwarmChannelPolicyMetrics(policy: SwarmChannelPolicy): SwarmChannelPolicyMetrics;
 
 // @public
@@ -99856,7 +99856,7 @@ export function suspendableTool<T extends object>(tool: T): T;
 // @public (undocumented)
 const SWARM_CHANNEL_DM: "dm";
 
-// @public (undocumented)
+// @public
 export const SWARM_CHANNEL_POLICY_PROTOCOL: "omega-swarm-channel-policy/v0";
 
 // @public
@@ -99924,7 +99924,7 @@ export interface SwarmAnswerSlice {
     readonly to: number;
 }
 
-// @public (undocumented)
+// @public
 export interface SwarmChannelAuthorizationScope {
     // (undocumented)
     readonly role?: string;
@@ -99936,7 +99936,7 @@ export interface SwarmChannelAuthorizationScope {
     readonly wid?: string;
 }
 
-// @public (undocumented)
+// @public
 export interface SwarmChannelDecision {
     // (undocumented)
     readonly allowed: boolean;
@@ -99954,7 +99954,7 @@ export interface SwarmChannelDecision {
     readonly reason?: SwarmChannelDenialCode;
 }
 
-// @public (undocumented)
+// @public
 export interface SwarmChannelDenial {
     // (undocumented)
     readonly channel: string;
@@ -99970,10 +99970,10 @@ export interface SwarmChannelDenial {
     readonly senderId: string;
 }
 
-// @public (undocumented)
+// @public
 export type SwarmChannelDenialCode = "unknown_sender" | "unknown_recipient" | "channel_not_declared" | "edge_not_allowed" | "broadcast_not_allowed" | "forbidden_message_kind" | "worker_approval_forbidden" | "resource_scope_mismatch" | "payload_too_large" | "fanout_exceeded" | "rate_limit_exceeded" | "authorization_denied";
 
-// @public (undocumented)
+// @public
 export interface SwarmChannelEdge {
     // (undocumented)
     readonly [key: string]: unknown;
@@ -99993,7 +99993,7 @@ export interface SwarmChannelEdge {
     readonly toId?: string;
 }
 
-// @public (undocumented)
+// @public
 export interface SwarmChannelEnvelope {
     // (undocumented)
     readonly content?: unknown;
@@ -100010,7 +100010,7 @@ export interface SwarmChannelEnvelope {
     readonly trust: "untrusted";
 }
 
-// @public (undocumented)
+// @public
 export interface SwarmChannelMember {
     // (undocumented)
     readonly [key: string]: unknown;
@@ -100029,13 +100029,13 @@ export interface SwarmChannelMember {
     readonly role?: string;
 }
 
-// @public (undocumented)
+// @public
 export type SwarmChannelMemberInput = SwarmChannelMember | string;
 
-// @public (undocumented)
+// @public
 export type SwarmChannelMemberKind = "worker" | "coordinator" | "verifier" | "member";
 
-// @public (undocumented)
+// @public
 export interface SwarmChannelMessage {
     // (undocumented)
     readonly [key: string]: unknown;
@@ -100097,10 +100097,10 @@ export interface SwarmChannelMessage {
     readonly wid?: string;
 }
 
-// @public (undocumented)
+// @public
 export type SwarmChannelMessageKind = "request" | "response" | "handoff" | "delegation" | "status" | "approval" | "control" | "credential" | "context" | "negotiation" | "event" | (string & {});
 
-// @public (undocumented)
+// @public
 export interface SwarmChannelMetrics {
     // (undocumented)
     readonly denialCode?: SwarmChannelDenialCode;
@@ -100124,7 +100124,7 @@ export interface SwarmChannelMetrics {
     readonly senderMessagesInWindow: number;
 }
 
-// @public (undocumented)
+// @public
 export interface SwarmChannelPlan {
     // (undocumented)
     readonly [key: string]: unknown;
@@ -100195,7 +100195,7 @@ export interface SwarmChannelPlan {
     readonly workerToWorkerEdges?: readonly SwarmChannelEdge[];
 }
 
-// @public (undocumented)
+// @public
 export interface SwarmChannelPolicy {
     // (undocumented)
     readonly channels: readonly string[];
@@ -100228,7 +100228,7 @@ export interface SwarmChannelPolicy {
     readonly workerIds: readonly string[];
 }
 
-// @public (undocumented)
+// @public
 export interface SwarmChannelPolicyEdge {
     // (undocumented)
     readonly channel: typeof SWARM_CHANNEL_DM;
@@ -100238,7 +100238,7 @@ export interface SwarmChannelPolicyEdge {
     readonly toId: string;
 }
 
-// @public (undocumented)
+// @public
 export interface SwarmChannelPolicyMember {
     // (undocumented)
     readonly id: string;
@@ -100248,7 +100248,7 @@ export interface SwarmChannelPolicyMember {
     readonly role: string;
 }
 
-// @public (undocumented)
+// @public
 export interface SwarmChannelPolicyMetrics {
     // (undocumented)
     readonly allowed: number;
@@ -100260,7 +100260,7 @@ export interface SwarmChannelPolicyMetrics {
     readonly denied: number;
 }
 
-// @public (undocumented)
+// @public
 export interface SwarmChannelPolicyOptions {
     // (undocumented)
     readonly [key: string]: unknown;
@@ -100277,7 +100277,7 @@ export interface SwarmChannelPolicyOptions {
 // @public
 export function swarmControlPath(swarmId: string, request: SocietyRemoteControlRequest | SwarmHubControlRequest): string;
 
-// @public (undocumented)
+// @public
 export interface SwarmControlReceipt {
     // (undocumented)
     readonly [key: string]: unknown;
@@ -100311,7 +100311,7 @@ export interface SwarmControlReceipt {
     readonly targetId?: string;
 }
 
-// @public (undocumented)
+// @public
 export interface SwarmControlResult {
     // (undocumented)
     readonly [key: string]: unknown;
@@ -100415,7 +100415,7 @@ export interface SwarmExecSecrets {
     take(): Promise<readonly SandboxSensitiveEnvironmentVariable[]>;
 }
 
-// @public (undocumented)
+// @public
 export type SwarmHubControlAction = "pause" | "resume" | "stop" | "steer" | "retry" | "reassign" | "hold" | "release";
 
 // @public
@@ -100477,7 +100477,7 @@ export interface SwarmHubControlRequest {
     readonly squadId?: string;
 }
 
-// @public (undocumented)
+// @public
 export type SwarmHubControlScope = "member" | "squad" | "swarm";
 
 // @public

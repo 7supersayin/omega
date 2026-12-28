@@ -631,7 +631,7 @@ export function createSwarmHub(options?: SwarmHubOptions): SwarmHub;
 // @public
 export function createSwarmPostgresStore(options: SwarmPostgresOptions): SwarmSharedStore;
 
-// @public (undocumented)
+// @public
 export function createSwarmSecurity(host: SwarmSecurityHost, options: SwarmSecurityOptions): SwarmSecurity;
 
 // @public
@@ -3319,7 +3319,7 @@ interface McpRoundQuestion {
 // @public
 export function mintServeToken(): string;
 
-// @public (undocumented)
+// @public
 export interface NeedsYouCard {
     // (undocumented)
     readonly at: number;
@@ -5336,7 +5336,7 @@ export interface SwarmHubOptions {
     readonly shared?: SwarmSharedStore;
 }
 
-// @public (undocumented)
+// @public
 export class SwarmIdentityError extends Error {
     constructor(code: string, status: number, message: string);
     // (undocumented)
@@ -5409,7 +5409,7 @@ interface SwarmJoinTokenInput extends SwarmWorkerSubject {
     readonly ttlMs?: number;
 }
 
-// @public (undocumented)
+// @public
 export interface SwarmKillSwitch {
     assertAllowed(worker: SwarmScopePath & {
         readonly epoch: number;
@@ -5485,7 +5485,7 @@ export interface SwarmLeaseRequest {
 // @public
 type SwarmModelEvent = Pick<ModelStreamEvent, "kind" | "content" | "toolCall" | "toolCallDelta" | "handoff" | "response">;
 
-// @public (undocumented)
+// @public
 export interface SwarmModelRelay {
     call(request: SwarmVerifiedRequest, signal?: AbortSignal): AsyncGenerator<SwarmModelEvent, void>;
     close(): Promise<void>;
@@ -5706,7 +5706,7 @@ interface SwarmScopeStatus {
     readonly version: number;
 }
 
-// @public (undocumented)
+// @public
 export interface SwarmSecurity {
     admit(worker: SwarmWorkerIdentity, kind: SwarmRequestKind): Promise<void>;
     readonly authenticate: SwarmIdentityRoutes["authenticate"];
@@ -5738,7 +5738,7 @@ export interface SwarmSecurityHost {
     readLease(swarmId: string, leaseId: string): SwarmHeldMember | undefined;
 }
 
-// @public (undocumented)
+// @public
 export interface SwarmSecurityOptions extends Pick<SwarmKillSwitchOptions, "workersIn" | "onDestroySandbox" | "revokeTimeoutMs" | "destroyTimeoutMs"> {
     // (undocumented)
     readonly enforceEveryMs?: number;
@@ -5983,7 +5983,7 @@ export interface SwarmStopStore {
     stoppedByOther(scope: SwarmStopScope, actor: string): Promise<boolean>;
 }
 
-// @public (undocumented)
+// @public
 export class SwarmTripwireManager {
     constructor(options?: SwarmTripwireOptions | SwarmTripwireThresholdMap);
     // (undocumented)
@@ -6087,7 +6087,7 @@ export class SwarmTripwireManager {
     state(worker: SwarmTripwireWorker): TripwireState;
 }
 
-// @public (undocumented)
+// @public
 export interface SwarmTripwireOptions {
     // (undocumented)
     readonly defaultThresholds?: SwarmTripwireThresholds;
