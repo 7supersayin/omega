@@ -209,7 +209,9 @@ describe("the planner's swarm hub client", () => {
     await client.control.resume("member-a", { nodeId: "node one" });
     expect((await client.control.pauseSquad("red")).status).toBe("delivered");
     await client.enqueue(request("member-c"));
-    const steered = await client.control.steer("member-c", "check the next input", { nodeId: "node one" });
+    const steered = await client.control.steer("member-c", "check the next input", {
+      nodeId: "node one",
+    });
     expect(steered.status).toBe("queued");
     const stopped = await client.control.stop("member-c", { nodeId: "node one", reason: "done" });
     expect(stopped.status).toBe("delivered");
@@ -247,20 +249,26 @@ describe("the planner's swarm hub client", () => {
 
     const receipts = await client.control.receipts();
     expect(receipts).toHaveLength(1);
-    expect(receipts[0]).toMatchObject({ action: "pause", targetId: "member-a", reason: "restart check" });
+    expect(receipts[0]).toMatchObject({
+      action: "pause",
+      targetId: "member-a",
+      reason: "restart check",
+    });
     const restartedControl = createSwarmHubController({
       serverUrl: hub.url,
       swarmId: "alpha",
       operatorToken: OPERATOR,
       swarmToken: SWARM_TOKEN,
     });
-    await expect(restartedControl.controlWithReceipt({
-      scope: "member",
-      action: "pause",
-      memberId: "member-a",
-      nodeId: "node one",
-      reason: "restart check",
-    })).resolves.toMatchObject({ receipt: { previousHash: receipts[0]!.hash } });
+    await expect(
+      restartedControl.controlWithReceipt({
+        scope: "member",
+        action: "pause",
+        memberId: "member-a",
+        nodeId: "node one",
+        reason: "restart check",
+      }),
+    ).resolves.toMatchObject({ receipt: { previousHash: receipts[0]!.hash } });
     expect(await restartedControl.receipts()).toHaveLength(2);
   });
 

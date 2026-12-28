@@ -1841,7 +1841,8 @@ function startSwarmHub(options: SwarmHubOptions, opened: (() => void)[]): OpenSw
       };
       // A done member stays done after the queue forgot it: the same key never runs the same work twice.
       const done = results.done(id, idempotencyKey);
-      if (done !== undefined && !otherWork(done.item)) return { item: publicItem(done.item), deduped: true, shard };
+      if (done !== undefined && !otherWork(done.item))
+        return { item: publicItem(done.item), deduped: true, shard };
       if (ledger.stopped(id))
         throw new SwarmHubError("swarm_stopped", 409, "This swarm is stopped; release it first.");
       const payload = encodePayload(
@@ -1864,7 +1865,10 @@ function startSwarmHub(options: SwarmHubOptions, opened: (() => void)[]): OpenSw
         // settled at its own time or later, also by the clock of another server.
         const settledAt = queue
           .listEvents()
-          .reduce((last, { itemId, at }) => (itemId === live.id ? Math.max(last, at) : last), now());
+          .reduce(
+            (last, { itemId, at }) => (itemId === live.id ? Math.max(last, at) : last),
+            now(),
+          );
         results.forget(id, idempotencyKey);
         queue.checkpoint({ now: settledAt + 1, keep: (item) => item.id !== live.id });
         kept.delete(live.id);

@@ -13,14 +13,7 @@ import type {
 } from "./society-tree.js";
 
 export type SwarmHubControlAction =
-  | "pause"
-  | "resume"
-  | "stop"
-  | "steer"
-  | "retry"
-  | "reassign"
-  | "hold"
-  | "release";
+  "pause" | "resume" | "stop" | "steer" | "retry" | "reassign" | "hold" | "release";
 export type SwarmHubControlScope = "member" | "squad" | "swarm";
 
 /** A control request understood by the hub, including squad controls. */
@@ -147,18 +140,26 @@ function asHubRequest(request: SocietyRemoteControlRequest): SwarmHubControlRequ
 }
 
 function receiptMatches(request: SwarmHubControlRequest, receipt: SwarmControlReceipt): boolean {
-  const targetId = request.scope === "member" ? request.memberId : request.scope === "squad" ? request.squadId : undefined;
+  const targetId =
+    request.scope === "member"
+      ? request.memberId
+      : request.scope === "squad"
+        ? request.squadId
+        : undefined;
   const targetMatches =
     request.scope === "swarm" ||
     receipt.targetId === targetId ||
     receipt.members.some((member) => member === targetId || member.endsWith(`/${targetId}`));
   const nodeMatches =
     request.nodeId === undefined ||
-    receipt.members.some((member) => member.includes(`/${request.nodeId}/${request.memberId ?? ""}`));
+    receipt.members.some((member) =>
+      member.includes(`/${request.nodeId}/${request.memberId ?? ""}`),
+    );
   const noteMatches =
     request.note === undefined ||
     (receipt.noteLength === request.note.length &&
-      receipt.noteSha256 === `sha256:${createHash("sha256").update(request.note, "utf8").digest("hex")}`);
+      receipt.noteSha256 ===
+        `sha256:${createHash("sha256").update(request.note, "utf8").digest("hex")}`);
   return (
     receipt.action === request.action &&
     receipt.scope === request.scope &&
@@ -191,7 +192,10 @@ export function createSwarmHubControl(options: SwarmHubControlOptions): SwarmHub
     const body = (await response.json()) as { readonly receipts?: unknown };
     return Array.isArray(body.receipts) ? (body.receipts as SwarmControlReceipt[]) : [];
   };
-  const send = async (request: SwarmHubControlRequest, key: string): Promise<SwarmControlResult> => {
+  const send = async (
+    request: SwarmHubControlRequest,
+    key: string,
+  ): Promise<SwarmControlResult> => {
     const url = new URL(swarmControlPath(options.swarmId, request), options.serverUrl);
     // Only a receipt newer than these can be this control's own: an older equal one was another control.
     const before = await receipts().then(
@@ -277,16 +281,39 @@ export function createSwarmHubControl(options: SwarmHubControlOptions): SwarmHub
     },
     controlWithReceipt,
     receipts,
-    pause: (memberId, extra = {}) => controlWithReceipt({ ...extra, scope: "member", action: "pause", memberId }),
-    resume: (memberId, extra = {}) => controlWithReceipt({ ...extra, scope: "member", action: "resume", memberId }),
-    stop: (memberId, extra = {}) => controlWithReceipt({ ...extra, scope: "member", action: "stop", memberId }),
-    steer: (memberId, note, extra = {}) => controlWithReceipt({ ...extra, scope: "member", action: "steer", memberId, note }),
-    pauseSquad: (squadId, extra = {}) => controlWithReceipt({ ...extra, scope: "squad", action: "pause", squadId }),
-    resumeSquad: (squadId, extra = {}) => controlWithReceipt({ ...extra, scope: "squad", action: "resume", squadId }),
-    stopSquad: (squadId, extra = {}) => controlWithReceipt({ ...extra, scope: "squad", action: "stop", squadId }),
-    steerSquad: (squadId, note, extra = {}) => controlWithReceipt({ ...extra, scope: "squad", action: "steer", squadId, note }),
-    hold: (reason) => controlWithReceipt({ scope: "swarm", action: "hold", ...(reason === undefined ? {} : { reason }) }),
-    release: (reason) => controlWithReceipt({ scope: "swarm", action: "release", ...(reason === undefined ? {} : { reason }) }),
-    stopSwarm: (reason) => controlWithReceipt({ scope: "swarm", action: "stop", ...(reason === undefined ? {} : { reason }) }),
+    pause: (memberId, extra = {}) =>
+      controlWithReceipt({ ...extra, scope: "member", action: "pause", memberId }),
+    resume: (memberId, extra = {}) =>
+      controlWithReceipt({ ...extra, scope: "member", action: "resume", memberId }),
+    stop: (memberId, extra = {}) =>
+      controlWithReceipt({ ...extra, scope: "member", action: "stop", memberId }),
+    steer: (memberId, note, extra = {}) =>
+      controlWithReceipt({ ...extra, scope: "member", action: "steer", memberId, note }),
+    pauseSquad: (squadId, extra = {}) =>
+      controlWithReceipt({ ...extra, scope: "squad", action: "pause", squadId }),
+    resumeSquad: (squadId, extra = {}) =>
+      controlWithReceipt({ ...extra, scope: "squad", action: "resume", squadId }),
+    stopSquad: (squadId, extra = {}) =>
+      controlWithReceipt({ ...extra, scope: "squad", action: "stop", squadId }),
+    steerSquad: (squadId, note, extra = {}) =>
+      controlWithReceipt({ ...extra, scope: "squad", action: "steer", squadId, note }),
+    hold: (reason) =>
+      controlWithReceipt({
+        scope: "swarm",
+        action: "hold",
+        ...(reason === undefined ? {} : { reason }),
+      }),
+    release: (reason) =>
+      controlWithReceipt({
+        scope: "swarm",
+        action: "release",
+        ...(reason === undefined ? {} : { reason }),
+      }),
+    stopSwarm: (reason) =>
+      controlWithReceipt({
+        scope: "swarm",
+        action: "stop",
+        ...(reason === undefined ? {} : { reason }),
+      }),
   };
 }
