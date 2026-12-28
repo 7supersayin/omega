@@ -62,9 +62,11 @@ import {
 } from "./team-draw.js";
 import type { TeamParty } from "./team-feed.js";
 import { askToStop, type TeamKey, type TeamPress } from "./team-keys.js";
+import { TEAM_SORTS, type TeamSort } from "./team-list.js";
 import {
   hasBegun,
   lastOf,
+  timeOfHelper,
   type TeamBoardModel,
   type TeamHelper,
   type TeamStep,
@@ -149,6 +151,10 @@ type Opens =
   | "write"
   | "again"
   | "stop agent"
+  /** Pauses the agent, or lets it go on; holds the team, or lets it go on. */
+  | "pause"
+  | "hold"
+  | { readonly order: Pick<JobView, "sort" | "only"> }
   | { readonly retry: readonly TeamHelper[] }
   | "stop job"
   | "stop message";
@@ -162,12 +168,15 @@ interface Choice {
   readonly agent?: TeamHelper;
   /** The agents that a row of several stands for: whoever is marked when they come together stays marked with them. */
   readonly of?: readonly TeamHelper[];
+  /** Where it always has one row: a long list is measured without drawing it. */
+  readonly high?: 1;
   readonly rows: () => readonly Row[];
 }
 type Item = Choice | { readonly laid: Laid } | "gap";
 const isChoice = (item: Item): item is Choice => item !== "gap" && "key" in item;
 const words = (row: Row): Item => ({ laid: { row } });
 const heading = (text: string): Item => words([{ text, tone: "soft" }]);
+const highOf = (item: Item): number => (isChoice(item) ? (item.high ?? item.rows().length) : 1);
 
 interface Content {
   /** Behind the way, at the right edge. */
@@ -227,6 +236,8 @@ export function pageName(view: JobView, screen: Pick<PageScreen, "jobs">): strin
       return agent === undefined ? "gone" : displayAgentName(agent.name);
     case "step":
       return job?.steps?.find(({ id }) => id === at.id)?.name ?? "gone";
+    case "order":
+      return SORT_AND_FILTER;
     case "some": {
       const [kind = "", ...name] = at.which.split(":");
       return kind === "part" ? name.join(":") : kind === "below" ? "its agents" : kind;
@@ -318,9 +329,15 @@ function columnsFor(
 const usdOf = ({ tokens }: TeamHelper): number | undefined =>
   tokens === undefined || tokens.unknown > 0 ? undefined : tokens.usd;
 
+const PAUSED = "Stops before its next job";
 /** What stands between a state and the time. */
 function whatCell(agent: TeamHelper, around: Around, room: number): string {
-  const forms = whatForms(agent, around);
+  const said = whatForms(agent, around);
+  const isPaused =
+    agent.paused === true && agent.end === undefined && stateIn(agent, around) !== "needs you";
+  const forms = isPaused
+    ? [...said.filter((form) => form !== "").map((form) => `${PAUSED}. ${form}`), PAUSED]
+    : said;
   // An address or a command keeps its beginning; the question itself shows all of it.
   return stateIn(agent, around) === "needs you" ? fit(forms[0] ?? "", room) : fitted(forms, room);
 }
@@ -361,6 +378,7 @@ function agentChoice(
     agent,
     opens: asks ? "question" : { page: { is: "agent", of: at, id: agent.id } },
     enter: asks ? "opens its question" : `opens ${displayAgentName(agent.name)}`,
+    high: 1,
     rows: () => [agentRow(agent, around, columns, inset)],
   };
 }
@@ -463,7 +481,12 @@ interface SomeSlice {
   readonly hasTokens: boolean;
   readonly widestName: string;
   searchEntries?: readonly SearchEntry[];
+  /** The list as the person sorted and filtered it, by `sort/only`. */
+  readonly ordered: Map<string, Listed>;
 }
+
+/** The agents of a page in the order in which they are looked through. */
+type Listed = Pick<SomeSlice, "placed" | "searchEntries">;
 
 interface JobIndex {
   readonly states: ReadonlyMap<TeamHelper, AgentState>;
@@ -475,6 +498,7 @@ interface JobIndex {
   readonly widestName: string;
   searchEntries?: readonly SearchEntry[];
   readonly some: Map<string, SomeSlice>;
+  readonly ordered: Map<string, Listed>;
 }
 
 function searchEntriesOf(placed: readonly Placed[]): readonly SearchEntry[] {
@@ -530,6 +554,7 @@ function indexOf(job: Job): JobIndex {
     hasTokens,
     widestName,
     some: new Map(),
+    ordered: new Map(),
   };
   jobIndexes.set(job, built);
   return built;
@@ -566,6 +591,169 @@ function statesOf(job: Job | undefined): ReadonlyMap<TeamHelper, AgentState> | u
 /** Put in order once for each count of the job. */
 function placedOf(job: Job): readonly Placed[] {
   return indexOf(job).placed;
+}
+
+// ---- Sorted, or one state only
+
+const SORT_AND_FILTER = "Sort and filter";
+/** With fewer agents all of them are seen at one look. */
+const SORTED_FROM = 3;
+const STATE_ORDER: readonly AgentState[] = [
+  "needs you",
+  "failed",
+  "working",
+  "stopping",
+  "waiting",
+  "stopped",
+  "done",
+];
+/** Whoever is being stopped still works. */
+const isIn = (state: AgentState, only: AgentState): boolean =>
+  state === only || (only === "working" && state === "stopping");
+
+const SORT_WORDS: Readonly<Record<TeamSort, readonly [name: string, more: string]>> = {
+  "who works for whom": ["As they began", "Who needs you or failed stands first"],
+  state: ["State", "Who needs you first, then who failed, who works, who is done"],
+  time: ["Time", "The longest first"],
+  tokens: ["Tokens", "The most first"],
+  name: ["Name", "From A to Z"],
+  "newest message": ["Newest message", "Who said or heard something last stands first"],
+};
+
+type InOrder = (a: TeamHelper, b: TeamHelper) => number;
+function orderBy(sort: Exclude<TeamSort, "who works for whom">, around: Around): InOrder {
+  switch (sort) {
+    case "state":
+      return (a, b) =>
+        STATE_ORDER.indexOf(stateIn(a, around)) - STATE_ORDER.indexOf(stateIn(b, around));
+    case "time":
+      return (a, b) => timeOfHelper(b, around.now) - timeOfHelper(a, around.now);
+    case "tokens": {
+      const used = ({ tokens }: TeamHelper): number =>
+        tokens === undefined ? 0 : tokens.input + tokens.output;
+      return (a, b) => used(b) - used(a);
+    }
+    case "name": {
+      const { compare } = new Intl.Collator("en", { numeric: true });
+      const names = new Map<TeamHelper, string>();
+      const nameOf = (agent: TeamHelper): string => {
+        const known = names.get(agent) ?? displayAgentName(agent.name);
+        names.set(agent, known);
+        return known;
+      };
+      return (a, b) => compare(nameOf(a), nameOf(b));
+    }
+    case "newest message": {
+      const newest = new Map<TeamParty, number>();
+      for (const { from, to, no } of around.board?.feed.kept ?? [])
+        for (const party of [from, ...to]) newest.set(party, no);
+      return (a, b) => (newest.get(b.id) ?? 0) - (newest.get(a.id) ?? 0);
+    }
+  }
+}
+
+const isOrdered = ({ sort, only }: JobView): boolean => sort !== undefined || only !== undefined;
+
+/** `list` as the person wants to see it: made once for each count of the job. */
+function listedAs(
+  list: Listed & { readonly ordered: Map<string, Listed> },
+  { sort, only }: JobView,
+  around: Around,
+): Listed {
+  if (sort === undefined && only === undefined) return list;
+  const key = `${sort ?? ""}/${only ?? ""}`;
+  const known = list.ordered.get(key);
+  if (known !== undefined) return known;
+  const agents = list.placed
+    .map(({ agent }) => agent)
+    .filter((agent) => only === undefined || isIn(stateIn(agent, around), only));
+  if (sort !== undefined && sort !== "who works for whom") agents.sort(orderBy(sort, around));
+  const made: Listed = { placed: agents.map((agent) => ({ agent, inset: 0 })) };
+  list.ordered.set(key, made);
+  return made;
+}
+
+/** `Only failed · Sorted by name · 3 of 300` */
+const orderWords = ({ sort, only }: JobView): readonly string[] => [
+  ...(only === undefined ? [] : [`Only ${only}`]),
+  ...(sort === undefined ? [] : [`Sorted by ${SORT_WORDS[sort][0].toLowerCase()}`]),
+];
+const orderLine = (view: JobView, found: number, all: number): Laid => ({
+  row: [
+    { text: orderWords(view).join(" · "), bold: true },
+    { text: ` · ${plainNumber(found)} of ${plainNumber(all)}`, tone: "soft" },
+  ],
+});
+
+/** Leads to the page on which the list is sorted and filtered. */
+function orderChoice(
+  { screen, room }: Paper,
+  job: Job | undefined,
+  placed: readonly Placed[],
+): readonly Choice[] {
+  if (job === undefined || placed.length < SORTED_FROM) return [];
+  const now = orderWords(screen.view.page).join(" · ");
+  return [
+    actChoice(
+      "order",
+      SORT_AND_FILTER,
+      now === ""
+        ? [
+            "By state, time, tokens or name, or one state only",
+            "By state, time, tokens or name",
+            "",
+          ]
+        : [now],
+      { page: { is: "order", of: job.open } },
+      room,
+    ),
+  ];
+}
+
+/** Every way to sort, and every state in which somebody is. Enter goes back to the list. */
+function orderPage({ screen, room }: Paper, { job, board }: About): Content {
+  const list = screen.view.page.back;
+  if (job === undefined || list === undefined)
+    return { head: [], items: [heading("This is not there any more.")], acts: [] };
+  const around: Around = { board, now: screen.now, states: statesOf(job) };
+  const { placed } =
+    list.at.is === "some" ? sliceOf(job, list.at.which, around) : { placed: placedOf(job) };
+  const { sort, only } = list;
+  const line = (
+    key: string,
+    name: string,
+    more: string,
+    isNow: boolean,
+    order: Pick<JobView, "sort" | "only">,
+  ): Choice => actChoice(key, name, isNow ? [`${more} · now`, "now"] : [more, ""], { order }, room);
+  const states = STATE_ORDER.filter((state) => state !== "stopping").flatMap((state): Choice[] => {
+    const count = placed.filter(({ agent }) => isIn(stateIn(agent, around), state)).length;
+    return count === 0 && state !== only
+      ? []
+      : [
+          line(`only ${state}`, capital(state), countOf(count, AGENT), state === only, {
+            sort,
+            only: state,
+          }),
+        ];
+  });
+  return {
+    head: [],
+    items: [
+      heading("Sort by"),
+      ...TEAM_SORTS.filter((one) => one !== "newest message" || board !== undefined).map((one) => {
+        const own = one === "who works for whom" ? undefined : one;
+        const [name, more] = SORT_WORDS[one];
+        return line(`sort ${one}`, name, more, own === sort, { sort: own, only });
+      }),
+      "gap",
+      heading("Show"),
+      line("only all", "All", countOf(placed.length, AGENT), only === undefined, { sort }),
+      ...states,
+    ],
+    first: `sort ${sort ?? "who works for whom"}`,
+    acts: [],
+  };
 }
 
 const PLAN_USED_UP = "Your plan is used up";
@@ -856,8 +1044,41 @@ function stopChoice(paper: Paper, { job, board }: About): readonly Choice[] {
   ];
 }
 
-/** What they told each other, which files they changed, earlier teams, and the way to stop it. */
-function jobActs(paper: Paper, about: About): readonly Choice[] {
+/** Whether a control of the person reaches somebody who has not ended in `job`. */
+const isHeldBy = (job: Job, controls: boolean): boolean =>
+  job.endedAt === undefined &&
+  controls &&
+  [...job.agents()].some((agent) => agent.end === undefined && isReachable(agent, controls));
+
+/** The way to let no new task begin. It holds every team that the control reaches, and the line says so. */
+function holdChoice({ screen, room }: Paper, { job, board }: About): readonly Choice[] {
+  if (job === undefined || board === undefined || job.endedAt !== undefined) return [];
+  // Who is held can be let go on also while nobody of them works.
+  if (!screen.controls || (!board.held && !isHeldBy(job, screen.controls))) return [];
+  const who = goOnBeside(screen, job).some((one) => isHeldBy(one, screen.controls))
+    ? "all teams"
+    : "the team";
+  return [
+    board.held
+      ? actChoice(
+          "hold",
+          `Let ${who} go on`,
+          ["You hold it: no new task begins", "You hold it", ""],
+          "hold",
+          room,
+        )
+      : actChoice(
+          "hold",
+          `Hold ${who}`,
+          ["No new task begins, who works goes on", "No new task begins", ""],
+          "hold",
+          room,
+        ),
+  ];
+}
+
+/** What they told each other, which files they changed, earlier teams, how the list is sorted, and the ways to hold and to stop it. */
+function jobActs(paper: Paper, about: About, order: readonly Choice[] = []): readonly Choice[] {
   const { screen, room } = paper;
   const { job, board } = about;
   if (job === undefined) return [];
@@ -921,7 +1142,7 @@ function jobActs(paper: Paper, about: About): readonly Choice[] {
         room,
       ),
     );
-  return [...acts, ...stopChoice(paper, about)];
+  return [...acts, ...order, ...holdChoice(paper, about), ...stopChoice(paper, about)];
 }
 
 function swarmPage(paper: Paper, about: About & { readonly job: Job }): Content {
@@ -934,8 +1155,9 @@ function swarmPage(paper: Paper, about: About & { readonly job: Job }): Content 
     model: screen.model,
     states: statesOf(job),
   };
+  const { page: view } = screen.view;
   const placed = placedOf(job);
-  const acts = jobActs(paper, about);
+  const acts = jobActs(paper, about, orderChoice(paper, job, placed));
   const width = widthSentence(job);
   const head: readonly Laid[] = [
     ...(isAiry ? sentence(job.about, room, 1) : []),
@@ -945,7 +1167,8 @@ function swarmPage(paper: Paper, about: About & { readonly job: Job }): Content 
       : []),
   ];
   const right = spentOn(job, board, screen.now);
-  const parts = search === "" ? partsOf(job) : undefined;
+  const hasOrder = isOrdered(view);
+  const parts = search === "" && !hasOrder ? partsOf(job) : undefined;
   if (parts !== undefined) return largePage(paper, about, placed, parts, { right, head, acts });
   const index = indexOf(job);
   const columns = listColumns(
@@ -955,20 +1178,22 @@ function swarmPage(paper: Paper, about: About & { readonly job: Job }): Content 
     index.hasTokens,
   );
   const unnamed = Math.max(0, job.numbers.all - placed.length);
-  const space = paper.space(head.length, acts.length, true);
+  const list = listedAs(index, view, around);
+  const top = hasOrder
+    ? [{ row: countPieces(job.numbers) }, orderLine(view, list.placed.length, placed.length)]
+    : head;
+  const space = paper.space(top.length, acts.length, true);
   const page = job.open;
   const items =
-    search === ""
+    search === "" && !hasOrder
       ? agentItems(page, placed, unnamed, space, around, columns)
-      : foundIn((index.searchEntries ??= searchEntriesOf(placed)), search).map(({ agent }) =>
-          agentChoice(page, agent, around, columns),
-        );
+      : searchedIn(list, search).map(({ agent }) => agentChoice(page, agent, around, columns));
   return {
     right,
-    head: search === "" ? head : [searchLine(search, items.length, placed.length)],
-    ...(search === "" && job.numbers.all > 1 ? { bar: job.numbers } : {}),
+    head: search === "" ? top : [searchLine(view, items.length, placed.length)],
+    ...(search === "" && !hasOrder && job.numbers.all > 1 ? { bar: job.numbers } : {}),
     columns: heads(columns),
-    items: items.length === 0 ? [heading(NOBODY_FOUND)] : items,
+    items: items.length === 0 ? [heading(search === "" ? NOBODY_IN_STATE : NOBODY_FOUND)] : items,
     acts: search === "" ? acts : [],
     first: firstOf(items),
     hasPeek: isAiry,
@@ -991,10 +1216,17 @@ const firstOf = (items: readonly Item[]): string | undefined => {
 };
 
 const NOBODY_FOUND = "Nobody has this name or this job.";
-const searchLine = (search: string, found: number, all: number): Laid => ({
+const NOBODY_IN_STATE = "Nobody is in this state now.";
+const searchedIn = (list: Listed, search: string): readonly Placed[] =>
+  search === ""
+    ? list.placed
+    : foundIn((list.searchEntries ??= searchEntriesOf(list.placed)), search);
+const searchLine = ({ search, only }: JobView, found: number, all: number): Laid => ({
   row: [
     { text: "Names with ", tone: "soft" },
     { text: search, bold: true },
+    // Whoever is not found may only be in another state.
+    ...(only === undefined ? [] : [{ text: ` · Only ${only}`, bold: true }]),
     { text: ` · ${plainNumber(found)} of ${plainNumber(all)}`, tone: "soft" },
   ],
 });
@@ -1120,6 +1352,71 @@ function largePage(
   return { ...rest, ...(job.numbers.all > 1 ? { bar: job.numbers } : {}), items, canSearch: true };
 }
 
+/** The agents of one part, of one state, or those that one of them has put to work: looked for once for each count of the job. */
+function sliceOf(job: Job | undefined, which: string, around: Around): SomeSlice {
+  const [kind = "", ...more] = which.split(":");
+  const name = more.join(":");
+  if (job === undefined)
+    return {
+      placed: [],
+      numbers: numbersFor([], around),
+      unnamed: 0,
+      hasUsd: false,
+      hasTokens: false,
+      widestName: "",
+      ordered: new Map(),
+    };
+  const index = indexOf(job);
+  const cached = index.some.get(which);
+  if (cached !== undefined) return cached;
+  let of: Iterable<TeamHelper> = [];
+  let partWhole: number | undefined;
+  if (kind === "part") {
+    const foundPart = partsOf(job)?.find((part) => part.name === name);
+    of = foundPart?.agents?.() ?? [];
+    partWhole = foundPart?.numbers.all;
+  } else if (kind === "below") {
+    const boss = index.byId.get(name);
+    of = boss === undefined ? [] : [...agentsBelow(boss)].reverse();
+  } else {
+    const bucket = index.byState.get(kind as AgentState) ?? [];
+    of = name === "" ? bucket : bucket.filter((agent) => reasonOf(agent) === name);
+  }
+  const placed = inOrder(of);
+  let hasUsd = false;
+  let hasTokens = false;
+  let widestName = "";
+  let widestCells = 0;
+  const agents: TeamHelper[] = [];
+  for (const { agent } of placed) {
+    agents.push(agent);
+    if (!hasUsd && usdOf(agent) !== undefined) hasUsd = true;
+    if (!hasTokens && agentTokens(agent) !== undefined) hasTokens = true;
+    if (widestCells < 28) {
+      const shown = displayAgentName(agent.name);
+      const width = cells(shown);
+      if (width > widestCells) {
+        widestCells = width;
+        widestName = shown;
+      }
+    }
+  }
+  const own = numbersFor(agents, around);
+  const whole = partWhole ?? own.all;
+  const unnamed = Math.max(0, whole - own.all);
+  const built: SomeSlice = {
+    placed,
+    numbers: { ...own, all: whole, waiting: own.waiting + unnamed },
+    unnamed,
+    hasUsd,
+    hasTokens,
+    widestName,
+    ordered: new Map(),
+  };
+  index.some.set(which, built);
+  return built;
+}
+
 /** One part of a large swarm, those that failed for one reason, those that wait, or the agents of one of them. */
 function somePage(
   paper: Paper,
@@ -1127,7 +1424,8 @@ function somePage(
   { job, board }: About,
 ): Content {
   const { screen, room, isAiry } = paper;
-  const { search } = screen.view.page;
+  const { page: view } = screen.view;
+  const { search } = view;
   const around: Around = {
     board,
     now: screen.now,
@@ -1136,104 +1434,56 @@ function somePage(
   };
   const [kind = "", ...more] = at.which.split(":");
   const name = more.join(":");
-  const slice = ((): SomeSlice => {
-    if (job === undefined)
-      return {
-        placed: [],
-        numbers: numbersFor([], around),
-        unnamed: 0,
-        hasUsd: false,
-        hasTokens: false,
-        widestName: "",
-      };
-    const index = indexOf(job);
-    const cached = index.some.get(at.which);
-    if (cached !== undefined) return cached;
-    let of: Iterable<TeamHelper> = [];
-    let partWhole: number | undefined;
-    if (kind === "part") {
-      const foundPart = partsOf(job)?.find((part) => part.name === name);
-      of = foundPart?.agents?.() ?? [];
-      partWhole = foundPart?.numbers.all;
-    } else if (kind === "below") {
-      const boss = index.byId.get(name);
-      of = boss === undefined ? [] : [...agentsBelow(boss)].reverse();
-    } else {
-      const bucket = index.byState.get(kind as AgentState) ?? [];
-      of = name === "" ? bucket : bucket.filter((agent) => reasonOf(agent) === name);
-    }
-    const placed = inOrder(of);
-    let hasUsd = false;
-    let hasTokens = false;
-    let widestName = "";
-    let widestCells = 0;
-    const agents: TeamHelper[] = [];
-    for (const { agent } of placed) {
-      agents.push(agent);
-      if (!hasUsd && usdOf(agent) !== undefined) hasUsd = true;
-      if (!hasTokens && agentTokens(agent) !== undefined) hasTokens = true;
-      if (widestCells < 28) {
-        const shown = displayAgentName(agent.name);
-        const width = cells(shown);
-        if (width > widestCells) {
-          widestCells = width;
-          widestName = shown;
-        }
-      }
-    }
-    const own = numbersFor(agents, around);
-    const whole = partWhole ?? own.all;
-    const unnamed = Math.max(0, whole - own.all);
-    const built: SomeSlice = {
-      placed,
-      numbers: { ...own, all: whole, waiting: own.waiting + unnamed },
-      unnamed,
-      hasUsd,
-      hasTokens,
-      widestName,
-    };
-    index.some.set(at.which, built);
-    return built;
-  })();
+  const slice = sliceOf(job, at.which, around);
   const { placed, numbers, unnamed } = slice;
-  const head: readonly Laid[] =
-    kind === "part" || kind === "below"
-      ? [{ row: countPieces(numbers) }]
-      : [
-          {
-            row: joined([
-              [
-                {
-                  text: `${countOf(placed.length, AGENT)} ${kind}`,
-                  tone: STATE_TONES[kind as "failed"],
-                },
-              ],
-              ...(name === "" ? [] : [[{ text: name }]]),
-            ]),
-          },
-        ];
+  const isMixed = kind === "part" || kind === "below";
+  const hasOrder = isOrdered(view);
+  const listed = listedAs(slice, view, around);
+  const head: readonly Laid[] = isMixed
+    ? [
+        { row: countPieces(numbers) },
+        ...(hasOrder ? [orderLine(view, listed.placed.length, placed.length)] : []),
+      ]
+    : [
+        {
+          row: joined([
+            [
+              {
+                text: `${countOf(placed.length, AGENT)} ${kind}`,
+                tone: STATE_TONES[kind as "failed"],
+              },
+            ],
+            ...(name === "" ? [] : [[{ text: name }]]),
+          ]),
+        },
+      ];
   const columns = listColumns(
     slice.widestName === "" ? [] : [slice.widestName],
     room,
     board?.planPays !== true && slice.hasUsd,
     slice.hasTokens,
   );
-  const space = paper.space(head.length, 0, true);
+  // Those of one state, or with one reason, are few and alike.
+  const acts = isMixed && search === "" ? orderChoice(paper, job, placed) : [];
+  const space = paper.space(head.length, acts.length, true);
   const page = job?.open ?? at.of;
-  const list =
-    search === "" ? placed : foundIn((slice.searchEntries ??= searchEntriesOf(placed)), search);
+  const list = searchedIn(listed, search);
   const single = ({ agent, inset }: Placed): Choice =>
     agentChoice(page, agent, around, columns, inset);
   return {
-    head: search === "" ? head : [searchLine(search, list.length, placed.length)],
+    head: search === "" ? head : [searchLine(view, list.length, placed.length)],
     columns: heads(columns),
     items:
-      search === "" && (kind === "part" || kind === "below")
+      search === "" && isMixed && !hasOrder
         ? agentItems(page, list, unnamed, space, around, columns)
         : list.length === 0
-          ? [heading(search === "" ? "Nobody is left here." : NOBODY_FOUND)]
+          ? [
+              heading(
+                search !== "" ? NOBODY_FOUND : hasOrder ? NOBODY_IN_STATE : "Nobody is left here.",
+              ),
+            ]
           : list.map(single),
-    acts: [],
+    acts,
     hasPeek: isAiry,
     peekAround: around,
     canSearch: search !== "" || placed.length > space,
@@ -1743,8 +1993,9 @@ function agentPage(
     head: sentence(agent.task, room, isAiry ? 4 : 2),
     items,
     first:
-      acts.find(({ opens }) => opens !== "stop agent" && opens !== "stop message")?.key ??
-      items.filter(isChoice).at(-1)?.key,
+      acts.find(
+        ({ opens }) => opens !== "stop agent" && opens !== "stop message" && opens !== "pause",
+      )?.key ?? items.filter(isChoice).at(-1)?.key,
     acts,
     ...(hasPreviewableStep ? { stepPreviewAgent: agent } : {}),
   };
@@ -1773,8 +2024,29 @@ function agentActs(
         room,
       ),
     ];
+  const isPaused = agent.paused === true;
+  const pause = isPaused
+    ? actChoice(
+        "pause",
+        "Let it go on",
+        ["You paused it: it begins no other task", "You paused it", ""],
+        "pause",
+        room,
+      )
+    : actChoice(
+        "pause",
+        "Pause it",
+        ["It ends this task and begins no other one", "It begins no other task", ""],
+        "pause",
+        room,
+      );
   if (agent.end !== undefined) {
     const state = agentStateOf(agent);
+    // A paused agent is often done with its task: it can still be let begin the next one.
+    const goesOn =
+      isPaused && board !== undefined && board.endedAt === undefined && isReachable(agent, controls)
+        ? [pause]
+        : [];
     return (state === "failed" || state === "stopped") && takesWords && agent.task !== ""
       ? [
           actChoice(
@@ -1784,8 +2056,9 @@ function agentActs(
             "again",
             room,
           ),
+          ...goesOn,
         ]
-      : [];
+      : goesOn;
   }
   if (board === undefined || agent.stoppedBy !== undefined) return [];
   const isReached = isReachable(agent, controls);
@@ -1800,6 +2073,7 @@ function agentActs(
             "write",
             room,
           ),
+          pause,
         ]
       : []),
     ...(isReached || isBackgroundTask(agent)
@@ -1931,6 +2205,7 @@ function contentOf(paper: Paper): Content {
   const { at } = paper.screen.view.page;
   if (at.is === "everything") return everythingPage(paper);
   const about = aboutOf(at, paper.screen);
+  if (at.is === "order") return orderPage(paper, about);
   const { job, agent } = about;
   if (agent !== undefined) return agentPage(paper, { ...about, agent });
   if (at.is === "some") return somePage(paper, at, about);
@@ -1950,19 +2225,19 @@ function seen(
   marked: string | undefined,
   space: number,
 ): readonly [from: number, to: number] {
-  const high = (item: Item): number => (isChoice(item) ? item.rows().length : 1);
   const at = Math.max(
     0,
     marked === undefined
       ? items.length - 1
       : items.findIndex((item) => isChoice(item) && item.key === marked),
   );
-  let [from, to, used] = [at, at + 1, high(items[at]!)];
+  let [from, to, used] = [at, at + 1, highOf(items[at]!)];
   // Two thirds of the rows stand above the marked one, so that what comes next is in sight.
-  while (from > 0 && used + high(items[from - 1]!) <= Math.ceil((space * 2) / 3))
-    used += high(items[(from -= 1)]!);
-  while (to < items.length && used + high(items[to]!) <= space) used += high(items[(to += 1) - 1]!);
-  while (from > 0 && used + high(items[from - 1]!) <= space) used += high(items[(from -= 1)]!);
+  while (from > 0 && used + highOf(items[from - 1]!) <= Math.ceil((space * 2) / 3))
+    used += highOf(items[(from -= 1)]!);
+  while (to < items.length && used + highOf(items[to]!) <= space)
+    used += highOf(items[(to += 1) - 1]!);
+  while (from > 0 && used + highOf(items[from - 1]!) <= space) used += highOf(items[(from -= 1)]!);
   return [from, to];
 }
 
@@ -2258,7 +2533,7 @@ export function drawJobPage(screen: PageScreen): PageFrame {
       (acts.length > 0 ? hasAir : 0),
   );
   const sized = (list: readonly Item[]): number =>
-    list.reduce((sum, item) => sum + (isChoice(item) ? item.rows().length : 1), 0);
+    list.reduce((sum, item) => sum + highOf(item), 0);
   if (!isAiry || sized(items) > space) items = items.filter((item) => item !== "gap");
   else items = items.slice(items.findIndex((item) => item !== "gap"));
   const isLong = sized(items) > space;
@@ -2409,6 +2684,16 @@ function take(screen: PageScreen, view: OnPage, choice: Choice): TeamPress {
   const { opens } = choice;
   if (typeof opens === "object") {
     if ("page" in opens) return go(view, { ...pageFor(opens.page), back: page });
+    if ("order" in opens) {
+      // Back on the list the mark begins anew: whoever was marked may stand elsewhere, or not at all.
+      const { marked: _, sort: _sort, only: _only, ...list } = view.page.back ?? pageFor(page.at);
+      const { sort, only } = opens.order;
+      return go(view, {
+        ...list,
+        ...(sort === undefined ? {} : { sort }),
+        ...(only === undefined ? {} : { only }),
+      });
+    }
     if ("task" in opens) return { view: kept, effect: { kind: "task", id: opens.task } };
     if ("retry" in opens) {
       const list = opens.retry
@@ -2455,6 +2740,31 @@ function take(screen: PageScreen, view: OnPage, choice: Choice): TeamPress {
       return agent === undefined
         ? { view: kept }
         : { view: kept, effect: { kind: "again", text: `Do this part again: ${agent.task}` } };
+    case "pause": {
+      if (agent === undefined) return { view: kept };
+      const name = displayAgentName(agent.name);
+      return agent.paused === true
+        ? {
+            view: { ...kept, notice: `${name} begins new tasks again` },
+            effect: { kind: "resume", helper: agent },
+          }
+        : {
+            view: { ...kept, notice: `${name} works on and stops before its next task` },
+            effect: { kind: "pause", helper: agent },
+          };
+    }
+    case "hold":
+      return board === undefined
+        ? { view: kept }
+        : board.held
+          ? {
+              view: { ...kept, notice: "New tasks begin again" },
+              effect: { kind: "release" },
+            }
+          : {
+              view: { ...kept, notice: "No new task begins, who works goes on" },
+              effect: { kind: "hold" },
+            };
     case "stop agent":
       return { view: team === undefined || agent === undefined ? kept : askToStop(team, agent) };
     case "stop message":

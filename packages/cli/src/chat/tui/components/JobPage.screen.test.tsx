@@ -240,6 +240,37 @@ describe("a page in the place of the chat", () => {
     expect(frame()).toMatch(/To (?:Tax|Mail): keep my draft/u);
   });
 
+  it("`Pause it` and `Hold the team` reach the control, and a refusal is said (OME-3322)", async () => {
+    const yes = () => true;
+    const pause = vi.fn(yes);
+    const hold = vi.fn(() => false);
+    const steer = vi.fn(async () => ({ status: "delivered" }));
+    const control = { pause, resume: yes, stop: yes, hold, release: yes, steer };
+    const { team, swarm, frame, stdin, reach } = chat({ control });
+    reach(true);
+    swarm("one", ["tax", "mail"]);
+    team().openBoard();
+    await opened(frame);
+    stdin.write("\r");
+    await vi.waitFor(() => expect(frame()).toContain("❯ Write to it"));
+    stdin.write(DOWN);
+    await vi.waitFor(() => expect(frame()).toContain("❯ Pause it"));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(frame()).toContain("stops before its next task"));
+    expect(pause.mock.calls).toEqual([[expect.stringMatching(/^task-/u)]]);
+    stdin.write(ESC);
+    await opened(frame);
+    // Up from the first agent is the last row, the stop; the one above it holds.
+    for (let tries = 0; tries < 6 && !frame().includes("❯ Hold the team"); tries += 1) {
+      stdin.write(UP);
+      await rest(60);
+    }
+    await vi.waitFor(() => expect(frame()).toContain("❯ Hold the team"));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(frame()).toContain("The team could not be held."));
+    expect(hold).toHaveBeenCalledTimes(1);
+  });
+
   it("ignores out-of-bounds mouse clicks cleanly without crashing or changing page", async () => {
     const { team, swarm, frame, stdin } = chat();
     swarm("one", ["tax", "mail"]);

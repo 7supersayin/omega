@@ -6,15 +6,21 @@ import type { JobPage } from "./agent-groups.js";
 import { cells, fit, type Piece, type Row } from "./team-cells.js";
 import type { TeamView } from "./team-draw.js";
 import type { TeamParty } from "./team-feed.js";
+import type { AgentState } from "./agent-tries.js";
+import type { TeamSort } from "./team-list.js";
 import type { TeamBoardModel } from "./team-rows.js";
 
-/** Which page it is. `some`: those of a job that belong together, like one part of a large swarm or all that failed for one reason. */
+/**
+ * Which page it is. `some`: those of a job that belong together, like one part of a large swarm or all that failed for one reason. `order`:
+ * how the list of the page before it is sorted, and whom it shows.
+ */
 export type PageAt =
   | { readonly is: "everything" }
   | { readonly is: "job"; readonly of: JobPage }
   | { readonly is: "some"; readonly of: JobPage; readonly which: string }
   | { readonly is: "agent"; readonly of: JobPage; readonly id: TeamParty }
-  | { readonly is: "step"; readonly of: JobPage; readonly id: string };
+  | { readonly is: "step"; readonly of: JobPage; readonly id: string }
+  | { readonly is: "order"; readonly of: JobPage };
 
 /** Where the person is, and behind it the way back: each page keeps the row that was marked on it. */
 export interface JobView {
@@ -24,6 +30,10 @@ export interface JobView {
   readonly search: string;
   /** The row that was marked when the search began. */
   readonly before?: string | undefined;
+  /** How the person sorted the list; without it whoever needs you stands first, then in the order in which they began. */
+  readonly sort?: TeamSort | undefined;
+  /** The only state that the list shows; without it all. */
+  readonly only?: AgentState | undefined;
   readonly back?: JobView;
 }
 
