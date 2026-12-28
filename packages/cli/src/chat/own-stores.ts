@@ -1,8 +1,9 @@
 /**
  * What Omega stores in the open folder by itself: saved chats, long outputs, what teams did. A search that reads them finds every search
  * before it, and what it finds is stored again, so each one is longer than all the others together. They are left out when a line starts,
- * of a search with `grep` or `rg`, of `git grep --no-index`, and of a `find` that hands its files to one. Nothing else in the line
- * changes, nothing is decided here, and what people keep in `.omega` themselves is found as before.
+ * of a search with `grep` or `rg`, of `git grep --no-index`, and of a `find` that hands its files to one. Symlink operands pointing
+ * into those stores are omitted alongside other targets (keeping filename prefixes when one remains), nothing is decided here, and what
+ * people keep in `.omega` themselves is found as before.
  */
 import { realpathSync } from "node:fs";
 import path from "node:path";
@@ -637,6 +638,14 @@ function inSearch(
         const span = search.placeSpans[idx];
         if (span !== undefined) omitChanges.push(omitSpan(line, span, end));
       }
+      if (
+        omitChanges.length > 0 &&
+        classified.length - omitChanges.length === 1 &&
+        !search.noFilename &&
+        !search.withFilename
+      ) {
+        args.add("--with-filename");
+      }
     }
     if (cwdFlags.inOmega && usesCurrentDir) {
       for (const { place, isFolder } of left) {
@@ -685,6 +694,14 @@ function inSearch(
     if (!one.storeAlias || isCurrentDirOperand(one.place)) continue;
     const span = search.placeSpans[idx];
     if (span !== undefined) omitChanges.push(omitSpan(line, span, end));
+  }
+  if (
+    omitChanges.length > 0 &&
+    classified.length - omitChanges.length === 1 &&
+    !search.noFilename &&
+    !search.withFilename
+  ) {
+    args.add("-H");
   }
   return [...put(end, [...args]), ...omitChanges];
 }

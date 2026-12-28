@@ -560,4 +560,53 @@ describe("symlink canonicalization for cwd and search targets", () => {
       expect(stdout, line).not.toContain("<.tool-output/");
     }
   });
+
+  it("preserves filename prefixes when omitting a store symlink leaves one file operand", () => {
+    const rewrittenGrep = symChanged("grep -rnI MARK src/a.ts link-store");
+    expect(rewrittenGrep).toContain("-H");
+    expect(rewrittenGrep).not.toContain("link-store");
+    const grepRes = spawnSync("bash", ["-c", rewrittenGrep], {
+      cwd: symRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    expect(grepRes.status).toBe(0);
+    expect(grepRes.stdout).toContain("src/a.ts:");
+    expect(grepRes.stdout).toContain("<src/a.ts>");
+
+    const noFilenameGrep = symChanged("grep -rnIh MARK src/a.ts link-store");
+    expect(noFilenameGrep).not.toContain(" -H");
+    const noFilenameLongGrep = symChanged("grep -rnI --no-filename MARK src/a.ts link-store");
+    expect(noFilenameLongGrep).not.toContain(" -H");
+    const noFnRes = spawnSync("bash", ["-c", noFilenameGrep], {
+      cwd: symRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    expect(noFnRes.status).toBe(0);
+    expect(noFnRes.stdout).not.toContain("src/a.ts:");
+    expect(noFnRes.stdout).toContain("<src/a.ts>");
+
+    const multiRemainGrep = symChanged("grep -rnI MARK src/a.ts src link-store");
+    expect(multiRemainGrep).not.toContain(" -H");
+
+    const rewrittenRg = symChanged("rg MARK src/a.ts link-store");
+    expect(rewrittenRg).toContain("--with-filename");
+    expect(rewrittenRg).not.toContain("link-store");
+    expect(symChanged("rg -I MARK src/a.ts link-store")).not.toContain("--with-filename");
+    expect(symChanged("rg --no-filename MARK src/a.ts link-store")).not.toContain(
+      "--with-filename",
+    );
+    expect(symChanged("rg -H MARK src/a.ts link-store")).not.toContain("--with-filename");
+    if (hasRg) {
+      const rgRes = spawnSync("bash", ["-c", rewrittenRg], {
+        cwd: symRoot,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      expect(rgRes.status).toBe(0);
+      expect(rgRes.stdout).toContain("src/a.ts:");
+      expect(rgRes.stdout).toContain("<src/a.ts>");
+    }
+  });
 });

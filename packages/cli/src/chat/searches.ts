@@ -19,6 +19,10 @@ export interface Search {
   readonly takesHidden: boolean;
   /** It has `--iglob`, which counts more than every `-g`. */
   readonly hasIglob: boolean;
+  /** Filename prefixes were explicitly turned off (`-h`/`--no-filename` for grep, `-I`/`--no-filename` for rg). */
+  readonly noFilename: boolean;
+  /** Filename prefixes were explicitly requested (`-H`/`--with-filename`). */
+  readonly withFilename: boolean;
   /** The endings that it asks for, `.ts` of `--include='*.ts'`; none means all. */
   readonly endings: readonly string[];
   /** The files and folders it names; undefined where one of them is known only to the shell. */
@@ -211,6 +215,8 @@ function searchOf(command: PlainCommand, masked: string, line: string): Search |
   let recurses = name === "rg";
   let takesHidden = false;
   let hasIglob = false;
+  let noFilename = false;
+  let withFilename = false;
   let unrestricted = 0;
   const links: { start: number; end: number; text: string }[] = [];
   const endings: string[] = [];
@@ -223,10 +229,26 @@ function searchOf(command: PlainCommand, masked: string, line: string): Search |
     if (FILTER_OPTIONS.has(option) && (rawValue ?? value) !== undefined)
       optionValues.push(rawValue ?? value!);
     if (name === "grep") {
+      if (option === "h" || option === "no-filename") {
+        noFilename = true;
+        withFilename = false;
+      }
+      if (option === "H" || option === "with-filename") {
+        noFilename = false;
+        withFilename = true;
+      }
       if (["r", "R", "recursive", "dereference-recursive"].includes(option)) recurses = true;
       if ((option === "d" || option === "directories") && value === "recurse") recurses = true;
       if (option === "include") endings.push(regExpExec(/^\*(\.\w+)$/u, value ?? "")?.[1] ?? "");
       return;
+    }
+    if (option === "I" || option === "no-filename") {
+      noFilename = true;
+      withFilename = false;
+    }
+    if (option === "H" || option === "with-filename") {
+      noFilename = false;
+      withFilename = true;
     }
     if (option === "hidden" || option === ".") takesHidden = true;
     if (option === "no-hidden") takesHidden = false;
@@ -334,6 +356,8 @@ function searchOf(command: PlainCommand, masked: string, line: string): Search |
       links,
       takesHidden: false,
       hasIglob,
+      noFilename,
+      withFilename,
       endings: plain.some(({ ending }) => ending === undefined)
         ? []
         : plain.flatMap(({ ending }) => ending ?? []),
@@ -352,6 +376,8 @@ function searchOf(command: PlainCommand, masked: string, line: string): Search |
     links,
     takesHidden: takesHidden || unrestricted > 1,
     hasIglob,
+    noFilename,
+    withFilename,
     endings: endings.includes("") ? [] : endings,
     isShallow: false,
     places: isKnown ? places.map(({ text }) => text) : undefined,
