@@ -18780,6 +18780,9 @@ export function compileForgedToolDefinition(record: ForgedToolRecord, healthSink
 export function compileImplementation(code: string): ((input: JsonObject) => unknown) | null;
 
 // @public (undocumented)
+export function compileSwarmChannelPolicy(plan: SwarmChannelPlan, options?: SwarmChannelPolicyOptions): SwarmChannelPolicy;
+
+// @public (undocumented)
 export interface CompileTrajectEvalOptions {
     // (undocumented)
     readonly customSensitiveStrings?: readonly string[];
@@ -26269,6 +26272,7 @@ export function createSocietyMeshBus(input: {
     readonly roster?: readonly string[];
     readonly nodeOf?: (agentId: string) => string | undefined;
     readonly restrict?: MeshRestriction;
+    readonly channelPolicy?: SwarmChannelPolicy;
     readonly nowIso?: () => string;
     readonly idGen?: () => string;
     readonly onDelivered?: (message: MeshMessage) => void;
@@ -26444,6 +26448,9 @@ export interface CreateSurfaceParityAttestationInput {
 // @public
 export function createSwarm(options: OmegaSwarmOptions): OmegaSwarm;
 
+// @public (undocumented)
+export function createSwarmChannelPolicyRestriction(policy: SwarmChannelPolicy): (from: string, to: string) => string | undefined;
+
 // @public
 export function createSwarmDispatchExecutor(hubClient: SwarmDispatchHubClient, options?: SwarmDispatchExecutorOptions): (input: SwarmDispatchExecutorInput) => Promise<string>;
 
@@ -26471,6 +26478,9 @@ export function createSwarmRelayPort(send: (swarmId: string, path: string, body?
 
 // @public
 export function createSwarmRouter(options: SwarmRouterOptions): SwarmRouter;
+
+// @public
+export function createSwarmSecretBroker(options: SwarmSecretBrokerOptions): SwarmSecretBroker;
 
 // @public
 export function createSwarmSession(input: SwarmSessionOptions): SwarmSession;
@@ -33785,6 +33795,12 @@ export function evaluateAnswerRelevancy(options: AnswerRelevancyOptions): Promis
 // @public
 export function evaluateC3bCustodyFirewall(change: DataOnlyFileChange): C3bFirewallDecision;
 
+// @public (undocumented)
+export function evaluateChannelMessage(policy: SwarmChannelPolicy, message: SwarmChannelMessage, options?: {
+    readonly nowMs?: number;
+    readonly now?: number;
+}): SwarmChannelDecision;
+
 // @public
 export function evaluateClthFusionTrigger(config: ClthFusionConfig | undefined, phase1: ClthFusionPhase1Outcome): ClthFusionTriggerDecision;
 
@@ -38954,6 +38970,9 @@ export function getSocietyRegionLeaseStats(result: object | undefined): SocietyR
 
 // @public
 export function getStreamWriter(name?: string): StreamWriter;
+
+// @public (undocumented)
+export function getSwarmChannelPolicyMetrics(policy: SwarmChannelPolicy): SwarmChannelPolicyMetrics;
 
 // @public
 export function getWorkflowContext(): WorkflowContext | undefined;
@@ -86666,6 +86685,7 @@ export interface RunSocietyTreeOptions {
     readonly mesh?: {
         readonly enabled?: boolean;
         readonly restrict?: MeshRestriction;
+        readonly channelPolicy?: SwarmChannelPolicy;
     };
     readonly nowIso?: () => string;
     readonly onEvent?: (event: SocietyTreeStreamEvent) => void;
@@ -99833,6 +99853,12 @@ export type SurvivalStatus = "thriving" | "viable" | "at_risk" | "culled";
 // @public
 export function suspendableTool<T extends object>(tool: T): T;
 
+// @public (undocumented)
+const SWARM_CHANNEL_DM: "dm";
+
+// @public (undocumented)
+export const SWARM_CHANNEL_POLICY_PROTOCOL: "omega-swarm-channel-policy/v0";
+
 // @public
 export const SWARM_HOSTED_POOL_DRIVERS: readonly ["e2b", "daytona", "modal", "omega"];
 
@@ -99896,6 +99922,356 @@ export interface SwarmAnswerSlice {
     readonly from: number;
     // (undocumented)
     readonly to: number;
+}
+
+// @public (undocumented)
+export interface SwarmChannelAuthorizationScope {
+    // (undocumented)
+    readonly role?: string;
+    // (undocumented)
+    readonly swarmId?: string;
+    // (undocumented)
+    readonly tenantId?: string;
+    // (undocumented)
+    readonly wid?: string;
+}
+
+// @public (undocumented)
+export interface SwarmChannelDecision {
+    // (undocumented)
+    readonly allowed: boolean;
+    // (undocumented)
+    readonly authorization?: OmegaOperationAuthorization;
+    // (undocumented)
+    readonly denial?: SwarmChannelDenial;
+    // (undocumented)
+    readonly denialReason?: SwarmChannelDenial;
+    // (undocumented)
+    readonly envelope?: SwarmChannelEnvelope;
+    // (undocumented)
+    readonly metrics: SwarmChannelMetrics;
+    // (undocumented)
+    readonly reason?: SwarmChannelDenialCode;
+}
+
+// @public (undocumented)
+export interface SwarmChannelDenial {
+    // (undocumented)
+    readonly channel: string;
+    // (undocumented)
+    readonly code: SwarmChannelDenialCode;
+    // (undocumented)
+    readonly detail?: string;
+    // (undocumented)
+    readonly messageKind?: string;
+    // (undocumented)
+    readonly recipientIds: readonly string[];
+    // (undocumented)
+    readonly senderId: string;
+}
+
+// @public (undocumented)
+export type SwarmChannelDenialCode = "unknown_sender" | "unknown_recipient" | "channel_not_declared" | "edge_not_allowed" | "broadcast_not_allowed" | "forbidden_message_kind" | "worker_approval_forbidden" | "resource_scope_mismatch" | "payload_too_large" | "fanout_exceeded" | "rate_limit_exceeded" | "authorization_denied";
+
+// @public (undocumented)
+export interface SwarmChannelEdge {
+    // (undocumented)
+    readonly [key: string]: unknown;
+    // (undocumented)
+    readonly bidirectional?: boolean;
+    // (undocumented)
+    readonly from?: string;
+    // (undocumented)
+    readonly fromId?: string;
+    // (undocumented)
+    readonly source?: string;
+    // (undocumented)
+    readonly target?: string;
+    // (undocumented)
+    readonly to?: string;
+    // (undocumented)
+    readonly toId?: string;
+}
+
+// @public (undocumented)
+export interface SwarmChannelEnvelope {
+    // (undocumented)
+    readonly content?: unknown;
+    // (undocumented)
+    readonly payload?: unknown;
+    // (undocumented)
+    readonly provenance: {
+        readonly senderId: string;
+        readonly senderRole: string;
+        readonly channel: string;
+        readonly policyProtocol: typeof SWARM_CHANNEL_POLICY_PROTOCOL;
+    };
+    // (undocumented)
+    readonly trust: "untrusted";
+}
+
+// @public (undocumented)
+export interface SwarmChannelMember {
+    // (undocumented)
+    readonly [key: string]: unknown;
+    // (undocumented)
+    readonly endpoint?: {
+        readonly id?: string;
+        readonly kind?: string;
+    };
+    // (undocumented)
+    readonly id?: string;
+    // (undocumented)
+    readonly kind?: string;
+    // (undocumented)
+    readonly memberId?: string;
+    // (undocumented)
+    readonly role?: string;
+}
+
+// @public (undocumented)
+export type SwarmChannelMemberInput = SwarmChannelMember | string;
+
+// @public (undocumented)
+export type SwarmChannelMemberKind = "worker" | "coordinator" | "verifier" | "member";
+
+// @public (undocumented)
+export interface SwarmChannelMessage {
+    // (undocumented)
+    readonly [key: string]: unknown;
+    // (undocumented)
+    readonly at?: number | string;
+    // (undocumented)
+    readonly atMs?: number;
+    // (undocumented)
+    readonly body?: unknown;
+    // (undocumented)
+    readonly channel?: string;
+    // (undocumented)
+    readonly channelId?: string;
+    // (undocumented)
+    readonly content?: unknown;
+    // (undocumented)
+    readonly from?: string | {
+        readonly id?: string;
+    };
+    // (undocumented)
+    readonly intent?: string;
+    // (undocumented)
+    readonly kind?: SwarmChannelMessageKind;
+    // (undocumented)
+    readonly messageKind?: string;
+    // (undocumented)
+    readonly payload?: unknown;
+    // (undocumented)
+    readonly recipient?: string | {
+        readonly id?: string;
+    };
+    // (undocumented)
+    readonly recipientId?: string;
+    // (undocumented)
+    readonly recipients?: readonly (string | {
+        readonly id?: string;
+    })[];
+    // (undocumented)
+    readonly role?: string;
+    // (undocumented)
+    readonly sender?: string | {
+        readonly id?: string;
+    };
+    // (undocumented)
+    readonly senderId?: string;
+    // (undocumented)
+    readonly swarmId?: string;
+    // (undocumented)
+    readonly tenantId?: string;
+    // (undocumented)
+    readonly timestamp?: string;
+    // (undocumented)
+    readonly to?: string | {
+        readonly id?: string;
+    } | readonly (string | {
+        readonly id?: string;
+    })[];
+    // (undocumented)
+    readonly wid?: string;
+}
+
+// @public (undocumented)
+export type SwarmChannelMessageKind = "request" | "response" | "handoff" | "delegation" | "status" | "approval" | "control" | "credential" | "context" | "negotiation" | "event" | (string & {});
+
+// @public (undocumented)
+export interface SwarmChannelMetrics {
+    // (undocumented)
+    readonly denialCode?: SwarmChannelDenialCode;
+    // (undocumented)
+    readonly denied: boolean;
+    // (undocumented)
+    readonly fanout: number;
+    // (undocumented)
+    readonly maxFanout: number;
+    // (undocumented)
+    readonly maxPayloadBytes: number;
+    // (undocumented)
+    readonly payloadBytes: number;
+    // (undocumented)
+    readonly rateLimit: number;
+    // (undocumented)
+    readonly rateWindowMs: number;
+    // (undocumented)
+    readonly senderId: string;
+    // (undocumented)
+    readonly senderMessagesInWindow: number;
+}
+
+// @public (undocumented)
+export interface SwarmChannelPlan {
+    // (undocumented)
+    readonly [key: string]: unknown;
+    // (undocumented)
+    readonly allowedDmEdges?: readonly SwarmChannelEdge[];
+    // (undocumented)
+    readonly allowedWorkerEdges?: readonly SwarmChannelEdge[];
+    // (undocumented)
+    readonly channels?: readonly (string | {
+        readonly id?: string;
+        readonly name?: string;
+        readonly kind?: string;
+    })[];
+    // (undocumented)
+    readonly coordinator?: string | {
+        readonly id?: string;
+    };
+    // (undocumented)
+    readonly coordinatorId?: string;
+    // (undocumented)
+    readonly coordinatorIds?: readonly string[];
+    // (undocumented)
+    readonly limits?: {
+        readonly maxMessagesPerWindow?: number;
+        readonly windowMs?: number;
+        readonly maxPayloadBytes?: number;
+        readonly maxFanout?: number;
+    };
+    // (undocumented)
+    readonly members?: readonly SwarmChannelMemberInput[];
+    // (undocumented)
+    readonly orgId?: string;
+    // (undocumented)
+    readonly participants?: readonly SwarmChannelMemberInput[];
+    // (undocumented)
+    readonly policy?: {
+        readonly maxMessagesPerWindow?: number;
+        readonly rateLimit?: {
+            readonly maxMessages?: number;
+            readonly windowMs?: number;
+        };
+        readonly maxPayloadBytes?: number;
+        readonly maxFanout?: number;
+    };
+    // (undocumented)
+    readonly role?: string;
+    // (undocumented)
+    readonly swarmId?: string;
+    // (undocumented)
+    readonly tenantId?: string;
+    // (undocumented)
+    readonly verifier?: string | {
+        readonly id?: string;
+    };
+    // (undocumented)
+    readonly verifierIds?: readonly string[];
+    // (undocumented)
+    readonly wid?: string;
+    // (undocumented)
+    readonly workerDmEdges?: readonly SwarmChannelEdge[];
+    // (undocumented)
+    readonly workerEdges?: readonly SwarmChannelEdge[];
+    // (undocumented)
+    readonly workers?: readonly SwarmChannelMemberInput[];
+    // (undocumented)
+    readonly workerToWorkerDms?: readonly SwarmChannelEdge[];
+    // (undocumented)
+    readonly workerToWorkerEdges?: readonly SwarmChannelEdge[];
+}
+
+// @public (undocumented)
+export interface SwarmChannelPolicy {
+    // (undocumented)
+    readonly channels: readonly string[];
+    // (undocumented)
+    readonly coordinatorIds: readonly string[];
+    // (undocumented)
+    readonly edges: readonly SwarmChannelPolicyEdge[];
+    // (undocumented)
+    readonly limits: {
+        readonly maxMessagesPerWindow: number;
+        readonly windowMs: number;
+        readonly maxPayloadBytes: number;
+        readonly maxFanout: number;
+    };
+    // (undocumented)
+    readonly matrix: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>>;
+    // (undocumented)
+    readonly memberIds: readonly string[];
+    // (undocumented)
+    readonly members: readonly SwarmChannelPolicyMember[];
+    // (undocumented)
+    readonly operationPolicy: OmegaAccessPolicy;
+    // (undocumented)
+    readonly protocol: typeof SWARM_CHANNEL_POLICY_PROTOCOL;
+    // (undocumented)
+    readonly scope: SwarmChannelAuthorizationScope;
+    // (undocumented)
+    readonly verifierIds: readonly string[];
+    // (undocumented)
+    readonly workerIds: readonly string[];
+}
+
+// @public (undocumented)
+export interface SwarmChannelPolicyEdge {
+    // (undocumented)
+    readonly channel: typeof SWARM_CHANNEL_DM;
+    // (undocumented)
+    readonly fromId: string;
+    // (undocumented)
+    readonly toId: string;
+}
+
+// @public (undocumented)
+export interface SwarmChannelPolicyMember {
+    // (undocumented)
+    readonly id: string;
+    // (undocumented)
+    readonly kind: SwarmChannelMemberKind;
+    // (undocumented)
+    readonly role: string;
+}
+
+// @public (undocumented)
+export interface SwarmChannelPolicyMetrics {
+    // (undocumented)
+    readonly allowed: number;
+    // (undocumented)
+    readonly denialsByReason: Readonly<Record<SwarmChannelDenialCode, number>>;
+    // (undocumented)
+    readonly denialsBySender: Readonly<Record<string, number>>;
+    // (undocumented)
+    readonly denied: number;
+}
+
+// @public (undocumented)
+export interface SwarmChannelPolicyOptions {
+    // (undocumented)
+    readonly [key: string]: unknown;
+    // (undocumented)
+    readonly maxFanout?: number;
+    // (undocumented)
+    readonly maxMessagesPerWindow?: number;
+    // (undocumented)
+    readonly maxPayloadBytes?: number;
+    // (undocumented)
+    readonly windowMs?: number;
 }
 
 // @public
@@ -100028,6 +100404,15 @@ export interface SwarmDispatchResult {
     readonly sequence?: number;
     // (undocumented)
     readonly usage?: SwarmMemberUsage;
+}
+
+// @public
+export interface SwarmExecSecrets {
+    readonly expiresAtMs: number;
+    // (undocumented)
+    readonly names: readonly string[];
+    readonly signal: AbortSignal;
+    take(): Promise<readonly SandboxSensitiveEnvironmentVariable[]>;
 }
 
 // @public (undocumented)
@@ -100410,6 +100795,216 @@ export type SwarmRouterStrategyResult = {
 
 // @public
 export type SwarmRouterType = "sequential" | "parallel" | "flow" | "group-chat" | "mixture" | "hierarchical" | "majority-voting";
+
+// @public
+export interface SwarmSecretAccess extends SwarmSecretWorkerRef {
+    // (undocumented)
+    readonly enrollmentId: string;
+    // (undocumented)
+    readonly fence: number;
+    // (undocumented)
+    readonly leaseId: string;
+}
+
+// @public
+export interface SwarmSecretAuditEntry {
+    // (undocumented)
+    readonly at: string;
+    // (undocumented)
+    readonly execId?: string;
+    // (undocumented)
+    readonly grantId?: string;
+    // (undocumented)
+    readonly key: string;
+    // (undocumented)
+    readonly kind: "grant" | "revoke" | "release" | "deny";
+    // (undocumented)
+    readonly leaseId?: string;
+    // (undocumented)
+    readonly reason?: string;
+    // (undocumented)
+    readonly role?: string;
+    // (undocumented)
+    readonly swarmId: string;
+    // (undocumented)
+    readonly workerId?: string;
+}
+
+// @public
+export interface SwarmSecretAuthority {
+    readEnrollment(worker: SwarmSecretWorkerRef): SwarmSecretEnrollment | undefined | Promise<SwarmSecretEnrollment | undefined>;
+    readLease(lease: SwarmSecretLeaseRef): SwarmSecretLease | undefined | Promise<SwarmSecretLease | undefined>;
+    readStopEpoch(target: SwarmSecretStopTarget): number | Promise<number>;
+}
+
+// @public
+export interface SwarmSecretBroker extends SwarmSecretCheck {
+    audit(): readonly SwarmSecretAuditEntry[];
+    grant(grant: SwarmSecretGrant): Promise<SwarmSecretRecordedGrant>;
+    listGrants(): readonly SwarmSecretRecordedGrant[];
+    revalidate(): Promise<SwarmSecretRevalidation>;
+    revoke(grantId: string): boolean;
+    revokeLease(lease: SwarmSecretLeaseRef): void;
+    revokeWorker(worker: SwarmSecretWorkerRef): Promise<void>;
+    withExecSecrets<T>(access: SwarmSecretAccess, request: SwarmSecretExecRequest, run: (secrets: SwarmExecSecrets) => Promise<T> | T): Promise<T>;
+}
+
+// @public
+export class SwarmSecretBrokerError extends Error {
+    constructor(code: SwarmSecretBrokerErrorCode, message: string, denials?: readonly SwarmSecretDenial[]);
+    // (undocumented)
+    readonly code: SwarmSecretBrokerErrorCode;
+    readonly denials: readonly SwarmSecretDenial[];
+}
+
+// @public
+export type SwarmSecretBrokerErrorCode = "invalid_options" | "invalid_grant" | "invalid_request" | "denied" | "secrets_closed" | "exec_failed" | "audit_unavailable";
+
+// @public
+export interface SwarmSecretBrokerOptions {
+    readonly auditSink?: (entry: SwarmSecretAuditEntry) => void;
+    // (undocumented)
+    readonly authority: SwarmSecretAuthority;
+    readonly clock?: () => number;
+    // (undocumented)
+    readonly idFactory?: () => string;
+    // (undocumented)
+    readonly source: SecretSource;
+}
+
+// @public
+export interface SwarmSecretCheck {
+    // (undocumented)
+    checkSecret(access: SwarmSecretAccess, key: string): Promise<SwarmSecretDecision>;
+}
+
+// @public
+export type SwarmSecretDecision = {
+    readonly allowed: true;
+    readonly grantId: string;
+    readonly scopeKind: SwarmSecretScope["kind"];
+    readonly expiresAtMs: number;
+} | {
+    readonly allowed: false;
+    readonly reason: SwarmSecretDenyReason;
+};
+
+// @public
+export interface SwarmSecretDenial {
+    // (undocumented)
+    readonly key: string;
+    // (undocumented)
+    readonly reason: SwarmSecretDenyReason;
+}
+
+// @public
+export type SwarmSecretDenyReason = "invalid_request" | "authority_unavailable" | "not_enrolled" | "worker_revoked" | "epoch_changed" | "lease_not_held" | "lease_lost" | "lease_expired" | "not_granted" | "expired" | "revoked" | "exec_replayed" | "no_value" | "source_error";
+
+// @public
+export interface SwarmSecretEnrollment extends SwarmSecretWorkerRef {
+    readonly enrollmentId: string;
+    readonly epoch: number;
+    // (undocumented)
+    readonly role: string;
+}
+
+// @public
+export interface SwarmSecretExecRequest {
+    readonly execId: string;
+    // (undocumented)
+    readonly keys: readonly string[];
+}
+
+// @public
+export type SwarmSecretGrant = SwarmSecretGrantTerms & ({
+    readonly scope: Extract<SwarmSecretScope, {
+        kind: "worker";
+    }>;
+    readonly lease: SwarmSecretLeaseRef;
+} | {
+    readonly scope: Extract<SwarmSecretScope, {
+        kind: "role";
+    }>;
+});
+
+// @public
+export interface SwarmSecretGrantTerms {
+    readonly key: string;
+    readonly reason: string;
+    readonly ttlMs?: number;
+}
+
+// @public
+export interface SwarmSecretLease extends SwarmSecretLeaseRef {
+    // (undocumented)
+    readonly expiresAtMs: number;
+    // (undocumented)
+    readonly fence: number;
+    // (undocumented)
+    readonly workerId: string;
+}
+
+// @public
+export interface SwarmSecretLeaseRef {
+    // (undocumented)
+    readonly leaseId: string;
+    // (undocumented)
+    readonly swarmId: string;
+}
+
+// @public
+export interface SwarmSecretRecordedGrant {
+    readonly epoch: number;
+    // (undocumented)
+    readonly grantedAtMs: number;
+    // (undocumented)
+    readonly id: string;
+    // (undocumented)
+    readonly key: string;
+    readonly leaseId?: string;
+    // (undocumented)
+    readonly reason: string;
+    // (undocumented)
+    readonly scope: SwarmSecretScope;
+    // (undocumented)
+    readonly swarmId: string;
+    readonly ttlExpiresAtMs?: number;
+}
+
+// @public
+export interface SwarmSecretRevalidation {
+    // (undocumented)
+    readonly abortedExecs: number;
+    // (undocumented)
+    readonly revokedGrants: number;
+    readonly unchecked: number;
+}
+
+// @public
+export type SwarmSecretScope = {
+    readonly kind: "worker";
+    readonly workerId: string;
+} | {
+    readonly kind: "role";
+    readonly swarmId: string;
+    readonly role: string;
+};
+
+// @public
+export interface SwarmSecretStopTarget {
+    // (undocumented)
+    readonly swarmId: string;
+    // (undocumented)
+    readonly workerId?: string;
+}
+
+// @public
+export interface SwarmSecretWorkerRef {
+    // (undocumented)
+    readonly swarmId: string;
+    // (undocumented)
+    readonly workerId: string;
+}
 
 // @public
 export interface SwarmSession {
