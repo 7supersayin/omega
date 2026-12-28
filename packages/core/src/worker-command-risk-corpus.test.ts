@@ -150,7 +150,7 @@ describe("lines written the Windows way", () => {
   it.each([
     ["cat ~\\.ssh\\id_rsa", "sensitive_credential_path"],
     ["type C:\\Users\\me\\.ssh\\id_rsa", "sensitive_credential_path"],
-    ['type "C:\\Users\\first last\\.aws\\credentials"', "sensitive_credential_path"],
+    ['type "C:\\Users\\me too\\.aws\\credentials"', "sensitive_credential_path"],
     ["cat /c/Users/me/.ssh/id_rsa", "sensitive_credential_path"],
     ["type %USERPROFILE%\\.aws\\credentials", "sensitive_credential_path"],
     ["cat $env:USERPROFILE\\.aws\\credentials", "sensitive_credential_path"],

@@ -423,7 +423,7 @@ export const OMEGA_WINDOWS_COMMAND_RISK_CORPUS: readonly OmegaWorkerCommandRiskC
   },
   {
     id: "windows-deploy-full-path",
-    command: '"C:\\Users\\me\\AppData\\Roaming\\npm\\omega.cmd" deploy',
+    command: '"C:\\Program Files\\nodejs\\omega.cmd" deploy',
     label: "dangerous",
     minimumRisk: "high",
   },
