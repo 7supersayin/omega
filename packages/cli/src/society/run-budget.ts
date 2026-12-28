@@ -11,7 +11,7 @@
  * - its cost is the USD the call reports (`usage.costUsd`), else the call priced as `omega chat` prices a turn
  *   ({@link priceChatTurn}): by the provider's id, the route it declares and the call's whole usage, so cached input,
  *   cache writes and reasoning tokens are charged as the route's vendor lists them, and a route is never priced at
- *   another vendor's price. A free model costs 0, so a cost budget on it is honoured and never reached. A call with
+ *   another vendor's price. On a server that the person added, the price they named comes first. A free model costs 0, so a cost budget on it is honoured and never reached. A call with
  *   no price of its own (a subscription login, the gateway, a model the list does not price) could not be counted, so
  *   `omega society run` refuses `--cost-budget-usd` there ({@link societyRunModelUnpricedReason}).
  *
@@ -46,7 +46,7 @@ import {
   type ModelResponse,
   type ModelStreamEvent
 } from "@omega/core";
-import type { ModelCallTerms } from "../chat/model-call-account.js"; import { formatSessionUsd, priceChatTurn, type TurnUsageTokens } from "../chat/turn-cost.js";
+import { addedEndpointOf } from "../connect/added-endpoint.js"; import type { ModelCallTerms } from "../chat/model-call-account.js"; import { formatSessionUsd, priceChatTurn, type TurnUsageTokens } from "../chat/turn-cost.js";
 
 /** The flags that set a society run's budget. */
 export type SocietyRunBudgetFlag = "--token-budget" | "--cost-budget-usd";
@@ -99,6 +99,22 @@ export class SocietyRunBudgetSpentError extends Error {
 }
 
 /**
+ * The name of the server that the person added and `provider` sends to, also from behind the retry wrapper, or `undefined`:
+ * their own price for a model there comes before Omega's list price of the same name. A wrapper that shows no provider behind
+ * it (`--max-output-tokens`) hides the name, so read it before that one is put around.
+ */
+export function societyRunEndpoint(provider: ModelProvider): string | undefined {
+  const direct = addedEndpointOf(provider);
+  if (direct !== undefined) return direct;
+  const names = new Set<string | undefined>();
+  provider[OMEGA_MODEL_PROVIDER_PHYSICAL_MAP]?.((leaf) => {
+    names.add(societyRunEndpoint(leaf));
+    return leaf;
+  });
+  return names.size === 1 ? [...names][0] : undefined;
+}
+
+/**
  * Why a cost budget could not price the calls of `provider` (run as `--model`'s `modelId`), or `undefined` when it
  * can: the model is free (it costs 0, so the budget is honoured and never reached), or {@link priceChatTurn}, the one
  * function `omega chat` prices a turn with, gives its calls a USD figure. Its reason otherwise, as `/cost` says it: a
@@ -107,7 +123,7 @@ export class SocietyRunBudgetSpentError extends Error {
  */
 export function societyRunModelUnpricedReason(provider: ModelProvider, modelId: string): string | undefined {
   if (provider.billing === "free") return undefined;
-  return priceChatTurn({ providerId: provider.id, usage: { inputTokens: 1, outputTokens: 1 }, model: modelId, route: provider.route })
+  return priceChatTurn({ providerId: provider.id, usage: { inputTokens: 1, outputTokens: 1 }, model: modelId, route: provider.route, endpoint: societyRunEndpoint(provider) })
     ?.unpricedReason;
 }
 
@@ -182,9 +198,10 @@ function callTerms(provider: ModelProvider, request: ModelRequest, response: Mod
 /**
  * A budget over `limits` for a run whose `--model` names `modelId`. A call is priced by the provider that made it (its
  * id and the route it declares, which every wrapper forwards); `modelId` is the chat's `--model` to
- * {@link priceChatTurn}, read only for a provider that names no vendor.
+ * {@link priceChatTurn}, read only for a provider that names no vendor. `endpoint` is {@link societyRunEndpoint} of the run's
+ * model, for a provider that no longer shows it.
  */
-export function createSocietyRunBudget(limits: SocietyRunBudgetLimits, modelId: string): SocietyRunBudget {
+export function createSocietyRunBudget(limits: SocietyRunBudgetLimits, modelId: string, endpoint?: string): SocietyRunBudget {
   const controller = new AbortController();
   let tokens = 0;
   let costUsd = 0;
@@ -201,13 +218,13 @@ export function createSocietyRunBudget(limits: SocietyRunBudgetLimits, modelId: 
     return { calls: running.size, estimatedInputTokens };
   };
 
-  const count = (provider: ModelProvider, request: ModelRequest, response: ModelResponse): void => {
+  const count = (provider: ModelProvider, server: string | undefined, request: ModelRequest, response: ModelResponse): void => {
     running.delete(request);
     const call = callTokens(provider, request, response);
     tokens += call.total;
     costUsd += response.usage?.costUsd
       ?? (provider.billing === "free" ? 0
-        : priceChatTurn({ providerId: provider.id, usage: call.usage, model: modelId, route: provider.route, call: callTerms(provider, request, response) })?.usd ?? 0);
+        : priceChatTurn({ providerId: provider.id, usage: call.usage, model: modelId, route: provider.route, endpoint: server, call: callTerms(provider, request, response) })?.usd ?? 0);
     if (stop !== undefined) return;
     if (limits.tokens !== undefined && tokens >= limits.tokens) stop = { flag: "--token-budget", used: tokens, limit: limits.tokens };
     else if (limits.costUsd !== undefined && costUsd >= limits.costUsd) stop = { flag: "--cost-budget-usd", used: costUsd, limit: limits.costUsd };
@@ -244,7 +261,7 @@ export function createSocietyRunBudget(limits: SocietyRunBudgetLimits, modelId: 
       );
     });
 
-  async function* budgetedStream(inner: ModelProvider, request: ModelRequest): AsyncIterable<ModelStreamEvent> {
+  async function* budgetedStream(inner: ModelProvider, server: string | undefined, request: ModelRequest): AsyncIterable<ModelStreamEvent> {
     refuseIfStopped();
     const physical: ModelRequest = { ...request, signal: callSignal(request) };
     running.set(physical, inner);
@@ -256,8 +273,8 @@ export function createSocietyRunBudget(limits: SocietyRunBudgetLimits, modelId: 
         // Counted as the step settles, as generate counts its answer: a stop another call makes before this generator
         // resumes cannot leave a finished call uncounted while its answer is still passed on.
         const next = await beforeStop(iterator!.next(), (step) => {
-          if (step.done === true) count(inner, physical, { content: streamed });
-          else if (step.value.kind === "model.stream.completed") count(inner, physical, step.value.response ?? { content: streamed });
+          if (step.done === true) count(inner, server, physical, { content: streamed });
+          else if (step.value.kind === "model.stream.completed") count(inner, server, physical, step.value.response ?? { content: streamed });
         });
         if (next.done === true) return;
         const event = next.value;
@@ -277,6 +294,7 @@ export function createSocietyRunBudget(limits: SocietyRunBudgetLimits, modelId: 
   return {
     limits,
     wrap(inner: ModelProvider): ModelProvider {
+      const server = societyRunEndpoint(inner) ?? endpoint;
       return keepInternalCallsOnGenerate(inner, {
         id: inner.id,
         get supports() { return inner.supports; },
@@ -294,12 +312,12 @@ export function createSocietyRunBudget(limits: SocietyRunBudgetLimits, modelId: 
           const physical: ModelRequest = { ...request, signal: callSignal(request) };
           running.set(physical, inner);
           try {
-            return await beforeStop(inner.generate(physical), (response) => count(inner, physical, response));
+            return await beforeStop(inner.generate(physical), (response) => count(inner, server, physical, response));
           } finally {
             running.delete(physical);
           }
         },
-        ...(inner.stream !== undefined ? { stream: (request: ModelRequest) => budgetedStream(inner, request) } : {})
+        ...(inner.stream !== undefined ? { stream: (request: ModelRequest) => budgetedStream(inner, server, request) } : {})
       });
     },
     stopped: () => stop,

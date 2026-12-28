@@ -9,7 +9,7 @@ import {
 } from "../connect/model-registry-overlay.js";
 import { recordDirectoryTrustDecision } from "./directory-trust.js";
 import { checkHardBudgetRoutePricing } from "./hard-budget.js";
-import { chatTurnPrice, priceChatTurn } from "./turn-cost.js";
+import { chatPreviewPrice, chatTurnPrice, priceChatTurn } from "./turn-cost.js";
 
 let home: string;
 beforeEach(() => {
@@ -107,6 +107,34 @@ describe("a price of one's own", () => {
     named("gpt-4.1", "openai", 0.001, 0.001);
     expect(listed).toBeDefined();
     expect(chatTurnPrice("gpt-4.1", "gpt-4.1", "openai")).toEqual(listed);
+  });
+
+  it("comes before the list price of the same name on a server that the person added, also in the preview", () => {
+    const model = "gpt-4o";
+    named(model, "acme", 50, 100);
+    const added = { providerId: model, model, endpoint: "acme" };
+    const listed = chatTurnPrice(model, model, "openai")!;
+    expect(listed.inputPerMillionUsd).toBeLessThan(50);
+    expect(priceChatTurn({ ...added, usage })?.usd).toBe(150);
+    expect(chatPreviewPrice(added)).toMatchObject({
+      inputPerMillionUsd: 50,
+      outputPerMillionUsd: 100,
+    });
+    // OpenAI's own route, and another server, do not take it.
+    expect(chatPreviewPrice({ ...added, route: route("openai", model) })).toEqual(listed);
+    expect(chatPreviewPrice({ ...added, endpoint: "other" })).toEqual(chatTurnPrice(model));
+  });
+
+  it("is what the preview counts with, except for a price of 0 at a provider that Omega knows", () => {
+    named("mine-9", "moonshot", 1, 4);
+    const call = { providerId: "mine-9", model: "mine-9", route: route("moonshot", "mine-9") };
+    expect(chatPreviewPrice(call)).toMatchObject({ inputPerMillionUsd: 1 });
+    named("mine-9", "moonshot", 0, 0);
+    expect(chatPreviewPrice(call)).toBeUndefined();
+    named("mine-9", "acme", 0, 0);
+    expect(
+      chatPreviewPrice({ providerId: "mine-9", model: "mine-9", endpoint: "acme" }),
+    ).toMatchObject({ inputPerMillionUsd: 0, outputPerMillionUsd: 0 });
   });
 
   describe("in a trusted project", () => {
