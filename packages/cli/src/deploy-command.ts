@@ -17,6 +17,7 @@ import {
   deployShortHelp,
   dockerBinaryMissing,
   leftOutReason,
+  outputFileReason,
   noDockerLines,
   wantsFullDeployHelp,
   wantsShortDeployHelp,
@@ -315,7 +316,7 @@ const baseDeployFlags: readonly DeployFlag[] = [
   {
     names: ["--allow-secret-file"],
     value: "<path>",
-    help: "explicitly allow a project-relative file past bundle content secret scanning (repeatable)",
+    help: "send this project-relative file without the check of its text, or although it is an earlier bundle (repeatable)",
     apply: (d, v) => {
       const list = (ownField(d, "allowSecretFiles") as string[] | undefined) ?? [];
       list.push(v);
@@ -1486,6 +1487,7 @@ async function runDeployCommand(args: readonly string[], io: DeployCommandIo): P
         outputPath: parsed.out!,
         leaveOutEarlierBundles: true,
       });
+      const reasons = outputFileReason(project!.root, parsed.out!, bundle.excluded);
       writeBundleOut(parsed.out!, bundle.archive, destination);
       const summary = bundleSummaryLines({
         out: parsed.out!,
@@ -1506,7 +1508,7 @@ async function runDeployCommand(args: readonly string[], io: DeployCommandIo): P
         [
           summary.first,
           `  sha256 ${bundle.sha256}`,
-          ...excludedLines(bundle.excluded),
+          ...excludedLines(bundle.excluded, reasons),
           summary.next,
         ],
       );
@@ -2726,7 +2728,9 @@ export function excludedLines(
   return excluded.length === 0
     ? []
     : [
-        `  Left out        ${excluded.map((item) => `${item.path} (${reasons?.get(item.path) ?? leftOutReason(item)})`).join(", ")}`,
+        terminalText(
+          `  Left out        ${excluded.map((item) => `${item.path} (${reasons?.get(item.path) ?? leftOutReason(item)})`).join(", ")}`,
+        ),
       ];
 }
 
@@ -4568,3 +4572,6 @@ function emitDeployRefusal(io: DeployCommandIo, error: unknown): void {
 // Imported last (hoisted) so the lines above keep their numbers.
 import { deployedProviderLine } from "./deploy-provider-line.js";
 import { readTextFileSync } from "./json-file.js";
+
+// Imported last (imports are hoisted)
+import { terminalText } from "./deploy-endpoint-output.js";
