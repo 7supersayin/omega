@@ -8,7 +8,7 @@ import { accessSync, constants } from "node:fs";
 import path from "node:path";
 import { regExpExec, regExpReplace, regExpTest } from "../own-fields.js";
 import { openFolder, placeIn, realPlace } from "./looking-commands.js";
-import { type PlainCommand, readPlainCommandLine } from "./plain-command-line.js";
+import { type PlainCommand, type PlainWord, readPlainCommandLine } from "./plain-command-line.js";
 
 /** Non-secret standard environment variables commonly checked during setup and debugging. */
 const NAMES = "HOME|LANG|LOGNAME|NODE_ENV|PATH|PWD|SHELL|TERM|USER";
@@ -28,7 +28,9 @@ export function withoutHarmlessLooks(
 ): string | undefined {
   if (!regExpTest(/\$|\b(?:ssh|curl|wget|printenv|npx)\b/u, line) || line.includes("\\"))
     return undefined;
-  const spots = [...line.matchAll(VARIABLE)].map(({ index, 0: text }) => [index, text.length]);
+  const spots: readonly (readonly [number, number])[] = [...line.matchAll(VARIABLE)].map(
+    ({ index, 0: text }) => [index, text.length] as const,
+  );
   const plain = regExpReplace(line, VARIABLE, (text: string) => "x".repeat(text.length));
   const commands = readPlainCommandLine(plain);
   if (commands === undefined) return undefined;
@@ -40,11 +42,16 @@ export function withoutHarmlessLooks(
     const { words, variables, output } = command;
     const start = words[0].start;
     const end = words.at(-1)!.end;
-    const inside = spots.filter(([at]) => at! >= start && at! < end && !isIn(at!, output)).length;
-    known += inside;
-    if (inside > 0 && (words[0].text !== "echo" || words[0].quoted || variables.length > 0))
-      return undefined;
-    if (inside > 0) found += 1;
+    const insideSpots = spots.filter(([at]) => at >= start && at < end && !isIn(at, output));
+    known += insideSpots.length;
+    if (insideSpots.length > 0) {
+      if (words[0].text !== "echo" || words[0].quoted || variables.length > 0) return undefined;
+      for (const [at, length] of insideSpots) {
+        const arg = words.slice(1).find((word) => at >= word.start && at < word.end);
+        if (arg === undefined || !isBareVariableWord(line, arg, at, length)) return undefined;
+      }
+      found += 1;
+    }
     if (variables.length > 0 || !isHarmless(command, hasMoved ? undefined : root, cwd)) continue;
     found += 1;
     rest = `${rest.slice(0, start)}${"true".padEnd(end - start)}${rest.slice(end)}`;
@@ -54,6 +61,18 @@ export function withoutHarmlessLooks(
 
 const isIn = (at: number, word: PlainCommand["output"]): boolean =>
   word !== undefined && at >= word.start && at < word.end;
+
+/** Accepts only a bare `$NAME`/`${NAME}` or `"$NAME"`/`"${NAME}"` word — never `$VAR/...` or `$VAR*`. */
+function isBareVariableWord(line: string, word: PlainWord, at: number, length: number): boolean {
+  if (word.pattern) return false;
+  if (!word.quoted) return at === word.start && at + length === word.end;
+  return (
+    line[word.start] === '"' &&
+    line[word.end - 1] === '"' &&
+    at === word.start + 1 &&
+    at + length === word.end - 1
+  );
+}
 
 function isHarmless({ words }: PlainCommand, root: string | undefined, cwd: string): boolean {
   if (words.some(({ pattern, quoted }) => pattern || quoted)) return false;

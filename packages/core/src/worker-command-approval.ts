@@ -603,6 +603,8 @@ const READ_ONLY_SEARCH_PIPE_PROGS = new Set([
 ]);
 const PURE_SED_PRINT_SCRIPT =
   /^\s*(?:\/[^/\\\n]+\/|\d+|\$)(?:\s*,\s*(?:\/[^/\\\n]+\/|[+-]?\d+|\$))?\s*p\s*(?:;\s*(?:\/[^/\\\n]+\/|\d+|\$)(?:\s*,\s*(?:\/[^/\\\n]+\/|[+-]?\d+|\$))?\s*p\s*)*$/u;
+const PURE_AWK_PRINT_SCRIPT =
+  /^\s*(?:\/[^/\\\r\n]+\/|(?:NR|NF|\$\d+)\s*(?:==|!=|[<>]=?)\s*(?:\d+|"[^"\\\r\n]*"))?\s*(?:\{\s*print(?:[ ,]*(?:\$\d+|\$?NF|NR|"[^"\\\r\n]*"))*\s*\})?\s*$/u;
 
 function isSafeReadOnlySearchCommand(prog: string, cmd: OmegaShellCommandWordDetails): boolean {
   const args = cmd.texts.slice(1);
@@ -647,22 +649,24 @@ function isSafeReadOnlySearchCommand(prog: string, cmd: OmegaShellCommandWordDet
     let program: string | undefined;
     for (const word of args) {
       if (expectFieldSep) {
+        if (word.length > 3) return false;
         expectFieldSep = false;
         continue;
       }
-      if (regExpTest(/^-(?:[A-Za-z]*[fil]|-(?:file|include|load|source|assign)(?:=|$))/u, word)) return false;
       if (word === "-F") {
         expectFieldSep = true;
         continue;
       }
-      if (word.startsWith("-F")) continue;
+      if (regExpTest(/^-F.{0,3}$/u, word)) continue;
       if (word.startsWith("-")) return false;
-      if (program === undefined) program = word;
+      if (program === undefined) {
+        program = word;
+        continue;
+      }
+      if (word.includes("=")) return false;
     }
-    if (expectFieldSep || program === undefined) return false;
-    if (regExpTest(/\b(?:system|getline|close|fflush)\b|\/inet\//iu, program)) return false;
-    const withoutRegex = program.replace(/\/[^/\\\n]*\//gu, "//").replace(/\|\|/gu, "");
-    return !regExpTest(/[|><]/u, withoutRegex);
+    if (expectFieldSep || program === undefined || program.trim().length === 0) return false;
+    return regExpTest(PURE_AWK_PRINT_SCRIPT, program);
   }
   if (prog === "sort") {
     return !args.some((word) => regExpTest(/^-(?:[A-Za-z]*[oT]|-(?:output|compress-program|temporary-directory)(?:=|$))/u, word));

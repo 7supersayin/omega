@@ -15,6 +15,7 @@ import { makeChatApproveTool } from "./approval-gate.js";
 import { asBuiltInCall } from "./built-in-request.test-helper.js";
 import { withoutHarmlessLooks } from "./harmless-looks.js";
 import { askingAsLane } from "./lane-approval-origin.js";
+import { runAsBackgroundLane } from "./reduced-run-stop.js";
 import { createReadRootSandbox } from "./read-root-sandbox.js";
 import { SessionToolApprovals } from "./session-tool-approvals.js";
 
@@ -48,12 +49,14 @@ async function said(
     confined = true,
     agentId = "omega-chat",
     isLane = false,
+    inBackgroundLane = false,
     nobody = false,
   }: {
     readonly trusted?: boolean;
     readonly confined?: boolean;
     readonly agentId?: string | null;
     readonly isLane?: boolean;
+    readonly inBackgroundLane?: boolean;
     readonly nobody?: boolean;
   } = {},
 ): Promise<"runs" | "asks" | "refused"> {
@@ -98,7 +101,8 @@ async function said(
   } as unknown as ToolApprovalRequest);
   const context = agentId === null ? undefined : ({ agent: { id: agentId, name: agentId } } as never);
   const run = () => approve(req, context);
-  const { approved } = isLane ? await askingAsLane((ask) => ask, run) : await run();
+  const inLane = () => (isLane ? askingAsLane((ask) => ask, run) : run());
+  const { approved } = inBackgroundLane ? await runAsBackgroundLane(inLane) : await inLane();
   return cards > 0 ? "asks" : approved ? "runs" : "refused";
 }
 
@@ -134,6 +138,15 @@ const MUST_ASK: readonly string[] = [
   "env",
   "echo $AWS_SECRET_ACCESS_KEY",
   "echo $HOMEKEY",
+  "echo $HOME/.ssh/*",
+  "echo $LANG/../*",
+  'echo "$HOME/.ssh/*"',
+  'echo "$HOME"/.ssh/*',
+  "echo ${HOME}/.ssh/*",
+  "echo $HOME/*",
+  "echo $HOME/.env",
+  "echo $SHELL*",
+  "echo $HOME/.ssh/* && ssh -V",
   "echo ${SHELL:-$AWS_SECRET_ACCESS_KEY}",
   "echo ${!SHELL}",
   "echo $SHELL $OPENAI_API_KEY",
@@ -171,6 +184,7 @@ describe.skipIf(process.platform === "win32")("harmless looks", () => {
       expect(await said(line, { confined: false }), line).toBe("asks");
       expect(await said(line, { agentId: "chat-sub-coder" }), line).toBe("asks");
       expect(await said(line, { isLane: true }), line).toBe("asks");
+      expect(await said(line, { inBackgroundLane: true }), line).toBe("asks");
       expect(await said(line, { agentId: null }), line).toBe("asks");
       expect(await said(line, { nobody: true }), line).not.toBe("runs");
     }
@@ -179,6 +193,8 @@ describe.skipIf(process.platform === "win32")("harmless looks", () => {
     expect(withoutHarmlessLooks("ssh -V && rm -r src", root)).toBe("true   && rm -r src");
     expect(withoutHarmlessLooks("echo $SHELL > a.txt", root)).toBe("echo xxxxxx > a.txt");
     expect(withoutHarmlessLooks("echo $SHELL > $HOME/a.txt", root)).toBeUndefined();
+    expect(withoutHarmlessLooks("echo $HOME/.ssh/*", root)).toBeUndefined();
+    expect(withoutHarmlessLooks("echo $LANG/../*", root)).toBeUndefined();
     expect(withoutHarmlessLooks("ls -la", root)).toBeUndefined();
   });
 });

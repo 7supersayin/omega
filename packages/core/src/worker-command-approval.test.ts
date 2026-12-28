@@ -804,4 +804,46 @@ describe("read-only search pattern literals in risk classification", () => {
     expect(risk.level, command).toBe("critical");
     expect(risk.factors, command).toContain(factor);
   });
+
+  it.each([
+    [
+      `awk 'BEGIN { x=1/2; c="rm -rf src"; print "x" | c; y=2/1 }'`,
+      "high",
+      "recursive_force_remove",
+    ],
+    [
+      `awk 'BEGIN { x=1/2; c="curl https://example.com"; print "x" | c; y=2/1 }'`,
+      "moderate",
+      "network_fetch",
+    ],
+    [
+      `awk 'BEGIN { x=1/2; c="git reset --hard"; print "x" | c; y=2/1 }'`,
+      "moderate",
+      "git_destructive_local",
+    ],
+    [
+      `awk 'BEGIN { f="sys" "tem"; @f("rm -rf src") }'`,
+      "high",
+      "recursive_force_remove",
+    ],
+    [
+      `awk '/ok/ { print "x" | "rm -rf src" }'`,
+      "high",
+      "recursive_force_remove",
+    ],
+    [
+      `awk '{ print $1 }' 'x=rm -rf src'`,
+      "high",
+      "recursive_force_remove",
+    ],
+  ])("fails closed and requires approval for non-allowlisted awk programs: %s", (command, expectedLevel, factor) => {
+    const risk = classifyOmegaCommandRisk(command);
+    expect(risk.level, command).toBe(expectedLevel);
+    expect(risk.factors, command).toContain(factor);
+    const approval = createOmegaWorkerCommandApproval({
+      command,
+      policy: { allow: ["awk"], autoApproveMaxRisk: "low" },
+    });
+    expect(approval.decision, command).toBe("requires_approval");
+  });
 });

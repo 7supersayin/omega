@@ -4178,7 +4178,7 @@ function besideTheFolder(request: ToolApprovalRequest, sandbox: LocalSandbox, ro
 
 /** True only when the main chat agent (`omega-chat`) itself asks, never a lane or `/delegate` helper. */
 const isChatItself = (context: OrchestrationApprovalContext | undefined, io: ChatCommandIo): boolean =>
-  !asksAsLane() && currentLaneApprovalScope() === undefined && io.sessionToolApprovals !== undefined && context?.agent?.id === CHAT_AGENT_ID;
+  !insideBackgroundLane() && !asksAsLane() && currentLaneApprovalScope() === undefined && io.sessionToolApprovals !== undefined && context?.agent?.id === CHAT_AGENT_ID;
 
 /** What the card of an edit, a new file or a rename offers for the rest of the chat. */
 function editGrants(offer: EditAnswer | undefined): Pick<ChatConfirmRequest, "grants" | "onApprovalScope" | "yes"> {
