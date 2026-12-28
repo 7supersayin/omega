@@ -212,7 +212,7 @@ test("the workflow runs every part, and the required check is green only when ea
       assert.equal(step["continue-on-error"], undefined, step.name);
       assert.equal(
         step.if,
-        step.name === "Build the JavaScript database"
+        ["Build the JavaScript database", "Download the shared JavaScript database"].includes(step.name)
           ? `${isPublic} && matrix.part != 'python'`
           : isPublic,
         step.name,
