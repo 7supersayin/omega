@@ -333,7 +333,12 @@ describe("SocietyCanvas, members without a task", () => {
 });
 
 describe("the board header's spend", () => {
-  const task = (frame: number, kind: string, memberId: string, spent: object = {}): StudioSocietyFrame => ({
+  const task = (
+    frame: number,
+    kind: string,
+    memberId: string,
+    spent: object = {},
+  ): StudioSocietyFrame => ({
     protocol: STUDIO_SOCIETY_PROTOCOL,
     society: "s1",
     type: "event",
@@ -355,7 +360,14 @@ describe("the board header's spend", () => {
     const model = new SocietyScreenModel({ clock: () => NOW });
     return async () => {
       const state = model.setItems([...frames]).at(frames.length);
-      const element = <SocietyCanvas {...state} selectedMemberId={undefined} onSelect={() => undefined} empty="" />;
+      const element = (
+        <SocietyCanvas
+          {...state}
+          selectedMemberId={undefined}
+          onSelect={() => undefined}
+          empty=""
+        />
+      );
       await (root === undefined ? render(element) : rerender(element));
       return host!.querySelector('[data-testid="society-board-spend"]')?.textContent;
     };
@@ -374,12 +386,17 @@ describe("the board header's spend", () => {
   });
 
   it("says part is missing when one finished task reported nothing", async () => {
-    const read = header([...finished("ada", 1, { tokens: 800, costUsd: 0.004 }), ...finished("ben", 3)]);
+    const read = header([
+      ...finished("ada", 1, { tokens: 800, costUsd: 0.004 }),
+      ...finished("ben", 3),
+    ]);
     expect(await read()).toBe("$0.0040 · 800 tok · part not counted · no cap");
   });
 
   it("reads a board with no member details by its totals, with a zero as not counted", async () => {
     await render(canvas(swarm(), "swarm", 1));
-    expect(host!.querySelector('[data-testid="society-board-spend"]')?.textContent).toBe("Cost not counted · no cap");
+    expect(host!.querySelector('[data-testid="society-board-spend"]')?.textContent).toBe(
+      "Cost not counted · no cap",
+    );
   });
 });

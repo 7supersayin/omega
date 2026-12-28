@@ -54,7 +54,9 @@ async function mountedReplay(frames: number): Promise<ReplayResult> {
   const done = new Promise<void>(() => undefined);
   const streamRunModes = (_runId: string, _modes: readonly string[], options: StreamHandlers) => {
     handlers = options;
-    return { done, close: () => undefined, lastEventId: () => undefined } as ReturnType<StudioClient["streamRunModes"]>;
+    return { done, close: () => undefined, lastEventId: () => undefined } as ReturnType<
+      StudioClient["streamRunModes"]
+    >;
   };
   const connection = {
     api: { streamRunModes },
@@ -71,7 +73,9 @@ async function mountedReplay(frames: number): Promise<ReplayResult> {
     report: () => undefined,
   } as unknown as StudioConnection;
   let latest: StreamItems<ReplayItem> = { items: [], state: "idle" };
-  const record = (value: StreamItems<ReplayItem>) => { latest = value; };
+  const record = (value: StreamItems<ReplayItem>) => {
+    latest = value;
+  };
   function Probe(): ReturnType<typeof createElement> {
     const value = useFrameItems({
       runId: "studio-replay",
@@ -91,7 +95,9 @@ async function mountedReplay(frames: number): Promise<ReplayResult> {
   const started = performance.now();
   try {
     await act(async () => {
-      root.render(createElement(ConnectionProvider, { connection, children: createElement(Probe) }));
+      root.render(
+        createElement(ConnectionProvider, { connection, children: createElement(Probe) }),
+      );
       await Promise.resolve();
     });
     expect(handlers).toBeDefined();
@@ -100,7 +106,13 @@ async function mountedReplay(frames: number): Promise<ReplayResult> {
         handlers!.onFrame({
           id: String(sequence),
           event: "events",
-          data: JSON.stringify({ mode: "events", runId: "studio-replay", seq: sequence, ns: [], data: {} }),
+          data: JSON.stringify({
+            mode: "events",
+            runId: "studio-replay",
+            seq: sequence,
+            ns: [],
+            data: {},
+          }),
         });
         if ((sequence & 4095) === 0) peakHeap = Math.max(peakHeap, process.memoryUsage().heapUsed);
       }
