@@ -5,6 +5,7 @@
 //     runs only the quarantined entries (all shards or one shard); with --fail-on-pass, exits 1 if any non-flaky
 //     quarantined entry (or test-level entry's listed tests) now passes cleanly
 //   node scripts/workspace-tests.mjs --list                                      prints each shard and its test commands
+//   node scripts/workspace-tests.mjs --needs --shard <name>                      prints what the shard's machine needs, one `<need>=true|false` line each
 // Each command runs whether or not an earlier one failed; the summary lists every result and the exit code is 1 if any failed.
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -18,103 +19,177 @@ import {
   readQuarantine,
   testDir,
 } from "./lib/test-quarantine.mjs";
+import { TEST_CASES_ENV } from "./lib/test-cases.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 // Entries whose tests terminate their own process group on Linux and must run in an isolated session.
-const ISOLATED_QUARANTINED_FILES = new Map([
-  [
-    "cli",
-    [
-      "src/hub/hub-check.test.ts",
-    ],
-  ],
-]);
+const ISOLATED_QUARANTINED_FILES = new Map([["cli", ["src/hub/hub-check.test.ts"]]]);
+/** The shard that checks a package's isolated quarantined files. They take minutes, so another shard checks the rest. */
+const ISOLATED_QUARANTINE_SHARDS = new Map([["cli", "cli-hub"]]);
 
 /** Vitest's own split of one package's test files: part `index` of `count`. The parts together run every file once. */
 const part = (name, index, count, args = []) => ({
   name,
   args: [...args, `--shard=${index}/${count}`],
 });
-/** The number of CI jobs that share the CLI's test:parallel group. */
-const CLI_PARTS = 6;
 
-// Each shard is one CI job: a full install and build, then its test commands one after the other. A command is a
-// package's test script, or one of its parts. The parts were sized from CI times (December 2026): with its setup, no
-// shard should take more than about 40 minutes. When one grows past that, raise its package's count here and in
-// ci.yml's matrix; workspace-tests.test.mjs fails if a part is missing.
-export const SHARDS = {
-  "core-1": [part("core", 1, 3)],
-  "core-2": [part("core", 2, 3)],
-  "core-3": [part("core", 3, 3)],
-  ...Object.fromEntries(
-    Array.from({ length: CLI_PARTS }, (_, index) => [
-      `cli-${index + 1}`,
-      [{ ...part("cli", index + 1, CLI_PARTS), script: "test:parallel" }],
+/** `count` shards named `<prefix>-<index>`, each holding the commands `commands(index, count)` returns. */
+const split = (prefix, count, commands) =>
+  Object.fromEntries(
+    Array.from({ length: count }, (_, index) => [
+      `${prefix}-${index + 1}`,
+      [commands(index + 1, count)].flat(),
     ]),
-  ),
-  // The CLI's other groups, which its test script runs before and after test:parallel, one test file at a time.
-  "cli-serial": [
+  );
+const whole = (...names) => names.map((name) => ({ name }));
+
+// Each shard is one CI job: an install, the packages build-workspace built, then its test commands one after the other. A
+// command is a package's test script, or one of its parts. The parts were sized from each file's CI time (December 2026)
+// so that a shard's commands take about five minutes; vitest splits by file, so a part is never shorter than its slowest
+// file. When one grows well past that, raise its count here and list the new shards in ci.yml's matrix;
+// workspace-tests.test.mjs fails if a part is missing.
+export const SHARDS = {
+  ...split("core", 14, (index, count) => part("core", index, count)),
+  // The CLI's parts skip the build that its test:parallel script starts with: build-workspace's is the same one. The
+  // package's own setting is half the host's cores, for a developer's machine; three workers are vitest's default here.
+  ...split("cli", 32, (index, count) => ({
+    ...part("cli", index, count, ["--maxWorkers=3"]),
+    script: "test:parallel:built",
+  })),
+  // The CLI's files that take minutes each, three to a shard, so each has a worker from the start and the shard takes as long
+  // as its slowest file. In the parts above, one could wait behind others and double its shard's time.
+  ...split("cli-long", 4, (index, count) => ({
+    ...part("cli", index, count, ["--maxWorkers=3"]),
+    script: "test:long",
+  })),
+  // The CLI's longest files, up to ten minutes each: every shard runs all of them, and its own part of each one's tests.
+  ...split("cli-cases", 3, (index, count) => ({
+    name: "cli",
+    script: "test:cases",
+    args: ["--maxWorkers=3"],
+    cases: `${index}/${count}`,
+  })),
+  // One test of this file is most of its time and starts processes enough for the whole machine.
+  "cli-help": [{ name: "cli", script: "test:help" }],
+  // The CLI's other groups, which its test script runs before and after test:parallel, one test file at a time. The parts
+  // of test:tui-serial run on machines of their own, so each file still has its host to itself.
+  ...split("cli-serial", 4, (index, count) => ({
+    ...part("cli", index, count),
+    script: "test:tui-serial",
+  })),
+  // The CLI's quarantine takes longer than these groups: cli-hub checks the isolated file, cli-browser the others.
+  "cli-hub": [{ name: "cli", script: "test:hub-serial" }],
+  "cli-browser": [
     { name: "cli", script: "test:launcher-proxy" },
-    { name: "cli", script: "test:tui-serial" },
-    { name: "cli", script: "test:hub-serial" },
+    { name: "cli", script: "test:browser" },
   ],
-  memory: [{ name: "memory" }],
-  "agent-harness": [{ name: "agent-harness" }],
-  browser: [{ name: "browser-tools-provider" }, { name: "computer-use-provider" }],
+  ...split("memory", 3, (index, count) => part("memory", index, count)),
+  ...split("agent-harness", 4, (index, count) => part("agent-harness", index, count)),
+  ...split("browser", 3, (index, count) => part("browser-tools-provider", index, count)),
+  "computer-use": whole("computer-use-provider"),
   // Studio's config runs one file on its own, in the project studio-serial. Vitest refuses more parts than a project
   // has files, so the parts split the project studio and studio-serial runs whole.
-  "studio-1": [part("studio", 1, 3, ["--project", "studio"]), { name: "studio-ui" }],
-  "studio-2": [
-    part("studio", 2, 3, ["--project", "studio"]),
-    { name: "studio-protocol" },
-    { name: "studio-adapter-bridge" },
-    { name: "studio-adapter-omega-agents" },
-  ],
-  "studio-3": [
-    part("studio", 3, 3, ["--project", "studio"]),
-    { name: "studio", args: ["--project", "studio-serial"] },
-  ],
-  "servers-1": [
-    part("agent-server", 1, 3),
-    { name: "bridge-runtime-node" },
-    { name: "hub" },
-    { name: "managed-client" },
-    { name: "sdk" },
-  ],
-  "servers-2": [part("agent-server", 2, 3), { name: "bench" }],
-  "servers-3": [part("agent-server", 3, 3), { name: "sandbox-hosted-provider" }],
-  providers: [
+  ...split("studio", 10, (index, count) => part("studio", index, count, ["--project", "studio"])),
+  "studio-serial": [{ name: "studio", args: ["--project", "studio-serial"] }],
+  ...split("studio-ui", 2, (index, count) => part("studio-ui", index, count)),
+  "studio-adapters": whole(
+    "studio-protocol",
+    "studio-adapter-bridge",
+    "studio-adapter-omega-agents",
+  ),
+  ...split("servers", 14, (index, count) => part("agent-server", index, count)),
+  "server-packages": whole(
+    "bridge-runtime-node",
+    "hub",
+    "managed-client",
+    "sandbox-hosted-provider",
+    "sdk",
+  ),
+  bench: whole("bench"),
+  "providers-1": whole(
     "code-worker-adapter",
     "gateway",
     "langchain-adapter",
     "model-chat-provider",
     "model-provider-adapter",
     "model-response-provider",
+  ),
+  "providers-2": whole(
     "realtime-adapter",
     "realtime-room-provider",
     "realtime-soniox-provider",
     "realtime-telephony-provider",
     "realtime-web-provider",
+  ),
+  "providers-3": whole(
     "robotics-adapter",
     "robotics-ros2-provider",
     "workflow-graph-provider",
     "workflow-local-provider",
     "workflow-runtime-adapter",
-  ].map((name) => ({ name })),
+  ),
 };
+
+/**
+ * What a package's tests need beyond the install and the build, or one script's of a package: `browser`, Playwright's
+ * Chromium with its libraries, and `asgi`, the hash-locked Python venvs. A test that misses one of them skips instead of
+ * failing, so workspace-tests.test.mjs checks this list against what the test files name.
+ */
+export const TEST_NEEDS = {
+  "agent-harness": ["browser"],
+  "agent-server": ["asgi"],
+  "browser-tools-provider": ["browser"],
+  "cli test:browser": ["browser"],
+  "computer-use-provider": ["browser"],
+  "studio-adapter-bridge": ["asgi"],
+};
+/** What a package's quarantined tests need: without its browser, one that is fixed would still fail, and stay listed. */
+export const QUARANTINE_NEEDS = { cli: ["browser"], studio: ["browser"] };
+export const NEEDS = ["browser", "asgi"];
+
+/** The needs of `shard`, each `true` or `false`. */
+export function shardNeeds(shard, shards = SHARDS) {
+  const needed = new Set([
+    ...shards[shard].flatMap(({ name, script }) => [
+      ...(TEST_NEEDS[name] ?? []),
+      ...(TEST_NEEDS[`${name} ${script}`] ?? []),
+    ]),
+    ...quarantineChecks(shard, shards).flatMap((name) => QUARANTINE_NEEDS[name] ?? []),
+  ]);
+  return Object.fromEntries(NEEDS.map((need) => [need, needed.has(need)]));
+}
 
 /** The pnpm arguments of one command of a shard. */
 export function commandArgs({ name, script = "test", args = [] }) {
   return ["--filter", `./packages/${name}`, script, ...testArgs(name), ...args];
 }
 
-/** The packages whose quarantine `shard` checks: each package once, in the last shard that runs it. */
-export function quarantineChecks(shard, shards = SHARDS) {
-  const last = new Map(
+/** The variables one command of a shard adds to the environment. */
+export function commandEnv({ cases }) {
+  return cases === undefined ? {} : { [TEST_CASES_ENV]: cases };
+}
+
+/** The last shard that runs each package, by package name. */
+function lastShards(shards) {
+  return new Map(
     Object.entries(shards).flatMap(([key, commands]) => commands.map(({ name }) => [name, key])),
   );
-  return [...last].filter(([, key]) => key === shard).map(([name]) => name);
+}
+
+/** The one shard that checks a quarantine entry: the last that runs its package, or the one for its isolated files. */
+export function quarantineShard(entry, shards = SHARDS) {
+  const name = entry.package.replace(/^packages\//, "");
+  return ISOLATED_QUARANTINED_FILES.get(name)?.includes(entry.file)
+    ? ISOLATED_QUARANTINE_SHARDS.get(name)
+    : lastShards(shards).get(name);
+}
+
+/** The packages whose quarantine `shard` checks, all of it or its isolated files. */
+export function quarantineChecks(shard, shards = SHARDS) {
+  return [...lastShards(shards)]
+    .filter(([name, key]) => key === shard || ISOLATED_QUARANTINE_SHARDS.get(name) === shard)
+    .map(([name]) => name);
 }
 
 /** The extra arguments the root `pnpm test` passes to a package's test script: every package but the CLI and the Hub skips live tests. */
@@ -244,20 +319,34 @@ function runIsolatedFile(name, file, env, jsonOut, timeoutMs = 300_000) {
   });
 }
 
+/** The quarantined files `env` leaves out, because another shard checks them. */
+const excludedFiles = (env) => (env[QUARANTINE_EXCLUDE_ENV] ?? "").split(",").filter(Boolean);
+
 async function run(commands, env) {
   const results = [];
   for (const command of commands) {
     const { name } = command;
     const args = commandArgs(command);
     // The package alone names its whole test script; a part is named by its script and arguments too.
-    const label = [name, ...(command.script ? [command.script] : []), ...(command.args ?? [])].join(
-      " ",
-    );
+    const label = [
+      name,
+      ...(command.script ? [command.script] : []),
+      ...(command.args ?? []),
+      ...Object.entries(commandEnv(command)).map(([key, value]) => `${key}=${value}`),
+    ].join(" ");
     const started = performance.now();
+    const elsewhere = excludedFiles(env);
     const isolated =
-      env[QUARANTINE_ENV] === "only" ? (ISOLATED_QUARANTINED_FILES.get(name) ?? []) : [];
-    const pkgEnv =
-      isolated.length > 0 ? { ...env, [QUARANTINE_EXCLUDE_ENV]: isolated.join(",") } : env;
+      env[QUARANTINE_ENV] === "only"
+        ? (ISOLATED_QUARANTINED_FILES.get(name) ?? []).filter((file) => !elsewhere.includes(file))
+        : [];
+    const pkgEnv = {
+      ...env,
+      ...commandEnv(command),
+      ...(isolated.length > 0
+        ? { [QUARANTINE_EXCLUDE_ENV]: [...elsewhere, ...isolated].join(",") }
+        : {}),
+    };
     console.log(`\n=== ${name}: pnpm ${args.join(" ")}`);
     const child = spawnSync("pnpm", args, {
       cwd: ROOT,
@@ -314,7 +403,9 @@ async function runFailOnPass(names, entries, env) {
         const batchEnv = {
           ...env,
           [QUARANTINE_ENV]: "only",
-          [QUARANTINE_EXCLUDE_ENV]: [...isolatedSet, ...flakyFiles].join(","),
+          [QUARANTINE_EXCLUDE_ENV]: [...excludedFiles(env), ...isolatedSet, ...flakyFiles].join(
+            ",",
+          ),
         };
         const pkgTestDir = testDir(join(ROOT, "packages", name));
         const dirArgs = pkgTestDir === "." ? [] : ["--dir", pkgTestDir];
@@ -389,6 +480,7 @@ export function parseArgs(argv) {
     const arg = argv[i];
     if (arg === "--list") mode = "list";
     else if (arg === "--quarantined") mode = "quarantined";
+    else if (arg === "--needs") mode = "needs";
     else if (arg === "--fail-on-pass") failOnPass = true;
     else if (arg === "--shard") {
       shard = argv[++i] ?? null;
@@ -405,21 +497,36 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (mode === "list") {
     for (const [shardName, commands] of Object.entries(SHARDS))
       for (const command of commands)
-        console.log(`${shardName}: pnpm ${commandArgs(command).join(" ")}`);
+        console.log(
+          `${shardName}: ${Object.entries(commandEnv(command))
+            .map(([key, value]) => `${key}=${value} `)
+            .join("")}pnpm ${commandArgs(command).join(" ")}`,
+        );
+  } else if (mode === "needs" && Object.hasOwn(SHARDS, shard ?? "")) {
+    for (const [need, value] of Object.entries(shardNeeds(shard))) console.log(`${need}=${value}`);
   } else if (mode === "shard" && Object.hasOwn(SHARDS, shard ?? "")) {
     process.exitCode = await run(SHARDS[shard], process.env);
   } else if (mode === "quarantined" && (shard === null || Object.hasOwn(SHARDS, shard))) {
-    const entries = readQuarantine();
-    const shardNames = shard === null ? null : new Set(quarantineChecks(shard));
+    const all = readQuarantine();
+    const entries = all.filter((entry) => shard === null || quarantineShard(entry) === shard);
+    // Vitest finds the quarantined files by itself, so it is told which of them another shard checks.
+    const env = {
+      ...process.env,
+      [QUARANTINE_EXCLUDE_ENV]: all
+        .filter(
+          (entry) =>
+            !entries.includes(entry) && entries.some((own) => own.package === entry.package),
+        )
+        .map((entry) => entry.file)
+        .join(","),
+    };
     const names = [
       ...new Set(
         entries
           .filter((entry) => isEntryActive(entry, process.platform, process.env))
           .map((entry) => entry.package.replace(/^packages\//, "")),
       ),
-    ]
-      .filter((name) => shardNames === null || shardNames.has(name))
-      .sort();
+    ].sort();
     if (names.length === 0) {
       console.log(
         shard === null
@@ -428,16 +535,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       );
       process.exitCode = 0;
     } else if (failOnPass) {
-      process.exitCode = await runFailOnPass(names, entries, process.env);
+      process.exitCode = await runFailOnPass(names, entries, env);
     } else {
       process.exitCode = await run(
         names.map((name) => ({ name })),
-        { ...process.env, [QUARANTINE_ENV]: "only" },
+        { ...env, [QUARANTINE_ENV]: "only" },
       );
     }
   } else {
     console.error(
-      `usage: workspace-tests.mjs --shard <${Object.keys(SHARDS).join("|")}> | --quarantined [--shard <name>] [--fail-on-pass] | --list`,
+      `usage: workspace-tests.mjs --shard <${Object.keys(SHARDS).join("|")}> | --quarantined [--shard <name>] [--fail-on-pass] | --needs --shard <name> | --list`,
     );
     process.exitCode = 2;
   }

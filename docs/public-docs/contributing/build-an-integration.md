@@ -49,7 +49,7 @@ A new package needs four things beyond its code:
 
 <details><summary>Source</summary>
 
-The package classification check: `scripts/check-product-boundary.mjs:252-278`; private dependencies and imports: `scripts/check-product-boundary.mjs:371-410`. The driver and optional-dependency rules: `packages/memory/src/memory-optional-dependency.ts:1-40`. The paths check: `scripts/docs/run-snippets.mjs:24-28`, `examples/docs/tsconfig.json:1-12`. The provider matrix's source: `examples/docs/_fixtures/support.json:2`.
+The package classification check: `scripts/check-product-boundary.mjs:252-278`; private dependencies and imports: `scripts/check-product-boundary.mjs:371-410`. The driver and optional-dependency rules: `packages/memory/src/memory-optional-dependency.ts:1-40`. The paths check: `scripts/docs/run-snippets.mjs:25-29`, `examples/docs/tsconfig.json:1-12`. The provider matrix's source: `examples/docs/_fixtures/support.json:2`.
 
 </details>
 
@@ -222,7 +222,7 @@ A skipped suite says why in its test name, so a green run does not hide what did
 
 <details><summary>Source</summary>
 
-`pnpm verify` in CI's `verify` job, which skips its `pnpm test`: `.github/workflows/ci.yml:86-92`. That `pnpm test`, split into shards in the `workspace-tests` job: `.github/workflows/ci.yml:1264-1272`. Suites that skip by name: `packages/memory/src/backends/memory-redis.docker.test.ts:156-157`, `packages/memory/src/backends/memory-pinecone.live.test.ts:115-120`, `packages/memory/src/backends/memory-faiss.optdep.test.ts:62`. The memory package runs every `*.test.ts`: `packages/memory/vitest.config.ts:5`.
+The rest of `pnpm verify` in the parts of CI's `verify` job: `.github/workflows/ci.yml:67-469`. Its `pnpm test`, split into shards in the `workspace-tests` job: `.github/workflows/ci.yml:1910-1918`. Suites that skip by name: `packages/memory/src/backends/memory-redis.docker.test.ts:156-157`, `packages/memory/src/backends/memory-pinecone.live.test.ts:115-120`, `packages/memory/src/backends/memory-faiss.optdep.test.ts:62`. The memory package runs every `*.test.ts`: `packages/memory/vitest.config.ts:5`.
 
 </details>
 

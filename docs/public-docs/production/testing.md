@@ -607,7 +607,7 @@ Keep the assertions a model's wording cannot break, such as tool names, argument
 
 <details><summary>Source</summary>
 
-`liveOrScripted`: `packages/core/src/testing/live-model.ts:180-190`. The call budget and spend log: `packages/core/src/testing/call-budget.ts:50-141`. Which model a live run uses: `packages/core/src/testing/live-model.ts:42-52`. What `--live` requires and sets: `examples/cookbook/run-all.mjs:55-63` and `examples/cookbook/run-all.mjs:113-123`.
+`liveOrScripted`: `packages/core/src/testing/live-model.ts:180-190`. The call budget and spend log: `packages/core/src/testing/call-budget.ts:50-141`. Which model a live run uses: `packages/core/src/testing/live-model.ts:42-52`. What `--live` requires and sets: `examples/cookbook/run-all.mjs:67-75` and `examples/cookbook/run-all.mjs:128-138`.
 
 </details>
 

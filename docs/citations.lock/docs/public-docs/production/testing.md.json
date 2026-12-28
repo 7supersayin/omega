@@ -3,8 +3,8 @@
   "about": "Written by `node scripts/check-public-docs.mjs --update-lock`. Per page, per citation string, one entry per occurrence in page order: the trimmed first cited line and the first 12 hex of sha256(trimmed cited lines joined by \\n). The citation-lock check fails when the cited text changes. Re-record only after checking the citations point at what the page means.",
   "docs": {
     "docs/public-docs/production/testing.md": {
-      "examples/cookbook/run-all.mjs:113-123": [{ "text": "const childEnv = { ...process.env, NODE_NO_WARNINGS: \"1\" };", "sha": "bb5fb810c568" }],
-      "examples/cookbook/run-all.mjs:55-63": [{ "text": "if (live && !liveModel && !process.env.OMEGA_VERTEX_CREDS) {", "sha": "15af22951c6b" }],
+      "examples/cookbook/run-all.mjs:128-138": [{ "text": "const childEnv = { ...process.env, NODE_NO_WARNINGS: \"1\" };", "sha": "bb5fb810c568" }],
+      "examples/cookbook/run-all.mjs:67-75": [{ "text": "if (live && !liveModel && !process.env.OMEGA_VERTEX_CREDS) {", "sha": "15af22951c6b" }],
       "packages/core/src/eval-judge-validation.ts:12-30": [{ "text": "export function validateEvalJudges(value: unknown, path: string): void {", "sha": "3df63fd8e6e9" }],
       "packages/core/src/framework.ts:2521-2527": [{ "text": "", "sha": "72b4847b99f7" }],
       "packages/core/src/framework.ts:2991-2995": [{ "text": "*/", "sha": "c8ccdbd4c28b" }],

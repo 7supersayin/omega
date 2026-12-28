@@ -167,7 +167,7 @@ The runner runs the tests of `_shared/`, then each `<nn-slug>/index.test.mjs` in
 
 <details><summary>Source</summary>
 
-`examples/cookbook/run-all.mjs:20-21`, `examples/cookbook/run-all.mjs:64-88`, `examples/cookbook/run-all.mjs:113-119`.
+`examples/cookbook/run-all.mjs:21-22`, `examples/cookbook/run-all.mjs:76-102`, `examples/cookbook/run-all.mjs:128-134`.
 
 </details>
 
@@ -204,7 +204,7 @@ OMEGA_VERTEX_CREDS=/path/to/key.json OMEGA_LIVE_SPEND_LOG=live-spend.jsonl node 
 
 <details><summary>Source</summary>
 
-The live model: `packages/core/src/testing/live-model.ts:180-190`. The prefixes and the other settings: `packages/core/src/testing/live-model.ts:23-166`, and each prefix's key variables: `packages/core/src/model-route-description.ts:77-125`. `OMEGA_LIVE_MODEL` ignored under `node --test`: `packages/core/src/testing/live-model.ts:192-197`. The call cap and the spend log: `packages/core/src/testing/call-budget.ts:50-141`. The `reasoningEffort` option sets the reasoning effort that a provider built from a `vendor:model` string sends on `openai:` and on the other prefixes its doc comment names (the rest ignore it): `packages/core/src/models.ts:7011-7020`. The helper does not pass it: `packages/core/src/testing/live-model.ts:165`. The `--live` checks: `examples/cookbook/run-all.mjs:53-63`. `--live` sets `OMEGA_LIVE_VERTEX=1`: `examples/cookbook/run-all.mjs:113-123`.
+The live model: `packages/core/src/testing/live-model.ts:180-190`. The prefixes and the other settings: `packages/core/src/testing/live-model.ts:23-166`, and each prefix's key variables: `packages/core/src/model-route-description.ts:77-125`. `OMEGA_LIVE_MODEL` ignored under `node --test`: `packages/core/src/testing/live-model.ts:192-197`. The call cap and the spend log: `packages/core/src/testing/call-budget.ts:50-141`. The `reasoningEffort` option sets the reasoning effort that a provider built from a `vendor:model` string sends on `openai:` and on the other prefixes its doc comment names (the rest ignore it): `packages/core/src/models.ts:7011-7020`. The helper does not pass it: `packages/core/src/testing/live-model.ts:165`. The `--live` checks: `examples/cookbook/run-all.mjs:56-75`. `--live` sets `OMEGA_LIVE_VERTEX=1`: `examples/cookbook/run-all.mjs:128-138`.
 
 </details>
 

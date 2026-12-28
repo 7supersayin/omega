@@ -287,7 +287,7 @@ The scripted demo intentionally prints failed verdicts and exits zero. Neither i
 
 <details><summary>Source</summary>
 
-The demo branches (`examples/cookbook/55-regression-and-trajectory-evals/index.mjs:153-183`); the test runner selects tests in keyless mode and clears live-model and Future AGI tracing variables (`examples/cookbook/run-all.mjs:65-89`, `examples/cookbook/run-all.mjs:113-128`).
+The demo branches (`examples/cookbook/55-regression-and-trajectory-evals/index.mjs:153-183`); the test runner selects tests in keyless mode and clears live-model and Future AGI tracing variables (`examples/cookbook/run-all.mjs:77-103`, `examples/cookbook/run-all.mjs:128-143`).
 
 </details>
 

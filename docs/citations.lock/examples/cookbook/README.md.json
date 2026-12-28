@@ -3,11 +3,11 @@
   "about": "Written by `node scripts/check-public-docs.mjs --update-lock`. Per page, per citation string, one entry per occurrence in page order: the trimmed first cited line and the first 12 hex of sha256(trimmed cited lines joined by \\n). The citation-lock check fails when the cited text changes. Re-record only after checking the citations point at what the page means.",
   "docs": {
     "examples/cookbook/README.md": {
-      "examples/cookbook/run-all.mjs:113-119": [{ "text": "const childEnv = { ...process.env, NODE_NO_WARNINGS: \"1\" };", "sha": "68790728dc37" }],
-      "examples/cookbook/run-all.mjs:113-123": [{ "text": "const childEnv = { ...process.env, NODE_NO_WARNINGS: \"1\" };", "sha": "bb5fb810c568" }],
-      "examples/cookbook/run-all.mjs:20-21": [{ "text": "* Nothing is skipped silently. A folder here that is not `_shared` and not named `<nn>-<slug>`, a", "sha": "0508904c58c7" }],
-      "examples/cookbook/run-all.mjs:53-63": [{ "text": "", "sha": "72e4dd4489ea" }],
-      "examples/cookbook/run-all.mjs:64-88": [{ "text": "", "sha": "b073ca798b2b" }],
+      "examples/cookbook/run-all.mjs:128-134": [{ "text": "const childEnv = { ...process.env, NODE_NO_WARNINGS: \"1\" };", "sha": "68790728dc37" }],
+      "examples/cookbook/run-all.mjs:128-138": [{ "text": "const childEnv = { ...process.env, NODE_NO_WARNINGS: \"1\" };", "sha": "bb5fb810c568" }],
+      "examples/cookbook/run-all.mjs:21-22": [{ "text": "* Nothing is skipped silently. A folder here that is not `_shared` and not named `<nn>-<slug>`, a", "sha": "0508904c58c7" }],
+      "examples/cookbook/run-all.mjs:56-75": [{ "text": "", "sha": "7fe8de56a44b" }],
+      "examples/cookbook/run-all.mjs:76-102": [{ "text": "", "sha": "ef8c8e45c045" }],
       "packages/core/src/model-route-description.ts:77-125": [{ "text": "/**", "sha": "543867004feb" }],
       "packages/core/src/models.ts:7011-7020": [{ "text": "package: options.packageId,", "sha": "5d7ecfea5fc7" }],
       "packages/core/src/testing/call-budget.ts:50-141": [{ "text": "", "sha": "762ffdc19796" }],
