@@ -693,4 +693,42 @@ describe("saved model choices", () => {
     expect(requested[0]!.headers.get("x-api-key")).toBe(KEY);
     expect(requested[0]!.headers.get("anthropic-version")).toBe("2023-06-01");
   });
+
+  it("removes a custom override on a catalog model without hiding it, and clears hidden marks on re-add", async () => {
+    expect((await models(["edit", "claude-sonnet-4-6", "--provider", "anthropic", "--context", "1000000"])).code).toBe(0);
+    const rmOverride = await models(["remove", "claude-sonnet-4-6", "--provider", "anthropic"]);
+    expect(rmOverride.code).toBe(0);
+    expect(rmOverride.out).toContain("Removed anthropic/claude-sonnet-4-6");
+    expect(globalFile().hide ?? []).not.toContain("anthropic/claude-sonnet-4-6");
+    const listAnthropic = async (): Promise<string> => {
+      let out = "";
+      expect(await modelCatalogList(["--provider", "anthropic"], { stdout: { write: (c: string) => { out += c; } }, env })).toBe(0);
+      return out;
+    };
+    expect(await listAnthropic()).toContain("claude-sonnet-4-6");
+
+    // Removing the bare catalog model hides it; re-adding clears the hidden mark so it becomes visible again:
+    const rmCatalog = await models(["remove", "claude-sonnet-4-6", "--provider", "anthropic"]);
+    expect(rmCatalog.code).toBe(0);
+    expect(globalFile().hide).toContain("anthropic/claude-sonnet-4-6");
+    expect(await listAnthropic()).not.toContain("claude-sonnet-4-6");
+    const reAdded = await models(["add", "claude-sonnet-4-6", "--provider", "anthropic"]);
+    expect(reAdded.code).toBe(0);
+    expect(globalFile().hide ?? []).not.toContain("anthropic/claude-sonnet-4-6");
+    expect(await listAnthropic()).toContain("claude-sonnet-4-6");
+  });
+
+  it("allows pinning valid model IDs on empty-catalog and local-server providers while still rejecting catalog typos", async () => {
+    expect((await models(["pin", "ollama/qwen3:8b"])).code).toBe(0);
+    expect((await models(["pin", "bedrock/anthropic.claude-opus-4-6-v1"])).code).toBe(0);
+    expect((await models(["pin", "azure/my-gpt-deploy"])).code).toBe(0);
+    expect((await models(["pin", "lmstudio/my-local-model"])).code).toBe(0);
+    expect(globalFile().models.map((m: { provider: string; id: string; pinned?: boolean }) => `${m.provider}/${m.id}:${m.pinned}`)).toEqual([
+      "ollama/qwen3:8b:true",
+      "bedrock/anthropic.claude-opus-4-6-v1:true",
+      "azure/my-gpt-deploy:true",
+      "lmstudio/my-local-model:true",
+    ]);
+    expect((await models(["pin", "openai/gpt-typo-9"])).code).toBe(2);
+  });
 });

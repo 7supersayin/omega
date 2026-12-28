@@ -66,7 +66,7 @@ describe("the list of models", () => {
     expect(frame()).not.toMatch(/[●○]/u);
   });
 
-  it.each([[80, 24], [221, 61]])("groups proxy models with pins and fuzzy search at %ix%i", async (columns, terminalRows) => {
+  it.each([[60, 20], [80, 24], [221, 61]])("groups proxy models with pins and places custom-name row above fuzzy hits at %ix%i", async (columns, terminalRows) => {
     const home = mkdtempSync(path.join(tmpdir(), "omega-pinned-models-"));
     try {
       const models = ["alpha", "beta", "quartz-vision-42"].map(id => ({ id, provider: "shop", pinned: id === "quartz-vision-42" }));
@@ -84,10 +84,14 @@ describe("the list of models", () => {
       stdin.write("qzv42");
       await sees("Search: qzv42");
       expect(frame()).toContain("Use the name qzv42");
+      expect(at(frame(), "Use the name qzv42")).toBeLessThan(at(frame(), "quartz-vision-42"));
       expect(marked(frame())).toBe("");
       stdin.write("\r");
       await new Promise((resolve) => setTimeout(resolve, 40));
       expect(onSelectModel).not.toHaveBeenCalled();
+      stdin.write(DOWN);
+      await vi.waitFor(() => expect(marked(frame())).toContain("Use the name qzv42"));
+      stdin.write(DOWN);
       stdin.write(DOWN);
       await vi.waitFor(() => expect(marked(frame())).toContain("quartz-vision-42"));
       stdin.write("\r");
@@ -95,6 +99,22 @@ describe("the list of models", () => {
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
+  });
+
+  it("keeps a deprecated model currently in use at the very top ahead of live models", () => {
+    const { frame } = picker({
+      columns: 120,
+      terminalRows: 80,
+      options: [openai, echo],
+      currentVendor: "openai",
+      currentModel: "gpt-5.3-codex",
+    });
+    const rendered = frame();
+    expect(marked(rendered)).toMatch(/GPT 5\.3 Codex.*deprecated.*now/u);
+    const firstModelLine = lines(rendered).findIndex((line) => line.startsWith("❯ ") || line.includes("now"));
+    expect(at(rendered, "GPT 5.3 Codex")).toBe(firstModelLine);
+    // Non-current deprecated models still stay below live models:
+    expect(at(rendered, "gpt-4o")).toBeGreaterThan(at(rendered, "GPT 5.6"));
   });
 
   it("the one in use stands first, marked and named; Enter on it changes nothing", async () => {

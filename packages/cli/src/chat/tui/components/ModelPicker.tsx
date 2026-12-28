@@ -297,7 +297,7 @@ function entriesOf({ options, account, listed, used = NONE_BEFORE, refused = NON
   const isCustomChoice = (entry: Entry): boolean =>
     entry.does === "model" && (customVendors.has(entry.vendor.toLowerCase()) || userAdded.has(entry.id));
   const rank = (entry: Entry): number =>
-    isEnding(entry) ? 5 : inUse(entry) ? 0 : pins.has(entry.id) ? 1 : recent.has(entry.id) ? 2 : isCustomChoice(entry) ? 3 : 4;
+    inUse(entry) ? 0 : isEnding(entry) ? 5 : pins.has(entry.id) ? 1 : recent.has(entry.id) ? 2 : isCustomChoice(entry) ? 3 : 4;
   const order = (one: Entry, other: Entry): number => {
     const diff = rank(one) - rank(other);
     if (diff) return diff;
@@ -401,7 +401,7 @@ export function ModelPicker({
               model: name,
             }))
         : [];
-    if (account !== undefined) return [...found, ...named];
+    if (account !== undefined) return [...named, ...found];
     modelsOfOthers.current ??= others
       .flatMap((option) =>
         modelsForVendor(option.vendor, option.defaultModel, option.authMode, env)
@@ -426,7 +426,7 @@ export function ModelPicker({
       modelsOfOthers.current.map((entry) => ({ ...entry, found: `${entry.words} ${idOf(entry)}` })),
       typed,
     ) as readonly Entry[];
-    return [...found, ...companies, ...elsewhere.slice(0, OTHER_MODELS_MAX), ...named];
+    return [...named, ...found, ...companies, ...elsewhere.slice(0, OTHER_MODELS_MAX)];
   };
 
   const lastRows: readonly Entry[] =

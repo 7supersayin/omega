@@ -32,6 +32,7 @@ import { mkdirSync, realpathSync, rmdirSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { RedactedSecret } from "./connect/redacted-secret.js";
+import { isLocalServerVendor } from "./connect/local-server-probe.js";
 import { isConnectVendor } from "./connect/store.js";
 import { catalogModelsForVendor } from "./chat/tui/model-catalog.js";
 import { canonicalizeModelAlias, modelAliasNames } from "./connect/model-aliases.js";
@@ -389,8 +390,10 @@ function noteUntrustedProject(layer: OverlayLayer, io: ModelRegistryCommandIo, o
 }
 
 /** Every provider id a model may be filed under: built-in vendors, overlay providers, providers.json entries. */
+const BUILTIN_DYNAMIC_PROVIDERS: ReadonlySet<string> = new Set(["bedrock", "llamacpp"]);
+
 function knownProviderIds(registry: MergedModelRegistry, env: NodeJS.ProcessEnv): Set<string> {
-  const ids = new Set<string>(CONNECT_VENDORS.map((vendor) => vendor.toLowerCase()));
+  const ids = new Set<string>([...CONNECT_VENDORS.map((vendor) => vendor.toLowerCase()), ...BUILTIN_DYNAMIC_PROVIDERS]);
   for (const provider of registry.providers) {
     const id = provider.id.toLowerCase();
     if (!isReservedBackendName(id)) ids.add(id);
@@ -799,9 +802,16 @@ async function addOrEdit(
     if (sub === "pin") {
       const valid = validateModelRegistryOverlay({ models: [{ provider, id }] });
       const custom = registry.providers.find((entry) => entry.id === provider);
-      if (!valid.ok || !knownProviderIds(registry, env).has(provider) || isModelHidden(provider, id, registry) ||
-        (!findOverlayModel(id, provider, registry) && custom?.defaultModel !== id &&
-          (!isConnectVendor(provider) || !catalogModelsForVendor(provider, undefined, env).includes(id)))) {
+      const staticCatalog = isConnectVendor(provider) ? catalogModelsForVendor(provider, undefined, env) : [];
+      const allowsDynamicModelId =
+        BUILTIN_DYNAMIC_PROVIDERS.has(provider) ||
+        (isConnectVendor(provider) && (staticCatalog.length === 0 || isLocalServerVendor(provider)));
+      const knownModel =
+        findOverlayModel(id, provider, registry) !== undefined ||
+        custom?.defaultModel === id ||
+        staticCatalog.includes(id) ||
+        allowsDynamicModelId;
+      if (!valid.ok || !knownProviderIds(registry, env).has(provider) || isModelHidden(provider, id, registry) || !knownModel) {
         throw new UsageError("Choose a visible provider/model from omega models list.");
       }
     }
@@ -816,7 +826,22 @@ async function addOrEdit(
     if (sub === "unpin" && index < 0)
       return { provider, id, index, next: undefined, path: overlay.path, noOp: true };
     const base: OverlayModel = index >= 0 ? models[index]! : { id, provider };
-    const next = sub === "pin" || sub === "unpin" ? { ...base, pinned: sub === "pin" } : applyModelFlags(base, args);
+    let next = sub === "pin" || sub === "unpin" ? { ...base, pinned: sub === "pin" } : applyModelFlags(base, args);
+    if (sub === "add") {
+      const exactPatterns = new Set([`${provider}/${id}`.toLowerCase(), id.toLowerCase()]);
+      const prevHide = overlay.doc.hide ?? [];
+      const nextHide = prevHide.filter((entry) => !exactPatterns.has(entry.toLowerCase()));
+      if (nextHide.length !== prevHide.length) {
+        overlay.doc = { ...overlay.doc, hide: nextHide };
+      }
+      const registryHide =
+        nextHide.length !== prevHide.length
+          ? registry.hide.filter((entry) => !exactPatterns.has(entry.toLowerCase()))
+          : registry.hide;
+      if (next.hidden === undefined && isModelHidden(provider, id, { ...registry, hide: registryHide })) {
+        next = { ...next, hidden: false };
+      }
+    }
     if (index >= 0) models[index] = next;
     else models.push(next);
     overlay.doc = { ...overlay.doc, models };
@@ -863,6 +888,9 @@ async function removeModel(
       io.sessionProvider,
     );
     const models = overlay.doc.models ?? [];
+    const existing = models.find(
+      (model) => modelKey(model.provider, model.id) === modelKey(provider, id),
+    );
     const kept = models.filter(
       (model) => modelKey(model.provider, model.id) !== modelKey(provider, id),
     );
@@ -874,9 +902,14 @@ async function removeModel(
       const { defaultModel: _removed, ...rest } = own;
       overlay.doc = { ...overlay.doc, providers: { ...providers, [provider]: rest } };
     }
-    const isBareCatalogModel = isConnectVendor(provider) &&
+    const isBuiltInCatalogModel = isConnectVendor(provider) &&
       (catalogModelIdsForVendor(provider).includes(id) || modelAliasNames(provider).some((name) => canonicalizeModelAlias(provider, name) === id));
-    const hideCatalog = !removed || isBareCatalogModel;
+    const isPinOnlyOverlayEntry =
+      existing !== undefined &&
+      Object.entries(existing).every(
+        ([key, value]) => key === "id" || key === "provider" || key === "pinned" || value === undefined,
+      );
+    const hideCatalog = !removed || (isBuiltInCatalogModel && isPinOnlyOverlayEntry);
     if (hideCatalog) {
       // Not an overlay entry here: a catalog model is hidden instead (it cannot be deleted from the catalog).
       const pattern = `${provider}/${id}`;

@@ -464,4 +464,52 @@ else {
     expect(off.code).not.toBe(0);
     expect(efforts.at(0)).toBeUndefined();
   }, 60_000);
+
+  it("forwards --effort high to discovered proxy models without reasoning metadata and honors config thinking off, minimal, and max", async () => {
+    const efforts: unknown[] = [];
+    vi.stubGlobal("fetch", async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        reasoning_effort?: unknown;
+        reasoning?: { effort?: unknown };
+        output_config?: { effort?: unknown };
+      };
+      efforts.push(body.reasoning_effort ?? body.reasoning?.effort ?? body.output_config?.effort);
+      return new Response(JSON.stringify({ error: { message: "scripted refusal" } }), { status: 400 });
+    });
+    // Discovered proxy entry without explicit reasoning metadata must still forward --effort high:
+    const discoveredRegistry = {
+      version: 1,
+      providers: { own: { baseUrl: "https://own.example/v1", auth: { env: "OWN_KEY" } } },
+      models: [{ provider: "own", id: "discovered-proxy-model" }],
+    };
+    await chat(["--backend", "own", "--model", "discovered-proxy-model", "--effort", "high", "hello"], [], {
+      env: { OWN_KEY: "fixture" },
+      registry: discoveredRegistry,
+    });
+    expect(efforts.at(0)).toBe("high");
+
+    // Configured chat.thinking = "off" suppresses effort in line mode:
+    efforts.length = 0;
+    await chat(["--backend", "anthropic", "--model", "claude-opus-5-6", "hello"], [], {
+      keys: ["anthropic.key"],
+      saved: { chat: { thinking: "off" } },
+    });
+    expect(efforts.at(0)).toBeUndefined();
+
+    // Configured chat.thinking = "max" sends "max" on models that support max:
+    efforts.length = 0;
+    await chat(["--backend", "anthropic", "--model", "claude-opus-5-6", "hello"], [], {
+      keys: ["anthropic.key"],
+      saved: { chat: { thinking: "max" } },
+    });
+    expect(efforts.at(0)).toBe("max");
+
+    // Configured chat.thinking = "minimal" is honored in line mode (fits to "low" instead of default "medium" on gpt-5.5):
+    efforts.length = 0;
+    await chat(["--backend", "openai", "--model", "gpt-5.5", "hello"], [], {
+      keys: ["openai.key"],
+      saved: { chat: { thinking: "minimal" } },
+    });
+    expect(efforts.at(0)).toBe("low");
+  }, 60_000);
 });

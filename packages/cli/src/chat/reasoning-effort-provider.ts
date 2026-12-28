@@ -73,15 +73,20 @@ export function createChatReasoningEffortProvider(
   const withEffort = (request: ModelRequest): ModelRequest => {
     const current = route();
     const sped = withSpeed(request, current);
+    const declaredReasoning = current.overlay?.capabilities?.reasoning;
+    const overlayDeclaresEffort =
+      declaredReasoning === false ||
+      current.overlay?.capabilities?.reasoningField === "none" ||
+      Array.isArray(declaredReasoning);
     const explicit = options.overrideExplicitRequestEffort === true ? undefined : sped.reasoningEffort;
-    if (explicit !== undefined && !current.overlay) return sped;
+    if (explicit !== undefined && !overlayDeclaresEffort) return sped;
     const profile = chatModelEffortProfile(current);
     const requested = explicit === "" ? "off" : explicit ?? options.getEffort();
     const chosen = explicit !== undefined || options.getEffortChosen?.() === true;
     const fitted = resolveRouteReasoningEffort(requested, current, chosen);
-    // An explicit launch setting must not bypass the model's declared limits, even on internal calls.
+    // Only suppress or clamp an explicit effort when the registry explicitly declares reasoning limits.
     const effort = fitted === "" && profile.sendsNone ? "none"
-      : fitted ?? (current.overlay ? (profile.levels.length ? undefined : "") : options.getExplicitWireEffort?.());
+      : fitted ?? (overlayDeclaresEffort ? (profile.levels.length ? undefined : "") : options.getExplicitWireEffort?.());
     return effort === undefined ? sped : { ...sped, reasoningEffort: effort };
   };
   const spendBinding = inner[OMEGA_MODEL_PROVIDER_SPEND_BINDING];

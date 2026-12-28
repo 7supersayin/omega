@@ -944,7 +944,15 @@ async function runChatCommand(
   } else if (launchPolicy.requestedMode === undefined) operatorState.permissionMode = managedStartup.settings.modes?.defaultMode ?? operatorState.permissionMode;
   operatorState.permissionMode = carriedSettings().mode ?? operatorState.permissionMode; // `/cd` keeps it
   const isCompanyDefault = activeProfileCache === undefined && (config.permissionMode ?? launchPolicy.requestedMode ?? carriedSettings().mode) === undefined;
-  if (config.thinking === "low" || config.thinking === "medium" || config.thinking === "high" || config.thinking === "xhigh") {
+  if (
+    config.thinking === "off" ||
+    config.thinking === "minimal" ||
+    config.thinking === "low" ||
+    config.thinking === "medium" ||
+    config.thinking === "high" ||
+    config.thinking === "xhigh" ||
+    config.thinking === "max"
+  ) {
     operatorState.effort = config.thinking;
   }
   const launchEffort = resolveLaunchReasoningEffort(args, chatEnv);
@@ -1047,7 +1055,11 @@ async function runChatCommand(
   const saidWithoutEffort = new Set<string>();
   const lineEffortRoute = (): ChatEffortRoute => {
     const authMode = openAiAuthModeFromProvider(lineInnerProvider);
-    const routeVendor = vendorInUse() ?? addedEndpointOf(lineInnerProvider);
+    const fallbackVendor = endpointInUse();
+    const routeVendor =
+      vendorInUse() ??
+      addedEndpointOf(lineInnerProvider) ??
+      (fallbackVendor !== undefined && fallbackVendor !== "echo" && fallbackVendor !== "auto" ? fallbackVendor : undefined);
     return chatEffortRouteFor({
       model,
       providerId: activeProviderId,

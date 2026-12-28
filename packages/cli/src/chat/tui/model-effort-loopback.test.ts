@@ -365,3 +365,75 @@ it("keeps /status and StatusBar effort synced across no-effort model switches, s
     rmSync(root, { recursive: true, force: true });
   }
 }, 60000);
+
+it("honors --effort off in full-screen TUI so no reasoning effort or adaptive thinking is sent on launch", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "omega-tui-effort-off-"));
+  const home = path.join(root, "home");
+  mkdirSync(home);
+  const bodies: Record<string, unknown>[] = [];
+  const server = createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const body = JSON.parse(raw) as Record<string, unknown>;
+    bodies.push(body);
+    const sse = [
+      { type: "message_start", message: { id: "msg_off", type: "message", role: "assistant", content: [], model: body.model, usage: { input_tokens: 10, output_tokens: 1 } } },
+      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "off-reply" } },
+      { type: "content_block_stop", index: 0 },
+      { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 5 } },
+      { type: "message_stop" },
+    ].map((ev) => `event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`).join("");
+    return res.writeHead(200, { "content-type": "text/event-stream" }).end(sse);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as AddressInfo).port;
+  const env: NodeJS.ProcessEnv = {
+    HOME: home,
+    OMEGA_HOME: home,
+    OMEGA_NO_UPDATE_CHECK: "1",
+    ANTHROPIC_API_KEY: "test-key",
+    ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`,
+  };
+  let controller: ReturnType<typeof createLiveTuiController> | undefined;
+  try {
+    controller = createLiveTuiController({
+      workspaceRoot: root,
+      io: { env },
+      args: [
+        "--no-society-auto",
+        "--backend",
+        "anthropic",
+        "--model",
+        "claude-opus-5-6",
+        "--effort",
+        "off",
+        "--brain-dir",
+        path.join(home, "brain"),
+      ],
+    });
+    const status: Partial<TuiStatus> = {};
+    const messages: string[] = [];
+    await controller.start({
+      onMessage: (m) => messages.push(m.text),
+      onStreamDelta: (text) => messages.push(text),
+      onStatus: (next) => Object.assign(status, next),
+      onStreamEnd: () => {},
+      onTool: () => {},
+      onThinking: () => {},
+      onApproval: () => {},
+      onModelOptions: () => {},
+      onExit: () => {},
+    });
+    expect(statusEffortTag(status)).toBe("off");
+    controller.submit("hello off");
+    await vi.waitFor(() => expect(messages.join("")).toContain("off-reply"), 12000);
+    expect(bodies[0]).not.toHaveProperty("thinking");
+    expect(bodies[0]).not.toHaveProperty("output_config");
+  } finally {
+    await controller?.stop();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 60000);

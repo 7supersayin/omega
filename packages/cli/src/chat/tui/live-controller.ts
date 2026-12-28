@@ -5528,11 +5528,17 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         if (kept !== undefined) operatorState.permissionMode = kept.level;
         // Only what the person themselves chooses comes here: Shift+Tab, `/mode` and the page of the levels.
         keepChosenLevel = (level) => { if (options.keepsLevel === true && operatorState.permissionProfile === undefined) keepLevel(levelPlace, level, levelInSettings); };
-        const launchEffort = resolveLaunchReasoningEffort(options.args, options.io.env ?? process.env)?.wire;
-        if (launchEffort !== undefined) {
-          writeEffortPosture(operatorState, applyExplicitEffortPosture(launchEffort));
+        const launchEffort = resolveLaunchReasoningEffort(options.args, options.io.env ?? process.env);
+        if (launchEffort?.wire !== undefined) {
+          writeEffortPosture(operatorState, applyExplicitEffortPosture(launchEffort.wire));
           operatorState.effortChosen = true;
-        } else if (rt.config.thinking !== undefined && !options.args.includes("--effort")) {
+        } else if (launchEffort?.raw === "off" || launchEffort?.raw === "none") {
+          writeEffortPosture(operatorState, applyExplicitEffortPosture("off"));
+          operatorState.effortChosen = true;
+        } else if (
+          rt.config.thinking !== undefined &&
+          !options.args.some((arg) => arg === "--effort" || arg.startsWith("--effort="))
+        ) {
           writeEffortPosture(operatorState, applyExplicitEffortPosture(rt.config.thinking));
         }
         if (
