@@ -28,6 +28,7 @@ import {
 } from "./index.js";
 import { imageTokenUpperBound } from "./image-token-bound.js";
 import { createVertexAnthropicProvider } from "./vertex-anthropic-chat.js";
+import { createRetryingModelProvider } from "./model-retry.js";
 
 const agent: AgentSpec = {
   id: "agent_model_stream",
@@ -828,6 +829,61 @@ describe("ChatCompletionsCompatibleProvider", () => {
       model: "frontier-test",
       finishReasons: ["tool_calls"],
       usage: { total_tokens: 7 }
+    });
+  });
+
+  describe("streams Chat Completions reasoning as it arrives", () => {
+    const streaming = (bodies: string[]) => {
+      let calls = 0;
+      const provider = new ChatCompletionsCompatibleProvider({
+        id: "chat-completions",
+        model: "reasoning-test",
+        baseUrl: "https://example.test/v1",
+        fetch: async () => new Response(bodies[Math.min(calls++, bodies.length - 1)], { status: 200, headers: { "content-type": "text/event-stream" } })
+      });
+      return { provider, calls: () => calls };
+    };
+    const chunk = (delta: object, finish_reason: string | null = null, index = 0) => ({ id: "c", choices: [{ index, delta, finish_reason }] });
+    const read = async (provider: ModelProvider) => {
+      const events: ModelStreamEvent[] = [];
+      for await (const event of provider.stream!({ agent, messages: [{ role: "user", content: "Inspect this." }], tools: [], modalities: ["text"] })) events.push(event);
+      const texts = (kind: string) => events.filter((event) => event.kind === kind).map((event) => event.content);
+      return { events, reasoning: texts("model.stream.reasoning"), answer: texts("model.stream.delta") };
+    };
+
+    it.each([
+      ["reasoning_content", (text: string) => ({ reasoning_content: text })],
+      ["reasoning", (text: string) => ({ reasoning: text })],
+      ["reasoning beside an empty reasoning_content", (text: string) => ({ reasoning_content: "", reasoning: text })],
+      ["reasoning_details", (text: string) => ({ reasoning_details: [{ type: "reasoning.text", index: 0, text }] })],
+      ["a summary in reasoning_details", (text: string) => ({ reasoning_details: [{ type: "reasoning.summary", index: 0, summary: text }] })],
+      ["reasoning and the same text in reasoning_details", (text: string) => ({ reasoning: text, reasoning_details: [{ type: "reasoning.text", index: 0, text }] })]
+    ])("%s, every space and line break kept, once", async (_name, delta) => {
+      const pieces = ["First,", " ", "inspect. ", "\n\n", "Then answer."];
+      const { provider } = streaming([sse([...pieces.map((text) => chunk(delta(text))), chunk({ content: "Done." }, "stop")])]);
+      const { events, reasoning, answer } = await read(provider);
+      expect(reasoning).toEqual(pieces);
+      expect(answer).toEqual(["Done."]);
+      expect(events.find((event) => event.kind === "model.stream.reasoning")?.metadata).toEqual({ source: "chat.completions.reasoning", choiceIndex: 0 });
+      expect((await collectModelStream(events)).content).toBe("Done.");
+    });
+
+    it("joins the pieces of one delta as they are, and sends nothing for a delta without text", async () => {
+      const { provider } = streaming([sse([
+        chunk({ reasoning_details: [{ type: "reasoning.text", text: "in" }, { type: "reasoning.text", text: "spect" }] }),
+        chunk({ reasoning_details: [{ type: "reasoning.encrypted", data: "sealed" }, null] }),
+        chunk({ reasoning_content: "", reasoning: null, reasoning_details: [] }),
+        chunk({ content: "Done." }, "stop")
+      ])]);
+      expect(await read(provider)).toMatchObject({ reasoning: ["inspect"], answer: ["Done."] });
+    });
+
+    it("sends a stream that broke after reasoning only once more, and does not show the reasoning twice", async () => {
+      const cut = `data: ${JSON.stringify(chunk({ reasoning_content: "First, inspect." }))}\n\n`;
+      const { provider, calls } = streaming([cut, sse([chunk({ reasoning_content: "First, inspect." }), chunk({ content: "Done." }, "stop")])]);
+      const retrying = createRetryingModelProvider(provider, { maxRetries: 2, initialDelayMs: 1, maxDelayMs: 1 });
+      expect(await read(retrying)).toMatchObject({ reasoning: ["First, inspect."], answer: ["Done."] });
+      expect(calls()).toBe(2);
     });
   });
 

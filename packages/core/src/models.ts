@@ -9068,6 +9068,21 @@ function extractChatCompletionsReasoningText(
   return "";
 }
 
+/**
+ * The reasoning text one streamed delta adds, exactly as sent: a piece may be only a space or a line break. A server that
+ * sends one text under several names (OpenRouter: `reasoning` and `reasoning_details`) is read once, by the first that has any.
+ */
+function chatCompletionsReasoningDelta(delta: JsonObject | undefined): string {
+  for (const text of [delta?.reasoning_content, delta?.reasoning]) {
+    if (typeof text === "string" && text.length > 0) return text;
+  }
+  if (!Array.isArray(delta?.reasoning_details)) return "";
+  return delta.reasoning_details.map((detail) => {
+    const text = isObject(detail) ? ownField(detail, "text") ?? ownField(detail, "summary") : undefined;
+    return typeof text === "string" ? text : "";
+  }).join("");
+}
+
 function chatCompletionsHasReasoning(message: JsonObject | undefined): boolean {
   if (message === undefined) return false;
   return (typeof message.reasoning_content === "string" && message.reasoning_content.trim().length > 0)
@@ -9198,6 +9213,17 @@ class ChatCompletionStreamState {
       if (Array.isArray(delta?.reasoning_details)) {
         this.sawReasoningDetails = true;
         for (const detail of delta.reasoning_details) this.reasoningDetails.push(detail as JsonValue);
+      }
+      const reasoning = chatCompletionsReasoningDelta(delta);
+      if (reasoning.length > 0) {
+        events.push({
+          kind: "model.stream.reasoning",
+          content: reasoning,
+          metadata: {
+            source: "chat.completions.reasoning",
+            ...(typeof rawChoice.index === "number" ? { choiceIndex: rawChoice.index } : {})
+          }
+        });
       }
       if (Array.isArray(delta?.images)) {
         for (const generated of delta.images) this.images.push(generated as JsonValue);
