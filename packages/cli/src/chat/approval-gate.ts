@@ -794,7 +794,7 @@ function makeChatApproveToolBase(
     const profileToolDecision = activeProfile?.tools !== undefined
       ? profileRule(activeProfile, ruledCall, commands)
       : undefined;
-    const canAsk = io.confirm === undefined ? hasInteractiveApprovalInput(io, isTty) : io.oneShot !== true && io.nobodyAnswers !== true;
+    const canAsk = reachesAPerson(io, isTty);
     // A deny of the person's own that names more since an update stops no script that ran before: it goes on there, and one line says so. A search by a command is refused, because Omega's own search does the same without the closed files.
     const goesPast = profileToolDecision?.decision === "deny" && profileToolDecision.by !== "search" && !canAsk && !isOfCompany(activeProfile) && (request.reason === RULE_NAMES_CALL || profileToolDecision.isNew === true);
     const whose = ownProfileInWords(activeProfile, sandboxScopeFromIo(io) ?? process.cwd(), io.env);
@@ -3350,7 +3350,7 @@ export function chatApprovalRequirement(
 /** The factor a command card names when the only reason it asks is a REDUCED directory. */
 const REDUCED_DIRECTORY_COMMAND_FACTOR = "reduced_directory"; /** In a trusted one: the person refused a team's changes in this turn (declined-write-gate.ts). */ const REFUSED_TEAM_CHANGES_FACTOR = "refused_team_changes";
 /** a low-risk command asked only because this host gives chat's shell no filesystem isolation. */
-const UNCONFINED_SHELL_COMMAND_FACTOR = "unconfined_shell"; const STARTS_POWERSHELL = /(?:^|[\s;&|(/\\"'])(?:powershell|pwsh)(?:\.exe)?(?=["'\s;&|)]|$)/iu;
+export const UNCONFINED_SHELL_COMMAND_FACTOR = "unconfined_shell"; const STARTS_POWERSHELL = /(?:^|[\s;&|(/\\"'])(?:powershell|pwsh)(?:\.exe)?(?=["'\s;&|)]|$)/iu;
 
 
 /**
@@ -4292,6 +4292,11 @@ import { connectorYes, type ConnectorYes } from "./connector-yes.js";
 /** An address that looks as if it held a key of the person's: its card offers no wider yes. */
 const carriesMore = (builtIn: string, request: ToolApprovalRequest): boolean =>
   isWebFetchToolName(builtIn) && assessWebFetchEgress(builtIn, ownField(request, "arguments")).highEntropy;
+
+/** Whether a question of this chat reaches someone who can answer it. */
+export function reachesAPerson(io: ChatCommandIo, isTty: boolean): boolean {
+  return io.confirm === undefined ? hasInteractiveApprovalInput(io, isTty) : io.oneShot !== true && io.nobodyAnswers !== true;
+}
 
 /** A person sits at this chat and can be shown a card: not a script, one prompt given at the start, or a program that answers. */
 function personAnswers(io: ChatCommandIo, isTty: boolean): boolean {

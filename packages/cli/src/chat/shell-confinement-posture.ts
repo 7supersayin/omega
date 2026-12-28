@@ -1,4 +1,5 @@
 import { classifyHardenedCommandRisk, classifyOmegaCommandRisk, rateAskedLine, rateConfinedLine, type LocalSandbox } from "@omega/core";
+import { ownField } from "../own-fields.js";
 
 /** The part of a sandbox confinement report this posture reads: chat's shell and its Linux mount namespace, when reported. */
 export interface ShellMountNamespaceReport {
@@ -65,6 +66,25 @@ export function chatShellConfined(sandbox: LocalSandbox): boolean {
   try {
     const shell = heldShell(sandbox);
     return shell?.writeConfinement === "enforced" && !confinementReportUnconfined({ shell });
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether a confinement report says that the sandbox starts no command at all: `required` where the host lacks a part of the
+ * confinement, or a network rule that the host cannot keep.
+ */
+export function confinementReportRefusesCommands(
+  report: ShellMountNamespaceReport & { readonly shell: { readonly requested?: string }; readonly network?: { readonly enforcement: string } }
+): boolean {
+  return ownField(report, "network")?.enforcement === "refused" || (report.shell.requested === "required" && confinementReportUnconfined(report));
+}
+
+/** {@link confinementReportRefusesCommands} for a sandbox; false where it has no report that can be read. */
+export function chatShellRefusesCommands(sandbox: LocalSandbox): boolean {
+  try {
+    return confinementReportRefusesCommands(sandbox.describeConfinement());
   } catch {
     return false;
   }
