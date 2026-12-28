@@ -100,6 +100,13 @@ export function toolRegistrationSource(tool: ToolDefinition): string {
 
 const mcpToolSchemas = new WeakSet<object>();
 
+/**
+ * The mark at the root of an input schema whose patterns an MCP server wrote and checks itself, with the value "server".
+ * It is part of the schema, so it is still there in the JSON copy that an approval page, a client or a stored approval
+ * holds. Studio sets it on the schemas it hands out (runs/executor.ts), and `omega interrupts` reads it (interrupt-edits.ts).
+ */
+const SERVER_PATTERNS = "x-omega-patterns";
+
 /** `tool`'s input schema, to check its arguments by. An MCP server's is remembered as such for {@link isMcpToolSchema}. */
 export function checkedInputSchema(tool: ToolDefinition): JsonObject {
   const schema = tool.inputSchema;
@@ -109,5 +116,10 @@ export function checkedInputSchema(tool: ToolDefinition): JsonObject {
 
 /** Whether an MCP server wrote this input schema, so its patterns are left to the server. */
 export function isMcpToolSchema(schema: object): boolean {
-  return mcpToolSchemas.has(schema);
+  if (mcpToolSchemas.has(schema)) return true;
+  try {
+    return ownField(schema, SERVER_PATTERNS) === "server";
+  } catch {
+    return false; // unreadable: the check itself refuses it
+  }
 }

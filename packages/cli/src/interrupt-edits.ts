@@ -318,7 +318,8 @@ function validateJsonSchema(
     const maxLen = field(schema, "maxLength");
     if (typeof maxLen === "number" && chars > maxLen) out.push({ path, message: `must have length <= ${maxLen}` });
     const pattern = field(schema, "pattern");
-    if (typeof pattern === "string") {
+    // An MCP server checks its own patterns: Studio marks the schema of such a tool.
+    if (typeof pattern === "string" && field(root, "x-omega-patterns") !== "server") {
       try {
         if (!regExpTest(new RegExp(pattern, "u"), value)) out.push({ path, message: `must match pattern ${pattern}` });
       } catch {
