@@ -15,6 +15,7 @@ import {
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { OneKeyGatewayOutcomeUnknownError } from "@omega/core";
 import { functionModel } from "@omega/core/testing";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { chatTools } from "./agent-runtime.js";
@@ -347,4 +348,19 @@ it("leaves out what git ignores, but not a name that git keeps elsewhere or that
   const { call } = chat();
   expect(await call(names(2).map((name) => writer(name)))).toMatchObject({ ok: true });
   expect(existsSync(path.join(folder, "dist/x.txt"))).toBe(true);
+});
+
+it("asks an agent no second time when the gateway may have run its request", async () => {
+  let tries = 0;
+  const { call } = chat({
+    fails: (part) => {
+      if (part !== "unsure") return undefined;
+      tries += 1;
+      return new OneKeyGatewayOutcomeUnknownError();
+    },
+  });
+  const answer = await call(["good", "unsure"].map((name) => writer(name)));
+  expect(tries).toBe(1);
+  expect(files()).toEqual(["good.js", "main.js"]);
+  expect(answer).toMatchObject({ ok: false, parts: { asked: 2, done: 1 } });
 });

@@ -20,12 +20,13 @@
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { lstat, mkdir, rm } from "node:fs/promises";
 import path from "node:path";
-import type {
-  JsonObject,
-  JsonValue,
-  LocalSandbox,
-  ToolApprovalRequest,
-  ToolDefinition,
+import {
+  isOneKeyFailoverForbidden,
+  type JsonObject,
+  type JsonValue,
+  type LocalSandbox,
+  type ToolApprovalRequest,
+  type ToolDefinition,
 } from "@omega/core";
 import { ownField, regExpTest } from "../own-fields.js";
 import { execFile } from "../own-programs.js";
@@ -659,7 +660,8 @@ export async function startWritingTeam(
       why = `You ended without writing ${firstOf(lacking)}.`;
     } catch (error) {
       if (input.signal?.aborted === true || error instanceof Refused) throw error;
-      if (isInVain(messageOf(error))) throw error;
+      // A request that the one-key gateway may have run is not asked again, as in runMemberWithSecondTry.
+      if (isInVain(messageOf(error)) || isOneKeyFailoverForbidden(error)) throw error;
       await lackingOf();
       why = "Your first try ended with an error.";
     }

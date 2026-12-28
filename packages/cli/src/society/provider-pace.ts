@@ -567,7 +567,7 @@ export function withProviderPace(
   };
   /**
    * Most providers of a chat send a refused request again themselves, and nothing above them hears of it. Such a try gives
-   * its place back like any other, and goes out again when its turn has come.
+   * its place back like any other, and goes out again when its turn has come. `over`: never what a one-key gateway may have run.
    */
   const trying = async (request: ModelRequest) => {
     let place = await placeFor(request);
@@ -581,7 +581,7 @@ export function withProviderPace(
     return {
       step: <T>(step: () => T): T => holdingBack(again, step),
       answers: () => place.answers(),
-      over: (error?: unknown): boolean => place.over(error),
+      over: (error?: unknown): boolean => place.over(error) && !isOneKeyFailoverForbidden(error),
     };
   };
   const { generate, stream } = provider;
@@ -642,3 +642,5 @@ export function withChatProviderPace(
     retries,
   );
 }
+// Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.
+import { isOneKeyFailoverForbidden } from "@omega/core";

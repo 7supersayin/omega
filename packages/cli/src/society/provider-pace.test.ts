@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  createProviderFromModel,
   createRetryingModelProvider,
   createSocietyRunLimiter,
+  isOneKeyFailoverForbidden,
   runElasticSociety,
   isModelTransportFinal,
   ModelProviderHttpError,
@@ -11,7 +13,7 @@ import {
   type ModelRetryOptions,
   withRefusedRetry,
 } from "@omega/core";
-import { tellChatOfWaits } from "../chat/inner-waits.js";
+import { ownCopyOf, tellChatOfWaits } from "../chat/inner-waits.js";
 import { modelRetryOption } from "../chat/retry-policy.js";
 import { wrapCliModelRetry } from "../backend-provider.js";
 import { createSocietyRetryWait, type SocietyRetryWait } from "../chat/tui/society-retry-wait.js";
@@ -19,6 +21,7 @@ import {
   withChatProviderPace,
   asksForLess,
   createProviderPace,
+  type ProviderPace,
   withProviderPace,
 } from "./provider-pace.js";
 
@@ -687,4 +690,65 @@ it("recovers across 16 nested groups after the provider briefly takes only 29 co
     32, 0, 0, 0, 0,
   ]);
   console.info(seen);
+});
+
+describe("behind the one-key gateway", () => {
+  /** A pace that would let every refused call go out once more, as it does for one that went ahead of others in line. */
+  const goesOutAgain = (): ProviderPace => {
+    let refused = 0;
+    return {
+      places: () => 1,
+      inAMinute: () => undefined,
+      asking: () => 0,
+      inLine: () => 0,
+      refusal: () => undefined,
+      take: async () => ({
+        answers: () => undefined,
+        over: (error) => error !== undefined && (refused += 1) <= 1,
+      }),
+    };
+  };
+  for (const method of ["generate", "stream"] as const)
+    it.each([
+      ["rate_limit_exceeded", undefined, 1],
+      ["rate_limit_exceeded", "true", 1],
+      ["not_a_known_code", "false", 1],
+      ["rate_limit_exceeded", "false", 2],
+    ] as const)(
+      `${method}: %s with dispatched %s is sent %i time(s)`,
+      async (code, dispatched, sends) => {
+        const fetch = vi.fn<typeof globalThis.fetch>(
+          async () =>
+            new Response(JSON.stringify({ error: { code, message: "too many requests" } }), {
+              status: 429,
+              headers: {
+                "content-type": "application/json",
+                ...(dispatched === undefined ? {} : { "x-agentcc-dispatched": dispatched }),
+              },
+            }),
+        );
+        const model = createProviderFromModel("futureagi:openai/gpt-4o-mini", {
+          env: {
+            AGENTCC_API_KEY: "sk-agentcc-pace-public-fixture",
+            AGENTCC_BASE_URL: "https://pace.example.invalid/v1",
+          },
+          fetch,
+          retry: false,
+        });
+        const paced = withProviderPace(ownCopyOf(model), () => true, {}, goesOutAgain());
+        const request = {
+          agent: { id: "helper", name: "helper", instructions: "", model: model.id },
+          messages: [{ role: "user", content: "hello" }],
+          tools: [],
+          modalities: ["text"],
+        } as ModelRequest;
+        const call = async (): Promise<void> => {
+          if (method === "generate") await paced.generate(request);
+          else for await (const _event of paced.stream!(request));
+        };
+        const error = await call().catch((failure: unknown) => failure);
+        expect(isOneKeyFailoverForbidden(error)).toBe(sends === 1);
+        expect(fetch).toHaveBeenCalledTimes(sends);
+      },
+    );
 });

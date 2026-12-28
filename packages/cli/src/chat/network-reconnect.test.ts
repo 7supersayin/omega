@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  createProviderFromModel,
+  createRetryingModelProvider,
+  isOneKeyFailoverForbidden,
   MODEL_PROVIDER_OPERATION_DEADLINE_ERROR_CODE,
   MODEL_STREAM_STALLED_ERROR_CODE,
   type ModelProvider,
@@ -390,4 +393,78 @@ describe("network-reconnect", () => {
     expect(calls).toBe(1);
     expect(onWait).not.toHaveBeenCalled();
   });
+});
+
+/** The real one-key transport over a gateway that answers with `dispatched` and then loses the connection. */
+function gatewayCutAfterHeaders(method: "generate" | "stream", dispatched: string | undefined) {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => {
+    const body = new ReadableStream({
+      pull(controller) {
+        controller.error(Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }));
+      },
+    });
+    return new Response(body, {
+      status: 200,
+      headers: {
+        "content-type": method === "stream" ? "text/event-stream" : "application/json",
+        ...(dispatched === undefined ? {} : { "x-agentcc-dispatched": dispatched }),
+      },
+    });
+  });
+  const provider = createProviderFromModel("futureagi:openai/gpt-4o-mini", {
+    env: {
+      AGENTCC_API_KEY: "sk-agentcc-reconnect-public-fixture",
+      AGENTCC_BASE_URL: "https://reconnect.example.invalid/v1",
+    },
+    fetch,
+    retry: false,
+  });
+  return { fetch, provider };
+}
+
+async function failureOf(provider: ModelProvider, method: "generate" | "stream"): Promise<unknown> {
+  try {
+    if (method === "generate") await provider.generate(makeRequest());
+    else for await (const _ of provider.stream!(makeRequest())) void _;
+  } catch (error) {
+    return error;
+  }
+  throw new Error("expected the lost connection");
+}
+
+describe("network-reconnect behind the one-key gateway", () => {
+  for (const method of ["generate", "stream"] as const) {
+    for (const retries of [false, true]) {
+      const layered = (inner: ModelProvider): ModelProvider =>
+        withNetworkReconnect(
+          retries
+            ? createRetryingModelProvider(inner, {
+                maxRetries: 1,
+                baseDelayMs: 0,
+                maxDelayMs: 0,
+                sleep: async () => {},
+              })
+            : inner,
+          { shouldReconnect: () => true, sleep: async () => {} },
+        );
+      const name = `${method}${retries ? " under the transport retry" : ""}`;
+
+      it.each([undefined, "true"])(
+        `${name}: never sends again what the gateway may have dispatched (%s)`,
+        async (dispatched) => {
+          const { fetch, provider } = gatewayCutAfterHeaders(method, dispatched);
+          const error = await failureOf(layered(provider), method);
+          expect(isOneKeyFailoverForbidden(error)).toBe(true);
+          expect(fetch).toHaveBeenCalledTimes(1);
+        },
+      );
+
+      it(`${name}: reconnects when the gateway says that nothing was dispatched`, async () => {
+        const { fetch, provider } = gatewayCutAfterHeaders(method, "false");
+        const error = await failureOf(layered(provider), method);
+        expect(isOneKeyFailoverForbidden(error)).toBe(false);
+        expect(fetch.mock.calls.length).toBeGreaterThan(1);
+      });
+    }
+  }
 });

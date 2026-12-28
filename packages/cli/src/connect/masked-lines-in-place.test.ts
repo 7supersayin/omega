@@ -195,6 +195,8 @@ const NO_NEED: Record<string, string> = {
   "own-memory-keys.ts": "the keys of the memory files themselves",
   "chat/chat-forge-receipts.ts": "names of tools and numbers",
   "chat/deleted-chat-turns.ts": "the names of a chat as its past turns have them, masked there",
+  "chat/files-for-later.ts":
+    "relative workspace paths written by an agent, which have to stay exact",
   "chat/kept-files.ts": "the path of a kept file, which has to stay exact",
   "chat/running-steps.ts": "masks each text of a row before it becomes JSON",
   "chat/tui/kept-steps.ts":

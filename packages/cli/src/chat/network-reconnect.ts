@@ -163,7 +163,7 @@ export function networkReconnectDelayMs(attempt: number): number {
 /**
  * True ONLY for verified, replay-safe network-loss error codes before any model output.
  * Vetoes HTTP responses (1xx–5xx), auth/plan refusals, TLS/cert failures, aborts, header/body read
- * timeouts, `ECONNREFUSED`, loopback hosts, stalls, and dispatched calls.
+ * timeouts, `ECONNREFUSED`, loopback hosts, stalls, and dispatched calls. One-key gateway: `waitBeforeProbe`.
  */
 export function isNetworkDisconnectError(error: unknown): boolean {
   if (error === null || error === undefined) return false;
@@ -307,6 +307,8 @@ function wrapWithNetworkReconnect(
     state: { attempt: number; backoffIndex: number; waitedMs: number },
   ): Promise<boolean> => {
     if (request.signal?.aborted === true) return false;
+    // Behind the one-key gateway a lost connection says nothing about whether the request ran and was billed.
+    if (isOneKeyFailoverForbidden(error)) return false;
     if (!isNetworkDisconnectError(error) || !options.shouldReconnect(request, error)) return false;
     if (!sessionState.succeededOnce && state.attempt >= initialMaxAttempts) return false;
 
@@ -599,3 +601,5 @@ function formatSleepDuration(ms: number): string {
   const minutes = totalMinutes % 60;
   return minutes === 0 ? `${hours}h` : `${hours}h ${minutes}m`;
 }
+// Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.
+import { isOneKeyFailoverForbidden } from "@omega/core";

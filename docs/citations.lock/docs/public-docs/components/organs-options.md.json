@@ -56,7 +56,7 @@
       "packages/core/src/runtime.ts:1914-2107": [{ "text": "* the run and is traced. When absent, only the contract's own readiness is checked: the model, tools", "sha": "af56d2418be2" }],
       "packages/core/src/runtime.ts:2005-2015": [{ "text": "/**", "sha": "b133d27e6232" }],
       "packages/core/src/runtime.ts:4145": [{ "text": "}", "sha": "d10b36aa74a5" }],
-      "packages/core/src/runtime.ts:4209-4276": [{ "text": "isExecutedSpecAdversarialVerify(runAdversarialVerify) &&", "sha": "6ddfb54c6d7d" }],
+      "packages/core/src/runtime.ts:4209-4276": [{ "text": "isExecutedSpecAdversarialVerify(runAdversarialVerify) &&", "sha": "737ebe8826db" }],
       "packages/core/src/runtime.ts:5178-5186": [{ "text": "});", "sha": "74cabe899ba9" }],
       "packages/core/src/runtime.ts:9538": [{ "text": "// being made, not where it's already resolved or hopelessly stuck).", "sha": "d54e66f4cb1b" }],
       "packages/core/src/runtime.ts:9583-9591": [{ "text": "if (this.toolForge !== undefined) {", "sha": "1e8b92de71db" }],

@@ -57,7 +57,7 @@ export interface Chat {
   /** The hooks of the folder run. */
   readonly hasHooks?: boolean;
   /** The model of a part fails with this. */
-  readonly fails?: (part: string) => string | undefined;
+  readonly fails?: (part: string) => string | Error | undefined;
   readonly canWrite?: boolean;
   readonly places?: TeamPlaces;
 }
@@ -119,7 +119,7 @@ export function chatIn(
       if (seen.length > 0 && part !== LOOKS) results.push(JSON.stringify(seen.at(-1)));
       if (part === LOOKS) return "I have looked.";
       const fault = fails(part);
-      if (fault !== undefined) throw new Error(fault);
+      if (fault !== undefined) throw fault instanceof Error ? fault : new Error(fault);
       const step = steps(part, request)[seen.length];
       return step === undefined
         ? "It is written."

@@ -4229,7 +4229,7 @@ export class OmegaRuntime {
       const executedVerificationIsolationPolicy =
         runAdversarialVerify !== undefined && isExecutedSpecAdversarialVerify(runAdversarialVerify)
           ? runAdversarialVerify.isolationUnavailable ?? "block"
-          : "block";
+          : "block"; let executedVerifier: AdversarialVerifier | undefined; // one for the run: it keeps the contract it extracted
       const activeAdversarialVerify: ActiveAdversarialVerifier | undefined = runAdversarialVerify === undefined
         ? undefined
         : isExecutedSpecAdversarialVerify(runAdversarialVerify)
@@ -4264,7 +4264,7 @@ export class OmegaRuntime {
                 : {
                     async verify(verifyInput) {
                       const { createExecutedAdversarialVerifier } = await import("./spec-grounded-verify.js");
-                      return createExecutedAdversarialVerifier({
+                      return (executedVerifier ??= createExecutedAdversarialVerifier({
                     generate: async (messages) => {
                       const response = await generateViaStream(runProvider, {
                         agent: executedSpecVerifierAgent(agent),
@@ -4328,7 +4328,7 @@ export class OmegaRuntime {
                     ...(runAdversarialVerify.onError !== undefined
                       ? { onError: runAdversarialVerify.onError }
                       : {})
-                  }).verify(verifyInput);
+                  })).verify(verifyInput);
                     }
                   }
             }

@@ -149,8 +149,12 @@ export function isAlive(pid: number): boolean {
 
 /** True only when `dir` exists as a real directory and is not a symbolic link. */
 function realDirectory(dir: string): boolean {
-  const info = lstatSync(dir, { throwIfNoEntry: false });
-  return info !== undefined && info.isDirectory() && !info.isSymbolicLink();
+  try {
+    const info = lstatSync(dir, { throwIfNoEntry: false });
+    return info !== undefined && info.isDirectory() && !info.isSymbolicLink();
+  } catch {
+    return false;
+  }
 }
 
 /** The files that agents have written and that are there. One that an agent took away again is none. */

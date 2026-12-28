@@ -2,27 +2,81 @@ import { withoutRepeats } from "../tool-format.js";
 import { omegaDebugEnabled } from "../../debug-receipt-lines.js";
 import { NOT_SAVED_NOW } from "../../session-saves.js";
 import { cellWidth, frameSigns } from "../../cell-width.js";
-import { memo, useMemo } from "react"; import { readInEveryWindow, rolesOf, textOnCard } from "../theme.js"; import { EndRow } from "./EndRow.js";
+import { memo, useMemo } from "react";
+import { readInEveryWindow, rolesOf, textOnCard } from "../theme.js";
+import { EndRow } from "./EndRow.js";
 import { Box, Text } from "ink";
 import { summarizeToolProgressGroup } from "../tool-progress.js";
 import type { TuiMessage, WithTheme } from "../types.js";
 import { Markdown } from "./Markdown.js";
 import { MessageMedia } from "./Picture.js";
 import { extractToolImagePaths, extractUserImagePaths } from "../inline-media.js";
-import { osc8Link, looksLikeDiff, summarizeDiff, diffFileStateLabel, prepareToolDiff, type DiffSummary, type DiffAnnotatedLine, type DiffFileState, type DiffFileSummary } from "../markdown-format.js";
-import { DiffLines } from "./DiffView.js"; import { CARD_SIDES, changedFiles, comparedInWords, diffRows, isWholeFile, plainRows, stateColor, type DiffRow } from "../diff-rows.js"; import { BETWEEN_PLACES, ChangedLine, Counts } from "./ChangedLine.js"; import { changedWords, type Span } from "./changed-words.js"; import { plural } from "../step-words.js";
-import { drawsNothing, oldFailure, screenFailure, screenToolDetail, screenToolLine, screenToolName, screenToolOutcome, type ScreenToolLine } from "../plain-screen.js";
+import {
+  osc8Link,
+  looksLikeDiff,
+  summarizeDiff,
+  diffFileStateLabel,
+  prepareToolDiff,
+  type DiffSummary,
+  type DiffAnnotatedLine,
+  type DiffFileState,
+  type DiffFileSummary,
+} from "../markdown-format.js";
+import { DiffLines } from "./DiffView.js";
+import {
+  CARD_SIDES,
+  changedFiles,
+  comparedInWords,
+  diffRows,
+  isWholeFile,
+  plainRows,
+  stateColor,
+  type DiffRow,
+} from "../diff-rows.js";
+import { BETWEEN_PLACES, ChangedLine, Counts } from "./ChangedLine.js";
+import { changedWords, type Span } from "./changed-words.js";
+import { plural } from "../step-words.js";
+import {
+  drawsNothing,
+  oldFailure,
+  screenFailure,
+  screenToolDetail,
+  screenToolLine,
+  screenToolName,
+  screenToolOutcome,
+  type ScreenToolLine,
+} from "../plain-screen.js";
 import { isLongRun } from "../long-run.js";
-import { deriveTuiToolState, isRefusedLookup } from "../tool-result-status.js"; import { cardState } from "../step-words.js";
+import { deriveTuiToolState, isRefusedLookup } from "../tool-result-status.js";
+import { cardState } from "../step-words.js";
 import { statusToolCardDetail } from "../../status-tool-card-summary.js";
 import { toolCardBody, isOmegaWireEnvelope, formatToolOutput } from "../tool-card-body.js";
 import { commandDiffTints, isFileChangeDiffTool } from "../tool-diff-evidence.js";
-import { noticeHasSurface, SystemNotice } from "./SystemNotice.js"; import { TroubleBlock } from "./surface/TroubleBlock.js"; import { troubleOf } from "../notice-words.js"; import { heardAsAnswer, inRows, insideMargins, pageColumns, unmarked, withoutMark, wordMargins } from "../page.js"; import { InWords } from "./surface/place.js"; import { OmegaPart } from "./surface/OmegaRow.js"; import { YouBlock } from "./surface/YouBlock.js"; import { beginsWithBlock, timeSaid } from "../who-speaks.js";
+import { noticeHasSurface, SystemNotice } from "./SystemNotice.js";
+import { TroubleBlock } from "./surface/TroubleBlock.js";
+import { troubleOf } from "../notice-words.js";
+import {
+  heardAsAnswer,
+  inRows,
+  insideMargins,
+  pageColumns,
+  unmarked,
+  withoutMark,
+  wordMargins,
+} from "../page.js";
+import { InWords } from "./surface/place.js";
+import { OmegaPart } from "./surface/OmegaRow.js";
+import { YouBlock } from "./surface/YouBlock.js";
+import { beginsWithBlock, timeSaid } from "../who-speaks.js";
 import { sanitizeExternalTerminalText } from "../../terminal-text-sanitizer.js";
 import type { JsonObject } from "@omega/core";
-import { ORCHESTRATION_NETWORK_DISABLED_MESSAGE, ORCHESTRATION_OUTCOME_TOOL_NAME } from "../../orchestration-script-outcome.js";
+import {
+  ORCHESTRATION_NETWORK_DISABLED_MESSAGE,
+  ORCHESTRATION_OUTCOME_TOOL_NAME,
+} from "../../orchestration-script-outcome.js";
 import { bidiVisualText } from "../bidi.js";
-import { fileFinder, linkNow, withFiles, type FindFile } from "../answer-files.js"; import { missingOnlyAtTheEnd, useTurnsOver } from "../turns-over.js";
+import { fileFinder, linkNow, withFiles, type FindFile } from "../answer-files.js";
+import { missingOnlyAtTheEnd, useTurnsOver } from "../turns-over.js";
 
 /** What a step printed stands under its line. */
 const OUTPUT_INDENT = 2;
@@ -90,19 +144,32 @@ function summarizeToolRun(tools: readonly { readonly name: string }[]): string {
     : parts.join(" · ");
 }
 
-function sharedExecutionTarget(tools: readonly { readonly executionTarget?: string }[]): string | undefined {
-  const targets = [...new Set(tools.map((tool) => tool.executionTarget).filter((target): target is string => target !== undefined))];
+function sharedExecutionTarget(
+  tools: readonly { readonly executionTarget?: string }[],
+): string | undefined {
+  const targets = [
+    ...new Set(
+      tools
+        .map((tool) => tool.executionTarget)
+        .filter((target): target is string => target !== undefined),
+    ),
+  ];
   return targets.length === 1 ? targets[0] : undefined;
 }
 
 /** Color for an already-classified diff row (ST12 clean card body — headers/meta are dropped upstream). */
 function diffKindColor(theme: WithTheme["theme"], kind: DiffAnnotatedLine["kind"]): string {
   switch (kind) {
-    case "add": return theme.success;
-    case "del": return theme.danger;
-    case "hunk": return theme.accent;
-    case "file": return theme.muted;
-    default: return theme.muted;
+    case "add":
+      return theme.success;
+    case "del":
+      return theme.danger;
+    case "hunk":
+      return theme.accent;
+    case "file":
+      return theme.muted;
+    default:
+      return theme.muted;
   }
 }
 
@@ -111,7 +178,22 @@ function diffKindColor(theme: WithTheme["theme"], kind: DiffAnnotatedLine["kind"
  * kind color. Hunk rows span the gutter (a quiet location separator); content rows show their numbers. This
  * is the Codex-style body — no `--- a/`, `+++ b/`, `index …` noise (dropped by `prepareToolDiff`).
  */
-function ToolDiffRow({ theme, row, gutterWidth, width, file, state, changed }: WithTheme & { readonly row: DiffAnnotatedLine; readonly gutterWidth: number; readonly width: number; readonly file: string | undefined; readonly state: DiffFileState | undefined; readonly changed?: Span | undefined }) {
+function ToolDiffRow({
+  theme,
+  row,
+  gutterWidth,
+  width,
+  file,
+  state,
+  changed,
+}: WithTheme & {
+  readonly row: DiffAnnotatedLine;
+  readonly gutterWidth: number;
+  readonly width: number;
+  readonly file: string | undefined;
+  readonly state: DiffFileState | undefined;
+  readonly changed?: Span | undefined;
+}) {
   // S5 — a multi-file boundary: a compact `── path` separator (bold muted), no line-number gutter.
   if (row.kind === "file") {
     return (
@@ -137,7 +219,10 @@ function ToolDiffRow({ theme, row, gutterWidth, width, file, state, changed }: W
 }
 
 /** The file that the next row belongs to: the one named last above it. */
-function fileOfRow(above: readonly DiffAnnotatedLine[], files: readonly DiffFileSummary[]): { readonly file: string | undefined; readonly state: DiffFileState | undefined } {
+function fileOfRow(
+  above: readonly DiffAnnotatedLine[],
+  files: readonly DiffFileSummary[],
+): { readonly file: string | undefined; readonly state: DiffFileState | undefined } {
   const named = above.filter(({ kind }) => kind === "file").at(-1)?.text;
   const file = named === undefined ? files[0] : files.find(({ path }) => path === named);
   return { file: named ?? file?.path, state: file?.state };
@@ -177,17 +262,32 @@ export interface MessageLineProps extends WithTheme {
  * Tool OUTPUT keeps the single-row cut: aligned listings, logs and diffs read row by row.
  */
 const TUI_CARD_CODE_RE = /\[TUI-[A-Z]+-\d{3}\]/u;
-function isProseFailureCard(failed: boolean, tool: { readonly name?: string | undefined; readonly raw?: string | undefined; readonly summary?: string | undefined }, text: string): boolean {
+function isProseFailureCard(
+  failed: boolean,
+  tool: {
+    readonly name?: string | undefined;
+    readonly raw?: string | undefined;
+    readonly summary?: string | undefined;
+  },
+  text: string,
+): boolean {
   if (!failed) return false;
   const firstLine = text.split("\n", 1)[0] ?? "";
-  return TUI_CARD_CODE_RE.test(firstLine) || isRefusalOrOrchestrationProseCard(tool, firstLine) || (tool.raw === undefined && tool.summary === undefined);
+  return (
+    TUI_CARD_CODE_RE.test(firstLine) ||
+    isRefusalOrOrchestrationProseCard(tool, firstLine) ||
+    (tool.raw === undefined && tool.summary === undefined)
+  );
 }
 
 /** Max tool-output lines shown inline on the card; the rest collapse into a "+N more lines" hint (ST2c). */
 export const TOOL_OUTPUT_MAX = 8;
 
 /** Show the first `max` lines of a block; report how many were omitted. Pure + testable. */
-export function truncateBlock(text: string, max: number): { readonly lines: readonly string[]; readonly omitted: number } {
+export function truncateBlock(
+  text: string,
+  max: number,
+): { readonly lines: readonly string[]; readonly omitted: number } {
   if (text.length === 0) {
     return { lines: [], omitted: 0 };
   }
@@ -203,11 +303,15 @@ function isJsonObject(value: unknown): value is JsonObject {
 }
 
 /** A refused lookup's envelope fields as plain one-line text (terminal sequences removed), when the receipt carries them. */
-function refusalCardFields(receipt: unknown): { readonly cause: string; readonly next: string; readonly code: string } | undefined {
+function refusalCardFields(
+  receipt: unknown,
+): { readonly cause: string; readonly next: string; readonly code: string } | undefined {
   if (!isJsonObject(receipt) || !isJsonObject(receipt.refusal)) return undefined;
   const { cause, next, code } = receipt.refusal;
-  if (typeof cause !== "string" || typeof next !== "string" || typeof code !== "string") return undefined;
-  const plain = (text: string): string => sanitizeExternalTerminalText(text).replace(/\s+/gu, " ").trim();
+  if (typeof cause !== "string" || typeof next !== "string" || typeof code !== "string")
+    return undefined;
+  const plain = (text: string): string =>
+    sanitizeExternalTerminalText(text).replace(/\s+/gu, " ").trim();
   return { cause: plain(cause), next: plain(next), code: plain(code) };
 }
 
@@ -249,23 +353,55 @@ function statusToolBoardTitle(name: string): string {
 /** Internal OSC-8 target handled in fullscreen clicks to expand collapsed steps (same view as Ctrl+O). */
 export const OMEGA_STEPS_HREF = "omega://steps";
 
-function ToolLine({ theme, tool, line, columns, fullscreen = false }: WithTheme & { readonly tool: NonNullable<TuiMessage["tool"]>; readonly line: ScreenToolLine; readonly columns?: number; readonly fullscreen?: boolean }) {
+function ToolLine({
+  theme,
+  tool,
+  line,
+  columns,
+  fullscreen = false,
+}: WithTheme & {
+  readonly tool: NonNullable<TuiMessage["tool"]>;
+  readonly line: ScreenToolLine;
+  readonly columns?: number;
+  readonly fullscreen?: boolean;
+}) {
   const canExpand = fullscreen && ((tool.output?.length ?? 0) > 0 || (tool.raw?.length ?? 0) > 0);
   const label = screenToolName(tool.name);
-  const state = cardState(tool), failed = state === "failed";
+  const state = cardState(tool),
+    failed = state === "failed";
   const media = useMemo(() => extractToolImagePaths(tool), [tool]);
   const files = media.length > 0 ? fileFinder() : undefined;
   return (
     <Box flexDirection="column">
       <Text wrap="wrap">
-        <Text color={failed ? theme.danger : state === "unclear" ? theme.warn : theme.success} bold>{failed ? "✗ " : state === "unclear" ? "· " : "✓ "}</Text>
-        <Text color={theme.accent} bold>{canExpand ? osc8Link(label, OMEGA_STEPS_HREF) : label}</Text>
-        {line.detail !== undefined ? <Text color={readInEveryWindow(theme.muted)}>{` · ${line.detail}`}</Text> : null}
-        {line.outcome !== undefined ? <Text color={failed ? theme.danger : theme.muted}>{` · ${line.outcome}`}</Text> : null}
-        {tool.elapsedMs !== undefined ? <Text color={theme.dim}>{`  ${fmtElapsed(tool.elapsedMs)}`}</Text> : null}
-        {tool.executionTarget !== undefined ? <Text color={theme.dim}>{` · on remote workspace ${tool.executionTarget}`}</Text> : null}
+        <Text color={failed ? theme.danger : state === "unclear" ? theme.warn : theme.success} bold>
+          {failed ? "✗ " : state === "unclear" ? "· " : "✓ "}
+        </Text>
+        <Text color={theme.accent} bold>
+          {canExpand ? osc8Link(label, OMEGA_STEPS_HREF) : label}
+        </Text>
+        {line.detail !== undefined ? (
+          <Text color={readInEveryWindow(theme.muted)}>{` · ${line.detail}`}</Text>
+        ) : null}
+        {line.outcome !== undefined ? (
+          <Text color={failed ? theme.danger : theme.muted}>{` · ${line.outcome}`}</Text>
+        ) : null}
+        {tool.elapsedMs !== undefined ? (
+          <Text color={theme.dim}>{`  ${fmtElapsed(tool.elapsedMs)}`}</Text>
+        ) : null}
+        {tool.executionTarget !== undefined ? (
+          <Text color={theme.dim}>{` · on remote workspace ${tool.executionTarget}`}</Text>
+        ) : null}
       </Text>
-      {media.length > 0 ? <MessageMedia theme={theme} refs={media} files={files} columns={columns ?? 80} indent={OUTPUT_INDENT} /> : null}
+      {media.length > 0 ? (
+        <MessageMedia
+          theme={theme}
+          refs={media}
+          files={files}
+          columns={columns ?? 80}
+          indent={OUTPUT_INDENT}
+        />
+      ) : null}
     </Box>
   );
 }
@@ -275,23 +411,45 @@ function ToolLine({ theme, tool, line, columns, fullscreen = false }: WithTheme 
 const NO_FILES: FindFile = () => undefined;
 
 /** A finished answer: the files that it names are looked up once, and again when it is drawn anew; for one with a picture also when a turn ends. */
-function Answer({ theme, text, columns, wholeCode }: WithTheme & { readonly text: string; readonly columns: number | undefined; readonly wholeCode: boolean }) {
-  const over = useTurnsOver(text.includes("![")); const files = useMemo(() => missingOnlyAtTheEnd(fileFinder() ?? NO_FILES), [text, over]);
-  return <Markdown theme={theme} text={text} files={files} wholeCode={wholeCode} {...(columns !== undefined ? { columns } : {})} />;
+function Answer({
+  theme,
+  text,
+  columns,
+  wholeCode,
+}: WithTheme & {
+  readonly text: string;
+  readonly columns: number | undefined;
+  readonly wholeCode: boolean;
+}) {
+  const over = useTurnsOver(text.includes("!["));
+  const files = useMemo(() => missingOnlyAtTheEnd(fileFinder() ?? NO_FILES), [text, over]);
+  return (
+    <Markdown
+      theme={theme}
+      text={text}
+      files={files}
+      wholeCode={wholeCode}
+      {...(columns !== undefined ? { columns } : {})}
+    />
+  );
 }
 
 /** A row that closes a turn names a file shortly; `files` has the whole name of each. */
 function finderOfRow(files: TuiMessage["files"]): FindFile | undefined {
   const find = files === undefined ? undefined : fileFinder();
-  return find === undefined ? undefined : (name) => {
-    const file = files!.find((one) => one.name === name);
-    return file === undefined ? undefined : find(file.path);
-  };
+  return find === undefined
+    ? undefined
+    : (name) => {
+        const file = files!.find((one) => one.name === name);
+        return file === undefined ? undefined : find(file.path);
+      };
 }
 
 /** Its words, each file that is there as a link. */
 function rowWords(line: string, find: FindFile | undefined) {
-  return withFiles(line, find).map(({ text, href }) => href === undefined ? text : osc8Link(text, href)).join("");
+  return withFiles(line, find)
+    .map(({ text, href }) => (href === undefined ? text : osc8Link(text, href)))
+    .join("");
 }
 
 /** The changed lines without those around them; a quiet row where others lie between two. */
@@ -310,18 +468,43 @@ function onlyChanged(rows: readonly DiffRow[]): readonly DiffRow[] {
 }
 
 /** What a message changed, under the row that closes it: the lines of a few files, or the names of many, and never more rows than `most`. */
-function ChangesInChat({ theme, changes, columns }: WithTheme & { readonly changes: NonNullable<TuiMessage["changes"]>; readonly columns: number }) {
+function ChangesInChat({
+  theme,
+  changes,
+  columns,
+}: WithTheme & { readonly changes: NonNullable<TuiMessage["changes"]>; readonly columns: number }) {
   const { most } = changes;
   const width = Math.max(20, columns);
   const files = changes.files.filter(({ added, removed }) => added + removed > 0);
   const withLines = files.length > 0 && files.every(({ diff }) => diff !== undefined);
   const nameWidth = Math.max(0, ...files.map(({ name }) => name.length));
   const rows = files.flatMap((file) => {
-    const head = files.length === 1 ? [] : [
-      <Text key={file.name} wrap="truncate-end" color={readInEveryWindow(theme.muted)}>{withLines ? file.name : file.name.padEnd(nameWidth)}{"  "}<Counts theme={theme} {...file} /></Text>
+    const head =
+      files.length === 1
+        ? []
+        : [
+            <Text key={file.name} wrap="truncate-end" color={readInEveryWindow(theme.muted)}>
+              {withLines ? file.name : file.name.padEnd(nameWidth)}
+              {"  "}
+              <Counts theme={theme} {...file} />
+            </Text>,
+          ];
+    const lines = withLines
+      ? onlyChanged(diffRows(changedFiles(file.diff!), width, file.hasNumbers === false))
+      : [];
+    return [
+      ...head,
+      ...lines.map((row, index) => (
+        <DiffLines
+          key={`${file.name} ${index}`}
+          theme={theme}
+          rows={[row]}
+          width={width}
+          indent={0}
+          file={file.name}
+        />
+      )),
     ];
-    const lines = withLines ? onlyChanged(diffRows(changedFiles(file.diff!), width, file.hasNumbers === false)) : [];
-    return [...head, ...lines.map((row, index) => <DiffLines key={`${file.name} ${index}`} theme={theme} rows={[row]} width={width} indent={0} file={file.name} />)];
   });
   // What does not fit is begun only: a long change must not push the answer away.
   const shown = rows.length > most ? rows.slice(0, Math.floor(most / 2)) : rows;
@@ -329,13 +512,31 @@ function ChangesInChat({ theme, changes, columns }: WithTheme & { readonly chang
   return (
     <Box flexDirection="column">
       {shown}
-      {more === 0 ? null : <Text wrap="truncate-end" color={readInEveryWindow(theme.muted)}>{`${plural(more, withLines ? "more row" : "more file")} · Down, then "Files of this chat"`}</Text>}
+      {more === 0 ? null : (
+        <Text
+          wrap="truncate-end"
+          color={readInEveryWindow(theme.muted)}
+        >{`${plural(more, withLines ? "more row" : "more file")} · Down, then "Files of this chat"`}</Text>
+      )}
     </Box>
   );
 }
 
 const UNDO_TAIL = " · /undo takes it back";
-function RunRow({ theme, message, columns, isFirst, isLow, fullscreen = false }: WithTheme & { readonly message: TuiMessage; readonly columns: number; /** The name of Omega stands right above. */ readonly isFirst: boolean; /** A window of few rows has none for the changed lines: they would push the answer out at the top. */ readonly isLow: boolean; readonly fullscreen?: boolean }) {
+function RunRow({
+  theme,
+  message,
+  columns,
+  isFirst,
+  isLow,
+  fullscreen = false,
+}: WithTheme & {
+  readonly message: TuiMessage;
+  readonly columns: number /** The name of Omega stands right above. */;
+  readonly isFirst: boolean /** A window of few rows has none for the changed lines: they would push the answer out at the top. */;
+  readonly isLow: boolean;
+  readonly fullscreen?: boolean;
+}) {
   const find = useMemo(() => finderOfRow(message.files), [message]);
   const withUndo =
     fullscreen &&
@@ -346,38 +547,70 @@ function RunRow({ theme, message, columns, isFirst, isLow, fullscreen = false }:
     cellWidth(message.text) + cellWidth(UNDO_TAIL) <= columns
       ? `${message.text}${UNDO_TAIL}`
       : message.text;
-  const showChanges = message.changes !== undefined && !isLow && !(fullscreen && message.changes.files.length > 4);
+  const showChanges =
+    message.changes !== undefined && !isLow && !(fullscreen && message.changes.files.length > 4);
   return (
     <Box flexDirection="column" marginTop={isFirst || message.id.startsWith("run-time-") ? 0 : 1}>
       <EndRow theme={theme} text={withUndo} draw={(words) => rowWords(words, find)}>
-        {showChanges ? <ChangesInChat theme={theme} changes={message.changes!} columns={columns} /> : null}
+        {showChanges ? (
+          <ChangesInChat theme={theme} changes={message.changes!} columns={columns} />
+        ) : null}
       </EndRow>
     </Box>
   );
 }
 
 /** What `/diff` found, whole: each file with its counts over its lines. */
-function WholeDiff({ theme, diff, label, columns, isFirst }: WithTheme & { readonly diff: string; readonly label: string; readonly columns: number; /** The name of Omega stands above it, or beside its first row. */ readonly isFirst: boolean }) {
+function WholeDiff({
+  theme,
+  diff,
+  label,
+  columns,
+  isFirst,
+}: WithTheme & {
+  readonly diff: string;
+  readonly label: string;
+  readonly columns: number /** The name of Omega stands above it, or beside its first row. */;
+  readonly isFirst: boolean;
+}) {
   const files = changedFiles(diff);
   const find = fileFinder();
   const width = Math.max(20, columns);
   return (
     <Box flexDirection="column" marginTop={isFirst ? 0 : 1}>
-      <Text bold wrap="truncate-end" color={textOnCard(theme)}>{`Changed${comparedInWords(label)}: ${plural(files.length, "file")}`}</Text>
+      <Text
+        bold
+        wrap="truncate-end"
+        color={textOnCard(theme)}
+      >{`Changed${comparedInWords(label)}: ${plural(files.length, "file")}`}</Text>
       {files.map((file, index) => {
         const labelText = file.oldPath === undefined ? file.path : `${file.oldPath} → ${file.path}`;
         const href = find?.(file.path)?.href;
         return (
           <Box key={index} flexDirection="column" marginTop={1}>
             <Text wrap="truncate-end">
-              <Text color={theme.accent} bold underline={href !== undefined && !rolesOf(theme).hasColour}>
+              <Text
+                color={theme.accent}
+                bold
+                underline={href !== undefined && !rolesOf(theme).hasColour}
+              >
                 {href !== undefined ? osc8Link(labelText, href) : labelText}
               </Text>
               {"  "}
               <Counts theme={theme} {...file} />
-              {file.state === "edited" ? null : <Text color={stateColor(theme, file.state)}>{`  ${diffFileStateLabel(file.state).verb.toLowerCase()}`}</Text>}
+              {file.state === "edited" ? null : (
+                <Text
+                  color={stateColor(theme, file.state)}
+                >{`  ${diffFileStateLabel(file.state).verb.toLowerCase()}`}</Text>
+              )}
             </Text>
-            <DiffLines theme={theme} rows={plainRows(diffRows([file], width))} width={width} indent={0} file={file.path} />
+            <DiffLines
+              theme={theme}
+              rows={plainRows(diffRows([file], width))}
+              width={width}
+              indent={0}
+              file={file.path}
+            />
           </Box>
         );
       })}
@@ -413,7 +646,10 @@ function DiffSummaryHeader({ theme, summary }: WithTheme & { readonly summary: D
         return (
           <Box key={i}>
             <Text color={stateColor(theme, f.state)} bold>{`${glyph} ${verb} `}</Text>
-            <Text color={href !== undefined ? theme.accent : theme.text} underline={href !== undefined && !rolesOf(theme).hasColour}>
+            <Text
+              color={href !== undefined ? theme.accent : theme.text}
+              underline={href !== undefined && !rolesOf(theme).hasColour}
+            >
               {href !== undefined ? osc8Link(label, href) : label}
             </Text>
             {hasCounts ? (
@@ -435,13 +671,26 @@ function thoughtDurationLabel(durationMs: number | undefined): string {
   return seconds < 10 ? `${seconds.toFixed(1)}s` : `${Math.round(seconds)}s`;
 }
 
-function ThoughtRow({ theme, text, durationMs, expanded }: WithTheme & { readonly text: string; readonly durationMs?: number; readonly expanded: boolean }) {
+function ThoughtRow({
+  theme,
+  text,
+  durationMs,
+  expanded,
+}: WithTheme & {
+  readonly text: string;
+  readonly durationMs?: number;
+  readonly expanded: boolean;
+}) {
   return (
     <Box flexDirection="column" marginBottom={1}>
       <Text color={theme.muted} wrap="truncate-end">
         {`Thought for ${thoughtDurationLabel(durationMs)}${expanded ? "" : " · Ctrl-T to inspect"}`}
       </Text>
-      {expanded ? <Text color={theme.muted} wrap="wrap">{text}</Text> : null}
+      {expanded ? (
+        <Text color={theme.muted} wrap="wrap">
+          {text}
+        </Text>
+      ) : null}
     </Box>
   );
 }
@@ -459,15 +708,26 @@ export function messageHasReference(text: string): boolean {
 
 /** Steps, thoughts, code and tables stand one empty row below the name; a sentence directly under it. The other rows bring their own empty row. */
 const needsRowBelowName = (message: TuiMessage, fullscreen = false): boolean =>
-  message.role === "assistant" ? ((!fullscreen || omegaDebugEnabled(process.env)) && (message.reasoning ?? "") !== "") || beginsWithBlock(message.text)
-    : message.role === "tool" && (message.toolGroup !== undefined || message.tool === undefined || screenToolLine(message.tool) !== undefined);
+  message.role === "assistant"
+    ? ((!fullscreen || omegaDebugEnabled(process.env)) && (message.reasoning ?? "") !== "") ||
+      beginsWithBlock(message.text)
+    : message.role === "tool" &&
+      (message.toolGroup !== undefined ||
+        message.tool === undefined ||
+        screenToolLine(message.tool) !== undefined);
 
 /**
  * One transcript entry. What the person said is a block of its own, with their name; the first thing of Omega after it has the name of
  * Omega above. Omega's words are plain text between the margins, with no sign in front of a line, so that they can be copied; everything
  * beside them is quiet.
  */
-export const MessageLine = memo(function MessageLine({ message: given, columns, beginsOmega = false, isLow = false, ...rest }: MessageLineProps) {
+export const MessageLine = memo(function MessageLine({
+  message: given,
+  columns,
+  beginsOmega = false,
+  isLow = false,
+  ...rest
+}: MessageLineProps) {
   const message = useMemo(() => unmarked(given), [given]);
   const saysWho = rest.saysWho === true;
   if (message.role === "user") {
@@ -475,10 +735,27 @@ export const MessageLine = memo(function MessageLine({ message: given, columns, 
     const files = media.length > 0 && !saysWho ? fileFinder() : undefined;
     return (
       <Box marginTop={1} flexDirection="column">
-        <YouBlock theme={rest.theme} columns={columns} text={message.text} time={timeSaid(message.at)} isLow={isLow} saysWho={saysWho} note={deliveryLabel(message.delivery)} />
+        <YouBlock
+          theme={rest.theme}
+          columns={columns}
+          text={message.text}
+          time={timeSaid(message.at)}
+          isLow={isLow}
+          saysWho={saysWho}
+          note={deliveryLabel(message.delivery)}
+        />
         {media.length > 0 && files !== undefined ? (
-          <Box flexDirection="column" {...(columns === undefined ? {} : { width: columns })} {...wordMargins(columns)}>
-            <MessageMedia theme={rest.theme} refs={media} files={files} columns={insideMargins(columns ?? 80)} />
+          <Box
+            flexDirection="column"
+            {...(columns === undefined ? {} : { width: columns })}
+            {...wordMargins(columns)}
+          >
+            <MessageMedia
+              theme={rest.theme}
+              refs={media}
+              files={files}
+              columns={insideMargins(columns ?? 80)}
+            />
           </Box>
         ) : null}
       </Box>
@@ -486,47 +763,104 @@ export const MessageLine = memo(function MessageLine({ message: given, columns, 
   }
   // A chat that is read aloud says the name in words before every answer.
   const hasName = beginsOmega && !saysWho;
-  const isOnSurface = hasName && (message.role === "system" ? noticeHasSurface(message, (rest.outputMax ?? TOOL_OUTPUT_MAX) > TOOL_OUTPUT_MAX) : message.role === "assistant" && /^\s*(?:```|~~~)/u.test(message.text) && (message.reasoning ?? "") === "");
+  const isOnSurface =
+    hasName &&
+    (message.role === "system"
+      ? noticeHasSurface(message, (rest.outputMax ?? TOOL_OUTPUT_MAX) > TOOL_OUTPUT_MAX)
+      : message.role === "assistant" &&
+        /^\s*(?:```|~~~)/u.test(message.text) &&
+        (message.reasoning ?? "") === "");
   const width = columns === undefined ? {} : { columns: insideMargins(columns) };
-  const body = <MessageBody {...rest} message={message} {...width} underName={hasName} isLow={isLow} />;
+  const body = (
+    <MessageBody {...rest} message={message} {...width} underName={hasName} isLow={isLow} />
+  );
   if (columns === undefined && !hasName) return body;
   return (
-    <Box flexDirection="column" {...(columns === undefined ? {} : { width: columns })} {...wordMargins(columns)}>
+    <Box
+      flexDirection="column"
+      {...(columns === undefined ? {} : { width: columns })}
+      {...wordMargins(columns)}
+    >
       <InWords columns={columns ?? 80}>
-        {hasName ? <Box marginTop={1} flexDirection="column"><OmegaPart theme={rest.theme} isApart={isOnSurface || needsRowBelowName(message, rest.fullscreen === true)} wordsAt={isOnSurface && !isLow && rolesOf(rest.theme).hasSurfaces ? 1 : 0}>{body}</OmegaPart></Box> : body}
+        {hasName ? (
+          <Box marginTop={1} flexDirection="column">
+            <OmegaPart
+              theme={rest.theme}
+              isApart={isOnSurface || needsRowBelowName(message, rest.fullscreen === true)}
+              wordsAt={isOnSurface && !isLow && rolesOf(rest.theme).hasSurfaces ? 1 : 0}
+            >
+              {body}
+            </OmegaPart>
+          </Box>
+        ) : (
+          body
+        )}
       </InWords>
     </Box>
   );
 });
 
 /** Everything but the person's words, in the `columns` between the margins. */
-function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, plain = false, fullscreen = false, progressGrouping = true, saysWho = false, underHeader = false, underAnswer = false, underName = false, isLow = false }: MessageLineProps & { readonly underName?: boolean }) {
+function MessageBody({
+  theme,
+  message,
+  outputMax = TOOL_OUTPUT_MAX,
+  columns,
+  plain = false,
+  fullscreen = false,
+  progressGrouping = true,
+  saysWho = false,
+  underHeader = false,
+  underAnswer = false,
+  underName = false,
+  isLow = false,
+}: MessageLineProps & { readonly underName?: boolean }) {
   if (message.role === "assistant") {
     const old = outputMax > TOOL_OUTPUT_MAX || plain ? undefined : oldFailure(message);
     if (old !== undefined)
       return (
         <Box flexDirection="column">
-          <Box marginTop={1} flexDirection="column"><TroubleBlock theme={theme} {...troubleOf(message, old.failure)} isLow={isLow} /></Box>
-          {old.rest === "" ? null : <Box flexDirection="column" marginTop={1}><Answer theme={theme} text={old.rest} columns={columns} wholeCode={!fullscreen} /></Box>}
+          <Box marginTop={1} flexDirection="column">
+            <TroubleBlock theme={theme} {...troubleOf(message, old.failure)} isLow={isLow} />
+          </Box>
+          {old.rest === "" ? null : (
+            <Box flexDirection="column" marginTop={1}>
+              <Answer theme={theme} text={old.rest} columns={columns} wholeCode={!fullscreen} />
+            </Box>
+          )}
         </Box>
       );
     return (
       <Box flexDirection="column" marginTop={underName ? 0 : 1}>
         {saysWho ? <Text color={theme.text}>Omega:</Text> : null}
-        {message.reasoning !== undefined && message.reasoning.length > 0 && (!fullscreen || omegaDebugEnabled(process.env)) ? (
+        {message.reasoning !== undefined &&
+        message.reasoning.length > 0 &&
+        (!fullscreen || omegaDebugEnabled(process.env)) ? (
           <ThoughtRow
             theme={theme}
             text={message.reasoning}
-            {...(message.reasoningDurationMs !== undefined ? { durationMs: message.reasoningDurationMs } : {})}
+            {...(message.reasoningDurationMs !== undefined
+              ? { durationMs: message.reasoningDurationMs }
+              : {})}
             expanded={false}
           />
         ) : null}
-        {outputMax > TOOL_OUTPUT_MAX && !fullscreen && messageHasReference(message.text)
-          ? <Text color={theme.muted}>/links · open or copy references</Text> : null}
+        {outputMax > TOOL_OUTPUT_MAX && !fullscreen && messageHasReference(message.text) ? (
+          <Text color={theme.muted}>/links · open or copy references</Text>
+        ) : null}
         {plain ? (
-          <Box {...(columns !== undefined ? { width: pageColumns(columns) } : {})}><Text wrap="wrap">{bidiVisualText(withoutMark(saysWho ? heardAsAnswer(message.text) : message.text))}</Text></Box>
+          <Box {...(columns !== undefined ? { width: pageColumns(columns) } : {})}>
+            <Text wrap="wrap">
+              {bidiVisualText(withoutMark(saysWho ? heardAsAnswer(message.text) : message.text))}
+            </Text>
+          </Box>
         ) : (
-          <Answer theme={theme} text={saysWho ? heardAsAnswer(message.text) : message.text} columns={columns} wholeCode={!fullscreen} />
+          <Answer
+            theme={theme}
+            text={saysWho ? heardAsAnswer(message.text) : message.text}
+            columns={columns}
+            wholeCode={!fullscreen}
+          />
         )}
       </Box>
     );
@@ -537,13 +871,24 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
       const state = deriveTuiToolState(tool);
       return state === tool.state ? tool : { ...tool, state };
     });
-    const group = fullscreen && outputMax <= TOOL_OUTPUT_MAX
-      ? rawGroup.filter((tool) => tool.state === "failed" || (tool.name !== "load_skill" && tool.name !== "tool_search"))
-      : rawGroup;
+    const group =
+      fullscreen && outputMax <= TOOL_OUTPUT_MAX
+        ? rawGroup.filter(
+            (tool) =>
+              tool.state === "failed" ||
+              (tool.name !== "load_skill" && tool.name !== "tool_search"),
+          )
+        : rawGroup;
     if (group.length === 0) return null;
     // In the full screen a long run that is closed is one line, however many steps it has; what failed in it is counted there.
-    const isOneLine = fullscreen && progressGrouping && outputMax <= TOOL_OUTPUT_MAX && isLongRun(message);
-    if (!isOneLine && (!progressGrouping || outputMax > TOOL_OUTPUT_MAX || group.some((tool) => tool.state !== "ok"))) {
+    const isOneLine =
+      fullscreen && progressGrouping && outputMax <= TOOL_OUTPUT_MAX && isLongRun(message);
+    if (
+      !isOneLine &&
+      (!progressGrouping ||
+        outputMax > TOOL_OUTPUT_MAX ||
+        group.some((tool) => tool.state !== "ok"))
+    ) {
       return (
         <Box flexDirection="column">
           {group.map((tool, index) => (
@@ -553,7 +898,17 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
               outputMax={outputMax}
               {...(columns !== undefined ? { columns } : {})}
               {...(fullscreen ? { fullscreen: true } : {})}
-              message={{ id: `${message.id}-${index}`, role: "tool", text: tool.detail ?? "", tool: outputMax > TOOL_OUTPUT_MAX && tool.output === undefined && tool.summary !== undefined ? { ...tool, output: tool.summary } : tool }}
+              message={{
+                id: `${message.id}-${index}`,
+                role: "tool",
+                text: tool.detail ?? "",
+                tool:
+                  outputMax > TOOL_OUTPUT_MAX &&
+                  tool.output === undefined &&
+                  tool.summary !== undefined
+                    ? { ...tool, output: tool.summary }
+                    : tool,
+              }}
             />
           ))}
         </Box>
@@ -569,50 +924,98 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
     // Always name the members (path + one-line summary). Hiding them behind a bare
     // "Explored 3 reads" made a basic "what's in these files" turn look empty.
     // Full output bodies still live on standalone cards / `/verbose`.
-    const hasDetails = isOneLine || group.some((t) => (t.output !== undefined && t.output.length > 0) || (t.raw !== undefined && t.raw.length > 0));
+    const hasDetails =
+      isOneLine ||
+      group.some(
+        (t) =>
+          (t.output !== undefined && t.output.length > 0) ||
+          (t.raw !== undefined && t.raw.length > 0),
+      );
     return (
       <Box flexDirection="column">
         <Text wrap="truncate-end">
-          <Text color={theme.success} bold>{"✓ "}</Text>
+          <Text color={theme.success} bold>
+            {"✓ "}
+          </Text>
           <Text color={theme.accent}>{grp.title}</Text>
           <Text color={readInEveryWindow(theme.muted)}>{` ${summary}`}</Text>
           {failed > 0 ? <Text color={theme.danger}>{` · ${failed} failed`}</Text> : null}
           {elapsed !== undefined ? <Text color={theme.dim}>{` · ${elapsed}`}</Text> : null}
-          {hasDetails ? <Text color={theme.dim}>{fullscreen && !plain ? ` · ${osc8Link("Ctrl+O details", OMEGA_STEPS_HREF)}` : " · Ctrl+O details"}</Text> : null}
-          {executionTarget !== undefined ? <Text color={theme.dim}>{` · on remote workspace ${executionTarget}`}</Text> : null}
+          {hasDetails ? (
+            <Text color={theme.dim}>
+              {fullscreen && !plain
+                ? ` · ${osc8Link("Ctrl+O details", OMEGA_STEPS_HREF)}`
+                : " · Ctrl+O details"}
+            </Text>
+          ) : null}
+          {executionTarget !== undefined ? (
+            <Text color={theme.dim}>{` · on remote workspace ${executionTarget}`}</Text>
+          ) : null}
         </Text>
-        {isOneLine ? null : group.map((tool, index) => {
-          const detail = displayToolDetail(tool.name, tool.detail);
-          const outcome = screenToolOutcome(tool.name, tool.summary);
-          return (
-            <Box key={index} paddingLeft={2}>
-              <Text wrap="truncate-end">
-                <Text color={theme.accent}>{screenToolName(tool.name)}</Text>
-                {detail !== undefined ? <Text color={readInEveryWindow(theme.muted)}>{` ${detail}`}</Text> : null}
-                {outcome !== undefined ? <Text color={theme.dim}>{` · ${outcome}`}</Text> : null}
-                {tool.executionTarget !== undefined ? <Text color={theme.dim}>{` · on remote workspace ${tool.executionTarget}`}</Text> : null}
-              </Text>
-            </Box>
-          );
-        })}
+        {isOneLine
+          ? null
+          : group.map((tool, index) => {
+              const detail = displayToolDetail(tool.name, tool.detail);
+              const outcome = screenToolOutcome(tool.name, tool.summary);
+              return (
+                <Box key={index} paddingLeft={2}>
+                  <Text wrap="truncate-end">
+                    <Text color={theme.accent}>{screenToolName(tool.name)}</Text>
+                    {detail !== undefined ? (
+                      <Text color={readInEveryWindow(theme.muted)}>{` ${detail}`}</Text>
+                    ) : null}
+                    {outcome !== undefined ? (
+                      <Text color={theme.dim}>{` · ${outcome}`}</Text>
+                    ) : null}
+                    {tool.executionTarget !== undefined ? (
+                      <Text
+                        color={theme.dim}
+                      >{` · on remote workspace ${tool.executionTarget}`}</Text>
+                    ) : null}
+                  </Text>
+                </Box>
+              );
+            })}
       </Box>
     );
   }
 
   if (message.role === "tool" && message.tool !== undefined) {
     // A step that has something to read: its line (how it ended, what it was, for how long), and what it printed under it.
-    const state = cardState(message.tool), failed = state === "failed";
-    if (fullscreen && !failed && outputMax <= TOOL_OUTPUT_MAX && (message.tool.name === "load_skill" || message.tool.name === "tool_search")) return null;
+    const state = cardState(message.tool),
+      failed = state === "failed";
+    if (
+      fullscreen &&
+      !failed &&
+      outputMax <= TOOL_OUTPUT_MAX &&
+      (message.tool.name === "load_skill" || message.tool.name === "tool_search")
+    )
+      return null;
     // A refused lookup (session_search / recall: query too broad or empty) is a settled call, not an error:
     // it takes a neutral glyph and colour, neither the red failure state nor the green success tick.
-    const receiptObject = !failed && message.tool.raw !== undefined ? parseReceiptObject(message.tool.raw) : undefined;
-    const refused = receiptObject !== undefined && isRefusedLookup(message.tool.name, receiptObject);
+    const receiptObject =
+      !failed && message.tool.raw !== undefined ? parseReceiptObject(message.tool.raw) : undefined;
+    const refused =
+      receiptObject !== undefined && isRefusedLookup(message.tool.name, receiptObject);
     // A refusal card: the cause and the next step as plain text that wraps at the view width, the code small.
     const refusal = refused ? refusalCardFields(receiptObject) : undefined;
-    const statusColor = failed ? theme.danger : refused || state === "unclear" ? theme.warn : theme.success;
+    const statusColor = failed
+      ? theme.danger
+      : refused || state === "unclear"
+        ? theme.warn
+        : theme.success;
     const verboseCard = outputMax > TOOL_OUTPUT_MAX;
     const line = verboseCard || refused ? undefined : screenToolLine(message.tool);
-    if (line !== undefined) return <ToolLine theme={theme} tool={message.tool} line={line} fullscreen={fullscreen} {...(columns !== undefined ? { columns } : {})} />;
+    if (line !== undefined)
+      return (
+        <ToolLine
+          theme={theme}
+          tool={message.tool}
+          line={line}
+          fullscreen={fullscreen}
+          {...(columns !== undefined ? { columns } : {})}
+        />
+      );
     const rawOutput = message.tool.output ?? "";
     // D — the FULL receipt when the controller condensed the body; the body itself otherwise (and for
     // every transcript written before `raw` existed, so resumed sessions render exactly as before).
@@ -621,16 +1024,33 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
     // F28 — the edit card ("N files changed · • Edited <file>") is for a writer's own diff evidence and the
     // `/diff` view only. A shell that PRINTS a diff (`npm test && printf '--- final diff ---' && git diff`)
     // edited nothing: its card stays command output, with any real diff in it tinted below.
-    const asDiff = statusBoard.length === 0 && !failed && isFileChangeDiffTool(message.tool.name) && looksLikeDiff(rawOutput);
+    const asDiff =
+      statusBoard.length === 0 &&
+      !failed &&
+      isFileChangeDiffTool(message.tool.name) &&
+      looksLikeDiff(rawOutput);
     // Compute diff summary and row budget over the full diff so file lists, +/- totals, and omitted
     // line counts stay accurate on multi-file or >4,000-char diffs; prepareToolDiff bounds displayed rows.
     const fullDiffOutput = asDiff
-      ? (looksLikeDiff(rawReceipt) && rawReceipt.length > rawOutput.length ? rawReceipt : rawOutput)
+      ? looksLikeDiff(rawReceipt) && rawReceipt.length > rawOutput.length
+        ? rawReceipt
+        : rawOutput
       : "";
-    const diffSummary = asDiff ? (message.tool.diffSummary ?? summarizeDiff(fullDiffOutput)) : undefined;
+    const diffSummary = asDiff
+      ? (message.tool.diffSummary ?? summarizeDiff(fullDiffOutput))
+      : undefined;
     const diff = asDiff ? prepareToolDiff(fullDiffOutput, outputMax) : undefined;
     const diffWidth = Math.max(20, (columns ?? 80) - CARD_SIDES);
-    if (asDiff && message.tool.shownWhole === true) return <WholeDiff theme={theme} diff={fullDiffOutput} label={message.tool.detail ?? ""} columns={columns ?? 80} isFirst={underName} />;
+    if (asDiff && message.tool.shownWhole === true)
+      return (
+        <WholeDiff
+          theme={theme}
+          diff={fullDiffOutput}
+          label={message.tool.detail ?? ""}
+          columns={columns ?? 80}
+          isFirst={underName}
+        />
+      );
     // WOW-1 — the card body is the RESULT, never Omega's own wire envelope. A JSON-shaped output is
     // reduced to the thing the reader asked for (file text · stdout · a listing · the short summary);
     // plain text, diffs, and status boards are untouched. `/verbose` (outputMax raised) keeps the raw
@@ -648,40 +1068,68 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
     // wire receipt. Verbose means "don't truncate the listing", not "paint {\"exitCode\":…}".
     // Re-reduce ONLY Omega wire receipts. A catted JSON document has neither marker.
     const dumpedWireEnvelope = isOmegaWireEnvelope(rawOutput);
-    const body = asDiff || statusBoard.length > 0
-      ? { text: verboseCard ? rawReceipt : rawOutput, condensed: false }
-      // What Omega's own tools are for is written for the model.
-      : message.tool.name === "tool_search" && !failed && (fullscreen || !verboseCard) ? { text: message.tool.summary ?? "", condensed: false }
-      : dumpedWireEnvelope
-        ? toolCardBody(rawOutput, message.tool.summary)
-        : controllerPresented
-          ? { text: rawOutput, condensed: false }
-          : toolCardBody(rawOutput, message.tool.summary);
+    const body =
+      asDiff || statusBoard.length > 0
+        ? { text: verboseCard ? rawReceipt : rawOutput, condensed: false }
+        : // What Omega's own tools are for is written for the model.
+          message.tool.name === "tool_search" && !failed && (fullscreen || !verboseCard)
+          ? { text: message.tool.summary ?? "", condensed: false }
+          : dumpedWireEnvelope
+            ? toolCardBody(rawOutput, message.tool.summary)
+            : controllerPresented
+              ? { text: rawOutput, condensed: false }
+              : toolCardBody(rawOutput, message.tool.summary);
     // Structured tool output is formatted only at this render boundary. The message and pager still retain
     // `tool.output`, so `/raw` and copy preserve the exact bytes returned by the tool.
     const proseFailure = !asDiff && isProseFailureCard(failed, message.tool, body.text);
-    const displayBody = asDiff || statusBoard.length > 0 ? body.text : proseFailure && !verboseCard ? screenFailure(body.text) : formatToolOutput(body.text);
+    const displayBody =
+      asDiff || statusBoard.length > 0
+        ? body.text
+        : proseFailure && !verboseCard
+          ? screenFailure(body.text)
+          : formatToolOutput(body.text);
     const firstBodyLine = body.text.split("\n", 1)[0] ?? "";
-    const isStructuredFailure = TUI_CARD_CODE_RE.test(firstBodyLine) || isRefusalOrOrchestrationProseCard(message.tool, firstBodyLine);
-    const isQuietFailure = fullscreen && failed && !isStructuredFailure && !omegaDebugEnabled(process.env);
+    const isStructuredFailure =
+      TUI_CARD_CODE_RE.test(firstBodyLine) ||
+      isRefusalOrOrchestrationProseCard(message.tool, firstBodyLine);
+    const isQuietFailure =
+      fullscreen && failed && !isStructuredFailure && !omegaDebugEnabled(process.env);
     const effectiveBody = isQuietFailure ? withoutRepeats(displayBody) : displayBody;
-    const out = asDiff || statusBoard.length > 0 ? undefined
-      : isQuietFailure ? compactToolBlock(effectiveBody, 3)
-      : verboseCard ? truncateBlock(effectiveBody, outputMax) : compactToolBlock(effectiveBody, outputMax);
+    const out =
+      asDiff || statusBoard.length > 0
+        ? undefined
+        : isQuietFailure
+          ? compactToolBlock(effectiveBody, 3)
+          : verboseCard
+            ? truncateBlock(effectiveBody, outputMax)
+            : compactToolBlock(effectiveBody, outputMax);
     // Tints are computed over the WHOLE body so a hunk that starts above the fold is still followed correctly.
-    const tints = out !== undefined && !failed && looksLikeDiff(displayBody) ? commandDiffTints(displayBody.split("\n")) : [];
-    const sandboxUnavailable = failed && message.tool.name === "run_orchestration_script"
-      && (message.tool.detail === "sandbox_unavailable" || body.text.startsWith("refused · sandbox_unavailable"));
+    const tints =
+      out !== undefined && !failed && looksLikeDiff(displayBody)
+        ? commandDiffTints(displayBody.split("\n"))
+        : [];
+    const sandboxUnavailable =
+      failed &&
+      message.tool.name === "run_orchestration_script" &&
+      (message.tool.detail === "sandbox_unavailable" ||
+        body.text.startsWith("refused · sandbox_unavailable"));
     const bodyWrap = fullscreen || proseFailure ? "wrap" : "truncate-end";
     return (
-      <Box flexDirection="column" marginTop={1}
-        {...(columns !== undefined ? { width: columns } : {})}>
+      <Box
+        flexDirection="column"
+        marginTop={1}
+        {...(columns !== undefined ? { width: columns } : {})}
+      >
         <Box flexDirection="column">
           {/* One text layout wraps the header as prose. Sibling flex items independently measured
               the long nested-member objective and expanded Static cards beyond the terminal. */}
           <Text wrap="wrap">
-            <Text color={statusColor} bold>{failed ? "✗ " : refused || state === "unclear" ? "· " : "✓ "}</Text>
-            <Text color={theme.accent} bold>{screenToolName(message.tool.name)}</Text>
+            <Text color={statusColor} bold>
+              {failed ? "✗ " : refused || state === "unclear" ? "· " : "✓ "}
+            </Text>
+            <Text color={theme.accent} bold>
+              {screenToolName(message.tool.name)}
+            </Text>
             {message.tool.detail !== undefined && message.tool.detail.length > 0 ? (
               <Text color={readInEveryWindow(theme.muted)}>{` · ${message.tool.detail}`}</Text>
             ) : null}
@@ -689,7 +1137,9 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
               <Text color={theme.dim}>{`  ${fmtElapsed(message.tool.elapsedMs)}`}</Text>
             ) : null}
             {message.tool.executionTarget !== undefined ? (
-              <Text color={theme.dim}>{` · on remote workspace ${message.tool.executionTarget}`}</Text>
+              <Text
+                color={theme.dim}
+              >{` · on remote workspace ${message.tool.executionTarget}`}</Text>
             ) : null}
             {message.tool.outputPath !== undefined ? (
               <Text color={theme.dim}>{` · full output ${message.tool.outputPath}`}</Text>
@@ -697,7 +1147,9 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
           </Text>
           {refusal !== undefined ? (
             <Box paddingLeft={OUTPUT_INDENT} flexDirection="column">
-              <Text color={theme.muted} wrap="wrap">{refusal.cause}</Text>
+              <Text color={theme.muted} wrap="wrap">
+                {refusal.cause}
+              </Text>
               <Text color={theme.muted} wrap="wrap">{`Next: ${refusal.next}`}</Text>
               {verboseCard ? <Text color={theme.dim}>{refusal.code}</Text> : null}
             </Box>
@@ -707,30 +1159,56 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
               {(() => {
                 const spans = changedWords(diff.rows.map((row) => row.text));
                 return diff.rows.map((row, j) =>
-                  row.kind === "hunk" && (j === 0 || diff.rows[j - 1]!.kind === "file") ? null
-                    : <ToolDiffRow key={j} theme={theme} row={row} gutterWidth={diff.gutterWidth} width={diffWidth} changed={spans[j]} {...fileOfRow(diff.rows.slice(0, j), diffSummary.files)} />
+                  row.kind === "hunk" && (j === 0 || diff.rows[j - 1]!.kind === "file") ? null : (
+                    <ToolDiffRow
+                      key={j}
+                      theme={theme}
+                      row={row}
+                      gutterWidth={diff.gutterWidth}
+                      width={diffWidth}
+                      changed={spans[j]}
+                      {...fileOfRow(diff.rows.slice(0, j), diffSummary.files)}
+                    />
+                  ),
                 );
               })()}
               {message.tool.diffTruncated === true ? (
                 <Box paddingLeft={OUTPUT_INDENT}>
                   <Text color={theme.dim}>
-                    {`showing first ${diff.rows.length} of ${message.tool.diffTotalLines ?? (diff.rows.length + diff.omitted)} lines (preview truncated; totals reflect full diff)`}
+                    {`showing first ${diff.rows.length} of ${message.tool.diffTotalLines ?? diff.rows.length + diff.omitted} lines (preview truncated; totals reflect full diff)`}
                   </Text>
                 </Box>
               ) : diff.omitted > 0 ? (
                 <Box paddingLeft={OUTPUT_INDENT}>
-                  <Text color={theme.dim}>{fullscreen && !plain ? osc8Link(moreLines(diff.omitted, fullscreen), OMEGA_STEPS_HREF) : moreLines(diff.omitted, fullscreen)}</Text>
+                  <Text color={theme.dim}>
+                    {fullscreen && !plain
+                      ? osc8Link(moreLines(diff.omitted, fullscreen), OMEGA_STEPS_HREF)
+                      : moreLines(diff.omitted, fullscreen)}
+                  </Text>
                 </Box>
               ) : null}
             </>
           ) : statusBoard.length > 0 ? (
             <>
               <Box paddingLeft={OUTPUT_INDENT}>
-                <Text color={theme.highlight} bold>{statusToolBoardTitle(message.tool.name)}</Text>
+                <Text color={theme.highlight} bold>
+                  {statusToolBoardTitle(message.tool.name)}
+                </Text>
               </Box>
               {statusBoard.map((line, j) => (
                 <Box key={j} paddingLeft={OUTPUT_INDENT}>
-                  <Text color={line.startsWith("action") ? theme.warn : theme.muted} wrap={fullscreen || line.startsWith("action") || isActionableToolRow(line) || isNetworkOffAdvice(line) || isOrchestrationOutcomeTool(message.tool?.name) ? "wrap" : "truncate-end"}>
+                  <Text
+                    color={line.startsWith("action") ? theme.warn : theme.muted}
+                    wrap={
+                      fullscreen ||
+                      line.startsWith("action") ||
+                      isActionableToolRow(line) ||
+                      isNetworkOffAdvice(line) ||
+                      isOrchestrationOutcomeTool(message.tool?.name)
+                        ? "wrap"
+                        : "truncate-end"
+                    }
+                  >
                     {line}
                   </Text>
                 </Box>
@@ -741,12 +1219,24 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
               {out!.lines.map((l, j) => {
                 const tint = tints[j];
                 const tinted = tint === "add" || tint === "del" || tint === "hunk";
-                const wrapRow = isActionableToolRow(l) || (failed && (
-                  /^(?:no_interactive_channel: |Rerun |Type \/tools to see )/u.test(l) || l.endsWith("[TUI-TOOL-008]")
-                  || (sandboxUnavailable && /\bdocker pull\b/u.test(l))));
+                const wrapRow =
+                  isActionableToolRow(l) ||
+                  (failed &&
+                    (/^(?:no_interactive_channel: |Rerun |Type \/tools to see )/u.test(l) ||
+                      l.endsWith("[TUI-TOOL-008]") ||
+                      (sandboxUnavailable && /\bdocker pull\b/u.test(l))));
                 return (
                   <Box key={j} paddingLeft={OUTPUT_INDENT}>
-                    <Text color={failed && !isQuietFailure ? theme.danger : tinted ? diffKindColor(theme, tint) : theme.muted} wrap={bodyWrap === "wrap" || wrapRow ? "wrap" : "truncate-end"}>
+                    <Text
+                      color={
+                        failed && !isQuietFailure
+                          ? theme.danger
+                          : tinted
+                            ? diffKindColor(theme, tint)
+                            : theme.muted
+                      }
+                      wrap={bodyWrap === "wrap" || wrapRow ? "wrap" : "truncate-end"}
+                    >
                       {l.length > 0 ? l : " "}
                     </Text>
                   </Box>
@@ -754,7 +1244,11 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
               })}
               {out!.omitted > 0 ? (
                 <Box paddingLeft={OUTPUT_INDENT}>
-                  <Text color={theme.dim}>{fullscreen && !plain ? osc8Link(moreLines(out!.omitted, fullscreen), OMEGA_STEPS_HREF) : moreLines(out!.omitted, fullscreen)}</Text>
+                  <Text color={theme.dim}>
+                    {fullscreen && !plain
+                      ? osc8Link(moreLines(out!.omitted, fullscreen), OMEGA_STEPS_HREF)
+                      : moreLines(out!.omitted, fullscreen)}
+                  </Text>
                 </Box>
               ) : null}
             </>
@@ -763,7 +1257,13 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
             const media = extractToolImagePaths(message.tool);
             const files = media.length > 0 ? fileFinder() : undefined;
             return media.length > 0 && files !== undefined ? (
-              <MessageMedia theme={theme} refs={media} files={files} columns={columns ?? 80} indent={OUTPUT_INDENT} />
+              <MessageMedia
+                theme={theme}
+                refs={media}
+                files={files}
+                columns={columns ?? 80}
+                indent={OUTPUT_INDENT}
+              />
             ) : null;
           })()}
         </Box>
@@ -772,19 +1272,47 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
   }
 
   if (message.answerLinks) {
-    return <Box flexDirection="column">{message.answerLinks.map((link, i) => {
-      const { text, href } = linkNow(link);
-      return <Text key={link.label}>{i + 1}. {link.label} · {href === undefined ? text : <Text underline color={theme.accent}>{osc8Link(text, href)}</Text>} · /links copy {i + 1}</Text>;
-    })}</Box>;
+    return (
+      <Box flexDirection="column">
+        {message.answerLinks.map((link, i) => {
+          const { text, href } = linkNow(link);
+          return (
+            <Text key={link.label}>
+              {i + 1}. {link.label} ·{" "}
+              {href === undefined ? (
+                text
+              ) : (
+                <Text underline color={theme.accent}>
+                  {osc8Link(text, href)}
+                </Text>
+              )}{" "}
+              · /links copy {i + 1}
+            </Text>
+          );
+        })}
+      </Box>
+    );
   }
 
-  if (message.id.startsWith("run-")) return <RunRow theme={theme} message={message} columns={columns ?? 80} isFirst={underName} isLow={isLow} fullscreen={fullscreen} />;
+  if (message.id.startsWith("run-"))
+    return (
+      <RunRow
+        theme={theme}
+        message={message}
+        columns={columns ?? 80}
+        isFirst={underName}
+        isLow={isLow}
+        fullscreen={fullscreen}
+      />
+    );
 
   // Sentences that the start has said already are drawn as sentences: `--a-flag is not in force: it takes ...` is no table.
   if (message.id.startsWith("before-chat-") && outputMax <= TOOL_OUTPUT_MAX)
     return (
       <Box marginTop={1} {...(columns !== undefined ? { width: pageColumns(columns) } : {})}>
-        <Text color={readInEveryWindow(theme.muted)} wrap="wrap">{message.text}</Text>
+        <Text color={readInEveryWindow(theme.muted)} wrap="wrap">
+          {message.text}
+        </Text>
       </Box>
     );
 
@@ -793,17 +1321,28 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
   if (message.id.startsWith("start-safety-") && outputMax <= TOOL_OUTPUT_MAX) {
     const text = underHeader ? message.text : unsaidSafety(message.text);
     return text === "" ? null : (
-      <Box marginTop={underHeader ? 0 : 1} {...(columns !== undefined ? { width: pageColumns(columns) } : {})}>
-        <Text color={readInEveryWindow(theme.muted)} wrap="wrap">{columns === undefined ? text : inRows(text, pageColumns(columns))}</Text>
+      <Box
+        marginTop={underHeader ? 0 : 1}
+        {...(columns !== undefined ? { width: pageColumns(columns) } : {})}
+      >
+        <Text color={readInEveryWindow(theme.muted)} wrap="wrap">
+          {columns === undefined ? text : inRows(text, pageColumns(columns))}
+        </Text>
       </Box>
     );
   }
 
   // The one notice of the engine that has a colour: what is said from now on is in no file.
-  if (message.id.startsWith("sys-chat-saves-") && message.text.startsWith(NOT_SAVED_NOW) && outputMax <= TOOL_OUTPUT_MAX)
+  if (
+    message.id.startsWith("sys-chat-saves-") &&
+    message.text.startsWith(NOT_SAVED_NOW) &&
+    outputMax <= TOOL_OUTPUT_MAX
+  )
     return (
       <Box marginTop={1} {...(columns !== undefined ? { width: pageColumns(columns) } : {})}>
-        <Text color={readInEveryWindow(theme.warn)} wrap="wrap">{message.text}</Text>
+        <Text color={readInEveryWindow(theme.warn)} wrap="wrap">
+          {message.text}
+        </Text>
       </Box>
     );
 
@@ -812,35 +1351,66 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
   // color washed out system notices/errors on dark themes). Layout belongs to ReceiptBlock: one
   // `<Text wrap="wrap">` here let Ink re-wrap already-aligned receipts to column 2 and cut JSON
   // mid-key (OMEGA-QA-001 / OMEGA-QA-009 / OMEGA-QA-010).
-  if (fullscreen && !omegaDebugEnabled(process.env) && message.id.startsWith("worked-")) return null;
+  if (fullscreen && !omegaDebugEnabled(process.env) && message.id.startsWith("worked-"))
+    return null;
   if (outputMax <= TOOL_OUTPUT_MAX && drawsNothing(message)) return null;
-  return <SystemNotice theme={theme} message={message} columns={columns} isVerbose={outputMax > TOOL_OUTPUT_MAX && (!fullscreen || omegaDebugEnabled(process.env))} fullscreen={fullscreen} underName={underName} isLow={isLow} saysWho={saysWho} />;
+  return (
+    <SystemNotice
+      theme={theme}
+      message={message}
+      columns={columns}
+      isVerbose={outputMax > TOOL_OUTPUT_MAX && (!fullscreen || omegaDebugEnabled(process.env))}
+      fullscreen={fullscreen}
+      underName={underName}
+      isLow={isLow}
+      saysWho={saysWho}
+    />
+  );
 }
 
 /** Whether the ordinary view shows no row at all for a message, so that the name of Omega waits for the next one. */
 export const hasNoRow = (message: TuiMessage): boolean =>
-  drawsNothing(message) || (message.id.startsWith("start-safety-") && unsaidSafety(message.text) === "");
+  drawsNothing(message) ||
+  (message.id.startsWith("start-safety-") && unsaidSafety(message.text) === "");
 
 /** The sentences of the safety line (start-safety-line.ts) that the rows at the bottom do not say. */
 const unsaidSafety = (line: string): string =>
-  line.split(/(?<=[a-z]\.) (?=\S)/u).filter((sentence) => / outside this folder\.$| not used until you trust this folder: /u.test(sentence)).join(" ");
+  line
+    .split(/(?<=[a-z]\.) (?=\S)/u)
+    .filter((sentence) =>
+      / outside this folder\.$| not used until you trust this folder: /u.test(sentence),
+    )
+    .join(" ");
 
 // sbqc2: the advice under "Ran and was stopped: network is off" is the next step, so it wraps between words.
-const isNetworkOffAdvice = (line: string): boolean => line === ORCHESTRATION_NETWORK_DISABLED_MESSAGE;
-const isOrchestrationOutcomeTool = (name: string | undefined): boolean => name === ORCHESTRATION_OUTCOME_TOOL_NAME;
-const GATE_REFUSAL_HEADLINE_RE = /^Tool \S+ was refused and did not run\. \[[a-z][a-z0-9]*(?:_[a-z0-9]+)+\]$/u;
+const isNetworkOffAdvice = (line: string): boolean =>
+  line === ORCHESTRATION_NETWORK_DISABLED_MESSAGE;
+const isOrchestrationOutcomeTool = (name: string | undefined): boolean =>
+  name === ORCHESTRATION_OUTCOME_TOOL_NAME;
+const GATE_REFUSAL_HEADLINE_RE =
+  /^(?:Tool \S+|Run a script with agents) was refused and did not run\. \[[a-z][a-z0-9]*(?:_[a-z0-9]+)+\]$/u;
 const ORCHESTRATION_OUTCOME_HEAD_RE = /^(?:refused|failed|paused|cancelled)(?: · |$)/u;
 function deliveryLabel(delivery: TuiMessage["delivery"]): string | undefined {
   switch (delivery) {
-    case "waiting": return "waits";
-    case "steering": return "Omega has it";
-    case "restored": return "back in the box";
-    case "refused": return "not sent";
-    default: return undefined;
+    case "waiting":
+      return "waits";
+    case "steering":
+      return "Omega has it";
+    case "restored":
+      return "back in the box";
+    case "refused":
+      return "not sent";
+    default:
+      return undefined;
   }
 }
 
-function isRefusalOrOrchestrationProseCard(tool: { readonly name?: string | undefined }, firstLine: string): boolean {
-  return GATE_REFUSAL_HEADLINE_RE.test(firstLine)
-    || (tool.name === ORCHESTRATION_OUTCOME_TOOL_NAME && ORCHESTRATION_OUTCOME_HEAD_RE.test(firstLine));
+function isRefusalOrOrchestrationProseCard(
+  tool: { readonly name?: string | undefined },
+  firstLine: string,
+): boolean {
+  return (
+    GATE_REFUSAL_HEADLINE_RE.test(firstLine) ||
+    (tool.name === ORCHESTRATION_OUTCOME_TOOL_NAME && ORCHESTRATION_OUTCOME_HEAD_RE.test(firstLine))
+  );
 }
