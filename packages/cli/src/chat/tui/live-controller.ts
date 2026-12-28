@@ -3211,7 +3211,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   const scheduledBackgroundTaskIds = new Set<string>(); const settledLanes = new SettledLaneResults(); // results for the person's next message
   const writingClaims = new ActiveWritingClaims(); const liveTeamsForModel = () => swarm.liveSnapshot({ activeWritingClaims: writingClaims.active(currentSessionId()), admits: (id) => wordsOfChats.admitsHelper((backgroundRuntime?.tasks ?? []).find((task) => task.id === id) ?? { id }) }, currentSessionId());
   let besideLaunchedEpoch = -1;
-  const swarmResults = new SwarmResults({ chat: () => currentSessionId(), send: (text, line) => { handlers?.onMessage({ id: `swarms-${createIdentifierSuffix()}`, role: "system", text: line }); controller.submit(text); },
+  const swarmResults = new SwarmResults({ numbers: (chat, id) => swarm.numbersOfSwarm(id, chat), chat: () => currentSessionId(), send: (text, line) => { handlers?.onMessage({ id: `swarms-${createIdentifierSuffix()}`, role: "system", text: line }); controller.submit(text); },
     told: (id) => { const tasks = (backgroundRuntime?.tasks ?? []) as ChatBackgroundRuntime["tasks"][number][], at = tasks.findIndex((task) => task.id === id); if (at !== -1) { tasks.splice(at, 1); void backgroundRuntime?.checkpointBackgroundTasks().catch(() => undefined); } },
     isFree: () => queueCanRun() && turnQueue.waiting().length === 0 && pendingApprovals.size === 0 && !writingClaims.isMerging() && accessQuestion === undefined && !goalLoop.isActive() && !limitWaiting.isOffered && heldKeylessTasks.length === 0 && !keylessFallback });
   const suppressScheduledCoordinationEvent = (scheduler: SchedulerService, event: string, causedByScheduledWork = false): boolean => {
