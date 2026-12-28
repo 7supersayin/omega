@@ -137,7 +137,7 @@ import {
   formatOutputSchemaPromptInstruction,
   loadOutputSchemaFlag,
   parseChatInputFormatFlag,
-  parseJsonlChatLine,
+  jsonlSpeakerLine, parseJsonlChatLine,
   validateJsonAgainstOutputSchema
 } from "./chat/structured-io.js";
 import { lineModeUpdates, maybeShowChatUpdateNotice } from "./chat-command/update-notice.js"; import { startIsGood } from "./chat/start-is-good.js";
@@ -2650,16 +2650,20 @@ async function runChatCommand(
     if (again.ok) goOnWith(again.provider, again.model);
     return true;
   };
-  let jsonlLineNumber = 0;
+  let jsonlLineNumber = 0, isSpeakerNamed = false;
   const emitHardBudgetStop = (budgetErr: { readonly message: string; readonly budgetUsd: number; readonly spentUsd: number }): void => {
     if (!person) hardBudgetExitCode = CHAT_HARD_BUDGET_EXIT_CODE; // a person's chat stays open: /budget raises the limit
     if (json) {
+      const stopped = liveChatSessionRef(sessionStore) ?? { sessionId, recordId: sessionRecord.id };
+      const { resume } = turn > 0 ? oneShotFailureContext(cfgArgs, model, stopped.sessionId, stopped.recordId) : {}; // nothing to reopen before the first turn, nor when nothing could be saved
       writeOut(io, `${JSON.stringify({
         ok: false,
         code: "OMEGA_CHAT_BUDGET_EXCEEDED",
         error: budgetErr.message,
         budgetUsd: budgetErr.budgetUsd,
-        spentUsd: budgetErr.spentUsd
+        spentUsd: Number(budgetErr.spentUsd.toPrecision(12)), // sums of prices carry float noise (0.015490200000000003)
+        turn, stopReason: "budget_limit", sessionId: stopped.sessionId,
+        ...(resume !== undefined ? { resume } : {})
       })}\n`);
     } else {
       writeOut(io, `\n  ${budgetErr.message}\n`);
@@ -2696,6 +2700,7 @@ async function runChatCommand(
         break;
       }
       line = parsedJsonl.text;
+      if (parsedJsonl.speaker !== undefined && !isSpeakerNamed) { isSpeakerNamed = true; process.stderr.write(jsonlSpeakerLine(jsonlLineNumber, parsedJsonl.speaker)); }
       jsonlTypedMessage = true;
     }
     const sanitizedLine = operatorInput ? sanitizeUserMessageText(line) : undefined;
@@ -3516,14 +3521,21 @@ async function runChatCommand(
           toolCalls: toolCalls.length,
           headline: turnFailureHeadline(hardBudgetHit.message)
         });
+        atifRecorder?.endTurn({ status: "failed", error: hardBudgetHit.message }); // also for a script, which ends here
+        // The calls before the limit were paid for: the record of the turn holds what they brought.
         if (eventStream !== undefined) {
-          eventStream.finish("failed", undefined, hardBudgetHit.message);
+          eventStream.finish("failed", streamed || undefined, hardBudgetHit.message);
           eventStream = undefined;
+        } else if (json) {
+          writeOut(legacyRecordIo, `${JSON.stringify({
+            turn, input: line, sessionId: liveSessionId, ...(initiator !== undefined ? { initiator } : {}),
+            error: hardBudgetHit.message, stopReason: "budget_limit", ...failedTurnProgressRecord(progress), ...takeReducedRunRefusals(reducedRunStop)
+          })}\n`);
         }
         legacyTurnAwaitingRecord = undefined; await checkpointFailedTurn({ rowTag, shownBefore: refusedAnswers?.takeRows(), history, sessionStore, sessionRecordId: sessionRecord.id, userContent: prompt, reuseExistingUser: slashTurnReplacesLatestTurn, assistantContent: streamed.length > 0 ? streamed : completedContent, error: hardBudgetHit, cause: hardBudgetHit.message, toolCalls, toolResults, committed: [...turnWorkTrace.messages], ranAt: wordsOfChats.goesTo(), ...(userId !== undefined ? { userId } : {}) });
         emitHardBudgetStop(hardBudgetHit);
         if (!person) break;
-        lastTurnFailed = true; atifRecorder?.endTurn({ status: "failed", error: hardBudgetHit.message });
+        lastTurnFailed = true;
         await activeTurnCommands.drain();
         if (exitAfterActiveTurnCommand) break;
         continue;
@@ -3963,6 +3975,10 @@ async function runChatCommand(
     }
 
     if (hardBudget.isExceeded()) {
+      if (!person && eventStream !== undefined) { // this answer came whole, and no other turn starts
+        eventStream.turn(settledTurn.usage, turnCostUsd); eventStream.finish("completed", content);
+        eventStream = undefined;
+      }
       emitHardBudgetStop(hardBudget.exceededError()!);
       if (!person) break;
     } else if (person) {
@@ -4536,4 +4552,4 @@ import { SAVED_UNASKED } from "./chat/rule-tool.js"; // last, so that the cited 
 import { lastExchangeOn } from "./chat/compaction-fork.js";
 import { hasNoRecord, notSavedExitLine, notSavedLine, takeChatSaveNews } from "./chat/session-saves.js";
 import { noAnswerFrom, ownServerName } from "./chat/own-server.js"; import { plainTroubleText } from "./chat/turn-output.js";
-import { ownEndpointInUse } from "./chat/own-endpoint-failure.js"; import type { FailedTurnProgress } from "./chat/failed-turn-progress.js";
+import { ownEndpointInUse } from "./chat/own-endpoint-failure.js"; import { failedTurnProgressRecord, type FailedTurnProgress } from "./chat/failed-turn-progress.js";

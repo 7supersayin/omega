@@ -1,4 +1,17 @@
+import type { ToolResult } from "@omega/core";
+import { previewToolResult } from "./tool-output-preview.js";
 import { deriveToolResultState, type StructuredToolResultStatus } from "./tool-result-status.js";
+import { whyToolDidNotRun } from "./turn-error-copy.js";
+
+type EvidenceResult = StructuredToolResultStatus & Partial<Pick<ToolResult, "error" | "metadata">>;
+
+/** Why none of these calls ran, in the words of their cards; undefined when one of them did start. */
+function whyNoneRan(results: readonly EvidenceResult[]): string | undefined {
+  const reasons = results.map((result) =>
+    result.ok ? undefined : whyToolDidNotRun(previewToolResult({ id: "", ...result } as ToolResult).output),
+  );
+  return reasons.includes(undefined) ? undefined : reasons[0];
+}
 
 /** Fence labels that mark a quotation or prose, not code. */
 const PROSE_FENCE = /^(?:text|txt|plain|plaintext|markdown|md)$/iu;
@@ -37,7 +50,7 @@ function asksShellForCommandLine(prompt: string, at: number): boolean {
 }
 
 /** Receipts come from this turn's runtime results, never tool-shaped text in a reply. */
-export function answerEvidence(prompt: string, answer: string, results: readonly StructuredToolResultStatus[], changed: readonly string[], mayHaveChanged = false): string {
+export function answerEvidence(prompt: string, answer: string, results: readonly EvidenceResult[], changed: readonly string[], mayHaveChanged = false): string {
   const notes: string[] = [];
   const request = /\b(?:use|run|call|invoke)\s+(?:the\s+)?`?([\w.-]+)/iu.exec(prompt);
   const named = request?.[1]?.toLowerCase();
@@ -55,7 +68,8 @@ export function answerEvidence(prompt: string, answer: string, results: readonly
     // A tool with the first word's name always wins; the shell counts only when that word names no result.
     const relevant = asked.length === 0 && request !== null && asksShellForCommandLine(prompt, request.index) ? results.filter(({ name }) => name === "shell") : asked;
     const ran = relevant.some((result) => deriveToolResultState(result) === "ok");
-    notes.push(ran ? "Tool ran · result received" : relevant.length ? "Tool ran but failed · no tool result" : "Tool not run · no tool result");
+    const why = ran ? undefined : relevant.length === 0 ? "no tool result" : whyNoneRan(relevant);
+    notes.push(ran ? "Tool ran · result received" : why !== undefined ? `Tool not run · ${why}` : "Tool ran but failed · no tool result");
   }
   // After a command nobody knows whether this code already stands in a file.
   if (showsCode(answer) && (changed.length > 0 || !mayHaveChanged)) {
