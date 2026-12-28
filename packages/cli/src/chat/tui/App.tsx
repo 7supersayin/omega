@@ -1466,6 +1466,9 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const [modelsOf, setModelsOf] = useState<{ readonly vendor: string; readonly listed?: readonly string[]; readonly refused?: readonly string[]; /** Somebody asked for the list of an account in use: nothing was connected just now. */ readonly isAsked?: boolean } | undefined>(undefined);
   /** How many lines were sent, and whether a screen stands over the message box: what somebody does while an answer is awaited. */
   const sentCountRef = useRef(0);
+  /** Set by the message box while it stands there: puts its cursor to a cell of the window (counted from 1), and says whether that cell is in its text. */
+  const boxClickRef = useRef<((row: number, col: number) => boolean) | undefined>(undefined);
+  const boxClicks = { clickRef: boxClickRef };
   const overlayActiveRef = useRef(false);
   const modelRefusedRef = useRef<(refused: { readonly vendor: string; readonly model: string }) => void>(() => undefined);
   /** The models that a provider refused in this window, the last one first: no list of its models offers them again by itself. */
@@ -3572,7 +3575,10 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       }
       const button = parseMouseButton(event);
       if (button !== undefined && fsTranscript.clicked(button)) return true;
-      if (button !== undefined && fsTranscript.selection.mouse(button) === "click" && button.button === "left" && !scrollSpeedOpen && !verboseRef.current && isClosingRow(textInRow(liveBudget.rootRef.current, button.row), state.messages)) {
+      const did = button === undefined ? undefined : fsTranscript.selection.mouse(button);
+      // The message box stands beside the chat, where nothing is marked: a press there puts its cursor to that place.
+      if (did === "beside" && button?.kind === "press" && button.button === "left" && boxClickRef.current?.(button.row, button.col) === true) return true;
+      if (button !== undefined && did === "click" && button.button === "left" && !scrollSpeedOpen && !verboseRef.current && isClosingRow(textInRow(liveBudget.rootRef.current, button.row), state.messages)) {
         if (team.ownsKey && textInRow(liveBudget.rootRef.current, button.row)?.includes("Ctrl+O team") === true) team.openBoard(); else setStepsRequested({ kind: "all" });
       }
       return true; // nothing reaches the composer as text
@@ -9121,6 +9127,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           attachmentsEnabled={slashQuestion === undefined && remoteIdentity === undefined}
           hardwareCursor={hardwareCursor}
           cursorInInputRef={cursorInInputRef}
+          {...boxClicks}
           busy={composerBusy}
           columns={cols} rows={rows}
           kept={keptMessages(waitingLines, rows)}
