@@ -813,7 +813,7 @@ export class ContainerSandboxProvider
    */
   async exec(workspace: SandboxWorkspace, input: ContainerSandboxExecInput, onOutput?: SandboxOutputObserver): Promise<SandboxExecResult> {
     return this.withWorkspaceAdmission(workspace, (ownership) =>
-      this.execWorkspace(workspace, ownership, input, onOutput));
+      this.execWorkspace(workspace, ownership, input, onOutput), { kind: "command", signal: ownField(input, "signal") });
   }
 
   /**
@@ -842,7 +842,7 @@ export class ContainerSandboxProvider
             allowExtraRunArgs: false,
             sensitiveEnvironment: sensitive
           }
-        ));
+        ), { kind: "command", signal: ownField(input, "signal") });
       const redacted = redactSensitiveExecResult(result, sensitive, publicOutputLimit);
       emitRedactedOutput(redacted, onOutput);
       return redacted;
@@ -898,7 +898,7 @@ export class ContainerSandboxProvider
           allowExtraRunArgs: false
         }
       );
-    });
+    }, { kind: "command", signal });
   }
 
   /** Inspect and blank every image Config.Env entry before a verifier container is allowed to start. */
@@ -1174,19 +1174,19 @@ export class ContainerSandboxProvider
     options: CollectArtifactsOptions = {}
   ): Promise<readonly ArtifactRef[]> {
     return this.withWorkspaceAdmission(workspace, () =>
-      collectWorkspaceArtifacts(workspace, patterns, artifactFs, options));
+      collectWorkspaceArtifacts(workspace, patterns, artifactFs, options), { kind: "files" });
   }
 
   /**
    * Admit a host-visible filesystem operation through the same workspace fence used by exec, service,
-   * collection, verifier staging, and destroy. The managed runtime adapter uses this instead of touching
-   * the bind source concurrently with disposal.
+   * collection, verifier staging, and destroy, in turns with the workspace's commands (workspace-turns.ts). The
+   * managed runtime adapter uses this instead of touching the bind source concurrently with a command or disposal.
    */
   async withHostWorkspaceOperation<T>(
     workspace: SandboxWorkspace,
     operation: () => Promise<T>
   ): Promise<T> {
-    return this.withWorkspaceAdmission(workspace, async () => operation());
+    return this.withWorkspaceAdmission(workspace, async () => operation(), { kind: "files" });
   }
 
   /**
@@ -1462,16 +1462,16 @@ export class ContainerSandboxProvider
 
   private async withWorkspaceAdmission<T>(
     workspace: SandboxWorkspace,
-    operation: (ownership: ContainerWorkspaceRegistryRecord) => Promise<T>
+    operation: (ownership: ContainerWorkspaceRegistryRecord) => Promise<T>, turn?: WorkspaceTurnRequest
   ): Promise<T> {
     const registered = this.requireRegisteredWorkspaceHandle(workspace, "invalid_workspace");
     const admission = this.workspaceAdmissions.get(registered.id);
     if (admission === undefined) {
       throw new ContainerSandboxError("invalid_workspace", "Workspace admission registry is unavailable.");
     }
-    const release = admission.admit();
+    const release = admission.admit(); let endTurn: (() => void) | undefined;
     try {
-      const ownership = await assertHostWorkspaceOwnership({
+      endTurn = await admission.turns.take(turn); const ownership = await assertHostWorkspaceOwnership({
         workspace,
         created: this.created,
         providerId: this.providerId
@@ -1488,7 +1488,7 @@ export class ContainerSandboxProvider
       );
       return await operation(ownership);
     } finally {
-      release();
+      endTurn?.(); release();
     }
   }
 
@@ -2064,7 +2064,7 @@ export class ContainerSandboxProvider
 /** Workspace-wide admission gate shared by exec, service, collection, verification staging, and destroy. */
 class WorkspaceAdmission {
   private phase: "active" | "destroying" | "disposed" = "active";
-  private active = 0;
+  private active = 0; readonly turns = new WorkspaceTurns();
   private readonly idleWaiters = new Set<() => void>();
   private destroyInFlight: Promise<void> | undefined;
 
@@ -2088,7 +2088,7 @@ class WorkspaceAdmission {
   async destroy(cleanup: () => Promise<void>): Promise<void> {
     if (this.phase === "disposed") return;
     if (this.destroyInFlight !== undefined) return this.destroyInFlight;
-    this.phase = "destroying";
+    this.phase = "destroying"; this.turns.close();
     const pending = (async () => {
       if (this.active > 0) {
         await new Promise<void>((resolve) => this.idleWaiters.add(resolve));
@@ -3016,3 +3016,5 @@ export function createPooledContainerSandboxProvider(
   recordContainerSandboxPool(provider, scope);
   return provider;
 }
+// Imports are hoisted; this one sits here so the change leaves every earlier line where it was.
+import { WorkspaceTurns, type WorkspaceTurnRequest } from "./workspace-turns.js";
