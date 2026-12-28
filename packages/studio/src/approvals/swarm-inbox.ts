@@ -5,6 +5,7 @@ export type SwarmApprovalDecision = "approve" | "deny";
 export type SwarmApprovalActorKind =
   "human" | "user" | "worker" | "agent" | "bot" | "coordinator" | "system";
 
+/** Who asked for an approval or decided it. Only a person may decide. */
 export interface SwarmApprovalActor {
   readonly id: string;
   readonly kind: SwarmApprovalActorKind;
@@ -15,6 +16,7 @@ export interface SwarmApprovalActor {
   readonly display?: string;
 }
 
+/** The permissions of a swarm's workers. Fixed by whoever runs the swarm: a worker's request cannot widen it. */
 export interface LockedSwarmPermissionProfile {
   readonly protocol: "omega-swarm-permission-profile/v1";
   readonly name: string;
@@ -29,6 +31,7 @@ export interface LockedSwarmPermissionProfile {
   readonly allowsBypass: false;
 }
 
+/** What a worker sends to ask for an approval. Several names are taken for the swarm, the worker, the tool and its arguments. */
 export interface SwarmApprovalRequest {
   readonly id?: string;
   readonly swarmId?: string;
@@ -70,6 +73,7 @@ export interface SwarmApprovalResolution {
   readonly ruleId?: string;
 }
 
+/** One approval as the inbox keeps it, from the request to the decision. */
 export interface SwarmApprovalRecord {
   readonly id: string;
   readonly swarmId: string;
@@ -171,6 +175,7 @@ export interface SwarmApprovalBatchResult {
   readonly rule?: SwarmApprovalRule;
 }
 
+/** Settings of a {@link SwarmApprovalInbox}: its clock, the key that signs its standing rules, how long a request waits, and the permission profile. */
 export interface SwarmApprovalInboxOptions {
   readonly clock?: () => number | Date;
   readonly hmacKey?: string | Uint8Array;
@@ -180,6 +185,7 @@ export interface SwarmApprovalInboxOptions {
   readonly profile?: Partial<LockedSwarmPermissionProfile>;
 }
 
+/** A request or a decision the inbox refused, with a stable `code` and the HTTP `status` to answer with. */
 export class SwarmApprovalError extends Error {
   public readonly status: number;
   public readonly code: string;
@@ -421,6 +427,7 @@ function validateProfile(
   return createLockedPermissionProfile(swarmId, value);
 }
 
+/** Makes the locked permission profile of a swarm. Turbo and bypass are always off in it. */
 export function createLockedPermissionProfile(
   swarmId: string,
   profile: Partial<LockedSwarmPermissionProfile> = {},
@@ -509,6 +516,7 @@ function decisionStatus(decision: SwarmApprovalDecision): SwarmApprovalStatus {
   return decision === "approve" ? "approved" : "denied";
 }
 
+/** The approvals that a swarm's workers ask for, indexed by swarm, worker, status and expiry. It lives in memory. */
 export class SwarmApprovalInbox {
   private readonly recordsById = new Map<string, SwarmApprovalRecord>();
   private readonly swarmIndex: Index = new Map();
