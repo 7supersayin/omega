@@ -379,6 +379,7 @@ export function factsOf(
   const count: { -readonly [Key in keyof typeof NONE]: number } = { ...NONE };
   const later = isLeft ? "stopped" : "waiting";
   let again = 0;
+  let goesOn = false;
   let endedAt = 0;
   let newest: { readonly helper: TeamHelper; readonly at: number } | undefined;
   let last: TeamHelper | undefined;
@@ -393,14 +394,10 @@ export function factsOf(
       continue;
     }
     const state = agentStateOf(helper);
-    if (state === "needs you") count.needsYou += 1;
-    else if (state === "working") count.working += 1;
-    else if (state === "stopping") count.stopping += 1;
-    else if (state === "waiting") count.waiting += 1;
-    else if (state === "done") count.done += 1;
-    else if (state === "stopped") count.stopped += 1;
-    else if (state === "failed") count.failed += 1;
-    if (doesAgain(helper)) again += 1;
+    const isAgain = doesAgain(helper);
+    count[isAgain ? "done" : FIELDS[state]] += 1;
+    if (isAgain) goesOn = true;
+    if (isAgain && state === "working") again += 1;
     if (helper.tokens !== undefined) {
       if (helper.tokens.usd === undefined || helper.tokens.unknown > 0) hasPrice = false;
       else usd = (usd ?? 0) + helper.tokens.usd;
@@ -417,7 +414,6 @@ export function factsOf(
   }
   count.all += toBegin;
   count[later] += toBegin;
-  const goesOn = again > 0;
   const isEnded =
     isOver &&
     count.all > 0 &&
