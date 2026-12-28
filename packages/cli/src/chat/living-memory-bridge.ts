@@ -24,7 +24,7 @@ import {
 import { ownField } from "../own-fields.js";
 import { redactSensitiveText } from "./local-diagnostics.js";
 import { cleanRecalledEpisodeText, filterUserFacingLessons, sanitizeRecallText } from "./memory-recall-clean.js";
-import { isQuestionOnlyUserInput } from "./question-only.js";
+import { isQuestionOnlyUserInput } from "./question-only.js"; import { KEPT_IN_NOTE } from "./request-lines.js";
 import type { TrajectDbBridge } from "./trajectdb-bridge.js";
 import { unfilteredChatMemory } from "./chat-user-memory.js";
 
@@ -145,7 +145,7 @@ function isSubstantiveTaskTurn(input: CaptureTaskEpisodeInput): boolean {
 }
 
 function formatEpisodeContent(input: CaptureTaskEpisodeInput): string {
-  const cleanGoal = redactSensitiveText(input.goal).replace(/\s+/gu, " ").trim().slice(0, 300);
+  const cleanGoal = redactSensitiveText(input.goal).replace(/\s+/gu, " ").trim().slice(0, KEPT_IN_NOTE);
   const verdict = input.verifyVerdict ?? "unverified";
   const parts: string[] = [`Task [${input.status}|verify:${verdict}]: ${cleanGoal}`];
   const files = (input.filesChanged ?? []).slice(0, 5).map((f) => redactSensitiveText(f));

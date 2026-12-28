@@ -30,7 +30,7 @@ import {
 } from "./config.js";
 import { redactSensitiveText } from "./local-diagnostics.js";
 import { filterUserFacingLessons, isMemoryOverviewQuestion, sanitizeRecallText } from "./memory-recall-clean.js";
-import { omegaWrote } from "./request-lines.js";
+import { KEPT_IN_LIST, listsEarlierWork, omegaWrote } from "./request-lines.js";
 import { profileHome } from "./profiles.js";
 import type { ChatCommandIo } from "./types.js";
 import { writeOut } from "./utils.js";
@@ -492,7 +492,7 @@ export function formatPriorTrajectoriesHint(
   let used = 0;
   for (const hit of hits.slice(0, MAX_PRIOR_TRAJECTORIES_K)) {
     const r = hit.record;
-    const goalPreview = sanitizeRecallText(r.goal).slice(0, 320);
+    const message = r.goal.replace(/\s+/gu, " ").trim().slice(0, KEPT_IN_LIST).trim(), goalPreview = sanitizeRecallText(message);
     if (goalPreview.length === 0) continue;
     const safeFiles = r.filesChanged
       .slice(0, 3)
@@ -516,7 +516,7 @@ export function formatPriorTrajectoriesHint(
       }
       break;
     }
-    lines.push(line);
+    lines.push(listsEarlierWork(line, { message, files: safeFiles, hasLesson: cleanLessons.length > 0 }));
     used += sepLen + line.length;
   }
 

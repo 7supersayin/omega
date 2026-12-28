@@ -18,7 +18,14 @@ import { redactSensitiveText } from "./local-diagnostics.js";
 import { bringsNetText } from "./net-text.js";
 import { bringsTextAlong, holdsTextOfOthers, isOfTheFolder } from "./own-text.js";
 import { pageOfResult, type SeenPage } from "./page-on-card.js";
-import { ChatLines, heldNames, plain } from "./request-lines.js";
+import {
+  ChatLines,
+  earlierWorkIn,
+  heldNames,
+  KEPT_IN_LIST,
+  KEPT_IN_NOTE,
+  plain,
+} from "./request-lines.js";
 import type { StepRule } from "./sends-or-deletes.js";
 import { bringsOutsideText, isSettledResultsRow } from "./settled-lane-results.js";
 import { typedWords } from "./steer-delivery.js";
@@ -115,18 +122,24 @@ const TURN_OF_SESSION =
 /** What Omega notes behind a message for which tools ran (living-memory-bridge.ts): the message and the names of the tools. */
 const NOTE_OF_WORK =
   /^- \[mem:[^\]\s]+\] \[(?:workspace|user)\] score=\S+ reason=\S+ tags:episode,\S+ written=\S+ Task \[[^\]]*\]: (.*?)(?: \| tools=\S*)?$/u;
-/** A line in the list of earlier work that goes along with a message (trajectdb-bridge.ts). */
+/** A line in the list of earlier work, as earlier versions wrote it. How it is written now: {@link earlierWorkIn}. */
 const LINE_OF_EARLIER_WORK = /^- \[[\w-]+\|[\w:-]+\|(?:ws|other)\] (.*?)(?: tools=\[[^\]]*\])?$/u;
 /** Such a line has more in it than a message: a file, a lesson, or it was cut. */
 const MORE_THAN_MESSAGE = / (?:\| files=|\| lesson: |files=\[|lesson=")|…$/u;
-/** How much of a message those two keep. */
-const KEPT_OF_MESSAGE = [160, 140] as const;
+/** How much of a message those two keep, and kept in earlier versions. */
+const KEPT_OF_MESSAGE = [KEPT_IN_LIST, KEPT_IN_NOTE, 160, 140] as const;
 const SHORTEST_CUT = 139;
 
 /** The message in such a line, when it holds nothing else. */
 function messageIn(pattern: RegExp, line: string): string | undefined {
   const message = regExpExec(pattern, line)?.[1]?.trim();
   return message === "" || regExpTest(MORE_THAN_MESSAGE, line) ? undefined : message;
+}
+
+/** The same for a line of the list of earlier work that this Omega wrote. */
+function messageOfEarlierWork(line: string): string | undefined {
+  const work = earlierWorkIn(line);
+  return work === undefined || work.hasLesson || work.files.length > 0 ? undefined : work.message;
 }
 
 /**
@@ -143,9 +156,24 @@ const PLAIN_NOTE = new RegExp(
   `^- \\[mem:[^\\]\\s]+\\] \\[(?:workspace|user)\\] score=\\S+ reason=\\S+ tags:episode,\\S+ written=\\S+ Task \\[[^\\]]*\\]: [^|]*(?: \\| files=${NAMES_ONLY})?(?: \\| tools=${NAMES_ONLY})?$`,
   "u",
 );
-const remembersMore = (text: string, since: number): boolean =>
-  regExpTest(/Known facts about the user/u, text) ||
-  text.split("\n").some((line) => {
+const ONE_NAME = new RegExp(`^${NAMES_ONLY}$`, "u");
+/** Around the list of earlier work (trajectdb-bridge.ts). No line in it can end it: what it holds has no `<`. */
+const LIST_BEGINS = "<prior_trajectories>";
+const LIST_ENDS = "</prior_trajectories>";
+/** Whether a line of that list holds a message and at most names. One that was cut, or that nobody knows, does not. */
+function isPlainWork(line: string): boolean {
+  if (regExpTest(EARLIER_WORK, line)) return true;
+  const work = earlierWorkIn(line);
+  return (
+    work !== undefined && !work.hasLesson && work.files.every((file) => regExpTest(ONE_NAME, file))
+  );
+}
+function remembersMore(text: string, since: number): boolean {
+  if (regExpTest(/Known facts about the user/u, text)) return true;
+  let isInList = false;
+  return text.split("\n").some((line) => {
+    if (line === LIST_BEGINS || line === LIST_ENDS) isInList = line === LIST_BEGINS;
+    if (isInList && line.startsWith("- ")) return !isPlainWork(line);
     if (regExpTest(/^- \[[\w-]+\|[\w:-]+\|(?:ws|other)\] /u, line))
       return !regExpTest(EARLIER_WORK, line);
     if (!line.startsWith("- [mem:")) return false;
@@ -153,6 +181,7 @@ const remembersMore = (text: string, since: number): boolean =>
     if (written !== undefined) return !(Date.parse(written) >= since);
     return !regExpTest(PLAIN_NOTE, line);
   });
+}
 
 type CarriedMessage = Pick<Message, "role" | "content">;
 
@@ -599,6 +628,7 @@ export class CardFacts {
     copyOf(this.#links, copy.#links);
     copyOf(this.#phrases, copy.#phrases);
     copyOf(this.#numbers, copy.#numbers);
+    copyOf(this.#notedReadDigests, copy.#notedReadDigests);
     copyOf(this.#gone, copy.#gone);
     copyOf(this.#typed, copy.#typed);
     copyOf(this.#typedPhrases, copy.#typedPhrases);
@@ -1037,7 +1067,10 @@ export class CardFacts {
     const foreign = this.#lines.foreignIn(text).filter((line) => {
       const written = regExpExec(TURN_OF_SESSION, line)?.[1];
       if (written !== undefined) return !(Date.parse(written) >= this.#since);
-      const message = messageIn(NOTE_OF_WORK, line) ?? messageIn(LINE_OF_EARLIER_WORK, line);
+      const message =
+        messageIn(NOTE_OF_WORK, line) ??
+        messageIn(LINE_OF_EARLIER_WORK, line) ??
+        messageOfEarlierWork(line);
       if (message !== undefined) messages.push(message);
       return message === undefined;
     });
