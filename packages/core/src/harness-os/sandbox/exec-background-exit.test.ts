@@ -55,15 +55,24 @@ async function ended(pid: number): Promise<boolean> {
   return !isRunning(pid);
 }
 
-const pidIn = async (file: string): Promise<number> => Number(await readFile(path.join(dir, file), "utf8"));
+const pidIn = async (file: string): Promise<number> =>
+  Number(await readFile(path.join(dir, file), "utf8"));
 
 describe.skipIf(process.platform === "win32")("a command that leaves a process behind", () => {
-  it.each(["sleep 60 > /dev/null 2>&1 &", "sleep 60 &"])("settles when the command itself ends: %s", async (left) => {
-    const result = await run(`${left} echo $! > pid; echo started; echo problem >&2; exit 3`);
-    expect(result).toMatchObject({ exitCode: 3, timedOut: false, stdout: "started\n", stderr: "problem\n" });
-    expect(result.signal).toBeUndefined();
-    expect(isRunning(await pidIn("pid"))).toBe(true);
-  });
+  it.each(["sleep 60 > /dev/null 2>&1 &", "sleep 60 &"])(
+    "settles when the command itself ends: %s",
+    async (left) => {
+      const result = await run(`${left} echo $! > pid; echo started; echo problem >&2; exit 3`);
+      expect(result).toMatchObject({
+        exitCode: 3,
+        timedOut: false,
+        stdout: "started\n",
+        stderr: "problem\n",
+      });
+      expect(result.signal).toBeUndefined();
+      expect(isRunning(await pidIn("pid"))).toBe(true);
+    },
+  );
 
   it("is no timeout when the time limit passes right after the command has ended", async () => {
     const result = await run("sleep 60 & sleep 0.4", { timeoutMs: 550 });
@@ -85,16 +94,22 @@ describe.skipIf(process.platform === "win32")("a command that leaves a process b
     expect(result).toMatchObject({ exitCode: 0, stdoutBytes: 3_000_000, truncated: false });
   });
 
-  it.each(["timeout", "cancel"])("ends with SIGKILL what does not listen to SIGTERM: %s", async (how) => {
-    const controller = new AbortController();
-    const script = `sh -c 'trap "" TERM; echo $$ > pid; while :; do sleep 0.1; done' & while :; do sleep 0.1; done`;
-    const timer = setTimeout(() => how === "cancel" && controller.abort(), 500);
-    const result = await run(script, { timeoutMs: how === "timeout" ? 500 : 10_000, signal: controller.signal });
-    clearTimeout(timer);
-    expect(result.timedOut).toBe(how === "timeout");
-    expect(result.cancelled).toBe(how === "cancel" ? true : undefined);
-    expect(await ended(await pidIn("pid"))).toBe(true);
-  });
+  it.each(["timeout", "cancel"])(
+    "ends with SIGKILL what does not listen to SIGTERM: %s",
+    async (how) => {
+      const controller = new AbortController();
+      const script = `sh -c 'trap "" TERM; echo $$ > pid; while :; do sleep 0.1; done' & while :; do sleep 0.1; done`;
+      const timer = setTimeout(() => how === "cancel" && controller.abort(), 500);
+      const result = await run(script, {
+        timeoutMs: how === "timeout" ? 500 : 10_000,
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      expect(result.timedOut).toBe(how === "timeout");
+      expect(result.cancelled).toBe(how === "cancel" ? true : undefined);
+      expect(await ended(await pidIn("pid"))).toBe(true);
+    },
+  );
 
   it("ends with the workspace", async () => {
     const provider = createLocalSandboxProvider({ baseDir: dir });
