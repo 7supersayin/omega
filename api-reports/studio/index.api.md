@@ -182,7 +182,7 @@ interface AdoptedRevisionWork {
     readonly runId: string;
 }
 
-// @public (undocumented)
+// @public
 export interface AuthorizeSwarmRouteOptions {
     // (undocumented)
     readonly at?: string;
@@ -305,7 +305,7 @@ interface CoreRecordFacts {
     readonly workflow: unknown;
 }
 
-// @public (undocumented)
+// @public
 export function createLockedPermissionProfile(swarmId: string, profile?: Partial<LockedSwarmPermissionProfile>): LockedSwarmPermissionProfile;
 
 // @public
@@ -581,7 +581,7 @@ export interface LoadedStudioProject {
 // @public (undocumented)
 export function loadStudioProject(source: StudioProjectSource, options?: StudioProjectLoadOptions): Promise<LoadedStudioProject>;
 
-// @public (undocumented)
+// @public
 export interface LockedSwarmPermissionProfile {
     // (undocumented)
     readonly allowedTools?: readonly string[];
@@ -4111,7 +4111,7 @@ export interface StudioStoreVolume {
     readonly ino: number;
 }
 
-// @public (undocumented)
+// @public
 export interface StudioSwarmAccess {
     readonly owner: SwarmResourceOwner;
     readonly policy?: OmegaAccessPolicy;
@@ -4541,7 +4541,7 @@ export const SWARM_RBAC_EXEMPT_ROUTES: readonly SwarmExemptRoute[];
 // @public
 export const SWARM_ROUTE_RULES: readonly SwarmRouteRule[];
 
-// @public (undocumented)
+// @public
 export interface SwarmApprovalActor {
     // (undocumented)
     readonly claimedKind?: string;
@@ -4625,7 +4625,7 @@ interface SwarmApprovalDecisionResult extends SwarmApprovalRecord {
     readonly rule?: SwarmApprovalRule;
 }
 
-// @public (undocumented)
+// @public
 export class SwarmApprovalError extends Error {
     constructor(code: string, message: string, status?: number, details?: Readonly<Record<string, unknown>>);
     // (undocumented)
@@ -4662,7 +4662,7 @@ interface SwarmApprovalGroup {
     readonly workerIds: readonly string[];
 }
 
-// @public (undocumented)
+// @public
 export class SwarmApprovalInbox {
     constructor(options?: SwarmApprovalInboxOptions);
     // (undocumented)
@@ -4755,7 +4755,7 @@ export class SwarmApprovalInbox {
     verifyRuleChain(swarmId: string): boolean;
 }
 
-// @public (undocumented)
+// @public
 export interface SwarmApprovalInboxOptions {
     // (undocumented)
     readonly clock?: () => number | Date;
@@ -4811,7 +4811,7 @@ interface SwarmApprovalQuery {
     readonly workerId?: string;
 }
 
-// @public (undocumented)
+// @public
 export interface SwarmApprovalRecord {
     // (undocumented)
     readonly expiresAt: string;
@@ -4841,7 +4841,7 @@ export interface SwarmApprovalRecord {
     readonly workerId: string;
 }
 
-// @public (undocumented)
+// @public
 export interface SwarmApprovalRequest {
     // (undocumented)
     readonly [key: string]: unknown;
@@ -4950,7 +4950,7 @@ interface SwarmApprovalRule {
 // @public (undocumented)
 type SwarmApprovalStatus = "pending" | "approved" | "denied";
 
-// @public (undocumented)
+// @public
 export type SwarmAuthorizationResult = {
     readonly allowed: true;
     readonly status: 200;
@@ -4972,7 +4972,7 @@ export type SwarmAuthorizationResult = {
     readonly authorizations: readonly OmegaOperationAuthorization[];
 };
 
-// @public (undocumented)
+// @public
 export type SwarmDenialCode = "unauthenticated" | "tenant_mismatch" | "route_not_listed" | "human_required" | "principal_kind_not_allowed" | "missing_grant" | "missing_scope" | "invalid_request";
 
 // @public (undocumented)
@@ -4987,7 +4987,7 @@ interface SwarmExemptRoute {
     readonly surface: SwarmRouteSurface;
 }
 
-// @public (undocumented)
+// @public
 export interface SwarmPrincipal {
     // (undocumented)
     readonly id: string;
@@ -5001,7 +5001,7 @@ export interface SwarmPrincipal {
     readonly tenantId: string;
 }
 
-// @public (undocumented)
+// @public
 export type SwarmPrincipalKind = "user" | "token" | "service" | "channel" | "dispatch" | "worker";
 
 // @public (undocumented)
@@ -5020,7 +5020,7 @@ export interface SwarmResourceOwner {
     readonly tenantId: string;
 }
 
-// @public (undocumented)
+// @public
 export interface SwarmRouteRequest {
     readonly carriesDecision?: boolean;
     // (undocumented)
@@ -5035,7 +5035,7 @@ export interface SwarmRouteRequest {
     readonly search?: string;
 }
 
-// @public (undocumented)
+// @public
 export interface SwarmRouteRule {
     readonly deletesThreads?: true;
     readonly human?: "always" | "when-deciding";
