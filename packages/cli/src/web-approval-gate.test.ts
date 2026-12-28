@@ -46,6 +46,7 @@ describe("omega web approval gate consults the sandbox's shell-line guard", () =
       expect(decision.approved, line).toBe(false);
       expect(decision.reason, line).toMatch(/unresolvable_(shell_construct|path_shape)/);
       expect(decision.reason, line).toMatch(/non-interactive/);
+      expect(decision.reason, line).toContain("Run it in `omega chat`, which asks first.");
     }
   });
 
