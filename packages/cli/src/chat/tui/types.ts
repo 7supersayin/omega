@@ -639,6 +639,11 @@ export interface ChatTuiController {
   start(handlers: TuiEventHandlers): void | Promise<void>;
   /** User submitted a line (a task or a /slash command). */
   submit(text: string): void;
+  /**
+   * Names the message that stands on the screen as sent and whose `submit` comes a moment later, so that closing the chat in
+   * between keeps it. `undefined`: there is none any more.
+   */
+  willSubmit?(text: string | undefined): void;
   /** Before {@link submit}: the message begins with a pasted text, so its first words are no order to remember. */
   beginsWithPaste?(text: string): void;
   /** Before {@link submit}: these texts in the message were pasted, so they are not what the person typed (typed-rule.ts). */

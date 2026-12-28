@@ -3275,7 +3275,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   // flushes it back to the composer. Pure state machine (see steer-delivery.ts) — this file only
   // drives the register/deliver/flush lifecycle at the runtime-loop io seam.
   const steerRegistry = createSteerRegistry();
-  let turnAcc = ""; let withdrawnCutAnswer: WithdrawnCutAnswer | undefined;
+  let turnAcc = ""; let withdrawnCutAnswer: WithdrawnCutAnswer | undefined; let endedAnswer: string | undefined; /* the answer on the screen, once the model has ended it whole */ let announcedInput: string | undefined; // sent on the screen, its submit comes in a moment
   // For the opt-in turn-timing sample: when this turn's first answer text streamed, and the run time
   // of its settled tools (approval waits excluded).
   let turnFirstStreamAtMs: number | undefined;
@@ -3306,7 +3306,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   const appendVisibleStreamDelta = (delta: string, h: TuiEventHandlers): void => {
     if (delta.length === 0) return;
     turnFirstStreamAtMs ??= Date.now();
-    turnAcc += delta;
+    turnAcc += delta; endedAnswer = undefined;
     // High-risk answers remain provisional until their terminal resolution receipt is durable.
     // Retain the text for runtime validation/recovery, but never expose even the pre-envelope
     // candidate through the transient stream. The accepted answer is published once, below, only
@@ -5002,6 +5002,13 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
     }
   };
 
+  /** The row of a message whose turn has not begun, as `submit` makes it. */
+  const announcedRow = (typed: string): Message => {
+    const { text } = sanitizeUserMessageText(typed), { isThere } = farFilesOf(false);
+    const given = options.headless === true || sentByPrograms.has(text) ? undefined : { pasted: pastes.of(text), saved: pastes.savedIn(currentSessionId(), history, text), isThere };
+    const { refs, cleanedText } = detectAttachmentRefs(text, isThere, given);
+    return withChatTurnAuthor({ role: "user", content: refs.length > 0 ? attachmentHistoryText(cleanedText, refs.map(({ value }) => value), [], given !== undefined) : text }, userId);
+  };
   const controller: ChatTuiController = {
     async start(inputHandlers: TuiEventHandlers) {
       if (stopped) {
@@ -8389,7 +8396,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
                   );
                   appendCandidateResolutionAwareDelta(delta, h);
                 }
-              } else if (event.kind === "model.stream.retracted") {
+              } else if (event.kind === "model.stream.retracted") { endedAnswer = undefined;
                 const retractionReason = streamRetractionReason(event.metadata);
                 if (retractionReason === SCHEMA_FAILURE_REASON) {
                   // Claude's reply missed the format it was asked for. Its text leaves the live region and none of its
@@ -8446,7 +8453,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
                   const phrase = reasoningStatusPhrase(turnReasoning);
                   if (phrase.length > 0) { h.onStatus?.({ statusLabel: phrase }); }
                 } else if (thought.length > 0) { h.onStreamHeld?.(thought.length); }
-              } else if (event.kind === "model.stream.raw") { h.onStreamHeld?.(0); /* a provider chunk with nothing to show (Chat Completions reasoning is kept, not streamed) still proves the stream is alive */ } else if (event.kind === "model.stream.completed") { withdrawnCutAnswer = undefined;
+              } else if (event.kind === "model.stream.raw") { h.onStreamHeld?.(0); /* a provider chunk with nothing to show (Chat Completions reasoning is kept, not streamed) still proves the stream is alive */ } else if (event.kind === "model.stream.completed") { withdrawnCutAnswer = undefined; endedAnswer = wholeAnswerOf(event.response, outstandingForegroundToolCalls.size > 0, turnAcc);
                 // Per-call usage includes internal tool traffic that transcript character counts
                 // cannot see, so it is the authoritative in-flight context floor.
                 const promptTokens = requestTokens((event as { response?: Parameters<typeof requestTokens>[0] }).response);
@@ -9423,7 +9430,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       turnFirstStreamAtMs = undefined;
       turnToolTimeMs = 0;
       refreshSleepInhibitor(); // W4-09 — hold the machine awake for the duration of this turn
-      turnAcc = ""; withdrawnCutAnswer = undefined;
+      turnAcc = ""; withdrawnCutAnswer = undefined; endedAnswer = undefined;
       candidateResolutionStreamBoundaryActive = false;
       candidateResolutionStreamTail = "";
       candidateResolutionStreamHidden = false;
@@ -10638,7 +10645,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
                 );
               }
             };
-            let passOut: RunOutput | void;
+            let passOut: RunOutput | void; endedAnswer = undefined;
             try {
               const candidateBoundaryToolNames = candidateResolutionRequired
                 ? new Set([
@@ -15525,6 +15532,10 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       return sessionRecordId === undefined ? undefined : { id: currentSessionId(), firstMessage: () => chatSessionFirstMessage(history) };
     }, noteViewCleared() { /* `/clear` tidies the screen: what the person allowed in this chat stays (it ends with `/clear context` and `/new`). */ },
 
+    willSubmit(text: string | undefined) {
+      if (!stopped) announcedInput = text;
+    },
+
     stop() {
       if (stopped) { return; }
       besideChat.keep(true); // before anything ends: what runs now ends with this window
@@ -15543,19 +15554,26 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         const roles = history.map((row) => row.role);
         const answered = roles.lastIndexOf("assistant") > roles.lastIndexOf("user");
         if (!answered) appendHistory(...refusedAnswers.takeRows());
-        const leftRow = answered ? undefined : endedTurnRow(TURN_LOST, leftSteps);
-        if (!answered && !candidateResolutionStreamBoundaryActive && turnAcc.length > 0) {
+        // The model had ended this answer, only the turn around it had not: it is saved whole, as at the end of the turn.
+        const wholeAnswer = answered || candidateResolutionStreamBoundaryActive ? undefined : endedAnswer, isWhole = wholeAnswer !== undefined;
+        if (wholeAnswer !== undefined) { if (activeTurnInput !== undefined) dropAnsweredTurnWork(history, activeTurnInput, onlyReads); appendHistory(answerRow(wholeAnswer, stepRows(leftSteps), onlyReads)); }
+        const leftRow = answered || isWhole ? undefined : endedTurnRow(TURN_LOST, leftSteps);
+        if (!answered && !isWhole && !candidateResolutionStreamBoundaryActive && turnAcc.length > 0) {
           // Only what the assistant said is saved: without a row of the steps its text has to say that it was cut.
           appendHistory({ role: "assistant", content: leftRow === undefined ? cutText(turnAcc) : turnAcc }, { role: "system", content: "[the assistant reply above was cut off — the user left the chat before it finished]" });
         }
         if (leftRow !== undefined) appendHistory(leftRow);
       }
+      // A message on the screen whose turn had not begun yet is kept like that of a turn that had.
+      const isAnnounced = announcedInput !== undefined && announcedInput.trim().length > 0 && runTurn !== undefined && !keylessFallback;
+      if (isAnnounced) appendHistory(announcedRow(announcedInput!));
+      announcedInput = undefined;
       const hasGoalToPersist = buildPersistedGoalState({ closing: true }) !== undefined;
       if (hasGoalToPersist) void persistCurrentGoalState({ closing: true });
       if (countTurns(history) > 0) {
         const writing = postTurnWork.busy(); // a finished turn's write can still be under way
-        const now = !cutTurn && !writing && !hasGoalToPersist && transcriptSave.saved(); if (cutTurn) keepWhatWaited();
-        if (cutTurn || (!writing && !transcriptSave.saved())) void queueTranscriptSave();
+        const now = !cutTurn && !isAnnounced && !writing && !hasGoalToPersist && transcriptSave.saved(); if (cutTurn) keepWhatWaited();
+        if (cutTurn || isAnnounced || (!writing && !transcriptSave.saved())) void queueTranscriptSave();
         exitSave = { now, done: postTurnWork.idle().then(() => transcriptSave.saved()) };
       }
       // Disown the in-flight turn immediately so late stream/tool events cannot keep Ink alive after
@@ -15873,6 +15891,13 @@ async function withKeysOfTerminal<T>(stop: () => void, run: () => Promise<T>): P
   } finally {
     for (const [signal, act] of keys) process.off(signal, act);
   }
+}
+
+/** The answer that a finished response holds; undefined when it asked for a tool, was cut at a limit, or said nothing. */
+function wholeAnswerOf(response: ModelResponse | undefined, hasOpenCalls: boolean, shown: string): string | undefined {
+  if (hasOpenCalls || shown.trim() === "" || (response?.toolCalls?.length ?? 0) > 0) return undefined;
+  if (response?.truncation !== undefined || response?.decline !== undefined || response?.handoff !== undefined) return undefined;
+  return (response === undefined ? "" : textOf(response.content).trim()) || shown.trim();
 }
 
 function writeAtProcessExit(text: string | undefined): void {
