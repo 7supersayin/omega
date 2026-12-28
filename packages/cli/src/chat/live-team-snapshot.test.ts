@@ -393,7 +393,36 @@ describe("ActiveWritingClaims — shell collision guard, symlink canonicalizatio
     expect(isStrictlyReadOnlyShellCommand("sed 'wout.txt' src/a.js")).toBe(false);
     expect(isStrictlyReadOnlyShellCommand("sed 's|a|b|e' src/a.js")).toBe(false);
     expect(isStrictlyReadOnlyShellCommand("sed -n '/error/p' src/a.js")).toBe(true);
-    expect(isStrictlyReadOnlyShellCommand("sed 's/hello/world/g' src/a.js")).toBe(true);
+    expect(isStrictlyReadOnlyShellCommand("sed -n '1,50p' src/a.js")).toBe(true);
+    expect(isStrictlyReadOnlyShellCommand("sed -n '10,20p;20q' src/a.js")).toBe(true);
+    expect(isStrictlyReadOnlyShellCommand("sed -n -e '1,10p' -e '$p' src/a.js")).toBe(true);
+    // Strictly closed: non-`-n` or substitution sed scripts fail closed.
+    expect(isStrictlyReadOnlyShellCommand("sed 's/hello/world/g' src/a.js")).toBe(false);
+    // Abbreviated/unrecognized long options, custom regex flags/delimiters, and arg-taking flags MUST fail closed.
+    expect(isStrictlyReadOnlyShellCommand("sort --o=FILE src/a.js")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("sort --unknown-flag src/a.js")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("sort -rn --unique -k2,2 src/a.js")).toBe(true);
+    expect(isStrictlyReadOnlyShellCommand("sed --i 's/a/b/' src/physics.js")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("sed --i -n '1p' src/physics.js")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("sed '/x/Iw FILE' src/a.js")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("sed -n '/x/Iw FILE' src/a.js")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("sed '\\|x|w FILE' src/a.js")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("sed -n '\\|x|w FILE' src/a.js")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("sed -l 5 'w FILE' src/a.js")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("sed -n -l 5 'w FILE' src/a.js")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("git grep --op=PROGRAM foo")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("git grep --open-files-in-pager=vim foo")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("git grep --unknown-opt foo")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("git grep -n -i -C 2 -e foo -- src")).toBe(true);
+    expect(isStrictlyReadOnlyShellCommand("git diff --o=src/physics.js")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("tree --o=src/physics.js")).toBe(false);
+    // ReDoS regression: 60 backslashes in `sed -n` must fail closed in linear time (< 20 ms).
+    const backslashes60 = "\\".repeat(60);
+    const sedRedosStart = performance.now();
+    expect(isStrictlyReadOnlyShellCommand(`sed -n '${backslashes60}' src/a.js`)).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand(`sed -n 's/${backslashes60}/a/' src/a.js`)).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand(`sed -n '/${backslashes60}/p' src/a.js`)).toBe(false);
+    expect(performance.now() - sedRedosStart).toBeLessThan(20);
     expect(isStrictlyReadOnlyShellCommand("sort -uo src/physics.js src/a.js")).toBe(false);
     expect(isStrictlyReadOnlyShellCommand("sort --outp=src/physics.js src/a.js")).toBe(false);
     expect(isStrictlyReadOnlyShellCommand("sort --compress-program=sh src/a.js")).toBe(false);

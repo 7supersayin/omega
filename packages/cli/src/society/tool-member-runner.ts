@@ -437,7 +437,7 @@ export function createToolCapableElasticMemberRunner(
       retriedParts,
       initialInput: runInput,
       committedHistory: () => committedHistory,
-      stepsNotKept: () => stepsNotKept,
+      stepsNotKept: () => stepsNotKept, onAttempt: input.onRetry,
       signal: input.signal,
       noProgressStopped: () => noProgress.stopped(),
       budget: laneToolCallBudget,
@@ -876,6 +876,7 @@ async function runMemberWithSecondTry<T>(params: {
   readonly noProgressStopped: () => boolean;
   readonly budget?: RuntimeToolCallBudget | undefined;
   readonly onRetry: () => void;
+  readonly onAttempt?: ((attempt: number) => void) | undefined;
   readonly runOnce: (input: RunInput) => Promise<T>;
 }): Promise<T> {
   try {
@@ -896,6 +897,7 @@ async function runMemberWithSecondTry<T>(params: {
     }
     params.retriedParts.add(params.partKey);
     params.onRetry();
+    params.onAttempt?.(2);
     return await params.runOnce(secondTryRunInput(params.initialInput, kept));
   }
 }

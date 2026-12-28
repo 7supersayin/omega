@@ -245,7 +245,7 @@ async function decompose(
 /** What one member produced: its integrated text plus any tool calls it made (for the per-member tree badge). */
 interface SolvedMember {
   readonly text: string;
-  readonly toolResults: readonly ToolResult[];
+  readonly toolResults: readonly ToolResult[]; readonly attempts?: number;
 }
 
 /** Solve ONE unit (text-only member, given the original question as context). Runs in parallel with siblings. */
@@ -261,19 +261,19 @@ async function solveMember(
   statefulToolOwner: boolean, ownsPart = false, memberId?: string,
 ): Promise<SolvedMember> {
   if (memberRunner !== undefined) {
-    const out = await memberRunner({
-      question, provider, ...(ownsPart ? { ownsPart } : {}), ...(memberId !== undefined ? { memberId } : {}),
-      unit,
-      laneRole,
-      statefulToolOwner,
-      ...(history !== undefined ? { history } : {}),
-      ...(priorKnowledge !== undefined ? { priorKnowledge } : {}),
-      ...(signal !== undefined ? { signal } : {}),
-    });
-    const text = typeof out === "string" ? out : out.text;
-    if (text.trim().length === 0) throw new Error("member produced an empty result");
-    const toolResults = typeof out === "string" ? [] : (out.toolResults ?? []);
-    return { text, toolResults };
+    let attempts = 1; try {
+      const out = await memberRunner({
+        question, provider, ...(ownsPart ? { ownsPart } : {}), ...(memberId !== undefined ? { memberId } : {}),
+        unit, laneRole, statefulToolOwner,
+        ...(history !== undefined ? { history } : {}),
+        ...(priorKnowledge !== undefined ? { priorKnowledge } : {}),
+        ...(signal !== undefined ? { signal } : {}),
+        onRetry: (attempt) => { attempts = Math.max(attempts, attempt); },
+      });
+      const text = typeof out === "string" ? out : out.text;
+      if (text.trim().length === 0) throw new Error("member produced an empty result");
+      return { text, toolResults: typeof out === "string" ? [] : (out.toolResults ?? []), ...(attempts > 1 ? { attempts } : {}) };
+    } catch (err) { if (attempts > 1 && err instanceof Error) memberFailureAttempts.set(err, attempts); throw err; }
   }
 
   const out = await runAgent(
@@ -532,11 +532,11 @@ async function runBoundedElasticSocietyChatTurn(input: ElasticChatTurnInput, bou
           for (const tr of solved.toolResults) {
             emit({ kind: "agent.tool", nodeId: ROOT_ID, agentId, toolName: tr.name, ok: tr.ok, at: Date.now() });
           }
-          const concern = societyMemberOutputConcern(solved.text, solved.toolResults.filter((tr) => tr.ok).length, input.goalNeedsWorkspace === true); if (concern !== undefined) concerns.unable.set(unit.id, concern); else concerns.unable.delete(unit.id); /* its output stays, flagged; a unit run again that did its part is covered */ emit({ kind: "agent.end", nodeId: ROOT_ID, agentId, ok: concern === undefined, summary: concern !== undefined ? `member could not do its part: ${concern}` : cutForDisplay(solved.text, 200), at: Date.now() });
+          const concern = societyMemberOutputConcern(solved.text, solved.toolResults.filter((tr) => tr.ok).length, input.goalNeedsWorkspace === true); if (concern !== undefined) concerns.unable.set(unit.id, concern); else concerns.unable.delete(unit.id); /* its output stays, flagged; a unit run again that did its part is covered */ emit({ kind: "agent.end", nodeId: ROOT_ID, agentId, ok: concern === undefined, summary: concern !== undefined ? `member could not do its part: ${concern}` : cutForDisplay(solved.text, 200), at: Date.now(), ...(solved.attempts !== undefined ? { attempts: solved.attempts } : {}) });
           return solved.text;
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err); if (bound.reason() === undefined) evidence.plan?.errors.set(unit.id, maskCaughtErrorText(err, message)); const refusal = societyProviderRefusal(err); if (refusal !== undefined) concerns.refused.set(unit.id, maskCaughtErrorText(err, refusal));
-          emit({ kind: "agent.end", nodeId: ROOT_ID, agentId, ok: false, summary: maskCaughtErrorText(err, refusal !== undefined ? `member failed: the provider refused its content (not retried): ${refusal}` : `member failed: ${message}`), at: Date.now() });
+          const failedAttempts = err instanceof Error ? memberFailureAttempts.get(err) : undefined; emit({ kind: "agent.end", nodeId: ROOT_ID, agentId, ok: false, summary: maskCaughtErrorText(err, refusal !== undefined ? `member failed: the provider refused its content (not retried): ${refusal}` : `member failed: ${message}`), at: Date.now(), ...(failedAttempts !== undefined ? { attempts: failedAttempts } : {}) });
           throw err; // elastic captures this as MemberResult.error (a failed member is not fatal)
         }
       } finally {
@@ -803,7 +803,10 @@ export interface ElasticMemberRunnerInput {
   readonly ownsPart?: boolean;
   /** The id of the member in the turn's events. */
   readonly memberId?: string;
+  /** Called when the member runner starts an automatic retry attempt for this part (e.g. attempt 2). */
+  readonly onRetry?: (attempt: number) => void;
 }
+const memberFailureAttempts = new WeakMap<Error, number>();
 
 /**
  * The stop a round's members call for, or undefined: the provider refused a member's content (the same content is

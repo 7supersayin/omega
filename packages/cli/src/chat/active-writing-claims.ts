@@ -279,27 +279,309 @@ function isSafeReadOnlyEnvAssignment(token: string): boolean {
   return true;
 }
 
-/** Match GNU getopt abbreviated long options (e.g. `--in-pl` for `--in-place`, `--outp` for `--output`). */
-function matchesLongOptPrefix(arg: string, fullOpt: string, minLen = 4): boolean {
+/** Match GNU getopt abbreviated long options (down to single-letter `--x` abbreviations). */
+function matchesLongOptPrefix(arg: string, fullOpt: string, minLen = 3): boolean {
   if (!arg.startsWith("--")) return false;
   const eq = arg.indexOf("=");
   const name = eq >= 0 ? arg.slice(0, eq) : arg;
   return name.length >= minLen && fullOpt.startsWith(name);
 }
 
-/** Fail closed on any sed `w`/`W` file write or GNU `e`/`E` command execution (including custom delimiters and no-space targets). */
-function hasMutatingSedScript(script: string): boolean {
-  // Check `s<delim>...<delim>...<delim><flags>` for `w`/`W`/`e`/`E` flags with any delimiter.
-  const subPattern = /(?:^|[;\s0-9,$!{}])s([^\s\\])(?:\\.|(?!\1).)*\1(?:\\.|(?!\1).)*\1([A-Za-z0-9]*)/gu;
-  let stripped = script.replace(subPattern, (match, _delim: string, flags: string) =>
-    /[wWeE]/u.test(flags) ? match : ";",
-  );
-  if (/(?:^|[;\s0-9,$!{}])s([^\s\\])(?:\\.|(?!\1).)*\1(?:\\.|(?!\1).)*\1[A-Za-z0-9]*[wWeE]/u.test(stripped)) {
+function isAsciiDigits(value: string, start = 0): boolean {
+  if (start >= value.length) return false;
+  for (let i = start; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 48 || code > 57) return false;
+  }
+  return true;
+}
+
+/** Strictly O(n) linear address check matching `PURE_SED_PRINT_SCRIPT` (no backslashes, no newlines, no alternate delimiters or flags). */
+function isPureSedAddress(raw: string, allowSigned: boolean): boolean {
+  if (raw === "$") return true;
+  if (raw.length >= 3 && raw.startsWith("/") && raw.endsWith("/")) {
+    for (let i = 1; i < raw.length - 1; i += 1) {
+      const ch = raw.charAt(i);
+      if (ch === "/" || ch === "\\" || ch === "\n" || ch === "\r") return false;
+    }
     return true;
   }
-  // Collapse `/regex/` addresses so regex bodies (like `/error/p`) don't false-match while `/pat/w out` and `/pat/e` still match.
-  stripped = stripped.replace(/\/(?:\\.|[^/])*\//gu, "/");
-  return /(?:^|[;\s0-9,$!{}/])[wWeE]/u.test(stripped);
+  const start = allowSigned && (raw.startsWith("+") || raw.startsWith("-")) ? 1 : 0;
+  return isAsciiDigits(raw, start);
+}
+
+/**
+ * Strictly closed, non-backtracking O(n) linear check for read-only `sed -n` print/quit scripts
+ * (e.g. `1,50p`, `/error/p`, `10,20p;20q`, `$p`). Rejects backslashes, substitutions, writes, exec,
+ * custom delimiters (`\|x|`), and regex flags (`/x/I`).
+ */
+function isPureSedPrintScript(script: string): boolean {
+  if (script.includes("\n") || script.includes("\r") || script.includes("\\")) return false;
+  let count = 0;
+  for (const rawClause of script.split(";")) {
+    const clause = rawClause.trim();
+    if (clause === "") continue;
+    const cmd = clause[clause.length - 1];
+    if (cmd !== "p" && cmd !== "q") return false;
+    const addrPart = clause.slice(0, -1).trim();
+    if (addrPart === "") return false;
+    const comma = addrPart.indexOf(",");
+    if (comma < 0) {
+      if (!isPureSedAddress(addrPart, false)) return false;
+    } else {
+      if (addrPart.indexOf(",", comma + 1) >= 0) return false;
+      if (!isPureSedAddress(addrPart.slice(0, comma).trim(), false)) return false;
+      if (!isPureSedAddress(addrPart.slice(comma + 1).trim(), true)) return false;
+    }
+    count += 1;
+  }
+  return count > 0;
+}
+
+/** Strict fail-closed flag allowlist for `sed`: requires `-n`/`--quiet`/`--silent` and strictly closed print/quit scripts only. */
+function isSafeSedArgs(args: readonly string[]): boolean {
+  const scripts: string[] = [];
+  const positionals: string[] = [];
+  let hasQuiet = false;
+  let endOfFlags = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === undefined) continue;
+    if (!endOfFlags && arg === "--") {
+      endOfFlags = true;
+      continue;
+    }
+    if (!endOfFlags && arg.startsWith("-") && arg !== "-") {
+      if (arg === "-e" || arg === "--expression") {
+        const next = args[i + 1];
+        if (next === undefined) return false;
+        scripts.push(next);
+        i += 1;
+        continue;
+      }
+      if (arg.startsWith("--expression=")) {
+        scripts.push(arg.slice("--expression=".length));
+        continue;
+      }
+      if (arg === "--quiet" || arg === "--silent") {
+        hasQuiet = true;
+        continue;
+      }
+      if (arg === "--regexp-extended" || arg === "--posix") {
+        continue;
+      }
+      if (arg.startsWith("--")) {
+        // Fail closed on any abbreviated or unrecognized long option (e.g. `--i`, `--in-pl`, `--f`).
+        return false;
+      }
+      // Single-dash short flag cluster: allow ONLY `n`, `E`, `r`, and trailing `e` (with optional attached script).
+      let clusterOk = true;
+      for (let j = 1; j < arg.length; j += 1) {
+        const ch = arg.charAt(j);
+        if (ch === "n") {
+          hasQuiet = true;
+        } else if (ch === "E" || ch === "r") {
+          // safe extended-regex flag
+        } else if (ch === "e") {
+          if (j === arg.length - 1) {
+            const next = args[i + 1];
+            if (next === undefined) return false;
+            scripts.push(next);
+            i += 1;
+          } else {
+            scripts.push(arg.slice(j + 1));
+          }
+          break;
+        } else {
+          clusterOk = false;
+          break;
+        }
+      }
+      if (!clusterOk) return false;
+      continue;
+    }
+    positionals.push(arg);
+  }
+  if (scripts.length === 0) {
+    const firstPositional = positionals[0];
+    if (firstPositional === undefined) return false;
+    scripts.push(firstPositional);
+  }
+  return hasQuiet && scripts.length > 0 && scripts.every(isPureSedPrintScript);
+}
+
+const SAFE_SORT_SHORT_BOOLS: ReadonlySet<string> = new Set([
+  "b", "c", "C", "d", "f", "g", "h", "i", "M", "n", "r", "R", "s", "u", "V", "z",
+]);
+const SAFE_SORT_SHORT_VALUE: ReadonlySet<string> = new Set(["k", "t"]);
+const SAFE_SORT_LONG_BOOLS: ReadonlySet<string> = new Set([
+  "--ignore-leading-blanks",
+  "--dictionary-order",
+  "--ignore-case",
+  "--general-numeric-sort",
+  "--human-numeric-sort",
+  "--ignore-nonprinting",
+  "--month-sort",
+  "--numeric-sort",
+  "--random-sort",
+  "--reverse",
+  "--stable",
+  "--unique",
+  "--version-sort",
+  "--zero-terminated",
+  "--check",
+  "--check=quiet",
+  "--check=silent",
+  "--check=diagnose-first",
+]);
+const SAFE_SORT_LONG_VALUE: ReadonlySet<string> = new Set(["--key", "--field-separator"]);
+
+/** Strict fail-closed flag allowlist for `sort` (blocks `-o`, `-uo`, `--o=FILE`, `--outp=...`, `--compress-program`, and any unknown option). */
+function isSafeSortArgs(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === undefined) continue;
+    if (arg === "--") break;
+    if (!arg.startsWith("-") || arg === "-") continue;
+    if (arg.startsWith("--")) {
+      if (SAFE_SORT_LONG_BOOLS.has(arg)) continue;
+      const eq = arg.indexOf("=");
+      if (eq >= 0) {
+        if (SAFE_SORT_LONG_VALUE.has(arg.slice(0, eq))) continue;
+        return false;
+      }
+      if (SAFE_SORT_LONG_VALUE.has(arg)) {
+        if (i + 1 >= args.length) return false;
+        i += 1;
+        continue;
+      }
+      return false;
+    }
+    for (let j = 1; j < arg.length; j += 1) {
+      const ch = arg.charAt(j);
+      if (SAFE_SORT_SHORT_BOOLS.has(ch)) continue;
+      if (SAFE_SORT_SHORT_VALUE.has(ch)) {
+        if (j === arg.length - 1) {
+          if (i + 1 >= args.length) return false;
+          i += 1;
+        }
+        break;
+      }
+      return false;
+    }
+  }
+  return true;
+}
+
+const SAFE_GIT_GLOBAL_BOOLS: ReadonlySet<string> = new Set([
+  "-P",
+  "--no-pager",
+  "--bare",
+  "--no-replace-objects",
+  "--literal-pathspecs",
+  "--glob-pathspecs",
+  "--noglob-pathspecs",
+  "--icase-pathspecs",
+  "--no-optional-locks",
+]);
+const SAFE_GIT_GLOBAL_VALUE: ReadonlySet<string> = new Set([
+  "-C",
+  "--git-dir",
+  "--work-tree",
+  "--namespace",
+]);
+const SAFE_GIT_GREP_SHORT_BOOLS: ReadonlySet<string> = new Set([
+  "a", "c", "E", "F", "G", "h", "H", "i", "I", "l", "L", "n", "o", "p", "P", "q", "r", "v", "w", "W", "z",
+]);
+const SAFE_GIT_GREP_SHORT_VALUE: ReadonlySet<string> = new Set(["e", "A", "B", "C", "m"]);
+const SAFE_GIT_GREP_LONG_BOOLS: ReadonlySet<string> = new Set([
+  "--cached",
+  "--untracked",
+  "--no-index",
+  "--exclude-standard",
+  "--no-exclude-standard",
+  "--recurse-submodules",
+  "--no-recurse-submodules",
+  "--text",
+  "--ignore-case",
+  "--word-regexp",
+  "--invert-match",
+  "--full-name",
+  "--extended-regexp",
+  "--basic-regexp",
+  "--perl-regexp",
+  "--fixed-strings",
+  "--line-number",
+  "--column",
+  "--files-with-matches",
+  "--name-only",
+  "--files-without-match",
+  "--count",
+  "--all-match",
+  "--quiet",
+  "--null",
+  "--only-matching",
+  "--show-function",
+  "--function-context",
+  "--heading",
+  "--break",
+  "--and",
+  "--or",
+  "--not",
+  "--color",
+  "--no-color",
+  "--color=always",
+  "--color=never",
+  "--color=auto",
+  "--no-textconv",
+  "--no-ext-grep",
+]);
+const SAFE_GIT_GREP_LONG_VALUE: ReadonlySet<string> = new Set([
+  "--regexp",
+  "--after-context",
+  "--before-context",
+  "--context",
+  "--max-count",
+  "--max-depth",
+  "--threads",
+]);
+
+/** Strict fail-closed flag allowlist for `git grep` (blocks `-O`, `--op=PROGRAM`, `--open-files-in-pager`, `--textconv`, and any unknown option). */
+function isSafeGitGrepArgs(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === undefined) continue;
+    if (arg === "--") break;
+    if (!arg.startsWith("-") || arg === "-") continue;
+    if (arg.startsWith("--")) {
+      if (SAFE_GIT_GREP_LONG_BOOLS.has(arg)) continue;
+      const eq = arg.indexOf("=");
+      if (eq >= 0) {
+        if (SAFE_GIT_GREP_LONG_VALUE.has(arg.slice(0, eq))) continue;
+        return false;
+      }
+      if (SAFE_GIT_GREP_LONG_VALUE.has(arg)) {
+        if (i + 1 >= args.length) return false;
+        i += 1;
+        continue;
+      }
+      return false;
+    }
+    if (isAsciiDigits(arg, 1)) continue;
+    for (let j = 1; j < arg.length; j += 1) {
+      const ch = arg.charAt(j);
+      if (SAFE_GIT_GREP_SHORT_BOOLS.has(ch)) continue;
+      if (SAFE_GIT_GREP_SHORT_VALUE.has(ch)) {
+        if (j === arg.length - 1) {
+          if (i + 1 >= args.length) return false;
+          i += 1;
+        }
+        break;
+      }
+      return false;
+    }
+  }
+  return true;
 }
 
 function isReadOnlyCommandSegment(tokens: readonly string[]): boolean {
@@ -336,36 +618,39 @@ function isReadOnlyCommandSegment(tokens: readonly string[]): boolean {
   }
   if (bin === "git") {
     let subIndex = 0;
-    while (subIndex < args.length && args[subIndex]!.startsWith("-")) {
-      const flag = args[subIndex]!;
-      // Fail closed on `-c`, `--config-env`, and `--exec-path`.
-      if (
-        flag === "-c" ||
-        flag.startsWith("-c=") ||
-        matchesLongOptPrefix(flag, "--config-env", 4) ||
-        matchesLongOptPrefix(flag, "--exec-path", 4)
-      ) {
-        return false;
+    while (subIndex < args.length) {
+      const flag = args[subIndex];
+      if (flag === undefined || !flag.startsWith("-")) break;
+      if (SAFE_GIT_GLOBAL_BOOLS.has(flag)) {
+        subIndex += 1;
+        continue;
       }
-      if (flag === "-C" || flag === "--git-dir" || flag === "--work-tree" || flag === "--namespace") subIndex += 2;
-      else subIndex += 1;
+      if (SAFE_GIT_GLOBAL_VALUE.has(flag)) {
+        if (subIndex + 1 >= args.length) return false;
+        subIndex += 2;
+        continue;
+      }
+      const eq = flag.indexOf("=");
+      if (flag.startsWith("--") && eq > 0 && SAFE_GIT_GLOBAL_VALUE.has(flag.slice(0, eq))) {
+        subIndex += 1;
+        continue;
+      }
+      // Fail closed on `-c`, `--config-env`, `--exec-path`, and any abbreviated or unknown global flag.
+      return false;
     }
     const sub = args[subIndex];
     if (sub === undefined || !READ_ONLY_GIT_SUBCOMMANDS.has(sub)) return false;
-    // Check subcommand flags up to `--`: reject `--output`, `--config-env`, `--ext-diff`, and `git grep -O` / `--open-files-in-pager`.
-    for (let i = subIndex + 1; i < args.length; i += 1) {
-      const arg = args[i]!;
+    const subArgs = args.slice(subIndex + 1);
+    if (sub === "grep") return isSafeGitGrepArgs(subArgs);
+    // For other read-only git subcommands, reject abbreviated/full write or exec flags up to `--`.
+    for (const arg of subArgs) {
       if (arg === "--") break;
       if (
-        matchesLongOptPrefix(arg, "--output", 5) ||
-        matchesLongOptPrefix(arg, "--config-env", 4) ||
-        arg === "--ext-diff"
-      ) {
-        return false;
-      }
-      if (
-        sub === "grep" &&
-        (/^-[^-]*O/u.test(arg) || matchesLongOptPrefix(arg, "--open-files-in-pager", 6))
+        matchesLongOptPrefix(arg, "--output", 3) ||
+        matchesLongOptPrefix(arg, "--config-env", 3) ||
+        matchesLongOptPrefix(arg, "--ext-diff", 3) ||
+        matchesLongOptPrefix(arg, "--textconv", 3) ||
+        matchesLongOptPrefix(arg, "--exec-path", 3)
       ) {
         return false;
       }
@@ -384,86 +669,38 @@ function isReadOnlyCommandSegment(tokens: readonly string[]): boolean {
     return args.length === 1 && (args[0] === "-v" || args[0] === "--version");
   }
   if (bin === "sed") {
-    // Reject in-place `-i`/`--in-pl*`, script files `-f`/`--fi*`, and any sed script containing `w`/`W`/`e`/`E`.
-    const scripts: string[] = [];
-    const positionals: string[] = [];
-    let endOfFlags = false;
-    for (let i = 0; i < args.length; i += 1) {
-      const arg = args[i]!;
-      if (!endOfFlags && arg === "--") {
-        endOfFlags = true;
-        continue;
-      }
-      if (!endOfFlags && arg.startsWith("-") && arg !== "-") {
-        if (
-          /^-[^-]*[if]/u.test(arg) ||
-          matchesLongOptPrefix(arg, "--in-place", 4) ||
-          matchesLongOptPrefix(arg, "--file", 4)
-        ) {
-          return false;
-        }
-        if (arg === "-e" || (matchesLongOptPrefix(arg, "--expression", 4) && !arg.includes("="))) {
-          const next = args[i + 1];
-          if (next === undefined) return false;
-          scripts.push(next);
-          i += 1;
-          continue;
-        }
-        if (arg.startsWith("-e") && arg.length > 2) {
-          scripts.push(arg.slice(2));
-          continue;
-        }
-        if (matchesLongOptPrefix(arg, "--expression", 4) && arg.includes("=")) {
-          scripts.push(arg.slice(arg.indexOf("=") + 1));
-          continue;
-        }
-        if (/^-[^-]+e$/u.test(arg)) {
-          const next = args[i + 1];
-          if (next === undefined) return false;
-          scripts.push(next);
-          i += 1;
-          continue;
-        }
-        continue;
-      }
-      positionals.push(arg);
-    }
-    if (scripts.length === 0 && positionals.length > 0) scripts.push(positionals[0]!);
-    return !scripts.some(hasMutatingSedScript);
+    return isSafeSedArgs(args);
   }
   if (!READ_ONLY_SIMPLE_BINARIES.has(bin)) return false;
-  // `sort` mutating flags: `-o`, `-uo`, `--outp*`, `--compress-program*` (`--comp*`).
+  // `sort`: strict fail-closed flag allowlist (blocks `-o`, `--o=FILE`, `--compress-program`, and any unknown flag).
   if (bin === "sort") {
-    for (const arg of args) {
-      if (arg === "--") break;
-      if (
-        /^-[^-]*o/u.test(arg) ||
-        matchesLongOptPrefix(arg, "--output", 4) ||
-        matchesLongOptPrefix(arg, "--compress-program", 4)
-      ) {
-        return false;
-      }
-    }
+    return isSafeSortArgs(args);
   }
-  // `tree` mutating flags: `-o`, `-ao`, `--outp*`.
+  // `tree` mutating flags: `-o`, `-ao`, `--o*`/`--output*`.
   if (bin === "tree") {
     for (const arg of args) {
       if (arg === "--") break;
-      if (/^-[^-]*o/u.test(arg) || matchesLongOptPrefix(arg, "--output", 4)) return false;
+      if (/^-[^-]*o/u.test(arg) || matchesLongOptPrefix(arg, "--output", 3)) return false;
     }
   }
-  // `file -C` / `--compile` writes compiled magic files in cwd.
+  // `file -C` / `--compile` (including abbreviated `--c*`) writes compiled magic files in cwd.
   if (bin === "file") {
     for (const arg of args) {
       if (arg === "--") break;
-      if (/^-[^-]*C/u.test(arg) || matchesLongOptPrefix(arg, "--compile", 5)) return false;
+      if (/^-[^-]*C/u.test(arg) || matchesLongOptPrefix(arg, "--compile", 3)) return false;
     }
   }
-  // `rg --pre` executes an arbitrary preprocessor command.
+  // `rg --pre` / `--pre-glob` / `--hostname-bin` executes an arbitrary preprocessor command.
   if (bin === "rg") {
     for (const arg of args) {
       if (arg === "--") break;
-      if (arg === "--pre" || arg.startsWith("--pre=")) return false;
+      if (
+        matchesLongOptPrefix(arg, "--pre", 3) ||
+        matchesLongOptPrefix(arg, "--pre-glob", 3) ||
+        matchesLongOptPrefix(arg, "--hostname-bin", 3)
+      ) {
+        return false;
+      }
     }
   }
   // `uniq [opts] [input [output]]`: a 2nd positional argument writes to `output`.

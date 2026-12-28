@@ -3025,7 +3025,7 @@ export async function runSociety(
   const idGen = options.idGen ?? (() => randomUUID());
   let progressExtensionMs = 0;
   const startMs = clock(), teamClock = currentWorkClock();
-  const teamPausesForModel = (): boolean => wallClockIsDefault || termination.maxWallClockMs >= TEAM_MODEL_PAUSE_MIN_MS;
+  const memberPausesForModel = (): boolean => !teamClock.isCountingEverything() && termination.perSubtaskMs >= TEAM_MODEL_PAUSE_MIN_MS, teamPausesForModel = (): boolean => memberPausesForModel() && (wallClockIsDefault || termination.maxWallClockMs >= TEAM_MODEL_PAUSE_MIN_MS);
   const teamStoodMs = (): number => teamPausesForModel() ? teamClock.stoodMs() : teamClock.wallStoodMs();
   const workedMs = (nowMs: number = clock()): number => nowMs - startMs - teamStoodMs(), effectiveMaxWallClockMs = (): number => termination.maxWallClockMs + progressExtensionMs; const runAdmissionBlockReason = (nowMs: number = clock()): string | undefined => options.getWorkBlockReason?.() ?? (workedMs(nowMs) >= effectiveMaxWallClockMs() ? `maxWallClockMs:${termination.maxWallClockMs}` : undefined); // checked right before each member starts
   const planningStartedAtMs = Date.now();
@@ -4306,7 +4306,7 @@ export async function runSociety(
           tools: [...(agentOptions.tools ?? []), ...askTools],
         };
       };
-      const laneEndsAt = clock() + (memberExecutionControl?.timeoutMs ?? termination.perSubtaskMs), laneDeadlineAt = (): number => laneEndsAt + (memberExecutionControl?.clock.stoodMs() ?? 0);
+      const laneEndsAt = clock() + (memberExecutionControl?.timeoutMs ?? termination.perSubtaskMs), laneDeadlineAt = (): number => laneEndsAt + (memberExecutionControl === undefined ? 0 : memberPausesForModel() ? memberExecutionControl.clock.stoodMs() : memberExecutionControl.clock.wallStoodMs());
       const askToolsFor = (memberId: string): ToolDefinition[] =>
         askMember.enabled && workerProvider !== undefined && options.workerExecutor === undefined
           ? createSocietyMemberAskTools({
@@ -6550,8 +6550,8 @@ export async function runSociety(
           let wallCeilingHit = false;
           const executionFinished = await settlesInTime(durableRenewal === undefined
             ? executionSettled : Promise.race([executionSettled, durableRenewal.lost]), [
-              [memberClock, termination.perSubtaskMs],
-              [memberClock, maxAgentWallClockMs, "wall", () => { wallCeilingHit = true; }],
+              [memberClock, termination.perSubtaskMs, memberPausesForModel() ? "work" : "wall"],
+              ...(memberPausesForModel() ? [[memberClock, maxAgentWallClockMs, "wall", () => { wallCeilingHit = true; }] as const] : []),
               [teamClock, remainingWallMs, teamPausesForModel() ? "work" : "wall"],
             ]);
           if (executionFinished && !durableLeaseFailures.has(subtaskId)) {
@@ -6567,7 +6567,7 @@ export async function runSociety(
             // say so on the result. Otherwise a cut inside the last dispatched subtask ended with no
             // `terminatedBy`, because only the dispatch-time check ever sets it.
             if (leaseFailure === undefined && !wallCeilingHit && terminatedBy === undefined
-              && (memberTimeoutMs < termination.perSubtaskMs || memberClock.stoodMs() > 0)
+              && (memberTimeoutMs < termination.perSubtaskMs || (memberPausesForModel() ? memberClock.stoodMs() : memberClock.wallStoodMs()) > 0)
               && workedMs() >= effectiveMaxWallClockMs() - 5) { // timers may fire a few ms early
               terminatedBy = `maxWallClockMs:${termination.maxWallClockMs}`;
             }
@@ -6667,8 +6667,8 @@ export async function runSociety(
           waveCompletedAny = true;
           // Ensure a team continues while at least one agent keeps making progress (not for --max-seconds or tiny explicit bounds).
           if (
-            !teamClock.isCountingEverything() &&
-            (wallClockIsDefault || (termination.maxWallClockMs >= termination.perSubtaskMs && termination.maxWallClockMs >= 5 * 60_000))
+            !teamClock.isCountingEverything() && memberPausesForModel() &&
+            (wallClockIsDefault || (termination.maxWallClockMs >= termination.perSubtaskMs && termination.maxWallClockMs >= TEAM_MODEL_PAUSE_MIN_MS))
           ) {
             const grantMs = Math.max(termination.perSubtaskMs, Math.min(termination.maxWallClockMs, 30 * 60_000));
             const needed = workedMs() + grantMs - effectiveMaxWallClockMs();
