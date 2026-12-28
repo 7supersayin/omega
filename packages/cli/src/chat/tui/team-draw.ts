@@ -1190,6 +1190,43 @@ export function whoToWhom(board: TeamBoardModel, message: TeamMessage): string {
   }
 }
 
+/** All that a team said, for a file: each message whole, and what is not kept of them any more. */
+export function talkText(board: TeamBoardModel): string {
+  const { kept, said, total, shortened } = board.feed;
+  const gone = total - kept.length;
+  const began = new Date(board.startedAt);
+  const day = began.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+  const missing = [
+    ...(gone === 0
+      ? []
+      : [`${countOf(gone, "older message")} ${gone === 1 ? "is" : "are"} no longer kept.`]),
+    ...(shortened === 0
+      ? []
+      : [`Of ${countOf(shortened, "message")} only the first line is kept.`]),
+  ];
+  const messages = said.map((message) => {
+    const { at, to, tasks = [], context, kind, note } = message;
+    const own = [
+      ...tasks.map((task, index) =>
+        to.length > 1 ? `For ${board.nameOf(to[index] ?? "", true)}: ${task}` : task,
+      ),
+      message.text,
+      context === undefined || context === "" ? "" : `Context: ${context}`,
+      // The note of these stands in the line above already.
+      kind === "check" || kind === "gap" ? "" : (note ?? ""),
+    ].filter((text) => text !== "");
+    const who = whoToWhom(board, message).replace(" → ", " to ");
+    return [`## ${timeOfDay(at, true)} · ${who}`, ...own].join("\n\n");
+  });
+  return `${[
+    `# ${teamName(board)}: what the agents said`,
+    `${day}, ${timeOfDay(board.startedAt)}. ${countOf(said.length, "message")}.`,
+    ...missing,
+    ...(board.job === "" ? [] : [`You asked: ${board.job}`]),
+    ...messages,
+  ].join("\n\n")}\n`;
+}
+
 /** In front of what somebody else wrote; Omega's own words never have it. */
 const said = (): Piece => ({ text: frameSigns("│ "), tone: "soft" });
 /** With one page at a time it is set in and has no line. */
@@ -1505,7 +1542,7 @@ function messageReader(
       for (const line of wrap(text, Math.min(width - 2, 90)))
         said.push([saidIn(view), { text: line }]);
     if (one.shortened === true)
-      said.push([{ text: "Older texts are no longer kept, their first lines are.", tone: "soft" }]);
+      said.push([{ text: "Only the first line of this is kept.", tone: "soft" }]);
     for (const line of (one.kind === "check" || one.kind === "gap" ? "" : (one.note ?? ""))
       .split("\n")
       .slice(one.kind === "try" ? 1 : 0))

@@ -12,7 +12,7 @@ import type { TeamBoardModel } from "./team-rows.js";
 
 /**
  * Which page it is. `some`: those of a job that belong together, like one part of a large swarm or all that failed for one reason. `order`:
- * how the list of the page before it is sorted, and whom it shows.
+ * how the list of the page before it is sorted, and whom it shows. `talk`: what can be done with all that a team said.
  */
 export type PageAt =
   | { readonly is: "everything" }
@@ -20,7 +20,8 @@ export type PageAt =
   | { readonly is: "some"; readonly of: JobPage; readonly which: string }
   | { readonly is: "agent"; readonly of: JobPage; readonly id: TeamParty }
   | { readonly is: "step"; readonly of: JobPage; readonly id: string }
-  | { readonly is: "order"; readonly of: JobPage };
+  | { readonly is: "order"; readonly of: JobPage }
+  | { readonly is: "talk"; readonly of: JobPage };
 
 /** Where the person is, and behind it the way back: each page keeps the row that was marked on it. */
 export interface JobView {
@@ -54,6 +55,12 @@ export interface Way {
 
 const LEADS_TO = " › ";
 /** `Chat › checkout › tax`, and at the right edge `right`. Where that has no room the names in the middle go first, never the last one. */
+/** All of `pieces`, then ever fewer of its parts: the last one goes first. */
+const shorterForms = (pieces: Row): readonly Row[] => [
+  pieces,
+  ...pieces.flatMap(({ text }, index) => (text === PART ? [pieces.slice(0, index)] : [])).reverse(),
+];
+const PART = " · ";
 const rowCells = (pieces: Row): number => pieces.reduce((sum, { text }) => sum + cells(text), 0);
 
 export function wayRow(names: readonly string[], right: string | Row, room: number): Way {
@@ -67,17 +74,20 @@ export function wayRow(names: readonly string[], right: string | Row, room: numb
       hidden > 0 && last > 1 ? cells(LEADS_TO) + 1 : 0,
     );
   const fullRight: Row =
-    typeof right === "string" ? (right === "" ? [] : [{ text: right, tone: "soft" }]) : right;
-  const firstRight: Row =
-    typeof right === "string"
-      ? right === ""
+    typeof right !== "string"
+      ? right
+      : right === ""
         ? []
-        : [{ text: right.split(" · ")[0]!, tone: "soft" }]
-      : fullRight.length === 0
-        ? []
-        : [fullRight[0]!];
+        : right
+            .split(PART)
+            .flatMap(
+              (text, index): Row => [
+                ...(index === 0 ? [] : [{ text: PART, tone: "soft" as const }]),
+                { text, tone: "soft" },
+              ],
+            );
   const endPieces: Row =
-    [fullRight, firstRight, [] as Row].find(
+    [...shorterForms(fullRight), [] as Row].find(
       (pieces) => cells(names[last]!) + (pieces.length === 0 ? 0 : rowCells(pieces) + 2) <= room,
     ) ?? [];
   const endWidth = rowCells(endPieces);

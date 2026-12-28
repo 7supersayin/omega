@@ -1315,7 +1315,7 @@ describe("rich swarm, agent, workflow, and large-scale drill-down pages", () => 
   });
 });
 
-describe("pause, hold, sort and filter (OME-3322)", () => {
+describe("pause, hold, sort and filter", () => {
   const swarm = (names: readonly string[], done: readonly string[] = []) => {
     const boards = teamOf(
       names.map((name) => ({
@@ -1499,5 +1499,188 @@ describe("pause, hold, sort and filter (OME-3322)", () => {
     }
     expect((performance.now() - from) / 20).toBeLessThan(25);
     expect(markedLine(screen)).toMatch(/^n20\b/u);
+  });
+});
+
+/** The row that begins with `words` is marked: Up goes round the whole page, and what can be done stands at its end. */
+function markedOn(screen: PageScreen, words: string): PageScreen {
+  let at = screen;
+  for (let tries = 0; tries < 40; tries += 1) {
+    if (markedLine(at).startsWith(words)) return at;
+    at = after(at, UP);
+  }
+  throw new Error(`No row begins with ${words}:\n${text(screen)}`);
+}
+
+describe("the limit of money beside what was spent", () => {
+  const limited = (screen: PageScreen, limitUsd: number | undefined): PageScreen => ({
+    ...screen,
+    jobs: { ...screen.jobs, limitUsd: () => limitUsd },
+  });
+
+  it("stands behind the cost, and only when one is set", () => {
+    const screen = madeUpPage("two swarms", "checkout");
+    expect(linesOf(limited(screen, 5))[1]).toMatch(
+      /^Chat › checkout +1m 14s · \$0\.44 so far · chat limit \$5\.00$/u,
+    );
+    expect(linesOf(limited(screen, undefined))).toEqual(linesOf(screen));
+    expect(linesOf(screen)[1]).toMatch(/1m 14s · \$0\.44 so far$/u);
+  });
+
+  it("goes before the cost does where the window has no room for both", () => {
+    const screen = limited(madeUpPage("two swarms", "checkout"), 5);
+    expect(linesOf({ ...screen, columns: 46 })[1]).toMatch(/checkout +1m 14s · \$0\.44 so far$/u);
+    expect(linesOf({ ...screen, columns: 30 })[1]).toMatch(/checkout +1m 14s$/u);
+  });
+
+  it("is not named where a plan pays, for no money is counted there", () => {
+    const boards = teamOf([
+      { name: "Tax", task: "Look at tax.js" },
+      { name: "Mail", task: "Look at mail.js" },
+    ]);
+    const jobs = pagesOnBoards(boards);
+    const { open } = jobs.now().jobs[0]!;
+    const screen = limited(screenOf(jobs, pageFor(pageAt(open))), 5);
+    expect(text(screen)).toContain("chat limit $5.00");
+    jobs.board(open)!.planPays = true;
+    expect(text(screen)).not.toContain("limit");
+  });
+});
+
+describe("five thousand agents", () => {
+  const boards = teamOf(
+    Array.from({ length: 5_000 }, (_, index) => ({
+      name: `n${index}`,
+      task: `Read src/part${index % 6}/f${index}.js`,
+      ...(index % 5 === 0 ? { end: { ok: true, says: "Nothing is wrong here." } } : {}),
+    })),
+  );
+  const jobs = pagesOnBoards(boards);
+  const now = jobs.now();
+  const held = { ...jobs, now: () => now, job: () => now.jobs[0] };
+  const page = pageFor(pageAt(now.jobs[0]!.open));
+
+  it.each(ALL_SIZES)("%s: no more rows than the page has, and the sum counts all", (size) => {
+    const screen = screenOf(held, page, size);
+    expect(linesOf(screen)).toHaveLength(SIZES[size][2]);
+    expect(text(screen)).toContain("4,000 working · 1,000 of 5,000 done");
+    const [some] = [...now.jobs[0]!.agents()];
+    const found = after(screen, some!.name);
+    expect(linesOf(found)).toHaveLength(SIZES[size][2]);
+    expect(text(found)).toMatch(new RegExp(`\\n${some!.name} +working `, "u"));
+    const byName = after(markedOn(screen, "Sort and filter"), ENTER);
+    const sorted = after(markedOn(byName, "Name"), ENTER);
+    expect(linesOf(sorted)).toHaveLength(SIZES[size][2]);
+    expect(text(sorted)).toContain("Sorted by name");
+  });
+
+  it("Up and Down stay quick", () => {
+    let screen = after(screenOf(held, page, "large"), ENTER);
+    drawJobPage(screen);
+    const from = performance.now();
+    for (let count = 0; count < 20; count += 1) {
+      screen = after(screen, DOWN);
+      drawJobPage(screen);
+    }
+    expect((performance.now() - from) / 20).toBeLessThan(250);
+  });
+});
+
+describe("save or shorten what a team said", () => {
+  const long = "The rate is wrong.\nIt is 19 and not 16, see line 4.";
+  const team = () => {
+    const boards = teamOf([
+      { name: "Tax", task: "Look at tax.js", end: { ok: true, says: long } },
+      { name: "Mail", task: "Look at mail.js" },
+    ]);
+    const jobs = pagesOnBoards(boards);
+    const { open } = jobs.now().jobs[0]!;
+    return { board: jobs.board(open)!, page: pageFor(pageAt(open)), jobs };
+  };
+
+  it.each(ALL_SIZES)("%s: one row leads to both, and saving stands first", (size) => {
+    const { page, jobs } = team();
+    const screen = screenOf(jobs, page, size);
+    const both = after(markedOn(screen, "Save or shorten messages"), ENTER);
+    expect(linesOf(both).find((line) => line.includes("›"))).toMatch(
+      /› Save or shorten messages$/u,
+    );
+    expect(markedLine(both)).toMatch(/^Save them to a file/u);
+    const { effect, view } = pressJobPage(both, "", ENTER);
+    expect(effect).toMatchObject({ kind: "save talk" });
+    // Whether it is saved is said once the file is there.
+    expect(view.notice).toBe("Saving them");
+    const whole = (effect as { text: string }).text;
+    expect(whole).toContain(long);
+    expect(whole).toContain("Look at mail.js");
+    expect(pressJobPage(after(both, DOWN), "", ENTER).effect).toEqual({ kind: "shorten talk" });
+    expect(pageName(after(both, ESC).view.page, both)).toBe(pageName(page, screen));
+  });
+
+  it("is not offered before anybody has said something", () => {
+    const jobs = pagesOnBoards(
+      teamOf([
+        { name: "Tax", task: "Look at tax.js" },
+        { name: "Mail", task: "Look at mail.js" },
+      ]),
+    );
+    const page = pageFor(pageAt(jobs.now().jobs[0]!.open));
+    expect(text(screenOf(jobs, page, "large"))).not.toContain("Save or shorten");
+  });
+
+  it("the page says how many are short already", () => {
+    const { page, jobs, board } = team();
+    board.feed.shortenAll();
+    const both = after(markedOn(screenOf(jobs, page), "Save or shorten messages"), ENTER);
+    expect(text(both)).toMatch(/\d+ messages, 1 of them shortened/u);
+  });
+});
+
+describe("a lone agent and the earlier swarms of the chat", () => {
+  const alone = (end?: { readonly ok: boolean; readonly says: string }) => {
+    const boards = teamOf([
+      { name: "Tax", task: "Look at tax.js", ...(end === undefined ? {} : { end }) },
+    ]);
+    const { jobs: old } = madeUpJobs("two swarms");
+    const own = pagesOnBoards(boards);
+    const [job] = own.now().jobs;
+    expect(job!.kind).toBe("agent");
+    return { job: job!, jobs: { ...own, earlier: () => old }, old };
+  };
+
+  it.each(ALL_SIZES)("%s: its page leads to all of them, and Esc comes back", (size) => {
+    const { job, jobs, old } = alone();
+    const screen = screenOf(jobs, pageFor(pageAt(job.open)), size, { controls: true });
+    const row = markedOn(screen, "Everything in this chat");
+    expect(markedLine(row)).toContain(`${old.length} from earlier`);
+    const all = after(row, ENTER);
+    expect(text(all)).toContain("Earlier in this chat");
+    expect(text(all)).toContain("checkout");
+    expect(markedLine(after(all, ESC))).toMatch(/^Everything in this chat/u);
+  });
+
+  it("is not marked first while anything else can be chosen, and stands below a question", () => {
+    for (const end of [
+      undefined,
+      { ok: true, says: "Nothing is wrong here." },
+      { ok: false, says: "executor-error:the input is too long" },
+    ]) {
+      const { job, jobs } = alone(end);
+      const screen = screenOf(jobs, pageFor(pageAt(job.open)), "middle", { controls: true });
+      expect(text(screen)).toContain("Everything in this chat");
+      expect(markedLine(screen)).not.toMatch(/^(?:Everything|Stop|Pause)/u);
+    }
+    const { job, jobs } = alone();
+    const [agent] = [...jobs.board(job.open)!.current()];
+    agent!.needs = { id: "a", at: 1, what: "npm test" };
+    const asks = screenOf(jobs, pageFor(pageAt(job.open)), "middle", { controls: true });
+    expect(markedLine(asks)).toMatch(/^Open its question/u);
+    expect(text(asks)).toContain("Everything in this chat");
+  });
+
+  it("is not offered without earlier ones", () => {
+    const { job, jobs } = alone();
+    const none = screenOf({ ...jobs, earlier: () => [] }, pageFor(pageAt(job.open)), "large");
+    expect(text(none)).not.toContain("Everything in this chat");
   });
 });

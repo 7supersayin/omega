@@ -10,6 +10,7 @@ import {
   FIRST_VIEW,
   lifeOf,
   memberRoom,
+  talkText,
   teamAbove,
   teamBlock,
   teamChatRow,
@@ -27,7 +28,8 @@ import {
 } from "./team-keys.js";
 import { FOLD_LEVELS, teamItems } from "./team-list.js";
 import { helperName, subjectOf, nameKey } from "./team-names.js";
-import { doingOf, endsIn, stateOf, type TeamBoardModel, timeOfHelper } from "./team-rows.js";
+import { doingOf, endsIn, stateOf, TeamBoardModel, timeOfHelper } from "./team-rows.js";
+import { FEED_MESSAGES_KEPT } from "./team-feed.js";
 import { cleaned, recordedTeam, type RecordedTeam, workOf } from "./team-recorded.test-helper.js";
 import {
   couldNotDo,
@@ -3038,7 +3040,9 @@ describe("the row in the chat", () => {
     asks(181_000, "in line");
     expect(board().counts()).toMatchObject({ working: 1, waiting: 1 });
     expect(row(182_000)).toContain("1 works, 1 waits");
-    expect(linesOf(screenOf(board(), START + 182_000)).join("\n")).toContain("until the provider takes more requests");
+    expect(linesOf(screenOf(board(), START + 182_000)).join("\n")).toContain(
+      "until the provider takes more requests",
+    );
     asks(183_000, "sent");
     expect(board().counts()).toMatchObject({ working: 2, waiting: 0 });
     asks(130_000, "sent");
@@ -3196,5 +3200,55 @@ describe("the row in the chat", () => {
     const large = many(40, 7, 3);
     expect(rowOf(large.boards, large.board(), large.now)).toContain("7 done, 33 work");
     expect(rowOf(large.boards, large.board(), large.now)).not.toContain("“");
+  });
+});
+
+describe("all that a team said, for a file and in short (OME-3285)", () => {
+  const board = (): TeamBoardModel => new TeamBoardModel("look at the shop", 0);
+
+  it("each message stands whole, with who said it to whom, below what you asked for", () => {
+    const team = board();
+    team.feed.addTask(1_000, "omega", "you", "Look at tax.js\nand at mail.js");
+    team.feed.add({
+      at: 2_000,
+      kind: "question",
+      from: "omega",
+      to: ["you"],
+      text: "Which rate?\nI see two.",
+      context: "line 4",
+    });
+    const file = talkText(team);
+    expect(file).toMatch(/^# .+: what the agents said\n\n.+ 2 messages\.\n\nYou asked/u);
+    expect(file).toContain("\n\nYou asked: look at the shop\n\n## ");
+    expect(file).toContain("Look at tax.js\nand at mail.js");
+    expect(file).toMatch(
+      /## \d\d:\d\d:\d\d · Omega to [Yy]ou · question\n\nWhich rate\?\nI see two\.\n\nContext: line 4\n$/u,
+    );
+    expect(file).not.toMatch(/no longer kept|only the first line/u);
+  });
+
+  it("says what is not in it: messages that went, and texts that are short", () => {
+    const team = board();
+    for (let no = 0; no < FEED_MESSAGES_KEPT * 1.2; no += 1)
+      team.feed.add({ at: no, kind: "result", from: "omega", to: ["you"], text: "One.\nTwo." });
+    const gone = team.feed.total - team.feed.kept.length;
+    expect(gone).toBeGreaterThan(0);
+    team.feed.shortenAll();
+    const file = talkText(team);
+    expect(file).toContain(`${gone.toLocaleString("en-US")} older messages are no longer kept.`);
+    expect(file).toContain(
+      `Of ${team.feed.shortened.toLocaleString("en-US")} messages only the first line is kept.`,
+    );
+    expect(file).not.toContain("Two.");
+  });
+
+  it("a task that was cut counts as shortened, and a second time changes nothing", () => {
+    const { feed } = board();
+    feed.addTask(0, "omega", "you", "Look at tax.js\nand at mail.js");
+    feed.add({ at: 1, kind: "said", from: "you", to: ["omega"], text: "Short." });
+    expect(feed.shortenAll()).toBeGreaterThan(0);
+    expect(feed.shortened).toBe(1);
+    expect(feed.shortenAll()).toBe(0);
+    expect(feed.shortened).toBe(1);
   });
 });

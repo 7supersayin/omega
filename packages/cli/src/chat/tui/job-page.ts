@@ -57,6 +57,7 @@ import {
   lifeOf,
   openHelpers,
   stepOutput,
+  talkText,
   type TeamScreen,
   type TeamView,
 } from "./team-draw.js";
@@ -98,6 +99,8 @@ export interface PageJobs {
   readonly renew?: (() => void) | undefined;
   /** Omega itself has a question to you. Its card waits until the page is closed, so every page says so. */
   readonly omegaAsks: () => boolean;
+  /** The limit of money that is set for the chat. */
+  readonly limitUsd?: (() => number | undefined) | undefined;
 }
 
 export interface PageScreen {
@@ -155,6 +158,8 @@ type Opens =
   | "pause"
   | "hold"
   | { readonly order: Pick<JobView, "sort" | "only"> }
+  | "save talk"
+  | "shorten talk"
   | { readonly retry: readonly TeamHelper[] }
   | "stop job"
   | "stop message";
@@ -238,6 +243,8 @@ export function pageName(view: JobView, screen: Pick<PageScreen, "jobs">): strin
       return job?.steps?.find(({ id }) => id === at.id)?.name ?? "gone";
     case "order":
       return SORT_AND_FILTER;
+    case "talk":
+      return SAVE_OR_SHORTEN;
     case "some": {
       const [kind = "", ...name] = at.which.split(":");
       return kind === "part" ? name.join(":") : kind === "below" ? "its agents" : kind;
@@ -756,6 +763,45 @@ function orderPage({ screen, room }: Paper, { job, board }: About): Content {
   };
 }
 
+const SAVE_OR_SHORTEN = "Save or shorten messages";
+/** That a task was given out is nothing that somebody said. */
+const hasTalk = ({ feed, treeOnly }: TeamBoardModel): boolean =>
+  !treeOnly && feed.kept.some(({ kind }) => kind !== "wish" && kind !== "tasks");
+
+/** What can be done with all that the team said. The file comes first: what was shortened cannot be saved whole any more. */
+function talkPage({ room }: Paper, { board }: About): Content {
+  if (board === undefined)
+    return { head: [], items: [heading("This is not there any more.")], acts: [] };
+  const { said, shortened } = board.feed;
+  const short = shortened === 0 ? "" : `, ${plainNumber(shortened)} of them shortened`;
+  return {
+    head: [{ row: [{ text: `${countOf(said.length, "message")}${short}`, tone: "soft" }] }],
+    items: [
+      actChoice(
+        "save talk",
+        "Save them to a file",
+        ["A new file in your folder, all that is kept of them", "A new file in your folder", ""],
+        "save talk",
+        room,
+      ),
+      actChoice(
+        "shorten talk",
+        "Shorten them",
+        [
+          "Only the first line of each stays here. Save them first to keep the rest",
+          "Only the first line of each stays here",
+          "Only first lines stay",
+          "",
+        ],
+        "shorten talk",
+        room,
+      ),
+    ],
+    first: "save talk",
+    acts: [],
+  };
+}
+
 const PLAN_USED_UP = "Your plan is used up";
 const byYou = ({ reason }: TeamHelper): boolean => reason?.startsWith("you stopped it") === true;
 
@@ -928,14 +974,26 @@ function paperOf(screen: PageScreen): Paper {
 const sentence = (text: string, room: number, most: number): readonly Laid[] =>
   text === "" ? [] : wrap(capital(text), room, most).map((line) => ({ row: [{ text: line }] }));
 
-/** `1m 14s · $0.44 so far`: what it cost is said once every price is known, and never when your plan pays. */
-function spentOn(job: Job, board: TeamBoardModel | undefined, now: number): string {
-  const time = teamClock((job.endedAt ?? now) - job.startedAt);
-  if (job.usd === undefined || board?.planPays === true) {
-    const tokens = jobTokens(job);
-    return tokens === undefined ? time : `${time} · ${tokens} tokens`;
-  }
-  return `${time} · ${money(job.usd)}${job.endedAt === undefined ? " so far" : ""}`;
+/** The limit is that of the whole chat, not of one job, and says so. Where your plan pays no money is counted. */
+function limitWords({ jobs }: PageScreen, board: TeamBoardModel | undefined): readonly string[] {
+  const limit = board?.planPays === true ? undefined : jobs.limitUsd?.();
+  return limit === undefined ? [] : [`chat limit ${money(limit)}`];
+}
+
+/**
+ * `1m 14s · $0.44 so far · chat limit $5.00`: what it cost is said once every price is known, and never when your plan pays; the limit
+ * only when one is set.
+ */
+function spentOn(job: Job, board: TeamBoardModel | undefined, screen: PageScreen): string {
+  const time = teamClock((job.endedAt ?? screen.now) - job.startedAt);
+  const tokens = jobTokens(job);
+  const spent =
+    job.usd !== undefined && board?.planPays !== true
+      ? [`${money(job.usd)}${job.endedAt === undefined ? " so far" : ""}`]
+      : tokens === undefined
+        ? []
+        : [`${tokens} tokens`];
+  return [time, ...spent, ...limitWords(screen, board)].join(" · ");
 }
 
 /** Why not all work at once, or fewer than were asked for: a sentence of the program, never of the model. */
@@ -1077,6 +1135,24 @@ function holdChoice({ screen, room }: Paper, { job, board }: About): readonly Ch
   ];
 }
 
+/** The teams of earlier messages: the rows below the message box have only those that run. */
+function everythingChoice({ screen, room }: Paper, job: Job): readonly Choice[] {
+  const earlier = screen.view.page.back === undefined ? screen.jobs.earlier() : [];
+  const others = earlier.filter(({ id }) => id !== job.id).length;
+  return others === 0
+    ? []
+    : [
+        actChoice(
+          EVERYTHING,
+          "Everything in this chat",
+          [`${plainNumber(others)} from earlier`],
+          { page: { is: "everything" } },
+          room,
+        ),
+      ];
+}
+const EVERYTHING = "everything";
+
 /** What they told each other, which files they changed, earlier teams, how the list is sorted, and the ways to hold and to stop it. */
 function jobActs(paper: Paper, about: About, order: readonly Choice[] = []): readonly Choice[] {
   const { screen, room } = paper;
@@ -1109,6 +1185,17 @@ function jobActs(paper: Paper, about: About, order: readonly Choice[] = []): rea
       );
   }
   if (board !== undefined) {
+    // Above what they told each other: from the first row up that one stays where it was.
+    if (hasTalk(board))
+      acts.push(
+        actChoice(
+          "talk",
+          SAVE_OR_SHORTEN,
+          [countOf(board.feed.said.length, "message")],
+          { page: { is: "talk", of: job.open } },
+          room,
+        ),
+      );
     const talk = lastTalk(board, index.byId);
     if (talk !== undefined) {
       const who = `${displayAgentName(board.nameOf(talk.from))} to ${displayAgentName(board.nameOf(talk.to[0] ?? ""))}`;
@@ -1129,20 +1216,13 @@ function jobActs(paper: Paper, about: About, order: readonly Choice[] = []): rea
         ),
       );
   }
-  // The rows below the message box have those that run; the teams of earlier messages are found here.
-  const earlier = screen.view.page.back === undefined ? screen.jobs.earlier() : [];
-  const others = earlier.filter(({ id }) => id !== job.id).length;
-  if (others > 0)
-    acts.push(
-      actChoice(
-        "everything",
-        "Everything in this chat",
-        [`${plainNumber(others)} from earlier`],
-        { page: { is: "everything" } },
-        room,
-      ),
-    );
-  return [...acts, ...order, ...holdChoice(paper, about), ...stopChoice(paper, about)];
+  return [
+    ...acts,
+    ...everythingChoice(paper, job),
+    ...order,
+    ...holdChoice(paper, about),
+    ...stopChoice(paper, about),
+  ];
 }
 
 function swarmPage(paper: Paper, about: About & { readonly job: Job }): Content {
@@ -1166,7 +1246,7 @@ function swarmPage(paper: Paper, about: About & { readonly job: Job }): Content 
       ? wrap(width, room, 2).map((text): Laid => ({ row: [{ text, tone: "soft" }] }))
       : []),
   ];
-  const right = spentOn(job, board, screen.now);
+  const right = spentOn(job, board, screen);
   const hasOrder = isOrdered(view);
   const parts = search === "" && !hasOrder ? partsOf(job) : undefined;
   if (parts !== undefined) return largePage(paper, about, placed, parts, { right, head, acts });
@@ -1583,7 +1663,7 @@ function stepsPage(paper: Paper, about: About & { readonly job: Job }): Content 
   const stepBar: JobNumbers | undefined =
     steps.length > 1 ? { ...job.numbers, all: steps.length, done: doneSteps } : undefined;
   return {
-    right: spentOn(job, board, screen.now),
+    right: spentOn(job, board, screen),
     head: [
       ...(isAiry && job.about !== "" && !saysOrder && job.kind === "plan"
         ? sentence(job.about, room, 1)
@@ -1973,7 +2053,12 @@ function agentPage(
     ? Math.min(18, Math.max(FOUND_ROWS, Math.floor(screen.height * 0.38)))
     : FOUND_ROWS;
   items.push(...endItems(agent, board, room, isAiry, foundRows));
-  const acts = agentActs(paper, { job, board, agent });
+  // One that stands for itself has no page of a swarm above it, which would lead to the earlier ones.
+  const isAlone = job?.kind === "agent";
+  const acts = [
+    ...agentActs(paper, { job, board, agent }),
+    ...(isAlone ? everythingChoice(paper, job) : []),
+  ];
   const rightRow = joined([
     [
       {
@@ -1985,6 +2070,7 @@ function agentPage(
     ...(time === "" ? [] : [[{ text: time, tone: "soft" as const }]]),
     ...(tokens === undefined ? [] : [[{ text: tokens, tone: "soft" as const }]]),
     ...(usd === undefined ? [] : [[{ text: money(usd), tone: "soft" as const }]]),
+    ...(isAlone ? limitWords(screen, board) : []).map((text): Row => [{ text, tone: "soft" }]),
   ]);
   const hasPreviewableStep =
     isAiry && agent.steps.some((step) => step.output !== undefined || step.endedAt === undefined);
@@ -1994,7 +2080,11 @@ function agentPage(
     items,
     first:
       acts.find(
-        ({ opens }) => opens !== "stop agent" && opens !== "stop message" && opens !== "pause",
+        ({ key, opens }) =>
+          opens !== "stop agent" &&
+          opens !== "stop message" &&
+          opens !== "pause" &&
+          key !== EVERYTHING,
       )?.key ?? items.filter(isChoice).at(-1)?.key,
     acts,
     ...(hasPreviewableStep ? { stepPreviewAgent: agent } : {}),
@@ -2206,6 +2296,7 @@ function contentOf(paper: Paper): Content {
   if (at.is === "everything") return everythingPage(paper);
   const about = aboutOf(at, paper.screen);
   if (at.is === "order") return orderPage(paper, about);
+  if (at.is === "talk") return talkPage(paper, about);
   const { job, agent } = about;
   if (agent !== undefined) return agentPage(paper, { ...about, agent });
   if (at.is === "some") return somePage(paper, at, about);
@@ -2765,6 +2856,15 @@ function take(screen: PageScreen, view: OnPage, choice: Choice): TeamPress {
               view: { ...kept, notice: "No new task begins, who works goes on" },
               effect: { kind: "hold" },
             };
+    case "save talk":
+      return board === undefined
+        ? { view: kept }
+        : {
+            view: { ...kept, notice: "Saving them" },
+            effect: { kind: "save talk", text: talkText(board) },
+          };
+    case "shorten talk":
+      return { view: kept, effect: { kind: "shorten talk" } };
     case "stop agent":
       return { view: team === undefined || agent === undefined ? kept : askToStop(team, agent) };
     case "stop message":

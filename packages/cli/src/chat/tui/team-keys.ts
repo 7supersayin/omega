@@ -33,6 +33,10 @@ export type TeamEffect =
   | { readonly kind: "hold" | "release" }
   | { readonly kind: "write"; readonly helper: TeamHelper; readonly text: string }
   | { readonly kind: "copy"; readonly text: string }
+  /** All that the team said goes into a new file. */
+  | { readonly kind: "save talk"; readonly text: string }
+  /** Of all that the team said only the first lines stay. */
+  | { readonly kind: "shorten talk" }
   | { readonly kind: "other team" }
   /** One job of several, all of whose agents work beside the chat. */
   | {

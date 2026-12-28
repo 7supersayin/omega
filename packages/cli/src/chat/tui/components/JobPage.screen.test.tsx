@@ -1,4 +1,7 @@
 /** The pages as the chat has them: opened by the hook, with the keys of a terminal, in the place of the chat above the message box. */
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { Box, Text } from "ink";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { SocietyBoardEvent } from "@omega/studio-protocol";
@@ -7,6 +10,7 @@ import { KeepsPaste } from "../picker-input.js";
 import { marginOf } from "../page.js";
 import { defaultTuiTheme } from "../theme.js";
 import { useTeamBoard, type TeamBoardHandle, type TeamBoardSeams } from "../use-team-board.js";
+import type { TuiMessage } from "../types.js";
 import { TeamBoard } from "./TeamBoard.js";
 
 const { render, cleanup } = createTrackedInkRenderer();
@@ -240,7 +244,7 @@ describe("a page in the place of the chat", () => {
     expect(frame()).toMatch(/To (?:Tax|Mail): keep my draft/u);
   });
 
-  it("`Pause it` and `Hold the team` reach the control, and a refusal is said (OME-3322)", async () => {
+  it("`Pause it` and `Hold the team` reach the control, and a refusal is said", async () => {
     const yes = () => true;
     const pause = vi.fn(yes);
     const hold = vi.fn(() => false);
@@ -311,3 +315,131 @@ describe("a page in the place of the chat", () => {
     await vi.waitFor(() => expect(frame()).toMatch(/stopping|being stopped/u));
   });
 });
+
+/** Up from the first row goes round the page: what can be done stands at its end. */
+const goTo = async ({ stdin, frame }: ReturnType<typeof chat>, words: string): Promise<void> => {
+  for (let tries = 0; tries < 12 && !frame().includes(`❯ ${words}`); tries += 1) {
+    stdin.write(UP);
+    await rest(60);
+  }
+  await vi.waitFor(() => expect(frame()).toContain(`❯ ${words}`));
+};
+
+/** What is loaded late, or counted for thousands, takes its time on a busy machine. */
+const SLOW = { timeout: 15_000 };
+
+describe("what a team said", () => {
+  const said = "The rate is wrong.\nIt is 19 and not 16.";
+  const withTalk = async (folder: string) => {
+    const one = chat({ folder });
+    one.swarm("one", ["tax", "mail"]);
+    one.event("one", "agent.task.completed", "tax", { ok: true, summary: said });
+    one.team().openBoard();
+    await opened(one.frame);
+    await goTo(one, "Save or shorten messages");
+    one.stdin.write("\r");
+    await vi.waitFor(() => expect(one.frame()).toContain("❯ Save them to a file"));
+    return one;
+  };
+
+  it("goes whole into a new file that only its owner reads, and never over another one", async () => {
+    const folder = mkdtempSync(path.join(tmpdir(), "team-"));
+    try {
+      const { stdin, frame } = await withTalk(folder);
+      stdin.write("\r");
+      await vi.waitFor(() => expect(readdirSync(folder)).toHaveLength(1), SLOW);
+      await vi.waitFor(() => expect(frame()).toContain("Saved as "), SLOW);
+      stdin.write("\r");
+      await vi.waitFor(() => expect(readdirSync(folder)).toHaveLength(2), SLOW);
+      for (const name of readdirSync(folder)) {
+        expect(name).toMatch(/^team-[\d-]+\.md$/u);
+        const file = path.join(folder, name);
+        expect(readFileSync(file, "utf8")).toContain(said);
+        if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
+      }
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it("says so when there is no file", async () => {
+    const { stdin, frame } = await withTalk(path.join(tmpdir(), "team-no-such-folder"));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(frame()).toContain("Not saved in "), SLOW);
+    expect(frame()).not.toContain("Saved as");
+  }, 30_000);
+
+  it("is shortened when the person asks for it, and what comes later is whole", async () => {
+    const { stdin, frame, team, event } = await withTalk(tmpdir());
+    const { feed } = team().boards.message!;
+    stdin.write(DOWN);
+    await vi.waitFor(() => expect(frame()).toContain("❯ Shorten them"));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(frame()).toContain("1 message shortened to the first line"));
+    expect(feed.kept.some(({ text }) => text.includes("19 and not 16"))).toBe(false);
+    expect(feed.kept.some(({ text }) => text.startsWith("The rate is wrong."))).toBe(true);
+    stdin.write("\r");
+    await vi.waitFor(() => expect(frame()).toContain("They are short already"));
+    event("one", "agent.task.completed", "mail", { ok: true, summary: said });
+    expect(feed.kept.at(-1)?.text).toContain("19 and not 16");
+  });
+});
+
+it("a lone agent after two swarms leads to both of them", async () => {
+  const messages: TuiMessage[] = [];
+  const one = chat({ messages: () => messages });
+  const { team, swarm, event, frame, stdin } = one;
+  for (const [run, names] of [
+    ["one", ["tax", "mail"]],
+    ["two", ["german", "french"]],
+  ] as const) {
+    messages.push({ id: run, role: "user", text: `Look at all of ${run}` });
+    swarm(run, names);
+    for (const name of names)
+      event(run, "agent.task.completed", name, { ok: true, summary: "Nothing is wrong here." });
+    team().onStatus({ busy: false });
+    await rest(200);
+  }
+  messages.push({ id: "three", role: "user", text: "Look at the prices" });
+  swarm("three", ["prices"]);
+  await rest(200);
+  team().openBoard();
+  await opened(frame, "› prices");
+  expect(frame()).toMatch(/Everything in this chat +2 from earlier/u);
+  await goTo(one, "Everything in this chat");
+  stdin.write("\r");
+  await opened(frame, "Earlier in this chat");
+  expect(frame()).toMatch(/all of two +done/u);
+  expect(frame()).toMatch(/all of one +done/u);
+  stdin.write(DOWN);
+  await vi.waitFor(() => expect(frame()).toContain("❯ all of two"));
+  stdin.write("\r");
+  await vi.waitFor(() => expect(frame()).toMatch(/German +done/u));
+});
+
+it("the limit of money comes from the chat, and changes with it", async () => {
+  let limit: number | undefined = 5;
+  const { team, swarm, frame } = chat({ limitUsd: () => limit });
+  swarm("one", ["tax", "mail"]);
+  team().openBoard();
+  await opened(frame);
+  expect(frame()).toContain("chat limit $5.00");
+  limit = 20;
+  await vi.waitFor(() => expect(frame()).toContain("chat limit $20.00"), SLOW);
+}, 30_000);
+
+it("5,000 agents take no more rows than the page has", async () => {
+  const { team, swarm, frame, lines, stdin } = chat();
+  swarm(
+    "one",
+    Array.from({ length: 5_000 }, (_, index) => `n${index}`),
+  );
+  team().openBoard();
+  await vi.waitFor(() => expect(frame()).toContain("5,000 working"), SLOW);
+  await rest(40);
+  expect(lines()).toHaveLength(1 + HEIGHT + 1);
+  stdin.write(DOWN);
+  await rest(60);
+  expect(lines()).toHaveLength(1 + HEIGHT + 1);
+  expect(lines().at(-1)).toBe("the message box");
+}, 60_000);

@@ -2,6 +2,8 @@
  * The team board in the chat: keeps the boards, knows when one is open, and does what its keys ask for. The App only
  * passes events in and draws what comes out.
  */
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { SocietyBoardEvent } from "@omega/studio-protocol";
 import type { SocietyTree } from "../../society/contract.js";
@@ -29,6 +31,7 @@ import type { TeamView } from "./team-draw.js";
 import type { TeamInRun } from "./run-state.js";
 import type { TeamEffect } from "./team-keys.js";
 import type { TeamBoardModel, TeamCard, TeamHelper } from "./team-rows.js";
+import { countOf } from "./team-words.js";
 import type { TuiApprovalRequest, TuiMessage, TuiStatus } from "./types.js";
 
 /** What `/team` says before a team exists. */
@@ -101,10 +104,40 @@ export interface TeamBoardSeams {
         readonly tick: () => void;
       }
     | undefined;
+  /** The limit of money that is set for the chat. */
+  readonly limitUsd?: (() => number | undefined) | undefined;
+  /** The open folder: there the messages of a team are saved. Without it the one in which Omega runs. */
+  readonly folder?: string | undefined;
   /** Shows what a command has printed. */
   readonly openTask?: ((id: string) => void) | undefined;
 }
 const NO_COMMANDS: readonly TrayEntry[] = [];
+
+/**
+ * Writes what a team said into a new file of `folder`, by the rules of `/export`: no key that Omega holds stands in it, only its owner
+ * reads it, and it never takes the place of another file. Gives back the sentence for the person.
+ */
+async function saveTalk(folder: string, text: string): Promise<string> {
+  const [{ nameOfSavedChat, withoutKeys }, { whyNot }, { shownPlace }] = await Promise.all([
+    import("../saved-chat-file.js"),
+    import("../outside-file-yes.js"),
+    import("../home-path.js"),
+  ]);
+  const name = nameOfSavedChat(folder, new Date(), () => false).replace(
+    /^chat-(.+)\.md$/u,
+    "team-$1",
+  );
+  for (let nth = 1; ; nth += 1) {
+    const file = path.join(folder, `${name}${nth === 1 ? "" : `-${nth}`}.md`);
+    try {
+      await writeFile(file, withoutKeys(text), { encoding: "utf8", mode: 0o600, flag: "wx" });
+      return `Saved as ${shownPlace(file)}`;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST" && nth < 1_000) continue;
+      return `Not saved in ${shownPlace(folder)}: ${whyNot(error)}`;
+    }
+  }
+}
 
 /** Where the person is on the board, and where its pages find what they show. */
 export interface TeamPlace {
@@ -280,6 +313,7 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
         return latest.current.jobs?.subscribe;
       },
       renew: () => latest.current.jobs?.tick(),
+      limitUsd: () => latest.current.limitUsd?.(),
       omegaAsks: () => boards.boards.some(({ omegaAsks }) => omegaAsks !== undefined),
     };
     view.jobs = jobs;
@@ -362,6 +396,7 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
       view.current = { ...view.current, notice };
       redraw();
     };
+    let isSaving = false;
     let busy = false;
     let answer: string | undefined;
     /** That a message is answered and that it stands in the chat are told apart, and either can be first. */
@@ -569,6 +604,31 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
           case "copy":
             copy(effect.text);
             return;
+          case "save talk":
+            if (isSaving) return;
+            isSaving = true;
+            void saveTalk(latest.current.folder ?? process.cwd(), effect.text)
+              .catch(() => "The messages were not saved.")
+              .then((said) => {
+                isSaving = false;
+                // Whoever has left the pages meanwhile reads it in the chat.
+                if (isOpen) refused(said);
+                else latest.current.say(said);
+              });
+            return;
+          case "shorten talk": {
+            const feed = onScreen()?.feed;
+            if (feed === undefined) return;
+            const before = feed.shortened;
+            feed.shortenAll();
+            const count = feed.shortened - before;
+            refused(
+              count === 0
+                ? "They are short already"
+                : `${countOf(count, "message")} shortened to the first line`,
+            );
+            return;
+          }
           case "hold":
           case "release":
             if (control?.[effect.kind]() === false) refused("The team could not be held.");
@@ -633,7 +693,8 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
       onWatch: (event: TeamWatchEvent): void => {
         loadPages();
         boards.watch(event);
-        const isLoudWatch = event.kind === "lane-end" && (isOpen || event.how !== "done" || atWork().length === 0);
+        const isLoudWatch =
+          event.kind === "lane-end" && (isOpen || event.how !== "done" || atWork().length === 0);
         redraw(!isLoudWatch);
       },
       onTree: (tree: SocietyTree | undefined): void => {
