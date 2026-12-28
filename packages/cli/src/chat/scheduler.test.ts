@@ -18,7 +18,10 @@ import {
   InMemoryScheduledTaskStore,
   drainDueScheduledTaskStore,
   waitsForItsWorkflow,
-  type ScheduledTask
+  isListedScheduledTask,
+  scheduledTaskNotRunText,
+  type ScheduledTask,
+  type ScheduledTaskNotRun
 } from "./scheduler.js";
 
 const T0 = 1_000_000; // a fixed fake "now"
@@ -354,6 +357,67 @@ describe("SchedulerService — event-deferred + chaining", () => {
     svc.add({ prompt: "waits forever", trigger: { kind: "event", event: "never" } });
     expect(svc.tick()).toHaveLength(0);
     expect(fired).toEqual([]);
+  });
+});
+
+describe("schedule times stay valid dates", () => {
+  const LAST_DATE = 8.64e15;
+  it("refuses `in` and `every` durations that end past the last date", () => {
+    for (const sub of ["in", "every"]) {
+      for (const duration of ["100000000d", "99999999999999999999d"]) {
+        expect(parseScheduleCommand([sub, duration, "x"], T0)).toMatchObject({ kind: "error", message: expect.stringContaining("bad duration") });
+      }
+    }
+    expect(parseScheduleCommand(["in", "3650d", "x"], T0)).toMatchObject({ kind: "create" });
+  });
+  it("a repeating task that re-arms near the last date still has a valid next time", () => {
+    const far = task({ trigger: { kind: "every", intervalMs: 1_000, nextAt: LAST_DATE - 500 }, status: "recurring" });
+    expect(afterFire(far, LAST_DATE - 500).trigger).toMatchObject({ nextAt: LAST_DATE });
+  });
+});
+
+describe("a due task that may not run, for a reason that the lists show", () => {
+  const setUp = (over: Partial<ScheduledTask> = {}) => {
+    const store = new InMemoryScheduledTaskStore([task({ trigger: { kind: "once", at: T0 }, ...over })]);
+    let answer: boolean | ScheduledTaskNotRun = "other-tree";
+    const ran: string[] = [];
+    let now = T0;
+    const scheduler = new SchedulerService({ now: () => now, store, admit: () => answer, run: ({ id }) => void ran.push(id) });
+    return { store, scheduler, ran, say: (next: typeof answer, at: number) => { answer = next; now = at; } };
+  };
+
+  it("keeps the reason with the task, which is over and still listed", () => {
+    const { store, scheduler, ran } = setUp();
+    expect(scheduler.tick()).toEqual([]);
+    expect(store.load()).toMatchObject([{ status: "fired", notRun: "other-tree" }]);
+    expect(store.load()[0]).not.toHaveProperty("takenBy");
+    expect(scheduler.list().filter(isListedScheduledTask)).toHaveLength(1);
+    expect(scheduler.cancel("t1")).toBe(true);
+    expect(scheduler.list().filter(isListedScheduledTask)).toEqual([]);
+    expect(ran).toEqual([]);
+  });
+
+  it("goes with the next run of a repeating one, and not with a refusal that has no reason", () => {
+    const { store, scheduler, ran, say } = setUp({ status: "recurring", trigger: { kind: "every", intervalMs: 1_000, nextAt: T0 } });
+    scheduler.tick();
+    say(false, T0 + 1_000);
+    scheduler.tick();
+    expect(store.load()[0]).toMatchObject({ status: "recurring", notRun: "other-tree" });
+    say(true, T0 + 2_000);
+    scheduler.tick();
+    expect(store.load()[0]).not.toHaveProperty("notRun");
+    expect(ran).toEqual(["t1"]);
+    scheduler.markNotRun("t1", "permissions");
+    expect([store.load()[0]?.notRun, scheduler.list()[0]?.notRun]).toEqual(["permissions", "permissions"]);
+  });
+
+  it("does not start the tasks that wait for it, and an unknown reason in the file has no words", () => {
+    const { store, scheduler, ran } = setUp();
+    const after = scheduler.add({ prompt: "after", trigger: { kind: "event", event: "task:t1" } });
+    scheduler.tick();
+    expect(store.load().find(({ id }) => id === after.id)?.status).toBe("waiting");
+    expect(ran).toEqual([]);
+    expect(scheduledTaskNotRunText("<b>")).toBeUndefined();
   });
 });
 
