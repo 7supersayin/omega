@@ -124,16 +124,35 @@ const LIKE_PATH = /^[.~]|^\$\{?HOME\}?(?:$|[\\/])|[\\/]/u;
 /** Names without anything of a path in them that a worktree often gets. */
 const FILE_NAMES: ReadonlySet<string> = new Set(["node_modules", "vendor", "target", "dist"]);
 
-/** A path as far as its names are ordinary words: its front part says where it leads. */
+/** Folders that everybody has, also with a short number behind them. */
+const COMMON_FOLDERS: ReadonlySet<string> = new Set(
+  (
+    "app apps archive archives backup backups bin build builds cache caches code config configs data database databases " +
+    "dataset datasets desktop dev disk dist docs documents downloads drive etc home images lib library libs local log " +
+    "logs media mnt models node_modules opt output outputs package packages private project projects public repo " +
+    "repos repositories root scripts share shared site sites source sources src srv storage target temp test tests " +
+    "tmp tools trees user users usr var vendor volume volumes web work workspace workspaces worktree worktrees www"
+  ).split(" "),
+);
+const isCommonFolder = (name: string): boolean =>
+  /^(?:|\.{1,2}|~|\$HOME|\$\{HOME\})$/u.test(name) ||
+  COMMON_FOLDERS.has(name.toLowerCase().replace(/\d{1,2}$/u, ""));
+
+/**
+ * A path whose names are ordinary words, whole. Of any other its front part, which says where it leads, as far as everybody has
+ * such folders: a key can have a `/` in it, so that a word before the part that is not shown can be the beginning of the key.
+ */
 export function shownPath(value: unknown): string {
   if (typeof value !== "string" || value.length > LONGEST_PATH) return NOT_SHOWN;
   if (!regExpTest(LIKE_PATH, value) && !FILE_NAMES.has(value)) return NOT_SHOWN;
   // Masked whole, before anything is cut: with a known key, or the shape of one, nothing of the text is shown.
   if (maskEchoedValue(value) !== value) return NOT_SHOWN;
   const drive = /^[A-Za-z]:(?=[\\/])/u.exec(value)?.[0] ?? "";
-  const names = value.slice(drive.length).split(/(?<=[\\/])/u);
-  const odd = names.findIndex((name) => !isPlainName(name.replace(/[\\/]$/u, "")));
-  const front = drive + (odd < 0 ? names : names.slice(0, odd)).join("");
+  const parts = value.slice(drive.length).split(/(?<=[\\/])/u);
+  const names = parts.map((part) => part.replace(/[\\/]$/u, ""));
+  const isWhole = names.every(isPlainName);
+  const known = names.findIndex((name) => !isPlainName(name) || !isCommonFolder(name));
+  const front = drive + (isWhole ? parts : parts.slice(0, known)).join("");
   const more = front.length - PATH_CHARS;
   // With a way back up in the part that is not on the screen, the front part would name another place.
   const seen = value.slice(0, Math.min(front.length, PATH_CHARS));
@@ -141,7 +160,7 @@ export function shownPath(value: unknown): string {
   if (seen !== value && /(?:^|[\\/])\.\.(?:$|[\\/])/u.test(unseen)) return NOT_SHOWN;
   const shown = printableName(more > 0 ? front.slice(0, PATH_CHARS) : front).replaceAll(" (", "(");
   const rest = more > 0 ? `... and ${more} more characters` : "";
-  return `${shown}${rest}${odd < 0 ? "" : NOT_SHOWN}`;
+  return `${shown}${rest}${isWhole ? "" : NOT_SHOWN}`;
 }
 
 /**
