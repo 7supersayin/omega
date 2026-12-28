@@ -27,6 +27,17 @@ What the `/swarm/v1` hub promises its planner, workers and operators. Each has a
 - **Servers on one run store share the swarms.** With `--run-store-url`, each shard has one owner among the servers, and another one goes on with it when that one is gone. Each server keeps a board of its own: live spend, progress lines and pauses show only on the server that took them. `--swarm-approvers` names signed-in users who may control swarms and read their receipts, besides the holder of the serve token.
 - **A hub restart repeats running members.** A lease belongs to the hub process that granted it. After a restart the worker stops that member, and the member runs again on the next free worker. It still leaves one result.
 
+## Worker security
+
+Off unless the program that embeds the hub passes `security` to it (`createSwarmSecurity`). `omega serve` has no flag for it yet. With it:
+
+- **Workers sign.** The operator gets a one-use join token for a placed worker (`POST /swarm/v1/swarms/{id}/workers/join-tokens`), the worker enrolls its own key with it, and each later request is signed. The worker routes then refuse the swarm bearer, because a stop could not reach whoever holds it. The board, member and demand reads still take the bearer.
+- **One stop covers a scope.** A stop of an organization, swarm, squad or worker refuses every later request below it, ends its secret grants within the next round of enforcement and calls the embedder's `onDestroySandbox`. A pause holds only new leases and model calls, with a `Retry-After`. The embedder lists the sandboxes (`workersIn`) and offers its operators the stop itself: the hub has no route for it.
+- **Tripwires pause one worker.** Spend, questions sent and stalled leases are measured by the hub. Denied operations are reported by the embedder. These pauses are kept in memory.
+- **The hub calls the model.** `POST /swarm/v1/model` exists when `model` is set. Provider keys stay on the hub, and each call is held against the caps of organization, swarm, squad and worker first. The spend ledger is one SQLite file or memory; there is none for PostgreSQL.
+
+`compileSwarmChannelPolicy` turns a swarm plan into default-deny rules, and `mesh.channelPolicy` applies them to the members of one process. The hub's mailbox and questions do not ask them yet.
+
 ## Schedule, fork and thread-state routes
 
 These `/studio/v1` routes of `omega serve`, and their LangGraph forms, start runs, schedule them or write thread state. This is not the list of every route that changes run, approval or steer state.

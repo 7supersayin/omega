@@ -31,6 +31,9 @@ import {
   type WorkQueueItemPriority,
 } from "@omega/core";
 import type { ServeAuthenticate } from "../auth/actions.js";
+import { stampedWorkerBody, SwarmIdentityError } from "./swarm-b3/identity.js";
+import { SwarmScopePausedError, type SwarmRequestKind } from "./swarm-b3/kill-switch.js";
+import type { SwarmHeldMember, SwarmSecurity, SwarmSecurityHost } from "./swarm-b3/security.js";
 import {
   SWARM_BOARD_MEMBER_DELTA_MS,
   createSwarmBoardStore,
@@ -256,14 +259,6 @@ export function createSwarmPostgresStore(options: SwarmPostgresOptions): SwarmSh
   };
 }
 
-/** A live lease as the hub holds it now. */
-export interface SwarmHeldMember {
-  readonly taskId: string;
-  readonly workerId: string;
-  readonly fence: number;
-  readonly expiresAt: number;
-}
-
 /** Settings of a hub. Without `databasePath` or `shared` it keeps everything in memory. */
 export interface SwarmHubOptions {
   readonly shardCount?: number;
@@ -353,6 +348,8 @@ export interface SwarmHub {
      * error when the hub sees that the model answers the others and not this one.
      */
     readonly unanswered?: boolean;
+    /** With `notRun`: the hub takes the member back itself, so nothing is said of the worker's model. */
+    readonly takenBack?: boolean;
   }): WorkQueueItem;
   heartbeat(input: {
     readonly swarmId: string;
@@ -363,6 +360,8 @@ export interface SwarmHub {
       /** Ids of the steer notes the member's input now holds. */
       readonly ack?: readonly number[];
     }[];
+    /** Reports a lease that another worker holds as lost. */
+    readonly onlyOwn?: boolean;
   }): SwarmHeartbeat;
   /** The live lease as it stands now; it changes nothing. Undefined once it was settled, lost or ran out. */
   readLease(swarmId: string, leaseId: string): SwarmHeldMember | undefined;
@@ -1970,7 +1969,7 @@ function startSwarmHub(options: SwarmHubOptions, opened: (() => void)[]): OpenSw
         input.notRun === true &&
         !(input.otherWorker === true && noOtherWorker(meta, holder)) &&
         !(input.unanswered === true && onlyThisUnanswered(meta, item, holder, unanswered));
-      if (waits) modelErrors.set(meta.swarmId, error);
+      if (waits && input.takenBack !== true) modelErrors.set(meta.swarmId, error);
       else if (input.notRun !== true && !retryable) modelAnswered(meta, item);
       const failed = waits
         ? queue.defer(item.leaseId!, error, again)
@@ -2006,6 +2005,8 @@ function startSwarmHub(options: SwarmHubOptions, opened: (() => void)[]): OpenSw
       for (const lease of input.leases) {
         try {
           const { item } = heldLease({ swarmId: id, leaseId: lease.leaseId, fence: lease.fence });
+          if (input.onlyOwn === true && item.leaseFence?.worker !== workerId)
+            throw new SwarmHubError("unknown_lease", 404, "Unknown swarm lease.");
           // Heartbeats stay in memory; a takeover gives live leases a fresh grace window instead.
           queue.heartbeat(lease.leaseId, { now: now() });
           renewed += 1;
@@ -2383,6 +2384,16 @@ function errorResponse(context: ServeMountContext, error: unknown): void {
     });
     return;
   }
+  if (error instanceof SwarmIdentityError) {
+    context.sendError(error.status, error.code, error.message, {
+      ...context.cors,
+      "cache-control": "no-store",
+      ...(error instanceof SwarmScopePausedError
+        ? { "retry-after": String(Math.ceil(error.retryAfterMs / 1_000)) }
+        : {}),
+    });
+    return;
+  }
   context.sendError(500, "server_error", "Swarm operation failed.", {
     ...context.cors,
     "cache-control": "no-store",
@@ -2453,11 +2464,25 @@ async function controlActor(
   throw new SwarmHubError("forbidden", 403, "Only a named approver may control a swarm.");
 }
 
+/** What each worker route is to a stop or a pause. */
+const REQUEST_KINDS: ReadonlyMap<string, SwarmRequestKind> = new Map([
+  ["/swarm/v1/lease", "claim"],
+  ["/swarm/v1/relay", "message"],
+  ["/swarm/v1/answers", "message"],
+  ["/swarm/v1/renew", "renew"],
+  ["/swarm/v1/heartbeat", "renew"],
+  ["/swarm/v1/progress", "renew"],
+  ["/swarm/v1/complete", "settle"],
+  ["/swarm/v1/fail", "settle"],
+  ["/swarm/v1/artifacts", "settle"],
+]);
+
 async function handleSwarm(
   context: ServeMountContext,
   lazy: LazySwarmHub,
   options: SwarmMountOptions,
   relays: SwarmRelayExchange,
+  security: SwarmSecurity | undefined,
 ): Promise<void> {
   const { operatorToken } = options;
   const headers = { ...context.cors, "cache-control": "no-store" };
@@ -2468,6 +2493,11 @@ async function handleSwarm(
         400,
         "Swarm requests need HTTPS off loopback. Behind a TLS proxy, set the server's public origin to its https:// URL and have the proxy send X-Forwarded-Proto.",
       );
+    // Before anything reads the body: a worker's signature covers its exact bytes.
+    if (security?.matches(context.pathname) === true) {
+      await security.handle(context);
+      return;
+    }
     const demandMatch = /^\/swarm\/v1\/swarms\/([^/]+)\/demand$/u.exec(context.pathname);
     if (demandMatch !== null && context.method === "GET") {
       const id = pathId(demandMatch[1]!);
@@ -2622,16 +2652,28 @@ async function handleSwarm(
       return;
     }
     // A caller without any swarm's token is refused before its body is read; the body then names the swarm.
-    const hub = lazy.existing(bearer(context.req));
-    if (hub?.knowsToken(bearer(context.req)) !== true)
+    // A hub with security takes no swarm bearer here: a stop could not reach whoever holds it.
+    const maxBytes = TEXT_ROUTES.has(context.pathname) ? MAX_TEXT_BODY_BYTES : MAX_BODY_BYTES;
+    const signed = await security?.authenticate(context, { maxBytes });
+    const worker = signed?.identity;
+    const hub = signed === undefined ? lazy.existing(bearer(context.req)) : lazy.open();
+    if (hub === undefined || (signed === undefined && !hub.knowsToken(bearer(context.req))))
       throw new SwarmHubError("unauthorized", 401, "A swarm credential is required.");
-    const body = await readJson(
-      context.req,
-      TEXT_ROUTES.has(context.pathname) ? MAX_TEXT_BODY_BYTES : MAX_BODY_BYTES,
-    );
+    const body =
+      signed === undefined ? await readJson(context.req, maxBytes) : stampedWorkerBody(signed);
     const inputSwarm = body.swarmId;
-    if (typeof inputSwarm !== "string" || !hub.authorize(inputSwarm, bearer(context.req)))
+    if (
+      typeof inputSwarm !== "string" ||
+      (signed === undefined && !hub.authorize(inputSwarm, bearer(context.req)))
+    )
       throw new SwarmHubError("unauthorized", 401, "A swarm credential is required.");
+    const kind = REQUEST_KINDS.get(context.pathname);
+    if (security !== undefined && worker !== undefined && kind !== undefined)
+      await security.admit(worker, kind);
+    const holds = (leaseId: unknown): boolean =>
+      worker === undefined || hub.readLease(inputSwarm, String(leaseId))?.workerId === worker.workerId;
+    if (body.leaseId !== undefined && !holds(body.leaseId))
+      throw new SwarmHubError("unknown_lease", 404, "Unknown swarm lease.");
     if (context.pathname === "/swarm/v1/lease" && context.method === "POST") {
       const gone = new AbortController();
       context.res.once("close", () => gone.abort());
@@ -2645,6 +2687,17 @@ async function handleSwarm(
         ...(body.labels === undefined ? {} : { labels: labelsOf(body.labels) }),
         ...(body.waitMs === undefined ? {} : { waitMs: body.waitMs as number }),
       });
+      if (lease !== undefined && security !== undefined && worker !== undefined) {
+        try {
+          await security.admit(worker, "claim"); // a stop or a pause may have come during the wait
+        } catch (error) {
+          const { leaseId, fence } = lease;
+          const taken = { error: "the worker may not run it now", notRun: true, takenBack: true };
+          hub.fail({ swarmId: inputSwarm, leaseId, fence, ...taken });
+          throw error;
+        }
+        security.observe(worker, "leased");
+      }
       jsonResponse(context, 200, {
         lease: lease === undefined ? null : { ...lease, item: { ...lease.item } },
       });
@@ -2657,6 +2710,7 @@ async function handleSwarm(
       const held = hub.readLease(inputSwarm, body.leaseId as string);
       if (held === undefined || held.fence !== body.fence)
         throw new SwarmHubError("unknown_lease", 404, "Unknown swarm lease.");
+      if (worker !== undefined) security?.observe(worker, "message");
       const gone = new AbortController();
       context.res.once("close", () => gone.abort());
       const answer = await relays.ask(
@@ -2664,6 +2718,7 @@ async function handleSwarm(
         { ...ask, taskId: held.taskId },
         { waitMs: Number(body.waitMs ?? 0), signal: gone.signal },
       );
+      if (worker !== undefined) await security?.identity.assertCurrent(worker);
       jsonResponse(context, 200, { answer: answer ?? null });
       return;
     }
@@ -2683,6 +2738,7 @@ async function handleSwarm(
         leaseId: body.leaseId as string,
         fence: body.fence as number,
       });
+      if (worker !== undefined) await security?.identity.renew(worker);
       jsonResponse(context, 200, { item: publicItem(item) });
       return;
     }
@@ -2717,7 +2773,12 @@ async function handleSwarm(
         swarmId: inputSwarm,
         workerId: body.workerId as string,
         leases: leases as unknown as Parameters<SwarmHub["heartbeat"]>[0]["leases"],
+        ...(worker === undefined ? {} : { onlyOwn: true }),
       });
+      if (worker !== undefined) {
+        await security?.identity.renew(worker);
+        if (heartbeat.renewed > 0) security?.observe(worker, "heartbeat");
+      }
       jsonResponse(context, 200, heartbeat);
       return;
     }
@@ -2750,6 +2811,7 @@ async function handleSwarm(
           ? {}
           : { tokens: body.tokens as unknown as NonNullable<SwarmProgress["tokens"]> }),
       });
+      if (worker !== undefined) security?.observe(worker, "progress");
       jsonResponse(context, 200, answer);
       return;
     }
@@ -2772,6 +2834,11 @@ export interface SwarmMountOptions extends SwarmHubOptions {
    * only then is that proxy's `X-Forwarded-Proto` believed. Without it, only loopback requests may be plain http.
    */
   readonly publicOrigin?: () => string | undefined;
+  /**
+   * Guards the worker routes: signed requests instead of the swarm bearer, stops and pauses, secrets, tripwires and the
+   * model relay (`createSwarmSecurity`). Without it workers use the swarm bearer, and none of its routes exists.
+   */
+  readonly security?: (host: SwarmSecurityHost) => SwarmSecurity;
   /** The /agent-mailboxes routes; their log defaults to the hub's SQLite file. */
   readonly mailbox?: AgentMailboxRoutesOptions;
 }
@@ -2806,6 +2873,8 @@ export function createSwarmMount(
   readonly mount: ServeMount;
   readonly hub: SwarmHub;
   readonly mailbox: ReturnType<typeof createAgentMailboxRoutes>;
+  /** What `security` made. The caller closes it, before this mount. */
+  readonly security?: SwarmSecurity;
   close(): void;
 } {
   const file = options.databasePath === ":memory:" ? undefined : options.databasePath;
@@ -2871,6 +2940,11 @@ export function createSwarmMount(
     ...options.mailbox,
   });
   const relays = createSwarmRelayExchange();
+  const security = options.security?.({
+    readLease: (swarm, leaseId) => answering().readLease(swarm, leaseId),
+    isOperator: (context) => isOperator(context, options.operatorToken),
+    isSecure: ({ req }) => swarmRequestIsSecure(req, options.publicOrigin?.()),
+  });
   const mount: ServeMount = {
     name: "swarm",
     matches: ({ pathname }) => pathname.startsWith(`${SWARM_PREFIX}/`) || mailbox.matches(pathname),
@@ -2879,7 +2953,7 @@ export function createSwarmMount(
     handle: (context) =>
       mailbox.matches(context.pathname)
         ? mailbox.handle(context)
-        : handleSwarm(context, lazy, options, relays),
+        : handleSwarm(context, lazy, options, relays, security),
   };
   return {
     mount,
@@ -2887,6 +2961,7 @@ export function createSwarmMount(
       return open();
     },
     mailbox,
+    ...(security === undefined ? {} : { security }),
     close: () => {
       if (closed) return;
       closed = true;
