@@ -34,7 +34,7 @@ export interface OneShotTurnFailureInput {
   /** True when the connection dropped after part of the answer arrived. */
   readonly answerCut?: boolean;
   /** The command that renews the stored account sign-in of that backend; undefined when it runs on an API key. */
-  readonly signIn?: string; /** Set for the record of `--json`: a script reads it, so it keeps the cause and the fix it had. stderr has the better one. */ readonly record?: true;
+  readonly signIn?: string; /** Set for the record of `--json`: a script reads it, so it keeps the cause and the fix it had. stderr has the better one. */ readonly record?: true; /** What the turn failed with, and the server of the person's own that was asked (own-endpoint-failure.ts). */ readonly error?: unknown; readonly endpoint?: OwnEndpoint | undefined;
 }
 
 export interface OneShotTurnFailure {
@@ -269,4 +269,4 @@ function errorPage(flat: string): string | undefined {
 import { modelRequestRefusal, modelRequestRefusalAdvice } from "./model-request-refusal.js"; import { modelIdAfterProvider } from "../providers/typed-model-id.js"; import { vendorReplyMessage } from "../model-network-error.js"; // last, so the documented line numbers above stay right
 import { keysForbidden } from "../connect/own-address.js";
 import { wordToCopy } from "../copy-line.js"; import { andThen, goOnCommand } from "./go-on-command.js";
-import { hasNoRecord } from "./session-saves.js";
+import { hasNoRecord } from "./session-saves.js"; import type { OwnEndpoint } from "./own-endpoint-failure.js";

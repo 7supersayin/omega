@@ -97,6 +97,8 @@ export interface ChatCommandTurnRuntimeInput {
 
 export interface ChatCommandTurnRuntimeResult {
   readonly attempt: number;
+  /** How often the last request was sent again, also by a provider with a retry of its own and after a silence. */
+  readonly retries: number;
   readonly events: readonly JsonObject[];
   readonly toolCalls: readonly ChatToolCallRecord[];
   /** Raw results observed at the tool boundary, retained for failed-turn recovery. */
@@ -120,6 +122,7 @@ export async function runChatCommandTurnRuntime(
   let output: RunOutput | undefined;
   let runError: unknown;
   let attempt = 0;
+  let retries = 0;
   let retryWindowStartedAt: number | undefined;
   const now = input.now ?? Date.now;
   const retryWindowMs = Math.max(0, input.retryWindowMs ?? 0);
@@ -208,6 +211,7 @@ export async function runChatCommandTurnRuntime(
           if (!activeAttempt || input.controller.signal.aborted) {
             return;
           }
+          if (modelStreamStallStatusOf(event) !== undefined && (context === undefined || context.runId === foregroundRunId)) resends.sentAgain();
           waits?.heard(!input.json && input.held === undefined && event.kind === "model.stream.delta"); const cutAnswer = isCutAnswerWithdrawn(event), writtenAgain = answerWrittenAgain(event);
           if (input.eventStream !== undefined) {
             // Core also delivers generate() as synthetic started/delta/completed callbacks.
@@ -369,7 +373,7 @@ export async function runChatCommandTurnRuntime(
       runError = error;
     } finally {
       // Each retry is a fresh runtime run; keep the logical stream, not the old detail subscription.
-      activeAttempt = false; resends.stop(); layout?.flush(); waits?.stop();
+      activeAttempt = false; resends.stop(); retries = attempt - 1 + resends.again(); layout?.flush(); waits?.stop();
       input.eventStream?.close();
     }
     if (output === undefined) streamed = answer.restore(streamed);
@@ -437,6 +441,7 @@ export async function runChatCommandTurnRuntime(
 
   return {
     attempt,
+    retries,
     events,
     toolCalls,
     toolResults,
@@ -460,6 +465,7 @@ function trackResends(input: ChatCommandTurnRuntimeInput, attempt: number, print
   let ofRequest = 0;
   let inTurn = 0;
   let waiting = false;
+  let again = 0;
   /**
    * A limit or an overload of the provider passes by itself: one line says how long the chat waits, and counts down where
    * the activity line is on. A script's stdout keeps the lines it always had, one for each of the usual tries.
@@ -476,6 +482,7 @@ function trackResends(input: ChatCommandTurnRuntimeInput, attempt: number, print
   };
   const stop = input.resends?.listen({
     printed,
+    resentInside: () => { again += 1; },
     waiting(retry, error, delayMs) {
       waiting = true;
       ofRequest = retry;
@@ -494,12 +501,16 @@ function trackResends(input: ChatCommandTurnRuntimeInput, attempt: number, print
     resumed(retry) {
       waiting = false;
       inTurn += 1;
+      again += 1;
       input.eventStream?.retried(attempt + retry);
       input.activity.set({ phase: "waiting", attempt: attempt + retry });
     },
   });
   return {
-    newRequest: () => { ofRequest = 0; },
+    newRequest: () => { ofRequest = 0; again = 0; },
+    /** How often the current request really went out again. */
+    again: () => again,
+    sentAgain: () => { again += 1; },
     ofRequest: () => ofRequest,
     inTurn: () => inTurn,
     /** True while a request waits to be sent again. */

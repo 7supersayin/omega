@@ -1270,7 +1270,7 @@ async function runChatCommand(
     }
   };
   // The legacy JSON turn whose record is not out: an error that escapes the loop writes its failure record.
-  let legacyTurnAwaitingRecord: { readonly turn: number; readonly line: string; readonly sessionId: string } | undefined;
+  let legacyTurnAwaitingRecord: { readonly turn: number; readonly line: string; readonly sessionId: string; readonly progress?: FailedTurnProgress } | undefined;
   const shutdownDeadline = (): Promise<void> => new Promise<void>((resolve) => {
     const timer = setTimeout(resolve, signalShutdownDeadlineMs);
     // Event mode writes its terminal record in the signal handler. Legacy mode needs the loop
@@ -3344,7 +3344,7 @@ async function runChatCommand(
       signalTurnController = undefined;
       turnSignalOwned = false;
     }
-    let { output, attempt, events, toolCalls, toolResults, streamed, completedContent } = turnRuntime; let runError = reducedRunStop.stopped ?? turnRuntime.runError; // a stop a nested run caught still ends the turn
+    let { output, attempt, events, toolCalls, toolResults, streamed, completedContent } = turnRuntime; let runError = reducedRunStop.stopped ?? turnRuntime.runError; const progress: FailedTurnProgress = { toolCalls, toolResults: [...toolResults, ...memberToolTurn.additionalToolResults], partialContent: streamed.length > 0 ? streamed : completedContent, retries: turnRuntime.retries }; if (legacyTurnAwaitingRecord !== undefined) legacyTurnAwaitingRecord = { ...legacyTurnAwaitingRecord, progress }; // a stop a nested run caught still ends the turn
     const phase1ElapsedMs = Math.max(0, Date.now() - phase1StartedAtMs);
     let clthFusionTelemetry: ClthFusionTelemetry | undefined;
     if (
@@ -3572,7 +3572,7 @@ async function runChatCommand(
           }
         } else if (unanswered !== undefined) writeOut(io, `\n  ${unanswered}\n\n`); else if (!json && !oneShot && isInteractiveChatIo(io) && runError instanceof HostRejectedAnswerError && runError.stopCard !== undefined) writeOut(io, `\n  ${runError.stopCard}\n\n`);
         else if (gone !== undefined) writeOut(io, plainTroubleText(gone.sentence, toolResults.length > 0, chatOutputColumns(io) ?? 80));
-        else renderFailedTurnOutput({ io: legacyRecordIo, json, verbose: operatorState.verboseMode, next: nextWithFewerSteps(history, toolResults.length > 0, message, 'write "go on"'), turn, line, sessionId: liveSessionId, error: runError, message: json || !isInteractiveChatIo(io) ? message : failedTurnMessage(runError), notRunning: localServerNotRunning(runError)?.what, untrustedCertificate: isTlsCertificateVerificationError(runError), askedWaitMs: namedWaitMs(runError), ...(streamed.trim().length > 0 && isAnswerCutError(runError) ? { answerCut: true } : {}), ...(initiator !== undefined ? { initiator } : {}), attempt, maxAttempts, asked, ...(oneShot ? { oneShot: oneShotFailureContext(cfgArgs, model, liveSessionId, sessionRecord.id) } : {}) });
+        else renderFailedTurnOutput({ io: legacyRecordIo, json, verbose: operatorState.verboseMode, next: nextWithFewerSteps(history, toolResults.length > 0, message, 'write "go on"'), turn, line, sessionId: liveSessionId, error: runError, message: json || !isInteractiveChatIo(io) ? message : failedTurnMessage(runError), notRunning: localServerNotRunning(runError)?.what, untrustedCertificate: isTlsCertificateVerificationError(runError), askedWaitMs: namedWaitMs(runError), ...(streamed.trim().length > 0 && isAnswerCutError(runError) ? { answerCut: true } : {}), ...(initiator !== undefined ? { initiator } : {}), attempt, maxAttempts, asked, progress, endpoint: ownEndpointInUse(vendorInUse() ?? askedBackend, lineInnerProvider, io.env ?? process.env), ...(oneShot ? { oneShot: oneShotFailureContext(cfgArgs, model, liveSessionId, sessionRecord.id) } : {}) });
         legacyTurnAwaitingRecord = undefined;
       }
       if (autoModelMode && rulesRefusedErrorIn(runError) === undefined && namesModelRefusal(message)) autoModelRefusals.add(askedBackend, model);
@@ -4153,7 +4153,7 @@ async function runChatCommand(
     if (pending !== undefined) {
       const message = error instanceof Error ? error.message : String(error);
       try {
-        renderFailedTurnOutput({ io: legacyRecordIo, json: true, turn: pending.turn, line: pending.line, sessionId: pending.sessionId, message, error, ...(initiator !== undefined ? { initiator } : {}), ...(oneShot ? { oneShot: oneShotFailureContext(cfgArgs, model, pending.sessionId, sessionRecord.id) } : {}) });
+        renderFailedTurnOutput({ io: legacyRecordIo, json: true, turn: pending.turn, line: pending.line, sessionId: pending.sessionId, message, error, progress: pending.progress, ...(initiator !== undefined ? { initiator } : {}), ...(oneShot ? { oneShot: oneShotFailureContext(cfgArgs, model, pending.sessionId, sessionRecord.id) } : {}) });
       } catch { /* keep the original error */ }
     }
     throw error;
@@ -4541,3 +4541,4 @@ import { SAVED_UNASKED } from "./chat/rule-tool.js"; // last, so that the cited 
 import { lastExchangeOn } from "./chat/compaction-fork.js";
 import { hasNoRecord, notSavedExitLine, notSavedLine, takeChatSaveNews } from "./chat/session-saves.js";
 import { noAnswerFrom, ownServerName } from "./chat/own-server.js"; import { plainTroubleText } from "./chat/turn-output.js";
+import { ownEndpointInUse } from "./chat/own-endpoint-failure.js"; import type { FailedTurnProgress } from "./chat/failed-turn-progress.js";

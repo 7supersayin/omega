@@ -434,17 +434,27 @@ export function withLineModelRetry(
     script = false,
     rateLimits = false,
     printed,
+    resentInside,
     ...options
   }: Pick<ModelRetryOptions, "sleep" | "onRetry" | "onRetryResume"> & {
     readonly script?: boolean;
     /** Whether a rate limit is waited out, see {@link RATE_LIMIT_BACKOFF}: the retry is on and the user gave no number. */
     readonly rateLimits?: boolean;
     readonly printed?: TurnResends["printed"];
+    readonly resentInside?: TurnResends["resentInside"];
   },
 ): ModelProvider {
   // It keeps its count and its silence on stdout; a pause for a rate limit is told on stderr, in every line chat.
-  if (maxRetries === undefined && isRetryingModelProvider(provider))
-    return hearInnerWaits(provider, { onRetry: tellingAgent(sayProviderPause()), onRetryResume: tellAgentOfResume });
+  if (maxRetries === undefined && isRetryingModelProvider(provider)) {
+    const say = tellingAgent(sayProviderPause());
+    return hearInnerWaits(provider, {
+      onRetry: (info) => {
+        resentInside?.(info.request);
+        say(info);
+      },
+      onRetryResume: tellAgentOfResume,
+    });
+  }
   // `bedrock:` as in isBuiltInBedrockProvider (bedrock-backend.ts), which would load the whole route here.
   const resendsCut =
     provider.route?.providerId !== "gateway" && !provider.id.startsWith("bedrock:");
@@ -526,10 +536,14 @@ export interface TurnResendListener {
   resumed(retry: number): void;
   /** Whether text of the request's answer is on the screen. */
   printed(): boolean;
+  /** Told when a provider with a retry of its own sends the request again. */
+  resentInside?(): void;
 }
 export interface TurnResends extends Pick<ModelRetryOptions, "onRetry" | "onRetryResume"> {
   /** Whether a person already sees text of the answer to `request`. */
   printed(request: ModelRequest): boolean;
+  /** The provider's own retry sends `request` again. */
+  resentInside(request: ModelRequest): void;
   /** Listens until the returned function is called. One turn listens at a time. */
   listen(listener: TurnResendListener): () => void;
 }
@@ -547,6 +561,9 @@ export function createTurnResends(ofTurn: (request: ModelRequest) => boolean): T
     },
     // A helper agent's answer is never printed as it comes.
     printed: (request) => ofTurn(request) && (current?.printed() ?? true),
+    resentInside: (request) => {
+      if (ofTurn(request)) current?.resentInside?.();
+    },
     listen(listener) {
       current = listener;
       return () => {
