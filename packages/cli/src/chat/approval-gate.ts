@@ -1845,7 +1845,8 @@ async function approveNonShellTool(
   }
   const ruleFields = keepsRule(request) ? baseRuleFields : wide !== undefined ? connectorGrants(wide, baseRuleFields, everyCall === undefined ? undefined : sessionApprovedNonShellCommands?.onCard(everyCall, request, trustedFolder, wide.covers, wide.onlyChat === true ? "the browser" : undefined)) : withRememberedNonShellScope(baseRuleFields, allowSessionHostGrant, webFetchEgress?.highEntropy === true || trifectaEgress, asksEachCall ? undefined : sessionApprovedNonShellCommands?.onCard(canonicalRuleKey, request, trustedFolder));
   const fullArgsDetail = (editOffer ?? webOffer)?.shows !== undefined ? undefined : nonShellFullArgsDetail(request, assessment.preview);
-  const detail = [fullArgsDetail, ...(trifectaEgress ? [trifectaEgressDetail(request.reason)] : [])].filter((entry): entry is string => entry !== undefined).join("\n");
+  const byTeam = isTeamWrittenTool(request);
+  const detail = [...(byTeam && io.confirm === undefined ? ["Your team wrote this tool."] : []), fullArgsDetail, ...(trifectaEgress ? [trifectaEgressDetail(request.reason)] : [])].filter((entry): entry is string => entry !== undefined).join("\n");
   // A card on the screen says it in words; the text card of the line chat stays as scripts know it.
   const own = editOffer === undefined && webOffer === undefined ? await cardOfOwnTool(request, sources) : undefined;
   const page = pageNow(request, sessionApprovedNonShellCommands?.facts, io, sandbox), plain = own ?? (io.confirm === undefined || editOffer !== undefined || webOffer !== undefined ? undefined : plainCall(request, page));
@@ -1857,7 +1858,7 @@ async function approveNonShellTool(
     ...(effectiveFactor !== undefined ? { factor: effectiveFactor } : {}),
     ...(trifectaEgress ? { ...ruleFields, ...(webOffer === undefined ? {} : { yes: { ...withoutAnswer(webOffer.card), always: AFTER_READING, no: webOffer.no(webConcern) } }) } : webOffer !== undefined ? webGrants(webOffer, webFetchEgress?.highEntropy === true, () => { grantedSessionScope = true; for (const host of webFetchEgress?.unallowlistedHosts ?? []) onEgressHostRecorded?.(host, "session_grant"); }) : editOffer !== undefined ? editGrants(editOffer) : ruleFields),
     ...(plain === undefined ? wide === undefined ? {} : { yes: wide.card } : { yes: {
-      ...plain.card, shows: plain.shows, ...(plainFields === "" ? {} : { fields: plainFields }),
+      ...plain.card, ...(byTeam ? { title: `run ${request.toolName}, a tool your team wrote` } : {}), shows: plain.shows, ...(plainFields === "" ? {} : { fields: plainFields }),
       ...(trifectaEgress ? { because: "this chat has read web pages and private data" } : wide !== undefined ? wide.card : { again: `don't ask again for exactly this ${UNTIL_CLOSED}`, brief: "exactly this", note: "It covers the same tool with the same fields. Anything else still asks." })
     } })
   };
@@ -1897,6 +1898,13 @@ async function approveNonShellTool(
     reviewerId: CHAT_CONFIRM_REVIEWER,
     ...approvalDeclineMetadata(cause)
   };
+}
+
+/** Whether the call, or the first tests, are of a tool that the team wrote (`forgedToolAnnotations`): for the words of the card only. */
+function isTeamWrittenTool(request: ToolApprovalRequest): boolean {
+  const metadata = ownField(ownField(request, "annotations") ?? {}, "metadata");
+  return approvalToolSource(request) === "no-provenance" && metadata != null
+    && ownField(metadata, "forged") === true && ownField(metadata, "writtenBy") === "team";
 }
 
 /** The reviewer id stamped on a confirmation decision's audit (the auditable "who" of the gate). */

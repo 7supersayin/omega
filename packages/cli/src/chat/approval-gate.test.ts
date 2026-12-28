@@ -1,6 +1,6 @@
 import { isPostureRefusal } from "@omega/core";
 import { describe, expect, it, vi } from "vitest";
-import type { LocalSandbox, ToolApprovalRequest } from "@omega/core";
+import type { LocalSandbox, ToolAnnotations, ToolApprovalRequest } from "@omega/core";
 import { noteRunInjection, runInjectionEscalationReason, withBuiltInToolIdentity } from "@omega/core";
 import {
   looksUnclassifiedDestructive,
@@ -16,6 +16,8 @@ import type { ChatCommandIo, ChatConfirmRequest } from "./types.js";
 import type { ApprovalRule } from "./approval-rules.js";
 import { asBuiltInCall } from "./built-in-request.test-helper.js";
 import { SessionToolApprovals } from "./session-tool-approvals.js";
+import { forgedToolAnnotations, runForgedTool } from "./forged-tools.js";
+import { forgedToolTestApprovalRequest } from "./forged-tool-test-approval.js";
 
 function capture(): { readonly stdout: { write(value: string): boolean }; readonly text: () => string } {
   const buffer: string[] = [];
@@ -1312,6 +1314,60 @@ describe("chat approval gate: a gate handed no directory-trust getter reads the 
       expect((await trusted(request)).approved, request.toolName).toBe(true);
     }
     expect(prompts).toEqual([]);
+  });
+});
+
+describe("a tool that the team wrote", () => {
+  const ADDS = { name: "sum_pair", description: "Adds.", code: "function run(i){ return i.a + i.b; }" };
+  const callWith = (annotations: ToolAnnotations): ToolApprovalRequest =>
+    ({ id: "a", callId: "c", toolName: "sum_pair", arguments: { a: 1, b: 2 }, reason: "policy", risk: "high", annotations }) as unknown as ToolApprovalRequest;
+  async function cardOf(request: ToolApprovalRequest): Promise<ChatConfirmRequest> {
+    const cards: ChatConfirmRequest[] = [];
+    const approve = makeChatApproveTool(
+      { stdout: { write: () => true }, confirm: async (card) => { cards.push(card); return false; } },
+      true, fakeSandbox({}, "/workspace/project"), false, () => [], undefined, undefined, () => "default", undefined, trustedDirectory
+    );
+    expect((await approve(request)).approved).toBe(false);
+    expect(cards).toHaveLength(1);
+    return cards[0]!;
+  }
+
+  it("says so on the card of a call and of its first tests", async () => {
+    for (const request of [callWith(forgedToolAnnotations("sum_pair")), forgedToolTestApprovalRequest(ADDS, 2)])
+      expect((await cardOf(request)).yes?.title).toBe("run sum_pair, a tool your team wrote");
+  });
+
+  it("says so on the text card of the line chat", async () => {
+    const out = capture();
+    const approve = makeChatApproveTool(
+      { stdout: out.stdout, readControlLine: async () => "no" },
+      true, fakeSandbox({}, "/workspace/project"), false, () => [], undefined, undefined, () => "default", undefined, trustedDirectory
+    );
+    expect((await approve(callWith(forgedToolAnnotations("sum_pair")))).approved).toBe(false);
+    expect(out.text()).toContain("Your team wrote this tool.");
+  });
+
+  it("does not say it of another tool, nor of an imported one that claims it", async () => {
+    const { metadata, ...rest } = forgedToolAnnotations("sum_pair");
+    const other = { ...rest, metadata: { forged: true } } as ToolAnnotations;
+    const imported = { ...rest, metadata, provenance: { kind: "mcp", source: "srv" } } as unknown as ToolAnnotations;
+    for (const annotations of [other, imported])
+      expect((await cardOf(callWith(annotations))).yes?.title).not.toContain("your team");
+  });
+
+  it("does not run where the sandbox cannot limit what it reads", async () => {
+    const started: string[][] = [];
+    const answers = (stdout: string, exitCode = 0, stderr = "") => ({
+      run: async ({ args = [] }: { args?: string[] }) => {
+        if (args.length > 2) started.push(args);
+        return { exitCode, stdout, stderr };
+      }
+    });
+    const old = await runForgedTool(answers('["18.18.2","/w"]'), ADDS, { a: 1, b: 2 });
+    expect(old).toMatchObject({ ok: false, error: expect.stringContaining("so the tool did not run") });
+    const silent = await runForgedTool(answers("", 126, "no shell here"), ADDS, { a: 1, b: 2 });
+    expect(silent).toMatchObject({ ok: false, error: "the sandbox did not start node, so the tool did not run: no shell here" });
+    expect(started).toEqual([]);
   });
 });
 
