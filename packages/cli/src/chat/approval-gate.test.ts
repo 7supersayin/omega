@@ -1,7 +1,7 @@
 import { isPostureRefusal } from "@omega/core";
 import { describe, expect, it, vi } from "vitest";
 import type { LocalSandbox, ToolApprovalRequest } from "@omega/core";
-import { withBuiltInToolIdentity } from "@omega/core";
+import { noteRunInjection, runInjectionEscalationReason, withBuiltInToolIdentity } from "@omega/core";
 import {
   looksUnclassifiedDestructive,
   makeChatApproveTool,
@@ -1312,5 +1312,77 @@ describe("chat approval gate: a gate handed no directory-trust getter reads the 
       expect((await trusted(request)).approved, request.toolName).toBe(true);
     }
     expect(prompts).toEqual([]);
+  });
+});
+
+describe("a run that read a result with orders in it", () => {
+  /** The reason as core makes it: its own words for the run, behind those of the tool. */
+  const FLAGGED = (() => {
+    const run = {};
+    noteRunInjection(run, { source: "file_read", classes: ["instruction_override"], detectors: ["d"], complete: true });
+    return `Runs a tool. ${runInjectionEscalationReason(run, undefined)!}`;
+  })();
+  const SAYS = "what Omega read with file_read holds text that tries to give it orders";
+  type Gate = { readonly io?: Partial<ChatCommandIo>; readonly prefixes?: readonly string[]; readonly rules?: readonly ApprovalRule[]; readonly mode?: "default" | "auto-edit" | "full-access"; readonly browser?: true; readonly wants?: true };
+  async function ask(request: ToolApprovalRequest, { io = {}, prefixes = [], rules = [], mode = "default", browser, wants }: Gate = {}, answer: (card: ChatConfirmRequest) => boolean = () => false) {
+    const cards: ChatConfirmRequest[] = [];
+    const approve = makeChatApproveTool(
+      { workspace: "/workspace/project", stdout: { write: () => true }, confirm: async (card) => { cards.push(card); return answer(card); }, ...io },
+      true, fakeSandbox({ "a.txt": "old" }, "/workspace/project"), false, () => prefixes, undefined, true, () => mode, () => rules, trustedDirectory,
+      browser === true ? () => "auto" : undefined, wants === true ? () => true : undefined
+    );
+    return { decision: await approve(request), cards };
+  }
+  const withReason = (request: ToolApprovalRequest, reason: string): ToolApprovalRequest => ({ ...request, reason });
+  const connector = { id: "m", callId: "m", toolName: "linear_update_page", arguments: { page: "7" }, reason: "asks", annotations: { risk: "high", destructive: true, provenance: { kind: "mcp", source: "linear", operationId: "update_page" } } } as unknown as ToolApprovalRequest;
+  const page = approval("web_fetch", { url: "https://docs.example.com/a" }, { risk: "medium", annotations: { readOnly: true, openWorld: true, risk: "medium" } });
+  const npm = approval("terminal_exec", { command: "npm", args: ["install", "left-pad"] });
+  const kept = { id: 1, pattern: "npm install left-pad" } as unknown as ApprovalRule;
+  const session = (card: ChatConfirmRequest): boolean => { card.onApprovalScope?.("session"); return true; };
+
+  /** Each way in which this gate says yes by itself. Without the mark it does, so that the second half proves something. */
+  it.each<[string, ToolApprovalRequest, Gate, boolean]>([
+    ["a harmless command", approval("terminal_exec", { command: "cat", args: ["hello.txt"] }), {}, false],
+    ["a harmless line of the shell", approval("shell", { command: "ls -la" }), {}, false],
+    ["a typed prefix", npm, { prefixes: ["npm install"] }, false],
+    ["a saved rule", npm, { rules: [kept] }, false],
+    ["an answer for the chat", approval("terminal_exec", { command: "chmod", args: ["777", "perm.txt"] }), {}, true],
+    ["auto-edit, a new file", approval("file_write", { path: "b.txt", content: "x" }), { mode: "auto-edit" }, false],
+    ["auto-edit, a change", approval("edit_file", { path: "a.txt", oldString: "old", newString: "new" }), { mode: "auto-edit" }, false],
+    ["a page of a site that was allowed", page, {}, true],
+    ["the tool of a connector that was allowed", connector, {}, true],
+    ["a tool of low risk", approval("note_progress", { step: "x" }, { risk: "low", annotations: { risk: "low" } }), {}, false],
+    ["a look in the browser", approval("browser_snapshot", {}, { risk: "high", annotations: { readOnly: true, destructive: false, risk: "high" } }), { browser: true }, false],
+    ["agents that the person asked for", approval("run_task_tree", { goal: "Look at the tests" }, { risk: "high", annotations: { risk: "high", provenance: { kind: "local", source: "@omega/cli/chat/task-tree-0" } } }), { wants: true }, false]
+  ])("asks about it although it would run by itself: %s", async (_way, request, gate, isAnswered) => {
+    const io = { sessionToolApprovals: new SessionToolApprovals() };
+    if (isAnswered) expect((await ask(request, { ...gate, io }, session)).cards).toHaveLength(1);
+    const before = await ask(request, { ...gate, io });
+    expect([before.decision.approved, before.cards.length]).toEqual([true, 0]);
+
+    const { decision, cards } = await ask(withReason(request, FLAGGED), { ...gate, io });
+    expect([decision.approved, cards.length]).toEqual([false, 1]);
+    expect(cards[0]!.yes?.always).toContain(SAYS);
+    expect(cards[0]!.grants).toEqual([]);
+    expect(renderConfirmGate(cards[0]!).replace(/\s*\n\s*\|\s*/gu, " ")).toContain(SAYS);
+    expect((await ask(withReason(request, FLAGGED), { ...gate, io }, () => true)).decision.approved).toBe(true);
+  });
+
+  it("says it on the card of a delete too, which asks each time", async () => {
+    const { cards } = await ask(withReason(approval("file_delete", { path: "a.txt" }), FLAGGED));
+    expect(cards.map(({ yes }) => yes?.always)).toEqual([`this deletes a file; ${SAYS}`]);
+  });
+
+  it("keeps the folder, the input and the risk on the card of a command", async () => {
+    const { cards } = await ask(withReason(approval("terminal_exec", { command: "bash", args: ["-s"], stdin: "rm -rf build", cwd: "pkg" }), FLAGGED));
+    expect(cards[0]!.detail).toContain("cwd: pkg");
+    expect(cards[0]!.detail).toContain("stdin:\nrm -rf build");
+    expect(cards[0]!.command).toBe("bash -s");
+  });
+
+  it("goes on as before in full access, and where nobody can answer", async () => {
+    const cat = withReason(approval("terminal_exec", { command: "cat", args: ["hello.txt"] }), FLAGGED);
+    expect(await ask(cat, { mode: "full-access" })).toMatchObject({ decision: { approved: true }, cards: [] });
+    expect(await ask(cat, { io: { nobodyAnswers: true } })).toMatchObject({ decision: { approved: true }, cards: [] });
   });
 });

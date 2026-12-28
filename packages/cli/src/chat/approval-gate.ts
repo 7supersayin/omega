@@ -1,6 +1,6 @@
 import {
   applyFileEdits,
-  builtInToolCallName, builtInToolIdentity, classifyHardenedCommandRisk, classifyOmegaCommandRisk, hasPipedCodeReadingInterpreter, isCodeReadingStdinProgram, rateAskedLine,
+  builtInToolCallName, builtInToolIdentity, classifyHardenedCommandRisk, classifyOmegaCommandRisk, hasPipedCodeReadingInterpreter, isCodeReadingStdinProgram, rateAskedLine, RUN_INJECTION_ESCALATION_PREFIX,
   SANDBOX_DEFAULT_HOME_SECRET_PATHS, screenToolResultSecrets,
   planTerminalExecCommand,
   commandTooLongToStart, lookupSpelling, namesShare, resolveShellForTarget,
@@ -817,7 +817,9 @@ function makeChatApproveToolBase(
     const unasked = web?.ended() ?? web?.unasked();
     if (unasked !== undefined) return notAskedAgain(unasked);
     const objection = !isPage ? undefined : web === undefined ? "Omega cannot judge this address" : web.objection;
-    const look = asking === undefined || goesOn || request.reason.includes(TRIFECTA_EGRESS_REASON_PREFIX) || carriesMore(builtIn, request) ? undefined
+    // Core asks because a result this run read holds orders: no earlier answer and no rule of the chat takes the place of the person's. Full access, and a run where nobody can answer, go on as before.
+    const flagged = mode === "full-access" || !canAsk ? undefined : flaggedContent(request.reason);
+    const look = asking === undefined || goesOn || flagged !== undefined || request.reason.includes(TRIFECTA_EGRESS_REASON_PREFIX) || carriesMore(builtIn, request) ? undefined
       : lookOffer(builtIn, request, asking, { answers: chatToolApprovals, root: sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io) ?? process.cwd(), trustedFolder: trustAllowsAutoApprovals?.() === true, objection });
     // The question about a site that no list names is answered by the yes for that site.
     const onlyTheSite = isPage && lane === undefined && request.reason === assessWebFetchEgress(builtIn, ownField(request, "arguments"), { env: io.env ?? process.env }).reason;
@@ -825,10 +827,11 @@ function makeChatApproveToolBase(
       web?.opens();
       return { approved: true, reason: "Nothing asks about it.", reviewerId: CHAT_CONFIRM_REVIEWER };
     }
-    const forcedAskByPolicy = asking !== undefined && !goesOn && look?.covered !== true;
-    const ruleSays = !forcedAskByPolicy ? undefined
+    const askedByARule = asking !== undefined && !goesOn && look?.covered !== true, forcedAskByPolicy = askedByARule || flagged !== undefined;
+    const theRule = !askedByARule ? undefined
       : asking.of === "profile" && asking.isDeny === true && asking.by !== undefined ? closedOnCard(asking)
       : `${asking.of === "company" ? "your company's rules say so" : `your permission profile "${activeProfile?.name}" says so`} (${asking.isUnread ? asking.reason : asking.rule})`;
+    const ruleSays = flagged === undefined ? theRule : theRule === undefined ? flagged : `${theRule}; ${flagged}`;
     if (request.reason === NAMES_PRIVATE_FILE && mode !== "full-access" && !forcedAskByPolicy) return approvePrivateRead(request, builtIn, io, isTty, sandbox, commandAnswers, trustAllowsAutoApprovals?.() === true); if (mode === "plan" && planModeRefuses(request)) {
       return {
         approved: false,
@@ -942,11 +945,11 @@ function makeChatApproveToolBase(
       };
       try {
         if (io.confirm !== undefined) {
-          ({ approved, cause } = await confirmOutcome(io, confirmRequest));
+          ({ approved, cause } = await askedByRule(flagged, () => confirmOutcome(io, confirmRequest)));
         } else if (hasInteractiveApprovalInput(io, isTty)) {
-          approved = await confirmOnLine(io, confirmRequest,
+          approved = await askedByRule(flagged, () => confirmOnLine(io, confirmRequest,
             (lineRequest, origin) => writeOut(io, renderConfirmGate({ ...lineRequest, origin }, confirmGateOptions(io, sandbox))),
-            decideConfirmChoice);
+            decideConfirmChoice));
         } else {
           approved = false; // headless + no handler → fail closed (do not silently delete)
           if (isTty) cause = "no_interactive_channel";
@@ -1001,15 +1004,15 @@ function makeChatApproveToolBase(
     // sha256 and offers once or deny only. The tool carries no built-in identity, so this keys on its name and its
     // provenance source; a tool that copies both gets this stricter card, which grants it nothing more.
     if (isOrchestrationScriptRequest(request)) {
-      return approveOrchestrationScript(request, io, isTty, sandbox, getOrchestrationRoster, context);
+      return askedByRule(flagged, () => approveOrchestrationScript(request, io, isTty, sandbox, getOrchestrationRoster, context));
     }
     if (isTaskTreeOrchestrationRequest(request)) { if (!forcedAskByPolicy && keptRunIn(request.arguments) !== undefined) return { approved: true, reason: "No agent starts: the person sees kept files again.", reviewerId: CHAT_CONFIRM_REVIEWER };
-      if (builtInToolCallName(request) === "run_task_tree" && (forcedAskByPolicy || teamIsClosed(managedSettings.tools, activeProfile?.tools) ? planRuns(request.callId) : willBeHandedBack(request.callId))) return { approved: true, reason: "Nothing starts: a plan cannot give that many agents.", reviewerId: CHAT_CONFIRM_REVIEWER }; /* handed back by the tool: nobody has to decide */ return approveTaskTreeOrchestration(request, io, isTty, sandbox, {
+      if (builtInToolCallName(request) === "run_task_tree" && (forcedAskByPolicy || teamIsClosed(managedSettings.tools, activeProfile?.tools) ? planRuns(request.callId) : willBeHandedBack(request.callId))) return { approved: true, reason: "Nothing starts: a plan cannot give that many agents.", reviewerId: CHAT_CONFIRM_REVIEWER }; /* handed back by the tool: nobody has to decide */ return askedByRule(flagged, () => approveTaskTreeOrchestration(request, io, isTty, sandbox, {
         requested: !forcedAskByPolicy && lane === undefined && orchestrationRequested?.(request) === true,
         trusted: !forcedAskByPolicy && trustAllowsAutoApprovals?.() === true, // under a rule it asks each time, so its card offers no more
         // The yes "for this chat": it ends with the chat, also when the tools are made anew. Lanes' own edits and commands ask.
         session: lane?.orchestration ?? chatToolApprovals.helpersThat(writersOf(request, foregroundIo.swarm) !== undefined), teamsMayGrow: chatToolApprovals.sources.teamsMayGrow?.() === true, writers: writersOf(request, foregroundIo.swarm)?.do, wasRead: () => foregroundIo.swarm?.places.isShown(request.arguments)
-      });
+      }));
     }
     // B4 — `terminal_exec` and the shell-like tools (`shell` and its aliases, SHELL_LIKE_TOOL_NAMES)
     // BOTH carry a real command line and both get the SAME content-based risk classification below, so
@@ -1032,6 +1035,14 @@ function makeChatApproveToolBase(
     // session prefix earned by `npm test` can never approve the chained line. Same predicate the tool
     // uses to decide, so the gate grades exactly what will run.
     // A tool that only looks: its own card, and a yes for this site or this folder. Everything else asks each time.
+    // The card of a command keeps all that it says without this: its folder, its input, the files outside. Only the answers for later are gone.
+    if (flagged !== undefined && SHELL_LIKE_TOOL_NAMES.has(builtIn)) {
+      const isLine = builtIn !== "terminal_exec" || terminalExecArgumentsNeedShell(request.arguments);
+      return askedByRule(ruleSays, () => approveTerminalCommand(request, io, isTty, () => [], sandbox, undefined, undefined, trustAllowsAutoApprovals, {
+        honorRememberedApprovals: false, asksFarActs: true, isFlagged: true, ownChat: isChatItself(context, io),
+        ...(isLine ? SHELL_LINE_ESCALATIONS : { escalateFileWrites: true })
+      }));
+    }
     if (look !== undefined && forcedAskByPolicy) {
       const hosts = isWebFetchToolName(builtIn) ? assessWebFetchEgress(builtIn, ownField(request, "arguments"), { env: io.env ?? process.env }).hosts : [];
       const answered = web?.asks();
@@ -1073,15 +1084,17 @@ function makeChatApproveToolBase(
       }
       if (builtIn === "" && unfinishedLine(await inspectBeforeApproval(sandbox, request)) !== undefined) return approveToolNotOmegas(request, io, isTty, sandbox); const policyLabel = managedToolDecision.decision === "ask"
         ? `Managed settings require approval: ${managedToolDecision.reason}`
-        : `Permission profile "${activeProfile!.name}" requires approval for ${request.toolName}`;
+        : !askedByARule ? FLAGGED_CONTENT_FACTOR : `Permission profile "${activeProfile!.name}" requires approval for ${request.toolName}`;
+      const allFields = toolTargetLine ? undefined : nonShellFullArgsDetail(request, ""); // a call without a command or a path is told by its other fields
       const confirmOutcome = await requestChatConfirmationOutcome(io, isTty, {
         command: toolTargetLine ? `${request.toolName}: ${toolTargetLine}` : request.toolName,
+        ...(allFields === undefined ? {} : { detail: allFields, ...(hasHiddenApprovalText([request.toolName, request.arguments]) ? { hasHiddenControlCharacters: true } : {}) }),
         risk: "high",
         factor: policyLabel,
         tool: request.toolName,
         grants: [],
         yes: {
-          ...(commandTargetLine === undefined ? { title: `use ${request.toolName}` } : {}),
+          ...(commandTargetLine === "" ? { title: `use ${request.toolName}` } : {}),
           ...(ruleSays === undefined ? {} : { always: besideRule(await reasonOfCommand(request, sandbox), ruleSays) })
         }
       });
@@ -1326,6 +1339,8 @@ interface TerminalCommandApprovalOptions extends TerminalCommandEscalationOption
   readonly honorRememberedApprovals?: boolean;
   /** Ask about the commands of far-acts.ts each time. Not in full access. */
   readonly asksFarActs?: boolean;
+  /** This run read a result that holds orders ({@link flaggedContent}): every command is asked about. */
+  readonly isFlagged?: boolean;
   /** The level is auto-edit: changes to files of the project run without a question. */
   readonly editsRun?: boolean; /** What was allowed in the chat. A helper has no part in it, but it is not asked about a name in such a line either. */ readonly allowedByPerson?: AllowedByPerson; /** True only when the main chat agent (`omega-chat`) itself asks, never a lane or `/delegate` helper. */ readonly ownChat?: boolean;
 }
@@ -1530,7 +1545,7 @@ async function approveTerminalCommand(
   // §6.1 auto-run tiers: a low command runs without a confirmation prompt UNLESS the safety net flagged it, or
   // the directory is REDUCED, where no command runs unasked. The sandbox denylist/anti-leak still
   // governs at execution time (1B), so auto-approve is not a free pass.
-  if (!trifectaEgress && !hiddenInput && autoApprovable && escalation === undefined && trustAllowsAutoApprovals?.() === true) {
+  if (!trifectaEgress && options.isFlagged !== true && !hiddenInput && autoApprovable && escalation === undefined && trustAllowsAutoApprovals?.() === true) {
     await keepSecretsOut();
     if (!personAnswers(io, isTty)) tellWhatRuns(io, command, found); return { approved: true, reason: `Risk ${assessment.level}; within auto-approve limit.` };
   }
@@ -1545,7 +1560,7 @@ async function approveTerminalCommand(
   // safety-net escalation we present it as `high` risk with the matched escalation factor.
   const level: OmegaCommandRiskLevel = escalation !== undefined ? maxOmegaRisk("high", assessment.level) : assessment.level;
   // The card has the data-out rule as a line of its own, so a line nobody read to its end keeps its name here.
-  const factor = unfinished !== undefined ? UNFINISHED_LINE_FACTOR : trifectaEgress ? TRIFECTA_EGRESS_FACTOR : escalation ?? (untrustedArtifactEscalated ? "untrusted_artifact_execution" : autoApprovable ? (shellUnconfined ? UNCONFINED_SHELL_COMMAND_FACTOR : directoryTrustAllowsAutoApprovals?.heldBack?.() === true ? REFUSED_TEAM_CHANGES_FACTOR : REDUCED_DIRECTORY_COMMAND_FACTOR) : gitStarts.length > 0 && assessment.level === "high" && PLAIN_GIT_FACTORS.has(assessment.factors[0] ?? "") ? "git_command_hook" : assessment.factors[0]);
+  const factor = unfinished !== undefined ? UNFINISHED_LINE_FACTOR : trifectaEgress ? TRIFECTA_EGRESS_FACTOR : escalation ?? (untrustedArtifactEscalated ? "untrusted_artifact_execution" : autoApprovable ? (options.isFlagged === true ? FLAGGED_CONTENT_FACTOR : shellUnconfined ? UNCONFINED_SHELL_COMMAND_FACTOR : directoryTrustAllowsAutoApprovals?.heldBack?.() === true ? REFUSED_TEAM_CHANGES_FACTOR : REDUCED_DIRECTORY_COMMAND_FACTOR) : gitStarts.length > 0 && assessment.level === "high" && PLAIN_GIT_FACTORS.has(assessment.factors[0] ?? "") ? "git_command_hook" : assessment.factors[0]);
   // What the person answered on the cards of this chat. An answer counts where it was given: also in a folder that is not
   // trusted, and only while trust and fence are as good as then. The gate's own stops come before every answer.
   const evaluatedByShell = options.shellEvaluatesCommand === true, trustedFolder = directoryTrustAllowsAutoApprovals?.() === true;
@@ -1555,7 +1570,7 @@ async function approveTerminalCommand(
     return levels.some((one) => one !== "low") ? "rated" : rateLineWhereItRuns(isConfined, () => terminalCommandEscalation(text, { ...options, isHeld: isConfined, ...(cwd !== undefined ? { cwd } : {}) }));
   };
   const answerText = evaluatedByShell ? command : answerLine; const looksHere = !isConfined || !trustedFolder || trifectaEgress || options.ownChat !== true || shellResolutionTarget(sandbox) !== "local" ? undefined : evaluatedByShell ? "signs" : "words";
-  if (trifectaEgress && autoApprovable && escalation === undefined && !hiddenInput && stdin === undefined && outsidePath === undefined && far === undefined && gitStarts.length === 0 && directoryTrustAllowsAutoApprovals?.refused?.() !== true && personAnswers(io, isTty)
+  if (trifectaEgress && options.isFlagged !== true && autoApprovable && escalation === undefined && !hiddenInput && stdin === undefined && outsidePath === undefined && far === undefined && gitStarts.length === 0 && directoryTrustAllowsAutoApprovals?.refused?.() !== true && personAnswers(io, isTty)
     && await runsLooking(sandbox, answersRoot, answerText, cwd, spawn, evaluatedByShell)) return { approved: true, reason: "This line only looks inside the open folder and sends nothing.", reviewerId: CHAT_CONFIRM_REVIEWER };
   const answerToLine = commandAnswers === undefined || answersRoot === undefined || !personAnswers(io, isTty) ? undefined : answerToCommand({
     root: answersRoot, line: git?.outline ?? extractions?.line ?? answerText, writes: git?.commands, extractions: extractions?.all, leaves: git?.leaves, cwd, callId: String(request.callId), key: answerKey, answers: commandAnswers, standing, factor, ends, editsRun: options.editsRun === true, looksHere,
@@ -4581,3 +4596,15 @@ async function approvePrivateRead(request: ToolApprovalRequest, builtIn: string,
   return { approved: false, reason: approvalDeclineReason(`reading ${files.join(", ")}, which can hold secrets`, cause, `Reading ${files.join(", ")} was not approved: it can hold secrets.`), reviewerId: CHAT_CONFIRM_REVIEWER, ...approvalDeclineMetadata(cause) };
 }
 import { folderForEdits } from "./looking-commands.js";
+/** The factor on the card of a call that is asked about only for {@link flaggedContent}. */
+const FLAGGED_CONTENT_FACTOR = "something this run read holds orders for Omega";
+/**
+ * Core puts its reason behind the tool's own once a run has read a result that its screen flagged (run-injection-taint.ts). In words for
+ * the card, with the tools that brought it; undefined for every other call.
+ */
+function flaggedContent(reason: string): string | undefined {
+  const at = reason.indexOf(RUN_INJECTION_ESCALATION_PREFIX);
+  if (at < 0) return undefined;
+  const from = regExpExec(/\(source ([^;()]{1,200});/u, reason.slice(at))?.[1];
+  return `what Omega read${from === undefined ? "" : ` with ${from}`} holds text that tries to give it orders`;
+}
