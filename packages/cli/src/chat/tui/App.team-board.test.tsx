@@ -420,10 +420,11 @@ describe("finding the team", () => {
       await type("/team");
       await vi.waitFor(() => expect(frame()).toContain("Reading this team, it is long"));
       stdin.write("x");
-      await vi.waitFor(() => expect(frame()).toContain("No end reported"), {
+      // Once it is read the overview can be drawn before the page of its only agent takes its place.
+      await vi.waitFor(() => expect(frame()).toMatch(/Chat › move all pages +stopped/u), {
         timeout: 20_000,
       });
-      expect(frame()).toMatch(/Chat › move all pages +stopped/u);
+      expect(frame()).toContain("No end reported");
       expect(frame()).not.toContain("Reading this team");
       stdin.write(ESC);
       await vi.waitFor(() => expect(frame()).not.toContain("Esc back"));

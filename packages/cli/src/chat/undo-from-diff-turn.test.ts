@@ -366,6 +366,10 @@ describe("the question before /undo", () => {
       asks: true,
       takes: true,
       anyway: undefined,
+      files: [
+        expect.objectContaining({ path: "c.txt", kind: "deleted", added: 0, removed: 1 }),
+        expect.objectContaining({ path: "b.txt", kind: "changed", added: 1, removed: 1 }),
+      ],
     });
     put("b.txt", "mine\n");
     expect(undo(false, second)).toContain("nothing was taken back. Send /undo again");

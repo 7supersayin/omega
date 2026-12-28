@@ -352,7 +352,7 @@ describe("MessageLine (Ink)", () => {
   it("puts nothing in front of a line of Omega's words, so that they can be copied", () => {
     const text = "One line of an answer that is long enough to be broken.\n\n```sh\nnpm test\n```";
     expect(linesOf({ id: "a1", role: "assistant", text }, { columns: 30 })).toEqual([
-      "", "One line of an answer that is", "long enough to be broken.", "", "▄".repeat(30), "npm test", "▀".repeat(30),
+      "", "One line of an answer that is", "long enough to be broken.", "", "▄".repeat(30), "Command", "", "npm test", "▀".repeat(30),
     ]);
   });
 

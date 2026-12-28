@@ -128,6 +128,15 @@ const inBox = (frame: string, lines: readonly string[]): boolean => {
   return at.every((position, index) => position >= 0 && (index === 0 || position > at[index - 1]!));
 };
 
+/** The rows with `text` on the screen as it is now, without what was drawn before it. */
+const rowsWith = (frame: string, text: string): string[] =>
+  frame
+    .split(/^ *Omega in .*$/mu)
+    .at(-1)!
+    .split("\n")
+    .filter((row) => row.includes(text))
+    .map((row) => row.trim().replace(/ +/gu, " "));
+
 describe("text sent while the session starts", () => {
   it("runs once, in the order sent, and leaves the unsent draft in the message box", async () => {
     const { controller, provider } = await createPressureController({ autoFold: false });
@@ -662,8 +671,12 @@ describe("what must be in force before the first turn", () => {
           ).toBe(true),
         );
         await vi.waitFor(() =>
-          expect(ui.frame().split("second question"), ui.frame()).toHaveLength(2),
-        ); // only the box: nothing was sent, so there is no bubble
+          expect(rowsWith(ui.frame(), "second question"), ui.frame()).toEqual([
+            "You second question back in the box",
+            "second question",
+          ]),
+        ); // its row in the chat says that it was not sent, and it is in the box once
+        expect(provider.requests).toEqual([]);
         const said = ui.c().messages.map((message) => message.text);
         expect(said).toContainEqual(
           expect.stringMatching(new RegExp(`${why}.*Nothing changed: Omega asks first\\.`, "s")),
@@ -778,7 +791,12 @@ describe("what must be in force before the first turn", () => {
       );
       expect(sent(provider, all)).toEqual(["first question"]);
       expect(queued(controller)).toEqual([]);
-      await vi.waitFor(() => expect(ui.frame().split("second question")).toHaveLength(2)); // in the box only
+      await vi.waitFor(() =>
+        expect(rowsWith(ui.frame(), "second question"), ui.frame()).toEqual([
+          "You second question back in the box",
+          "You second question",
+        ]),
+      ); // its row in the chat says that it was not sent, and it is in the box once
       expect(controller.permissionMode!()).toBe("default");
     } finally {
       setManagedSettingsSystemPathForTests(undefined);

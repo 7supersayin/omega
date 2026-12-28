@@ -511,8 +511,8 @@ describe("ChatApp — TUI-B08 trust card (X16: first, one Enter, typing visible)
     expect(savedDirectoryTrustDecision({ workspaceRoot: ws, env })).toBeUndefined();
     // The first one is with Omega, and this one waits behind it, whole.
     expect(submit.mock.calls.map(([text]) => text)).toEqual(["fix the login page"]);
-    expect(flat(lastFrame())).toMatch(new RegExp(`You is this ${end}`, "u"));
-    expect(flat(lastFrame())).toContain("(1 queued)");
+    expect(flat(lastFrame())).toContain(`You is this ${end} waits`);
+    expect(flat(lastFrame())).toContain(`You goes out next is this ${end}`);
   }, 15_000);
 
   it("a message at /trust goes out and takes no trust away", async () => {
