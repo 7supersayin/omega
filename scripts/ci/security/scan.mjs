@@ -192,7 +192,7 @@ function main() {
     const tools = flags.tools ? JSON.parse(readFileSync(join(resolve(flags.tools), "tools.json"), "utf8")).paths : undefined;
     let result;
     if (flags.merge) {
-      const receipts = readdirSync(resolve(flags.merge), { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.startsWith("semgrep-") && entry.name.endsWith(".json")).map((entry) => JSON.parse(readFileSync(join(entry.parentPath, entry.name), "utf8")));
+      const receipts = readdirSync(resolve(flags.merge), { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile() && /^semgrep-\d+\.json$/.test(entry.name)).map((entry) => JSON.parse(readFileSync(join(entry.parentPath, entry.name), "utf8")));
       result = mergeSemgrepReceipts(receipts, flags.head ?? git(["rev-parse", "HEAD"]).trim());
     } else {
       const shard = flags.shard?.split("/").map(Number);
