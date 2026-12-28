@@ -111,6 +111,10 @@ export interface TuiMessage {
   readonly echoId?: string;
   /** Quiet inline delivery state for a message sent while Omega was busy. */
   readonly delivery?: TuiDeliveryState;
+  /** Links a transient steer status/delivery receipt to its busy user echo (`echoId`). */
+  readonly steerEchoId?: string;
+  /** True while a busy-time echo (queued or mid-turn steer) belongs chronologically BELOW the active turn's live block. */
+  readonly pendingTurn?: true;
   /** The provider's bounded reasoning stream, retained after an assistant turn settles. */
   readonly reasoning?: string;
   /** How long the provider spent emitting retained reasoning, when known. */

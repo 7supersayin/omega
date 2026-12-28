@@ -106,7 +106,7 @@ describe("LiveTeamSnapshot — universal path redaction & non-injectable telemet
     expect(stripAbsolutePaths("/mnt/data/private/police.js")).toBe("police.js");
     expect(stripAbsolutePaths("/usr/local/share/app/weather.js")).toBe("weather.js");
     expect(stripAbsolutePaths("/custom/workspace/src/hud.ts")).toBe("hud.ts");
-    expect(stripAbsolutePaths("C:\\Users\\bob\\secret\\audio.js")).toBe("audio.js");
+    expect(stripAbsolutePaths("C:\\Users\\alice\\secret\\audio.js")).toBe("audio.js");
     expect(stripAbsolutePaths("reading /tmp and /secret now")).toBe("reading [path] and [path] now");
     expect(stripAbsolutePaths("/tmp")).toBe("[path]");
     expect(stripAbsolutePaths("/secret")).toBe("[path]");
@@ -133,6 +133,23 @@ describe("LiveTeamSnapshot — universal path redaction & non-injectable telemet
     expect(formatted).not.toContain("/opt/data");
     expect(formatted).not.toContain("/mnt/data");
     expect(formatted).not.toContain("tok-sample-placeholder-1234567890");
+  });
+
+  it("shows up to 16 active agents cleanly and summarizes overflow above 16", () => {
+    const full16 = buildLiveTeamSnapshot(seedBoard(16, [], false), { now: 20_000 })!;
+    expect(full16.teams[0]!.active).toHaveLength(16);
+    expect(full16.teams[0]!.truncatedActive).toBe(0);
+    const ctx16 = formatLiveTeamContext(full16);
+    expect(ctx16).toContain("agent-15");
+    expect(ctx16).not.toContain("more active");
+    expect(ctx16.length).toBeLessThanOrEqual(2_400);
+
+    const over18 = buildLiveTeamSnapshot(seedBoard(18, [], false), { now: 20_000 })!;
+    expect(over18.teams[0]!.active).toHaveLength(MAX_ACTIVE_AGENTS_PER_TEAM);
+    expect(over18.teams[0]!.truncatedActive).toBe(2);
+    const ctx18 = formatLiveTeamContext(over18);
+    expect(ctx18).toContain("(+2 more active)");
+    expect(ctx18.length).toBeLessThanOrEqual(2_400);
   });
 
   it("never echoes prompt-injectable raw prose from step subjects, shell args, approval text, or error/could-not messages", () => {
@@ -335,6 +352,12 @@ describe("ActiveWritingClaims — shell collision guard, symlink canonicalizatio
     expect(isStrictlyReadOnlyShellCommand("git status 2>&1")).toBe(true);
     expect(isStrictlyReadOnlyShellCommand("node -v")).toBe(true);
     expect(isStrictlyReadOnlyShellCommand("cd src && ls")).toBe(true);
+    expect(
+      isStrictlyReadOnlyShellCommand(
+        "cd /home/alice/real-relational-database; date; ls -la; if [ -d ferrodb ]; then find ferrodb -type f -printf '%TT %s %p\\n' | sort -k3; else echo \"ferrodb: not in the project folder yet\"; fi",
+      ),
+    ).toBe(true);
+    expect(isStrictlyReadOnlyShellCommand("go version && python3 --version")).toBe(true);
     expect(isStrictlyReadOnlyShellCommand("uniq src/physics.js")).toBe(true);
     expect(isStrictlyReadOnlyShellCommand("echo hack > src/physics.js")).toBe(false);
     expect(isStrictlyReadOnlyShellCommand("rm -f src/physics.js")).toBe(false);
@@ -370,6 +393,30 @@ describe("ActiveWritingClaims — shell collision guard, symlink canonicalizatio
       {} as never,
     );
     expect(envExec && "result" in envExec && envExec.result?.ok).toBe(false);
+
+    // Mutating command preceded by `cd` -> REFUSED naming the actual file (`src/physics.js`), NEVER `"touching cd"`!
+    const cdRm = await mw.beforeTool!(
+      { id: "s1c", name: "shell", arguments: { command: "cd /tmp/ws-shell && rm -f src/physics.js" } },
+      {} as never,
+    );
+    expect(cdRm && "result" in cdRm && cdRm.result?.ok).toBe(false);
+    const cdRmErr = cdRm && "result" in cdRm ? String(cdRm.result?.error ?? "") : "";
+    expect(cdRmErr).toContain("src/physics.js");
+    expect(cdRmErr).not.toContain("touching cd");
+
+    // Read-only `if [ -d ... ]; then find ... | sort; else echo ...; fi` inspection inside claimed folder -> ALLOWED!
+    const roInspect = await mw.beforeTool!(
+      {
+        id: "s1d",
+        name: "shell",
+        arguments: {
+          command:
+            "cd /tmp/ws-shell; date; ls -la; if [ -d src ]; then find src -type f -printf '%TT %s %p\\n' | sort -k3; else echo \"not yet\"; fi",
+        },
+      },
+      {} as never,
+    );
+    expect(roInspect).toBeUndefined();
     expect(String(redir && "result" in redir ? redir.result?.error : "")).toContain("mutating shell command");
 
     // Mutating terminal_exec inside claimed folder -> REFUSED!

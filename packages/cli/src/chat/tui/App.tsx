@@ -148,7 +148,7 @@ import {
 import type { TuiSlashCommandInfo } from "./slash.js";
 import type { TuiManagedControlAction } from "./types.js";
 import { allSlashCommandEntries, registeredSlashTokens, unlistedSlashTokens, withOwnSlashCommands } from "./slash.js"; import { ownSlashCommands, setOwnSlashCommands } from "./slash-newer-commands.js"; import { readOwnSlashCommands } from "../own-slash-commands.js";
-import { applyTuiEvent, initialTuiState, type TuiAppState, type TuiEvent } from "./state.js";
+import { applyTuiEvent, initialTuiState, partitionActiveTurnEchoes, type TuiAppState, type TuiEvent } from "./state.js";
 import { filesTouchedInDiffs, writerCardDiffs } from "./turn-summary.js";
 import { endLine, stoppedWithChat } from "./work-beside.js";
 import { isFileWriterTool } from "./tool-diff-evidence.js";
@@ -919,7 +919,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   /** Long outputs of an earlier run of this chat: for the reader of the whole chat, not for the screen. */
   const restoredStepsRef = useRef<{ readonly after: number; readonly rows: readonly TuiMessage[] }>({ after: 0, rows: [] });
   const dispatch = useCallback((event: TuiEvent): void => {
-    if (event.type === "localEcho" && event.delivery !== "waiting" && event.delivery !== "refused") printRows(tally.asked(event.text));
+    if (event.type === "localEcho" && event.delivery !== "waiting" && event.delivery !== "steering" && event.delivery !== "refused") printRows(tally.asked(event.text));
     if (event.type === "system" && !tally.own(event.text)) return;
     if (event.type === "approvalResolved") tally.approvalDone(event.id);
     if (event.type === "loadTranscript") {
@@ -3341,7 +3341,12 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   // R3/F35 — full-screen has NO native scrollback, so the transcript scrolls itself, a ROW at a time (a
   // single answer taller than the screen reads top to bottom): PageUp/PageDown page it (handler below),
   // the wheel scrolls it, a new turn jumps back to the newest line. See use-fullscreen-transcript.ts.
-  const drawnMessages = useMemo(() => (fullscreen ? fromTheStart(isRaw ? state.messages : drawnOnOwnScreen(state.messages, remoteOrigin === undefined)) : state.messages), [state.messages, fullscreen, isRaw, remoteOrigin]); const focusedMessages = useMemo(() => focusMessages(drawnMessages), [drawnMessages]);
+  const turnActiveForEchoes = state.status.busy || state.streaming.length > 0 || state.tools.length > 0 || state.toolRun.length > 0;
+  const { history: committedMessages, pending: pendingBusyEchoes } = useMemo(
+    () => partitionActiveTurnEchoes(state.messages, turnActiveForEchoes),
+    [state.messages, turnActiveForEchoes],
+  );
+  const drawnMessages = useMemo(() => (fullscreen ? fromTheStart(isRaw ? committedMessages : drawnOnOwnScreen(committedMessages, remoteOrigin === undefined)) : committedMessages), [committedMessages, fullscreen, isRaw, remoteOrigin]); const focusedMessages = useMemo(() => focusMessages(drawnMessages), [drawnMessages]);
   // Where every step is drawn, a long run of them is drawn in pieces.
   const isOpenRun = fullscreen && !focusMode && (verbose || !progressGrouping), ownScreenMessages = useMemo(() => (isOpenRun ? inPieces(drawnMessages) : fullscreen && focusMode ? focusedMessages : drawnMessages), [isOpenRun, drawnMessages, focusedMessages, fullscreen, focusMode]);
   const omegaRows = useMemo(() => (fullscreen ? omegaBegins(ownScreenMessages, (message) => isRaw || !hasNoRow(message)) : undefined), [ownScreenMessages, fullscreen, isRaw]);
@@ -4608,7 +4613,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           } else {
             dispatch({ type: "localEcho", text: display, echoId, delivery: "steering", steered: true });
           }
-          dispatch({ type: "system", text: ack.receipt });
+          dispatch({ type: "system", text: ack.receipt, steerEchoId: echoId });
           composerDraft.setPastes([]);
           queueMicrotask(composerDraft.clear);
           return;
@@ -4628,7 +4633,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       }
       dispatch({ type: "system", text: added.accepted
         ? formatSteerQueuedInsteadReceipt(liveStreamStore.getSnapshot().statusLabel ?? state.status.statusLabel)
-        : formatTuiTurnQueueAddRefusal(added) });
+        : formatTuiTurnQueueAddRefusal(added), ...(added.accepted ? { steerEchoId: echoId } : {}) });
       composerDraft.setPastes([]);
       queueMicrotask(composerDraft.clear);
       return;
@@ -5497,7 +5502,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       if (ack?.registered === true) {
         pendingSteerEchoIdsRef.current.push({ echoId, text: steerCmd.text.trim() });
         dispatch({ type: "localEcho", text: line, echoId, delivery: "steering", steered: true });
-        dispatch({ type: "system", text: ack.receipt });
+        dispatch({ type: "system", text: ack.receipt, steerEchoId: echoId });
         return;
       }
       // OMEGA-QA-003 — `/steer` is the keyboard-independent path to the same policy, so it must reach
@@ -5510,7 +5515,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         dispatch({ type: "localEcho", text: line, echoId, delivery: queued.accepted ? "waiting" : "refused" });
         dispatch({ type: "system", text: queued.accepted
           ? formatSteerQueuedInsteadReceipt(liveStreamStore.getSnapshot().statusLabel ?? state.status.statusLabel)
-          : formatTuiTurnQueueAddRefusal(queued) });
+          : formatTuiTurnQueueAddRefusal(queued), ...(queued.accepted ? { steerEchoId: echoId } : {}) });
         return;
       }
       dispatch({ type: "localEcho", text: line });
@@ -7420,7 +7425,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     busy: state.status.busy,
   });
   waysDown.current = { hasKeys: !overlayActive && slashQuestion === undefined && !isSearching, escStops: state.status.busy, hasMouse: chatHasMouse };
-  const beginsOmegaHere = useMemo(() => !isRead && omegaIsNext(state.messages, (message) => !hasNoRow(message)), [state.messages, isRead]);
+  const beginsOmegaHere = useMemo(() => !isRead && omegaIsNext(committedMessages, (message) => !hasNoRow(message)), [committedMessages, isRead]);
 
   // W4-02 — the open configurator's built props (theme/skin/spinner picker), or undefined when none is
   // open; keeps the overlay mount below a thin branch in the ternary chain.
@@ -7589,7 +7594,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       motion={activeApproval !== undefined ? "off" : motionLevel}
       columns={cols}
       fullscreen={fullscreen}
-      messages={state.messages}
+      messages={committedMessages}
       activityLine={activityLineShown}
       isRead={isRead}
     />
@@ -7616,7 +7621,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       {fullscreen && printed.current === undefined ? null : (
         <Transcript
           theme={theme}
-          messages={headerWaits ? NO_MESSAGES : belowHeader(fullscreen ? printed.current!.messages : state.messages)}
+          messages={headerWaits ? NO_MESSAGES : belowHeader(fullscreen ? printed.current!.messages : committedMessages)}
           columns={cols}
           resetKey={fullscreen ? printed.current!.key : transcriptKey}
           progressGrouping={progressGrouping}
@@ -7739,6 +7744,22 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         columns={cols}
         buildActivity={(input) => liveActivity.handle.source({ ...input, verbose, aboutModel: tally.aboutModel(input.room), awaitsFirstWord: tally.awaitsFirstWord(), waitingFor: localModelWait(state.status.model) ?? answerCheckWait(), answerWait: ownWait() ?? unansweredRequest(), toolWait: oldestToolWait() })}
       />
+      {pendingBusyEchoes.length > 0 && !pageInPlace ? (
+        <Box flexDirection="column" flexShrink={0}>
+          {pendingBusyEchoes.map((message) => (
+            <MessageLine
+              key={message.id}
+              theme={theme}
+              message={message}
+              columns={cols}
+              {...(fullscreen ? { fullscreen: true } : {})}
+              {...(plain ? { plain: true } : {})}
+              {...(isRead ? { saysWho: true } : {})}
+              {...(isLowWindow(rows) ? { isLow: true } : {})}
+            />
+          ))}
+        </Box>
+      ) : null}
       </Box>
 
       {pageInPlace ? null /* the rows and the bottom row say who needs you */ : approvalHeldBehind && activeApproval !== undefined ? (

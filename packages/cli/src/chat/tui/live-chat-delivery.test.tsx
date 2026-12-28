@@ -9,7 +9,8 @@ import {
   type SteerTarget,
   type TuiSteerAck,
 } from "../steer-delivery.js";
-import { applyTuiEvent, initialTuiState } from "./state.js";
+import { applyTuiEvent, initialTuiState, partitionActiveTurnEchoes } from "./state.js";
+import { omegaBegins } from "./who-speaks.js";
 import { questionAbove } from "./use-question-under-list.js";
 import type { ChatTuiController, TuiEventHandlers, TuiStatus } from "./types.js";
 
@@ -497,5 +498,163 @@ describe("Live busy chat message delivery (Section 3.1)", () => {
     const endFrame = stripAnsi(app.lastFrame() ?? "");
     expect(endFrame.match(/late steer note/gu) ?? []).toHaveLength(1);
     expect(endFrame).not.toContain("waits");
+  });
+
+  it("renders busy Enter & Ctrl+S echoes chronologically BELOW Turn 1 streaming output and keeps permanent order after settle", async () => {
+    const queue = createTuiTurnQueue();
+    const harness = createHarnessController(queue, { steerable: () => true });
+    const app = render(
+      <ChatApp controller={harness.controller} initialStatus={READY_STATUS} fullscreen />,
+    );
+    await tick();
+
+    // Turn 1 begins and streams active words + a running tool step.
+    app.stdin.write("Read spec/db-requirements.md");
+    await tick();
+    app.stdin.write("\r");
+    await vi.waitFor(() => expect(harness.submitted).toEqual(["Read spec/db-requirements.md"]));
+
+    harness.handlers()?.onStreamDelta("I'll read the spec now.");
+    harness.handlers()?.onTool({
+      id: "tool-1",
+      name: "file_read",
+      detail: "spec/db-requirements.md",
+      state: "running",
+    });
+    await vi.waitFor(() => expect(stripAnsi(app.lastFrame() ?? "")).toContain("I'll read the spec now."));
+
+    // User queues a message via Enter AND sends a Ctrl+S steer while Turn 1 is still streaming.
+    app.stdin.write("why did few failed?");
+    await tick();
+    app.stdin.write("\r");
+    await vi.waitFor(() => expect(stripAnsi(app.lastFrame() ?? "")).toContain("waits"));
+
+    app.stdin.write("focus on physics");
+    await tick();
+    app.stdin.write("\x13");
+    await vi.waitFor(() => {
+      const liveFrame = stripAnsi(app.lastFrame() ?? "");
+      expect(liveFrame).toContain("I'll read the spec now.");
+      expect(liveFrame).toContain("why did few failed?");
+      expect(liveFrame).toContain("focus on physics");
+      expect(liveFrame).toContain("Omega has it");
+      // BOTH mid-turn echoes MUST render chronologically BELOW Turn 1's active streaming output!
+      const turn1At = liveFrame.indexOf("I'll read the spec now.");
+      expect(liveFrame.indexOf("why did few failed?")).toBeGreaterThan(turn1At);
+      expect(liveFrame.indexOf("focus on physics")).toBeGreaterThan(turn1At);
+      expect(liveFrame.indexOf("Omega reads this")).toBeGreaterThan(turn1At);
+    });
+
+    // Deliver the steer into Turn 1 mid-run, then settle Turn 1 with its final answer.
+    harness.deliverSteers();
+    harness.handlers()?.onTool({
+      id: "tool-1",
+      name: "file_read",
+      detail: "spec/db-requirements.md",
+      state: "ok",
+    });
+    harness.settleTurn(" Turn 1 finished reading the spec.");
+
+    // Turn 1 settles -> queued "why did few failed?" drains as Turn 2.
+    await vi.waitFor(() =>
+      expect(harness.submitted).toEqual(["Read spec/db-requirements.md", "why did few failed?"]),
+    );
+
+    // Turn 2 finishes with its own answer.
+    harness.settleTurn("Two agents hit the context limit.");
+    await tick(60);
+
+    const settledFrame = stripAnsi(app.lastFrame() ?? "");
+    const u1 = settledFrame.indexOf("Read spec/db-requirements.md");
+    const a1 = settledFrame.indexOf("Turn 1 finished reading the spec.");
+    const u2 = settledFrame.indexOf("why did few failed?");
+    const a2 = settledFrame.indexOf("Two agents hit the context limit.");
+    expect(u1).toBeGreaterThanOrEqual(0);
+    expect(a1).toBeGreaterThan(u1);
+    expect(u2).toBeGreaterThan(a1);
+    expect(a2).toBeGreaterThan(u2);
+  });
+
+  it("reducer keeps permanent chronological order for waiting and deferred-steer turns and prunes stale steer receipts", () => {
+    let state = initialTuiState({ ...READY_STATUS, busy: true });
+    state = applyTuiEvent(state, { type: "localEcho", text: "Turn 1 prompt", echoId: "e1" });
+    state = applyTuiEvent(state, { type: "streamDelta", text: "Turn 1 answer" });
+
+    // Busy Enter queued echo + busy Ctrl+S steer echo with linked receipt while Turn 1 runs.
+    state = applyTuiEvent(state, {
+      type: "localEcho",
+      text: "Queued Turn 2",
+      echoId: "e2",
+      delivery: "waiting",
+    });
+    state = applyTuiEvent(state, {
+      type: "localEcho",
+      text: "Steer Turn 3",
+      echoId: "e3",
+      delivery: "steering",
+      steered: true,
+    });
+    state = applyTuiEvent(state, {
+      type: "system",
+      text: "Omega reads this after the step that runs now.",
+      steerEchoId: "e3",
+    });
+
+    // While Turn 1 is active, partitionActiveTurnEchoes holds both busy echoes + steer receipt in `pending`.
+    const duringTurn1 = partitionActiveTurnEchoes(state.messages, true);
+    expect(duringTurn1.history.map((m) => m.text)).toEqual(["Turn 1 prompt"]);
+    expect(duringTurn1.pending.map((m) => m.text)).toEqual([
+      "Queued Turn 2",
+      "Steer Turn 3",
+      "Omega reads this after the step that runs now.",
+    ]);
+
+    // Turn 1 finishes streaming BEFORE reading e3 -> Turn 1 answer lands BEFORE both e2 and e3!
+    state = applyTuiEvent(state, { type: "streamEnd" });
+    expect(state.messages.map((m) => m.text)).toEqual([
+      "Turn 1 prompt",
+      "Turn 1 answer",
+      "Queued Turn 2",
+      "Steer Turn 3",
+      "Omega reads this after the step that runs now.",
+    ]);
+
+    // Late steer e3 deferred to queue: stale registration receipt pruned, deferred notice linked.
+    state = applyTuiEvent(state, { type: "updateLocalEcho", echoId: "e3", delivery: "waiting" });
+    state = applyTuiEvent(state, {
+      type: "message",
+      message: {
+        id: "defer-e3",
+        role: "system",
+        text: "The answer was done before Omega read this. It goes as a message of its own.",
+        steerEchoId: "e3",
+      },
+    });
+    expect(state.messages.some((m) => m.text.includes("Omega reads this"))).toBe(false);
+    expect(state.messages.some((m) => m.text.includes("The answer was done before"))).toBe(true);
+
+    // Turn 1 settles, Turn 2 drains -> Turn 2 answer lands between Turn 2 and Turn 3!
+    state = applyTuiEvent(state, { type: "status", status: { busy: false, settledTurn: true } });
+    state = applyTuiEvent(state, { type: "updateLocalEcho", echoId: "e2", delivery: "delivered" });
+    state = applyTuiEvent(state, { type: "status", status: { busy: true } });
+    state = applyTuiEvent(state, { type: "streamDelta", text: "Turn 2 answer" });
+    state = applyTuiEvent(state, { type: "streamEnd" });
+
+    // Turn 3 drains -> deferred notice pruned cleanly; Turn 3 answer lands at end.
+    state = applyTuiEvent(state, { type: "updateLocalEcho", echoId: "e3", delivery: "delivered" });
+    state = applyTuiEvent(state, { type: "streamDelta", text: "Turn 3 answer" });
+    state = applyTuiEvent(state, { type: "streamEnd" });
+
+    expect(state.messages.map((m) => `${m.role}:${m.text}`)).toEqual([
+      "user:Turn 1 prompt",
+      "assistant:Turn 1 answer",
+      "user:Queued Turn 2",
+      "assistant:Turn 2 answer",
+      "user:Steer Turn 3",
+      "assistant:Turn 3 answer",
+    ]);
+    // Every assistant turn gets its own `◆ Omega` speaker header.
+    const begins = omegaBegins(state.messages, () => true);
+    expect([...begins].map((m) => m.text)).toEqual(["Turn 1 answer", "Turn 2 answer", "Turn 3 answer"]);
   });
 });

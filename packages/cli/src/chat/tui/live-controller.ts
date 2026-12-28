@@ -4047,11 +4047,20 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
     const h = handlers;
     const injected: Message[] = [];
     if (deliveries.length > 0) { personWrote(editReply, structuredEditUndoStack.length); swarm.personWrote(deliveries.at(-1)!.steer.text); }
+    const emittedReceipts = new Set<string>();
     for (const delivery of deliveries) {
       appendHistory(withChatTurnAuthor(delivery.historyMessage, userId));
       injected.push(asSaidMeanwhile(delivery)); typedInTurn.push(delivery.steer);
       if (delivery.steer.echoId !== undefined) h?.onLocalEchoUpdate?.(delivery.steer.echoId, "delivered");
-      h?.onMessage({ id: `steer-${delivery.steer.id}-${createIdentifierSuffix()}`, role: "system", text: delivery.receipt });
+      if (!emittedReceipts.has(delivery.receipt)) {
+        emittedReceipts.add(delivery.receipt);
+        h?.onMessage({
+          id: `steer-${delivery.steer.id}-${createIdentifierSuffix()}`,
+          role: "system",
+          text: delivery.receipt,
+          ...(delivery.steer.echoId !== undefined ? { steerEchoId: delivery.steer.echoId } : {}),
+        });
+      }
     }
     return injected.length > 0 ? injected : undefined;
   };
@@ -4726,6 +4735,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             ? `That work ended before ${reader} read this. It goes as a message of its own.`
             : `The answer was done before ${reader} read this. It goes as a message of its own.`
           : formatTuiTurnQueueAddRefusal(queued),
+        ...(steer.echoId !== undefined ? { steerEchoId: steer.echoId } : {}),
       });
     }
   };

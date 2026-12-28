@@ -49,8 +49,10 @@ export interface TuiAppState {
 }
 
 export function initialTuiState(status: TuiStatus, onboarding = false): TuiAppState {
+  const messages: readonly TuiMessage[] = [];
+  cleanMessagesCache.add(messages);
   return {
-    messages: [],
+    messages,
     streaming: "",
     tools: [],
     toolRun: [],
@@ -87,7 +89,7 @@ export type TuiEvent =
   | { readonly type: "onboarding"; readonly show: boolean }
   | { readonly type: "localEcho"; readonly text: string; readonly steered?: true; readonly echoId?: string; readonly delivery?: TuiDeliveryState }
   | { readonly type: "updateLocalEcho"; readonly echoId: string; readonly delivery: TuiDeliveryState; readonly text?: string; readonly steered?: true }
-  | { readonly type: "system"; readonly text: string }
+  | { readonly type: "system"; readonly text: string; readonly steerEchoId?: string }
   | { readonly type: "clear" }
   | { readonly type: "exit" };
 
@@ -193,26 +195,183 @@ function dedupeTuiMessages(messages: readonly TuiMessage[]): readonly TuiMessage
   return deduped;
 }
 
+/** Remove the transient `pendingTurn` marker cleanly under `exactOptionalPropertyTypes: true`. */
+function withoutPendingTurn(row: TuiMessage): TuiMessage {
+  if (row.pendingTurn === undefined) return row;
+  const { pendingTurn: _, ...rest } = row;
+  return rest;
+}
+
 /** The rows behind the one with this id. */
 function saidAfter(messages: readonly TuiMessage[], id: string | undefined): readonly TuiMessage[] {
   const at = id === undefined ? -1 : messages.findIndex((message) => message.id === id);
   return at < 0 ? [] : messages.slice(at + 1);
 }
 
+/**
+ * Arrays known to contain zero busy-time echoes (`waiting` / `steering` / `pendingTurn`) or steer
+ * receipts (`steerEchoId`), enabling O(1) fast paths across long multi-thousand-turn sessions.
+ */
+const cleanMessagesCache = new WeakSet<readonly TuiMessage[]>();
+
+function isCleanMessageRow(row: TuiMessage): boolean {
+  return (
+    row.delivery !== "waiting" &&
+    row.delivery !== "steering" &&
+    row.pendingTurn !== true &&
+    row.steerEchoId === undefined
+  );
+}
+
+function markCleanIf(
+  next: readonly TuiMessage[],
+  prev: readonly TuiMessage[],
+  added?: TuiMessage,
+): readonly TuiMessage[] {
+  if (cleanMessagesCache.has(prev) && (added === undefined || isCleanMessageRow(added))) {
+    cleanMessagesCache.add(next);
+  }
+  return next;
+}
+
+/**
+ * Split `messages` into committed history vs trailing undelivered busy echoes (`waiting` / `steering`)
+ * and their linked steer receipts. Any settled output from the running turn (`message`, `streamEnd`,
+ * `tool`, non-linked `system`) appends to `committed` BEFORE `trailing` so the permanent transcript
+ * always stays strictly chronological (`You 1 -> Omega 1 -> You 2 -> Omega 2`).
+ */
+function partitionTrailingBusyMessages(messages: readonly TuiMessage[]): {
+  readonly committed: readonly TuiMessage[];
+  readonly trailing: readonly TuiMessage[];
+} {
+  if (messages.length === 0 || cleanMessagesCache.has(messages)) {
+    return { committed: messages, trailing: [] };
+  }
+  const trailingEchoIds = new Set<string>();
+  let allClean = true;
+  for (const row of messages) {
+    if (!isCleanMessageRow(row)) allClean = false;
+    if (row.echoId !== undefined && (row.delivery === "waiting" || row.delivery === "steering")) {
+      trailingEchoIds.add(row.echoId);
+    }
+  }
+  if (allClean) cleanMessagesCache.add(messages);
+  if (trailingEchoIds.size === 0) return { committed: messages, trailing: [] };
+  const committed: TuiMessage[] = [];
+  const trailing: TuiMessage[] = [];
+  for (const row of messages) {
+    const isTrailing =
+      (row.echoId !== undefined && trailingEchoIds.has(row.echoId)) ||
+      (row.steerEchoId !== undefined && trailingEchoIds.has(row.steerEchoId));
+    if (isTrailing) trailing.push(row);
+    else committed.push(row);
+  }
+  return { committed, trailing };
+}
+
+function clearSettledPendingTurn(committed: readonly TuiMessage[]): readonly TuiMessage[] {
+  if (committed.length === 0 || cleanMessagesCache.has(committed)) return committed;
+  let hasStale = false;
+  for (const row of committed) {
+    if (row.pendingTurn === true && row.delivery !== "waiting" && row.delivery !== "steering") {
+      hasStale = true;
+      break;
+    }
+  }
+  if (!hasStale) return committed;
+  return committed.map((row) =>
+    row.pendingTurn === true && row.delivery !== "waiting" && row.delivery !== "steering"
+      ? withoutPendingTurn(row)
+      : row,
+  );
+}
+
+/** Place a steer-linked system receipt directly after its echoed user row, replacing any prior receipt for the same echo. */
+function placeSteerReceipt(messages: readonly TuiMessage[], receipt: TuiMessage): readonly TuiMessage[] {
+  const echoId = receipt.steerEchoId;
+  if (echoId === undefined) return appendTuiMessage(messages, receipt);
+  const withoutOld = messages.filter((row) => row.steerEchoId !== echoId);
+  const echoIndex = withoutOld.findIndex((row) => row.echoId === echoId);
+  if (echoIndex < 0) return appendTuiMessage(withoutOld, receipt);
+  let insertAt = echoIndex + 1;
+  while (insertAt < withoutOld.length && withoutOld[insertAt]?.steerEchoId === echoId) {
+    insertAt += 1;
+  }
+  const taken = (id: string): boolean => withoutOld.some((row) => row.id === id);
+  let placed = receipt;
+  if (taken(receipt.id)) {
+    let suffix = withoutOld.length;
+    while (taken(`${receipt.id}:${suffix}`)) suffix += 1;
+    placed = { ...receipt, id: `${receipt.id}:${suffix}` };
+  }
+  return [...withoutOld.slice(0, insertAt), placed, ...withoutOld.slice(insertAt)];
+}
+
+/**
+ * Partition `messages` while a turn is actively streaming/working so busy-time echoes (waiting, steering,
+ * or mid-turn steers still belonging to the live turn) and their linked receipts render BELOW the active
+ * turn's live streaming/RunStatus block instead of jumping above already-printed output.
+ */
+export function partitionActiveTurnEchoes(
+  messages: readonly TuiMessage[],
+  turnActive: boolean,
+): { readonly history: readonly TuiMessage[]; readonly pending: readonly TuiMessage[] } {
+  if (!turnActive || messages.length === 0 || cleanMessagesCache.has(messages)) {
+    return { history: messages, pending: [] };
+  }
+  const activeEchoIds = new Set<string>();
+  for (const row of messages) {
+    if (
+      row.echoId !== undefined &&
+      (row.delivery === "waiting" || row.delivery === "steering" || row.pendingTurn === true)
+    ) {
+      activeEchoIds.add(row.echoId);
+    }
+  }
+  if (activeEchoIds.size === 0) return { history: messages, pending: [] };
+  const history: TuiMessage[] = [];
+  const pending: TuiMessage[] = [];
+  for (const row of messages) {
+    const isPending =
+      (row.echoId !== undefined && activeEchoIds.has(row.echoId)) ||
+      (row.steerEchoId !== undefined && activeEchoIds.has(row.steerEchoId));
+    if (isPending) pending.push(row);
+    else history.push(row);
+  }
+  return { history, pending };
+}
+
 export function applyTuiEvent(state: TuiAppState, event: TuiEvent): TuiAppState {
   switch (event.type) {
     case "message": {
+      if (event.message.steerEchoId !== undefined) {
+        return {
+          ...state,
+          messages: placeSteerReceipt(state.messages, event.message),
+          rowRewrites: state.rowRewrites + 1,
+        };
+      }
       const flushed = flushToolRun(state);
+      const { committed, trailing } = partitionTrailingBusyMessages(flushed.messages);
       // A notice must never erase the answer the operator is reading: only an assistant message (the
       // text that replaces the stream) or an explicit `discard` clears the live buffer.
       const disposition = event.message.liveStream ?? (event.message.role === "assistant" ? "discard" : "keep");
       if (disposition === "keep") {
-        return { ...state, ...placeTuiMessage(state, flushed.messages, event.message), toolRun: [] };
+        const placed = placeTuiMessage(state, committed, event.message);
+        return { ...state, messages: [...placed.messages, ...trailing], rowRewrites: placed.rowRewrites, toolRun: [] };
       }
       const folded: readonly TuiMessage[] = disposition === "fold" && state.streaming.trim().length > 0
         ? [{ id: nextId("a"), role: "assistant", text: state.streaming }]
         : [];
-      return { ...state, ...placeTuiMessage(state, [...flushed.messages, ...folded], event.message), toolRun: [], streaming: "", thinking: undefined };
+      const placed = placeTuiMessage(state, [...committed, ...folded], event.message);
+      return {
+        ...state,
+        messages: [...placed.messages, ...trailing],
+        rowRewrites: placed.rowRewrites,
+        toolRun: [],
+        streaming: "",
+        thinking: undefined,
+      };
     }
     case "loadTranscript": {
       // Replace the transcript wholesale (resume reload, SE1b). Carry any pending busy echoes so waiting/steering user rows never vanish before delivery.
@@ -240,13 +399,27 @@ export function applyTuiEvent(state: TuiAppState, event: TuiEvent): TuiAppState 
       // The society tree is turn-scoped progress (like tools) — clear it when the turn settles; the final
       // answer has already folded into the assistant message.
       const flushed = flushToolRun(state);
+      const { committed, trailing } = partitionTrailingBusyMessages(flushed.messages);
+      const settledCommitted = clearSettledPendingTurn(committed);
       if (state.streaming.length === 0) {
-        return { ...state, messages: flushed.messages, toolRun: [], tools: [], societyTree: undefined, ...(state.thinking !== undefined ? { thinking: undefined } : {}) };
+        const nextMessages = trailing.length === 0 ? settledCommitted : [...settledCommitted, ...trailing];
+        return {
+          ...state,
+          messages: nextMessages,
+          toolRun: [],
+          tools: [],
+          societyTree: undefined,
+          ...(state.thinking !== undefined ? { thinking: undefined } : {}),
+        };
       }
       const finalized: TuiMessage = { id: nextId("a"), role: "assistant", text: state.streaming };
+      const nextMessages =
+        trailing.length === 0
+          ? markCleanIf([...settledCommitted, finalized], settledCommitted, finalized)
+          : [...settledCommitted, finalized, ...trailing];
       return {
         ...state,
-        messages: [...flushed.messages, finalized],
+        messages: nextMessages,
         toolRun: [],
         streaming: "",
         tools: [],
@@ -268,8 +441,9 @@ export function applyTuiEvent(state: TuiAppState, event: TuiEvent): TuiAppState 
           return { ...state, tools: remaining, toolRun: [...state.toolRun, card] };
         }
         const flushed = flushToolRun(state);
+        const { committed, trailing } = partitionTrailingBusyMessages(flushed.messages);
         const standalone: TuiMessage = { id: `tool-${eventTool.id}-${eventTool.state}`, role: "tool", text: eventTool.detail ?? "", tool: card };
-        return { ...state, tools: remaining, toolRun: [], messages: appendTuiMessage(flushed.messages, standalone) };
+        return { ...state, tools: remaining, toolRun: [], messages: [...appendTuiMessage(committed, standalone), ...trailing] };
       }
       return { ...state, tools };
     }
@@ -279,8 +453,46 @@ export function applyTuiEvent(state: TuiAppState, event: TuiEvent): TuiAppState 
       // A settle frame BUMPS the completion counter (the drain trigger) instead of parking a sticky
       // flag in `status` — later partial frames must not read as fresh completions.
       const { settledTurn, sessionReady, ...statusPatch } = event.status;
+      const turnEnded = settledTurn === true || sessionReady === true || statusPatch.busy === false;
+      let nextMessages = state.messages;
+      if (turnEnded && state.messages.length > 0 && !cleanMessagesCache.has(state.messages)) {
+        const activeTrailingIds = new Set<string>();
+        let needsChange = false;
+        let allClean = true;
+        for (const row of state.messages) {
+          if (!isCleanMessageRow(row)) allClean = false;
+          if (row.echoId !== undefined && (row.delivery === "waiting" || row.delivery === "steering")) {
+            activeTrailingIds.add(row.echoId);
+          }
+        }
+        if (allClean) {
+          cleanMessagesCache.add(state.messages);
+        } else {
+          for (const row of state.messages) {
+            if (
+              (row.steerEchoId !== undefined && !activeTrailingIds.has(row.steerEchoId)) ||
+              (row.pendingTurn === true && row.delivery !== "waiting" && row.delivery !== "steering")
+            ) {
+              needsChange = true;
+              break;
+            }
+          }
+          if (needsChange) {
+            const cleaned = state.messages
+              .filter((row) => row.steerEchoId === undefined || activeTrailingIds.has(row.steerEchoId))
+              .map((row) =>
+                row.pendingTurn === true && row.delivery !== "waiting" && row.delivery !== "steering"
+                  ? withoutPendingTurn(row)
+                  : row,
+              );
+            if (activeTrailingIds.size === 0) cleanMessagesCache.add(cleaned);
+            nextMessages = cleaned;
+          }
+        }
+      }
       return {
         ...state,
+        messages: nextMessages,
         status: { ...state.status, ...statusPatch },
         ...(settledTurn === true || sessionReady === true ? { turnsSettled: state.turnsSettled + 1 } : {})
       };
@@ -308,42 +520,44 @@ export function applyTuiEvent(state: TuiAppState, event: TuiEvent): TuiAppState 
     case "onboarding":
       return { ...state, onboarding: event.show };
     case "localEcho": {
-      const flushed = flushToolRun(state);
+      const isPendingBusy = event.delivery === "waiting" || event.delivery === "steering";
+      // Do NOT flush Turn 1's active toolRun when echoing a busy follow-up/steer: toolRun belongs to Turn 1.
+      const base = isPendingBusy ? { messages: state.messages, toolRun: state.toolRun } : flushToolRun(state);
       const nextText = withShortKeys(event.text);
       if (event.echoId !== undefined) {
-        const existingIndex = flushed.messages.findIndex((row) => row.echoId === event.echoId);
+        const existingIndex = base.messages.findIndex((row) => row.echoId === event.echoId);
         if (existingIndex >= 0) {
-          const prev = flushed.messages[existingIndex]!;
+          const prev = base.messages[existingIndex]!;
           const updated: TuiMessage = {
-            ...prev,
+            ...(isPendingBusy ? prev : withoutPendingTurn(prev)),
             text: nextText,
             ...(event.steered === true ? { steered: true as const } : {}),
             ...(event.delivery !== undefined ? { delivery: event.delivery } : {}),
+            ...(isPendingBusy ? { pendingTurn: true as const } : {}),
           };
           const changed = prev.text !== updated.text || prev.delivery !== updated.delivery || prev.steered !== updated.steered;
           return {
             ...state,
-            toolRun: [],
-            messages: flushed.messages.map((row, i) => (i === existingIndex ? updated : row)),
+            toolRun: base.toolRun,
+            messages: base.messages.map((row, i) => (i === existingIndex ? updated : row)),
             rowRewrites: state.rowRewrites + (changed ? 1 : 0),
           };
         }
       }
+      const added: TuiMessage = {
+        id: nextId("u"),
+        role: "user",
+        text: nextText,
+        at: Date.now(),
+        ...(event.steered === true ? { steered: true as const } : {}),
+        ...(event.echoId !== undefined ? { echoId: event.echoId } : {}),
+        ...(event.delivery !== undefined ? { delivery: event.delivery } : {}),
+        ...(isPendingBusy ? { pendingTurn: true as const } : {}),
+      };
       return {
         ...state,
-        toolRun: [],
-        messages: [
-          ...flushed.messages,
-          {
-            id: nextId("u"),
-            role: "user",
-            text: nextText,
-            at: Date.now(),
-            ...(event.steered === true ? { steered: true as const } : {}),
-            ...(event.echoId !== undefined ? { echoId: event.echoId } : {}),
-            ...(event.delivery !== undefined ? { delivery: event.delivery } : {}),
-          },
-        ],
+        toolRun: base.toolRun,
+        messages: markCleanIf([...base.messages, added], base.messages, added),
       };
     }
     case "updateLocalEcho": {
@@ -351,22 +565,55 @@ export function applyTuiEvent(state: TuiAppState, event: TuiEvent): TuiAppState 
       if (index < 0) return state;
       const prev = state.messages[index]!;
       const nextText = event.text !== undefined ? withShortKeys(event.text) : prev.text;
+      // Keep mid-turn delivered steers below the STILL-running turn until it settles, so they never jump above active work.
+      // Queued waiting echoes that just drained (`prev.delivery === "waiting" -> "delivered"`) become the active new turn header.
+      const keepPendingTurn =
+        event.delivery === "waiting" ||
+        event.delivery === "steering" ||
+        (event.delivery === "delivered" && prev.delivery === "steering" && state.status.busy);
       const updated: TuiMessage = {
-        ...prev,
+        ...(keepPendingTurn ? prev : withoutPendingTurn(prev)),
         text: nextText,
         delivery: event.delivery,
         ...(event.steered === true ? { steered: true as const } : {}),
+        ...(keepPendingTurn ? { pendingTurn: true as const } : {}),
       };
-      const changed = prev.text !== updated.text || prev.delivery !== updated.delivery || prev.steered !== updated.steered;
+      const dropLinkedReceipts = prev.delivery !== event.delivery;
+      const nextMessages = state.messages
+        .map((row, i) => (i === index ? updated : row))
+        .filter((row) => !(dropLinkedReceipts && row.steerEchoId === event.echoId));
+      const changed =
+        prev.text !== updated.text ||
+        prev.delivery !== updated.delivery ||
+        prev.steered !== updated.steered ||
+        nextMessages.length !== state.messages.length;
       return {
         ...state,
-        messages: state.messages.map((row, i) => (i === index ? updated : row)),
+        messages: nextMessages,
         rowRewrites: state.rowRewrites + (changed ? 1 : 0),
       };
     }
     case "system": {
+      if (event.steerEchoId !== undefined) {
+        const receipt: TuiMessage = {
+          id: nextId("s"),
+          role: "system",
+          text: event.text,
+          steerEchoId: event.steerEchoId,
+        };
+        return {
+          ...state,
+          messages: placeSteerReceipt(state.messages, receipt),
+          rowRewrites: state.rowRewrites + 1,
+        };
+      }
       const flushed = flushToolRun(state);
-      return { ...state, toolRun: [], messages: [...flushed.messages, { id: nextId("s"), role: "system", text: event.text }] };
+      const { committed, trailing } = partitionTrailingBusyMessages(flushed.messages);
+      return {
+        ...state,
+        toolRun: [],
+        messages: [...committed, { id: nextId("s"), role: "system", text: event.text }, ...trailing],
+      };
     }
     case "clear":
       return { ...state, messages: [], toolRun: [], streaming: "", tools: [], thinking: undefined, societyTree: undefined };

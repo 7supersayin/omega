@@ -6,9 +6,10 @@ import type { TuiMessage } from "./types.js";
 
 type IsDrawn = (message: TuiMessage) => boolean;
 
-/** Omega begins to speak where the person has just spoken, or with the first answer or step of a chat. A notice of the start is nobody's. */
+/** Omega begins to speak where the person has just spoken, or with the first answer or step of a chat. A notice of the start or a linked steer receipt is nobody's. */
 const opens = (message: TuiMessage, isAfterPerson: boolean): boolean =>
-  isAfterPerson || message.role === "assistant" || message.role === "tool";
+  message.steerEchoId === undefined &&
+  (isAfterPerson || message.role === "assistant" || message.role === "tool");
 
 /** The messages above which the name stands. */
 export function omegaBegins(

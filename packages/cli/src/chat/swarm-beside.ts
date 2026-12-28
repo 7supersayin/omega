@@ -74,7 +74,7 @@ const STARTED =
   "The swarm works beside the chat now and is not finished: nothing of what it finds is known yet. Do not wait for it, do not look at its state and do not start it again. When you have started everything the person asked for, end your answer with one or two short sentences: what each swarm looks at, and that the person can keep writing meanwhile. You get what the swarms found in a turn of its own, and answer then.";
 
 const STARTED_WRITING =
-  "The writing swarm works beside the chat now in an isolated copy of the folder and is not finished yet. Do not wait for it, do not edit its assigned files while it works, and do not start it again. When you have started everything the person asked for, end your answer with one or two short sentences: what the agents are building, and that the person can keep chatting meanwhile. When they finish, their files will be brought in and you will get a turn of your own with the full result to finish connecting and checking them.";
+  "The writing swarm works beside the chat now in an isolated copy of the folder and is not finished yet. Do not wait for it, do not edit its assigned files while it works, do not call continue_background_task on it, do not ask the person to type 'continue', and do not start it again. When you have started everything the person asked for, end your answer with one or two short sentences: what the agents are building, and that the person can keep chatting meanwhile. When they finish, their files will be brought in and you will automatically get a turn of your own with the full result to finish connecting and checking them.";
 
 export class SwarmsBeside {
   /** The end of each swarm that goes on, in the order they began. */

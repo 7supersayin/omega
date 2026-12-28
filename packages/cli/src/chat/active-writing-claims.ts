@@ -221,16 +221,45 @@ function tokenizeSegment(segment: string): readonly string[] | undefined {
   return tokens;
 }
 
+const SHELL_PREFIX_KEYWORDS: ReadonlySet<string> = new Set([
+  "if",
+  "then",
+  "else",
+  "elif",
+  "do",
+  "!",
+]);
+
+const SHELL_NOOP_KEYWORDS: ReadonlySet<string> = new Set([
+  "fi",
+  "done",
+  "true",
+  "false",
+]);
+
 function isReadOnlyCommandSegment(tokens: readonly string[]): boolean {
   if (tokens.length === 0) return true;
   let index = 0;
-  // Skip leading VAR=VALUE environment assignments (only simple literals).
-  while (index < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(tokens[index]!)) {
+  // Skip leading shell control-flow keywords and simple VAR=VALUE env assignments.
+  while (
+    index < tokens.length &&
+    (SHELL_PREFIX_KEYWORDS.has(tokens[index]!) || /^[A-Za-z_][A-Za-z0-9_]*=/u.test(tokens[index]!))
+  ) {
     index += 1;
   }
   if (index >= tokens.length) return true;
   const bin = path.posix.basename(tokens[index]!);
   const args = tokens.slice(index + 1);
+  if (SHELL_NOOP_KEYWORDS.has(bin) && args.length === 0) return true;
+  if (bin === "[" || bin === "test") return true;
+  if (bin === "go" && args.length === 1 && args[0] === "version") return true;
+  if (
+    (bin === "python" || bin === "python3" || bin === "gcc" || bin === "g++" || bin === "clang" || bin === "rustc" || bin === "cargo") &&
+    args.length === 1 &&
+    (args[0] === "-V" || args[0] === "--version")
+  ) {
+    return true;
+  }
   if (bin === "git") {
     let subIndex = 0;
     while (subIndex < args.length && args[subIndex]!.startsWith("-")) {
@@ -378,21 +407,45 @@ export function isStrictlyReadOnlyShellCommand(command: string): boolean {
   return true;
 }
 
-/** Extract candidate path tokens from a shell command (including redirection targets and quoted paths). */
+/** Extract candidate path tokens from a shell command (arguments and redirection targets — never command names or keywords). */
 function shellPathCandidates(command: string): readonly string[] {
   const found: string[] = [];
-  // Normalize redirections so `>foo` or `>>foo` splits cleanly into a candidate path token.
-  const normalized = command.replace(/(?:\d*>>?\|?|<>)\s*/gu, " ").replace(/[;|&()]/gu, " ");
-  const tokens = tokenizeSegment(normalized);
-  if (tokens !== undefined) {
-    for (const token of tokens) {
-      if (token === "" || token.startsWith("-")) continue;
-      found.push(token);
+  // Capture explicit redirection targets first (e.g., `> src/physics.js`, `>>out.txt`).
+  for (const match of command.matchAll(/(?:\d*>>?\|?|<>)\s*(?:"([^"]+)"|'([^']+)'|([^\s;|&()<>]+))/gu)) {
+    const target = (match[1] ?? match[2] ?? match[3] ?? "").trim();
+    if (target !== "" && !target.startsWith("-") && target !== "/dev/null" && !/^&\d+$/u.test(target)) {
+      found.push(target);
     }
-  } else {
-    for (const raw of normalized.split(/\s+/u)) {
-      const cleaned = raw.replace(/^["']|["']$/gu, "");
-      if (cleaned !== "" && !cleaned.startsWith("-")) found.push(cleaned);
+  }
+  // Split into command segments and skip each segment's leading keywords, env assignments, and binary name.
+  const stripped = command.replace(/(?:\d*>>?\|?|<>)\s*(?:"[^"]+"|'[^']+'|[^\s;|&()<>]+)/gu, " ");
+  for (const rawSegment of stripped.split(/[;|&()\n\r]+/u)) {
+    const segment = rawSegment.trim();
+    if (segment === "") continue;
+    const tokens = tokenizeSegment(segment) ?? segment.split(/\s+/u).map((t) => t.replace(/^["']|["']$/gu, ""));
+    let index = 0;
+    while (
+      index < tokens.length &&
+      (SHELL_PREFIX_KEYWORDS.has(tokens[index]!) ||
+        SHELL_NOOP_KEYWORDS.has(tokens[index]!) ||
+        /^[A-Za-z_][A-Za-z0-9_]*=/u.test(tokens[index]!))
+    ) {
+      index += 1;
+    }
+    // Skip the command binary itself (e.g. `cd`, `rm`, `mv`, `echo`) so it is never reported as a file path.
+    index += 1;
+    for (; index < tokens.length; index += 1) {
+      const token = tokens[index]!;
+      if (
+        token === "" ||
+        token.startsWith("-") ||
+        token === "]" ||
+        SHELL_PREFIX_KEYWORDS.has(token) ||
+        SHELL_NOOP_KEYWORDS.has(token)
+      ) {
+        continue;
+      }
+      found.push(token);
     }
   }
   return found;
@@ -466,15 +519,44 @@ export class ActiveWritingClaims {
         ? path.resolve(workspaceRoot, shell.cwd)
         : path.resolve(workspaceRoot);
       const cwdKey = normalizePathKey(effectiveCwd);
-      // 1. Check explicit path tokens / redirections against claimed files or folders.
-      for (const candidate of shellPathCandidates(shell.command)) {
+      const candidates = shellPathCandidates(shell.command);
+      // 1a. Prefer exact/descendant claimed file paths first (so `cd /ws && rm src/physics.js` names `src/physics.js`).
+      for (const candidate of candidates) {
         const key = resolveCandidate(effectiveCwd, candidate);
         if (key === undefined) continue;
         for (const existing of this.claims.values()) {
-          if (
-            existing.keys.some((claimed) => pathsOverlap(key, claimed)) ||
-            pathsOverlap(key, existing.folderKey)
-          ) {
+          if (existing.keys.some((claimed) => key === claimed || key.startsWith(`${claimed}${path.sep}`))) {
+            return {
+              ownerId: existing.id,
+              file: candidate,
+              folder: existing.folder,
+              viaShell: true,
+            };
+          }
+        }
+      }
+      // 1b. Check parent-directory arguments that encompass claimed files.
+      for (const candidate of candidates) {
+        const key = resolveCandidate(effectiveCwd, candidate);
+        if (key === undefined) continue;
+        for (const existing of this.claims.values()) {
+          if (existing.keys.some((claimed) => pathsOverlap(key, claimed))) {
+            return {
+              ownerId: existing.id,
+              file: candidate,
+              folder: existing.folder,
+              viaShell: true,
+            };
+          }
+        }
+      }
+      // 1c. Check explicit path-like arguments targeting a claimed folder.
+      for (const candidate of candidates) {
+        if (!/[/.~\\]/u.test(candidate)) continue;
+        const key = resolveCandidate(effectiveCwd, candidate);
+        if (key === undefined) continue;
+        for (const existing of this.claims.values()) {
+          if (pathsOverlap(key, existing.folderKey)) {
             return {
               ownerId: existing.id,
               file: candidate,

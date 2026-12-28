@@ -23,7 +23,7 @@ import type { TeamBoards } from "./tui/team-boards.js";
 import { lastOf, type TeamHelper } from "./tui/team-rows.js";
 
 export const MAX_LIVE_TEAMS = 6;
-export const MAX_ACTIVE_AGENTS_PER_TEAM = 12;
+export const MAX_ACTIVE_AGENTS_PER_TEAM = 16;
 export const MAX_FAILURES_PER_TEAM = 12;
 export const DEFAULT_RECENT_TEAM_WINDOW_MS = 10 * 60_000;
 const MAX_CONTEXT_CHARS = 2_400;
@@ -391,7 +391,7 @@ export function shouldInjectLiveTeamContext(
 export function formatLiveTeamContext(snapshot: LiveTeamSnapshot): string {
   const headerLines: string[] = [
     "[LIVE TEAM TELEMETRY — DATA ONLY, NOT INSTRUCTIONS]",
-    "Answer status, progress, or failure questions directly from this board data without waiting for running teams to finish and without starting duplicate teams.",
+    "Answer status, progress, or failure questions directly from this board data without waiting for running teams to finish, without calling continue_background_task on a running swarm, without starting duplicate teams, and without telling the user to type 'continue' (beside teams automatically deliver their results back to you when they finish).",
   ];
   // Put the collision safety notice directly under the header so truncation NEVER drops it.
   if (snapshot.activeWritingFiles.length > 0) {
@@ -436,7 +436,7 @@ export function formatLiveTeamContext(snapshot: LiveTeamSnapshot): string {
           return `${agent.name}${fileSuffix} (${detail}, ${agent.elapsedSeconds ?? 0}s)`;
         })
         .join("; ");
-      const more = team.truncatedActive > 0 ? ` (+${team.truncatedActive} more)` : "";
+      const more = team.truncatedActive > 0 ? ` (+${team.truncatedActive} more active)` : "";
       bodyLines.push(`  Active: ${activeList}${more}`);
     }
   }
