@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { modelRowsForVendor } from "../chat/tui/model-catalog.js";
+import { modelRowsForVendor, resetModelsOfAccount } from "../chat/tui/model-catalog.js";
 import { forgetLocalServerProbes } from "./local-server-probe.js";
 import {
   MODEL_LIST_REFRESH_TTL_MS,
@@ -107,6 +107,7 @@ function home(): string {
 afterEach(() => {
   resetModelsDevRefreshCache();
   resetProviderListedModels();
+  resetModelsOfAccount();
   forgetLocalServerProbes();
 });
 
@@ -136,6 +137,88 @@ describe("refreshModelList: merge", () => {
       expect(formatModelListRefresh(result)).toContain("Loaded 2 models from localproxy");
       expect(JSON.parse(readFileSync(file, "utf8")).models).toEqual([model, { provider: "localproxy", id: "beta" }]);
       expect(JSON.stringify(net.calls)).not.toContain(env.LOCAL_PROXY_KEY);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("manual refresh also discovers connected OpenAI-compatible and Anthropic proxies from providers.json", async () => {
+    const dir = home();
+    try {
+      writeFileSync(
+        path.join(dir, "providers.json"),
+        JSON.stringify({
+          providers: [
+            {
+              id: "oai-proxy",
+              label: "OpenAI Proxy",
+              kind: "openai-compatible",
+              baseUrl: "http://127.0.0.1:8317/v1",
+              apiKeyEnv: "OAI_PROXY_KEY",
+              defaultModel: "local-coder-70b",
+              models: ["local-coder-70b"],
+            },
+            {
+              id: "ant-proxy",
+              label: "Anthropic Proxy",
+              kind: "anthropic",
+              baseUrl: "http://127.0.0.1:8318",
+              apiKeyEnv: "ANT_PROXY_KEY",
+              defaultModel: "claude-proxy-opus",
+              models: ["claude-proxy-opus"],
+            },
+            {
+              id: "offline-proxy",
+              label: "Unconnected Proxy",
+              kind: "openai-compatible",
+              baseUrl: "http://127.0.0.1:8319/v1",
+              apiKeyEnv: "UNSET_PROXY_KEY",
+              defaultModel: "never-asked",
+            },
+          ],
+        }),
+      );
+      const net = fakeNetwork({});
+      const env = {
+        OMEGA_HOME: dir,
+        OAI_PROXY_KEY: "fixture-oai-proxy-key",
+        ANT_PROXY_KEY: "fixture-ant-proxy-key",
+      };
+      const askedUrls: string[] = [];
+      const fetch: typeof globalThis.fetch = async (url, init) => {
+        const href = String(url);
+        if (href === "http://127.0.0.1:8317/v1/models") {
+          askedUrls.push(href);
+          expect(new Headers(init?.headers).get("authorization")).toBe("Bearer fixture-oai-proxy-key");
+          return Response.json({ data: [{ id: "local-coder-70b" }, { id: "my-tuned-coder-v2" }] });
+        }
+        if (href === "http://127.0.0.1:8318/v1/models?limit=1000") {
+          askedUrls.push(href);
+          expect(new Headers(init?.headers).get("x-api-key")).toBe("fixture-ant-proxy-key");
+          expect(new Headers(init?.headers).get("anthropic-version")).toBe("2023-06-01");
+          return Response.json({ data: [{ id: "claude-proxy-opus" }, { id: "custom-pro-1" }] });
+        }
+        return net.fetch(url, init);
+      };
+      await refreshModelList({ env, fetch, trigger: "startup" });
+      expect(askedUrls).toEqual([]);
+      const result = await refreshModelList({ env, fetch, trigger: "manual" });
+      expect(askedUrls).toEqual([
+        "http://127.0.0.1:8317/v1/models",
+        "http://127.0.0.1:8318/v1/models?limit=1000",
+      ]);
+      const formatted = formatModelListRefresh(result);
+      expect(formatted).toContain("Loaded 2 models from oai-proxy");
+      expect(formatted).toContain("Loaded 2 models from ant-proxy");
+      expect(formatted).not.toContain("offline-proxy");
+      expect(formatted).not.toContain(env.OAI_PROXY_KEY);
+      expect(formatted).not.toContain(env.ANT_PROXY_KEY);
+      expect(modelRowsForVendor("oai-proxy", "local-coder-70b", undefined, undefined, undefined, env).map((r) => r.id)).toContain(
+        "my-tuned-coder-v2",
+      );
+      expect(modelRowsForVendor("ant-proxy", "claude-proxy-opus", undefined, undefined, undefined, env).map((r) => r.id)).toContain(
+        "custom-pro-1",
+      );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

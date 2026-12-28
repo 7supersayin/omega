@@ -28,6 +28,9 @@ import type {
 } from "@omega/core";
 import type { ConnectVendor } from "../connect/store.js";
 import { resolveConnectBackend } from "../connect/backend.js";
+import { anthropicBaseUrlFromEnv } from "../connect/vendor-metadata.js";
+import { detectAllProviderOptions } from "./custom-providers/options.js";
+import { loadCustomProviders } from "./custom-providers/with-overlay.js";
 import { clientModelTotalTimeoutMs } from "../model-total-timeout.js";
 import type { ChatMemoryBlockSendSetting } from "./memory-block-send.js";
 import type { CognitionClassification } from "../chat-cognition-header.js";
@@ -407,6 +410,7 @@ export interface ChatSlashCompositionInput {
   /** Fresh-context reviewer used by `/review --independent`, when the live surface can spawn one. */
   readonly independentReviewer?: IndependentReviewRunner;
   readonly getGatewayMonthlyQuota?: () => import("../gateway-auth-store.js").GatewayMonthlyQuota | undefined;
+  /** Connected account/proxy counts for plain `/status` summary (excluding echo). */ readonly getConnectedAccounts?: () => { readonly total: number; readonly proxies: number };
 }
 
 export function createChatSlashComposition(
@@ -2268,6 +2272,10 @@ export function createChatSlashComposition(
         const smartRouting = input.getMcpSmartRouting?.();
         const route = readsPlainly(input) ? liveEffortRoute() : undefined;
         const effort = route && resolveChatEffort(input.operatorState, chatModelEffortProfile(route));
+        const statusEnv = io.env ?? process.env;
+        const accountSummary = readsPlainly(input)
+          ? buildPlainAccountSummary(route, liveRouteProvider(), statusEnv, input.getConnectedAccounts)
+          : undefined;
         return {
           sessionId: liveSessionId(),
           agentId: input.getAgent().spec.id,
@@ -2285,7 +2293,7 @@ export function createChatSlashComposition(
             isTrusted: directoryTrustAllowsRelaxations({ workspaceRoot: input.workspaceRoot, env: io.env ?? process.env }),
             backgroundTasks: input.backgroundTasks.filter(({ status }) => status === "running").length, hasEffort: effort === undefined || effort.profile.levels.length > 0,
             effortLabel: effort?.modelDecides ? "automatic" : effort?.level ?? effort?.requested,
-            account: route && { vendor: route.vendor, authMode: route.authMode }, hasTeam: (input.getSocietyLanes?.()?.running ?? 0) > 0,
+            account: accountSummary, hasTeam: (input.getSocietyLanes?.()?.running ?? 0) > 0,
           } } : {}),
           ...(input.inputLayer === "ink" || speaksToPerson(input.io) ? { personRows: personStatusRows({
             plain: readsPlainly(input), workspaceRoot: input.workspaceRoot, env: io.env ?? process.env, mode: input.operatorState.permissionMode, platformNotes: input.platformNotes,
@@ -3038,3 +3046,59 @@ import { dropTurnWork } from "./turn-work.js"; import { callsAreOf, forgetCalls 
 import { chatFileOf, endKeptAnswers, leaveKeptAnswers, removeKeptAnswers, reopenKeptAnswers } from "./session-tool-approvals.js";
 import type { ChatRules } from "./rules.js"; import type { SortSaid } from "./sort-said.js"; import { goalAndSideNotes } from "./goal-and-side-notes.js"; import type { GoalLoop } from "./goal-loop.js"; import { noteWentToo } from "./shared-session.js";
 import { refusedByCompany } from "./tool-rules-in-force.js"; import { didInTheirPlace, noteTakenBack } from "./finished-steps.js"; import { forgetEpisodes } from "./words-of-chats.js"; // last, so no line above moves
+
+function safeRouteHost(raw: string | undefined): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  try {
+    const host = new URL(trimmed).host;
+    return host.length > 0 ? host : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function buildPlainAccountSummary(
+  route: ChatEffortRoute | undefined,
+  provider: string,
+  env: NodeJS.ProcessEnv,
+  getConnectedAccounts?: () => { readonly total: number; readonly proxies: number },
+): {
+  readonly vendor?: string | undefined;
+  readonly authMode?: string | undefined;
+  readonly routeHost?: string | undefined;
+  readonly isCustomProxy?: boolean | undefined;
+  readonly connectedCount?: number | undefined;
+  readonly connectedProxies?: number | undefined;
+} | undefined {
+  const vendor = route?.vendor ?? (provider !== "echo" ? provider : undefined);
+  if (vendor === undefined) return undefined;
+  const customProviders = loadCustomProviders(env);
+  const activeCustom = customProviders.find((entry) => entry.id.toLowerCase() === vendor.toLowerCase());
+  const routeHost =
+    activeCustom !== undefined
+      ? safeRouteHost(activeCustom.baseUrl)
+      : vendor === "anthropic"
+        ? safeRouteHost(anthropicBaseUrlFromEnv(env))
+        : vendor === "openai"
+          ? safeRouteHost(env.OPENAI_BASE_URL)
+          : undefined;
+  const connected = (() => {
+    if (getConnectedAccounts !== undefined) return getConnectedAccounts();
+    const customIds = new Set(customProviders.map((entry) => entry.id.toLowerCase()));
+    const active = detectAllProviderOptions(env).filter(
+      (option) => option.configured && option.vendor !== "echo" && option.waiting !== true,
+    );
+    return {
+      total: active.length,
+      proxies: active.filter((option) => customIds.has(option.vendor.toLowerCase())).length,
+    };
+  })();
+  return {
+    vendor,
+    ...(route?.authMode !== undefined ? { authMode: route.authMode } : {}),
+    ...(routeHost !== undefined ? { routeHost } : {}),
+    ...(activeCustom !== undefined ? { isCustomProxy: true } : {}),
+    ...(connected.total > 1 ? { connectedCount: connected.total, connectedProxies: connected.proxies } : {}),
+  };
+}

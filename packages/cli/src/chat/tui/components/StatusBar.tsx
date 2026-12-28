@@ -105,7 +105,7 @@ export function cacheExpiryWarning(
 export function modelLabel(model: string): string {
   if (model === "openrouter/free") return "OpenRouter free"; // "free" alone would read like a price
   const bare = model.includes("/") ? model.slice(model.indexOf("/") + 1) : model;
-  return bare.replace(/^claude[-_]/, "");
+  return bare.replace(/^claude[-_](?=(?:opus|sonnet|haiku|fable|mythos|instant|\d)(?:[-._]|$))/iu, "");
 }
 
 /** The name of the model as the second row says it: `Opus 5.6`. */

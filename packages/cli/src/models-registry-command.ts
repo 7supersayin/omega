@@ -1850,19 +1850,31 @@ function confirmProvider(args: readonly string[], io: ModelRegistryCommandIo, ou
 interface ProviderRefresh {
   readonly id: string;
   readonly loaded?: number;
+  readonly added?: number;
   readonly error?: string;
 }
 
 /** Explicit refresh can target a trusted project service. A general refresh only writes the user's own file. */
 export async function refreshCustomModelProviders(io: ModelRegistryCommandIo, target?: string): Promise<ProviderRefresh[]> {
-  const ids = target ? [target] : loadModelRegistry(locationOf(io)).providers
-    .filter(provider => provider.layer === "global").map(provider => provider.id);
+  const env = io.env ?? process.env;
+  const ids = target
+    ? [target]
+    : loadModelRegistry(locationOf(io)).providers
+        .filter((provider) => {
+          if (provider.layer !== "global") return false;
+          // Skip unconnected env-key providers on general refresh; explicit `refresh <id>` still reports the missing var.
+          if (provider.auth !== undefined && "env" in provider.auth) {
+            return Boolean(env[provider.auth.env]?.trim());
+          }
+          return true;
+        })
+        .map((provider) => provider.id);
   return Promise.all(ids.map(async (id) => {
     let error = "";
     const silent: Out = { json: true, line: () => undefined, warn: (text) => { error = text; } };
     try {
       const result = await discover(id, io, silent);
-      if (result) return { id, loaded: result.models };
+      if (result) return { id, loaded: result.models, added: result.added };
     } catch {
       // Never print an exception that may contain request headers.
     }

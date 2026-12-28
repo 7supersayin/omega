@@ -35,6 +35,7 @@ import {
 } from "./operator-effort.js";
 
 import { findOverlayModel, loadModelRegistry, modelKey, type OverlayModel } from "../connect/model-registry-overlay.js";
+import { loadCustomProviders as loadCustomProvidersFile } from "./custom-providers/load.js";
 
 /** The route a model is served on, including its explicit capability override. */
 export interface ChatEffortRoute {
@@ -65,10 +66,16 @@ export function chatEffortRouteFor(input: {
   const env = input.env ?? process.env;
   const vendor = input.vendor?.trim().toLowerCase();
   const registry = vendor ? loadModelRegistry({ env: env as NodeJS.ProcessEnv }) : undefined;
-  const custom = registry?.providers.find((entry) => entry.id === vendor);
+  const customOverlay = registry?.providers.find((entry) => entry.id === vendor);
+  const customFile = vendor
+    ? loadCustomProvidersFile(env as NodeJS.ProcessEnv).find((entry) => entry.id.toLowerCase() === vendor)
+    : undefined;
+  const customProvider = customOverlay !== undefined || customFile !== undefined;
+  const providerCapabilities = customOverlay?.capabilities ?? customFile?.capabilities;
   const model = registry && findOverlayModel(input.model, vendor, registry);
-  const overlay = custom?.capabilities
-    ? { provider: custom.id, id: input.model, ...model, capabilities: { ...custom.capabilities, ...model?.capabilities } }
+  const customId = customOverlay?.id ?? customFile?.id;
+  const overlay = providerCapabilities && customId !== undefined
+    ? { provider: customId, id: input.model, ...model, capabilities: { ...providerCapabilities, ...model?.capabilities } }
     : model;
   const customBaseUrl =
     vendor === "anthropic"
@@ -78,7 +85,7 @@ export function chatEffortRouteFor(input: {
         : false;
   return {
     model: input.model,
-    ...(custom ? { customProvider: true } : {}),
+    ...(customProvider ? { customProvider: true } : {}),
     ...(overlay ? { overlay } : {}),
     ...(input.providerId !== undefined ? { providerId: input.providerId } : {}),
     ...(vendor !== undefined && vendor.length > 0 ? { vendor } : {}),
@@ -431,31 +438,49 @@ export function chatModelEffortProfile(route: ChatEffortRoute): ChatModelEffortP
 /** A proxy can serve a different model under the same id. Only narrow a native provider's known ladder. */
 function registryProfile(route: ChatEffortRoute, base: ChatModelEffortProfile): ChatModelEffortProfile {
   const entry = route.overlay;
-  if (!entry) {
+  const proxy = route.customProvider === true || route.customBaseUrl === true;
+  if (!entry && route.customProvider !== true) {
     return route.vendor === undefined ? base : { ...base, memoryKey: modelKey(route.vendor, route.model) };
   }
-  const proxy = route.customProvider || route.customBaseUrl;
-  const memoryKey = modelKey(entry.provider, entry.id);
-  const declared = entry.capabilities?.reasoning;
-  const disabled = declared === false || entry.capabilities?.reasoningField === "none";
+  const providerName = entry?.provider ?? route.vendor ?? "custom";
+  const memoryKey = modelKey(providerName, entry?.id ?? route.model);
+  const declared = entry?.capabilities?.reasoning;
+  const disabled = declared === false || entry?.capabilities?.reasoningField === "none";
   let levels = base.levels;
+  let proxyDefaultOptIn = false;
   if (disabled) levels = [];
   else if (Array.isArray(declared)) {
-    levels = LADDER.filter(level => declared.includes(level) && (proxy || base.levels.includes(level)));
+    levels = LADDER.filter((level) => declared.includes(level) && (proxy || base.levels.includes(level)));
   } else if (proxy && !levels.length) {
     if (declared === true) levels = BASIC;
-    else if (entry.defaultEffort && entry.defaultEffort !== "none") levels = [entry.defaultEffort];
+    else if (entry?.defaultEffort && entry.defaultEffort !== "none") levels = [entry.defaultEffort];
+    else if (route.customProvider === true && !FAMILIES_WITHOUT_EFFORT.test(bareModel(route.model))) {
+      // User-configured custom proxies can route arbitrary model ids to reasoning backends;
+      // offer the standard ladder opt-in (nothing is sent until the operator picks /effort).
+      levels = BASIC;
+      proxyDefaultOptIn = true;
+    }
   }
-  const sendsNone = !disabled && !!proxy && Array.isArray(declared) && declared.includes("none");
-  const configuredDefault = disabled || entry.defaultEffort === "none" ? "off" : entry.defaultEffort;
+  const sendsNone = !disabled && proxy && Array.isArray(declared) && declared.includes("none");
+  const configuredDefault = disabled || entry?.defaultEffort === "none" ? "off" : entry?.defaultEffort;
   if (levels.length === 0) {
-    return { ...noLevels(route.model, base.family, base.noLevelsReason ?? noLevelsOf(route.model)),
-      memoryKey, sendsNone, ...(configuredDefault === "off" ? { configuredDefault } : {}) };
+    return {
+      ...noLevels(route.model, base.family, base.noLevelsReason ?? noLevelsOf(route.model)),
+      memoryKey,
+      sendsNone,
+      ...(configuredDefault === "off" ? { configuredDefault } : {}),
+    };
   }
   return {
-    model: route.model, family: base.family === "model" ? entry.provider : base.family,
-    source: "registry", memoryKey, sendsNone, levels,
-    sendsWhenUnset: configuredDefault !== undefined || (!Array.isArray(declared) && base.sendsWhenUnset && base.levels.length > 0),
+    model: route.model,
+    family: base.family === "model" ? providerName : base.family,
+    source: "registry",
+    memoryKey,
+    sendsNone,
+    levels,
+    sendsWhenUnset:
+      configuredDefault !== undefined ||
+      (!proxyDefaultOptIn && !Array.isArray(declared) && base.sendsWhenUnset && base.levels.length > 0),
     ...(base.fast ? { fast: base.fast } : {}),
     ...(configuredDefault ? { configuredDefault } : {}),
     ...(base.modelDefault && levels.includes(base.modelDefault) ? { modelDefault: base.modelDefault } : {}),

@@ -5,6 +5,7 @@ import { listedAs } from "../../../connect/models-dev.js";
 import { modelSaid } from "../../model-name.js";
 import { needsPaidPlan } from "../../../connect/paid-plan-models.js";
 import { asksOwnServer } from "../../config.js";
+import { loadCustomProviders } from "../../custom-providers/with-overlay.js";
 import { isCustomModelEntry, modelRowsForVendor, modelsForVendor, ratesForVendor, type ModelCatalogRow } from "../model-catalog.js";
 import { bestModel, canChat, compareAt, compareNewest, familyOf, isDatedTwin, isTwin, newestFor, orderOverAccounts, type ModelOfAccount } from "../model-order.js";
 import type { PickerKeyOutcome } from "../picker-input.js";
@@ -200,8 +201,18 @@ type ListedModels = Pick<ModelPickerProps, "options" | "account" | "listed" | "u
 type ModelEntry = Entry & { readonly works: boolean };
 
 function entriesOf({ options, account, listed, used = NONE_BEFORE, refused = NONE_BEFORE, currentVendor, currentModel, env, openedItself = false }: ListedModels) {
-  const registry = loadModelRegistry({ env: env ?? process.env });
-  const pins = new Set(registry.models.filter(model => model.pinned).map(model => `${model.provider}:${model.id}`));
+  const effectiveEnv = env ?? process.env;
+  const registry = loadModelRegistry({ env: effectiveEnv });
+  const customVendors = new Set([
+    ...registry.providers.map((provider) => provider.id.toLowerCase()),
+    ...loadCustomProviders(effectiveEnv).map((provider) => provider.id.toLowerCase()),
+  ]);
+  const pins = new Set(registry.models.filter((model) => model.pinned).map((model) => `${model.provider}:${model.id}`));
+  const userAdded = new Set(
+    registry.models
+      .filter((model) => model.hidden !== true && model.pinned !== false)
+      .map((model) => `${model.provider}:${model.id}`),
+  );
   const accounts = options.filter(
     (option) => isAccount(option) && (account === undefined || option.vendor === account),
   );
@@ -221,7 +232,7 @@ function entriesOf({ options, account, listed, used = NONE_BEFORE, refused = NON
   const all = accounts.flatMap((option) => {
     const priceAt = pricesOf(option, env ?? process.env);
     const auth = option.authMode === "oauth" ? "subscription"
-      : registry.providers.some(provider => provider.id === option.vendor) || asksOwnServer(option.vendor, env ?? process.env) ? "proxy"
+      : customVendors.has(option.vendor.toLowerCase()) || asksOwnServer(option.vendor, effectiveEnv) ? "proxy"
       : option.via === "local" || option.credential === "local-cli" ? "local"
       : option.authMode === "apiKey" || option.via === "env" ? "key" : undefined;
     const rows = rowsAt(option);
@@ -272,9 +283,10 @@ function entriesOf({ options, account, listed, used = NONE_BEFORE, refused = NON
     account === undefined
       ? overAll(asModel(one), asModel(other))
       : Number(inUse(other)) - Number(inUse(one)) || Number(isEnding(one)) - Number(isEnding(other)) || Number(isSecond(one)) - Number(isSecond(other)) || ofOne(idOf(one), idOf(other));
-  // Active, pinned and recent choices stay within reach; group the remainder by the best model under
-  // the same comparator that orders a single account. The marked group leads even when the account
-  // list was supplied in another order, and deprecated rows always come after live rows.
+  // Active, pinned, recent, and user-added/custom-proxy choices stay near the top; group remaining
+  // choices by the best model under the same comparator that orders a single account. The marked
+  // group leads even when the account list was supplied in another order, and deprecated rows always
+  // come after live rows.
   const recent = new Set(used);
   const candidates = all.filter((entry) => entry.works).sort(usual);
   const marked = startOf({ accounts, isCurrent, working: candidates }, listed);
@@ -282,11 +294,14 @@ function entriesOf({ options, account, listed, used = NONE_BEFORE, refused = NON
   for (const entry of [marked, ...candidates, ...all.filter((item) => !item.works).sort(usual)]) {
     if (entry?.does === "model" && !group.has(entry.vendor)) group.set(entry.vendor, group.size);
   }
-  const rank = (entry: Entry) => isEnding(entry) ? 4 : inUse(entry) ? 0 : pins.has(entry.id) ? 1 : recent.has(entry.id) ? 2 : 3;
+  const isCustomChoice = (entry: Entry): boolean =>
+    entry.does === "model" && (customVendors.has(entry.vendor.toLowerCase()) || userAdded.has(entry.id));
+  const rank = (entry: Entry): number =>
+    isEnding(entry) ? 5 : inUse(entry) ? 0 : pins.has(entry.id) ? 1 : recent.has(entry.id) ? 2 : isCustomChoice(entry) ? 3 : 4;
   const order = (one: Entry, other: Entry): number => {
     const diff = rank(one) - rank(other);
     if (diff) return diff;
-    if (rank(one) === 3 && one.does === "model" && other.does === "model" && one.vendor !== other.vendor)
+    if ((rank(one) === 3 || rank(one) === 4) && one.does === "model" && other.does === "model" && one.vendor !== other.vendor)
       return (group.get(one.vendor) ?? 0) - (group.get(other.vendor) ?? 0);
     return usual(one, other);
   };
@@ -450,7 +465,12 @@ export function ModelPicker({
     refreshing.current = true;
     setNote("Looking for new models…");
     void onRefresh()
-      .then((text) => setNote(text.split("\n")[0] ?? text))
+      .then((text) => {
+        const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
+        const [first, ...rest] = lines;
+        const loaded = rest.filter((line) => line.startsWith("Loaded "));
+        setNote(loaded.length > 0 && first?.includes("+0 new") ? loaded.join(" · ") : (first ?? text));
+      })
       .catch(() => setNote("That did not work. The list is the one from before."))
       .finally(() => {
         refreshing.current = false;

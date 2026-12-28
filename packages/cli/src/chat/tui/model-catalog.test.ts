@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -199,5 +199,34 @@ describe("a probed local server lists its installed models", () => {
   it("a server that was not running keeps the usual rows", async () => {
     await probeLocalServer("ollama", { env: {}, fetch: (async () => { throw new Error("refused"); }) as typeof fetch });
     expect(modelsForVendor("ollama", "llama3.3")).toEqual(["llama3.3", CUSTOM_MODEL_ENTRY]);
+  });
+
+  it("includes configured models from providers.json for custom proxy vendors", () => {
+    const home = mkdtempSync(path.join(tmpdir(), "omega-catalog-custom-"));
+    try {
+      writeFileSync(
+        path.join(home, "providers.json"),
+        JSON.stringify({
+          providers: [
+            {
+              id: "my-proxy",
+              label: "My Proxy",
+              kind: "openai-compatible",
+              baseUrl: "http://127.0.0.1:8317/v1",
+              apiKeyEnv: "MY_PROXY_KEY",
+              defaultModel: "local-coder-70b",
+              models: ["local-coder-70b", "custom-pro-1", "my-tuned-coder-v2"],
+            },
+          ],
+        }),
+      );
+      expect(catalogModelsForVendor("my-proxy", undefined, { OMEGA_HOME: home })).toEqual([
+        "local-coder-70b",
+        "custom-pro-1",
+        "my-tuned-coder-v2",
+      ]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });

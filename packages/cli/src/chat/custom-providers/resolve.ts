@@ -62,16 +62,20 @@ export async function resolveCustomProviderBackend(
   const defaultHeaders = overlayProviderHeaders(definition, env);
   // The overlay entry for this model: its window and output limit become the route's limits (so budgets and
   // /compact size against them), and its default effort is sent when a request names none.
-  const route = definition.source === "models.json" ? overlayModelRoute(definition.id, options.model ?? definition.defaultModel, loadModelRegistry({ env })) : undefined;
   const model = options.model ?? definition.defaultModel;
+  const route = overlayModelRoute(definition.id, model, loadModelRegistry({ env }));
   const capabilities = { ...definition.capabilities, ...route?.capabilities };
   const apiMode = resolveOpenAIApiMode(env);
   const useAdaptiveResponses =
     definition.kind !== "anthropic" &&
     (apiMode === "responses" || (apiMode === "auto" && isResponsesPreferredModel(model)));
   const own = {
-    ...options, model, baseUrl: definition.baseUrl ?? "", apiKey: key ?? "",
+    ...options,
+    model,
+    baseUrl: definition.baseUrl ?? "",
+    apiKey: key ?? "",
     ...(defaultHeaders !== undefined ? { headers: defaultHeaders } : {}),
+    ...(definition.keyless !== true ? { customProxy: true as const } : {}),
   };
   const provider = definition.kind === "anthropic"
     ? new AnthropicMessagesProvider({
@@ -81,6 +85,7 @@ export async function resolveCustomProviderBackend(
         token: () => key ?? "",
         ...(definition.baseUrl !== undefined ? { baseUrl: definition.baseUrl } : {}),
         ...(defaultHeaders !== undefined ? { defaultHeaders } : {}),
+        ...(route?.reasoningEffort !== undefined ? { thinkingEffort: route.reasoningEffort } : {}),
         // The provider refuses a named tool_choice and disable_parallel_tool_use unless baseUrl is Anthropic's own API.
         ...(options.totalTimeoutMs !== undefined ? { totalTimeoutMs: options.totalTimeoutMs } : {}),
           ...(options.firstByteTimeoutMs !== undefined ? { firstByteTimeoutMs: options.firstByteTimeoutMs } : {}),
@@ -135,6 +140,9 @@ export async function resolveCustomProviderBackend(
           ...localServerCallOptions(own), // none in place of a default: loading a model has no fixed time
         });
   noteConnectedAddress(definition.id, definition.baseUrl); noteAddedProviderAddress(definition.id, definition.baseUrl ?? (definition.kind === "anthropic" ? "https://api.anthropic.com" : undefined));
+  if (provider instanceof AnthropicMessagesProvider && route?.limits !== undefined) {
+    Object.defineProperty(provider, "limits", { value: liveOverlayModelLimits(definition.id, model, route.limits), enumerable: true, configurable: true });
+  }
   // A local server states the window it really holds; the one the person wrote down for the model stays.
   if (provider instanceof ChatCompletionsCompatibleProvider && definition.baseUrl !== undefined && route?.limits?.contextTokens === undefined) {
     const limits = withServedContextWindow(provider.limits, own);

@@ -316,4 +316,63 @@ describe("what a person sees in the whole list", () => {
     await view.sees("Search: gpt-6");
     expect(marked(view.frame())).toMatch(/ OpenAI {2}\$/u);
   });
+
+  it("sorts custom proxy models right near the top above legacy Anthropic models and surfaces custom refresh results", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "omega-proxy-sort-"));
+    try {
+      writeFileSync(
+        path.join(home, "providers.json"),
+        JSON.stringify({
+          providers: [
+            {
+              id: "my-proxy",
+              label: "My Proxy",
+              kind: "openai-compatible",
+              baseUrl: "http://127.0.0.1:8317/v1",
+              apiKeyEnv: "MY_PROXY_KEY",
+              defaultModel: "local-coder-70b",
+              models: ["local-coder-70b", "custom-pro-1"],
+            },
+          ],
+        }),
+      );
+      const env = { OMEGA_HOME: home, MY_PROXY_KEY: "k" };
+      const anthropicConnected: TuiModelOption = { ...anthropic, configured: true, via: "env" };
+      const proxyOpt: TuiModelOption = {
+        vendor: "my-proxy",
+        label: "My Proxy",
+        defaultModel: "local-coder-70b",
+        configured: true,
+        via: "env",
+      };
+      const onRefresh = vi.fn(async () => "model list updated: +0 new\nLoaded 2 models from my-proxy\n  models.dev ok");
+      const { frame, stdin, sees } = picker({
+        columns: 120,
+        terminalRows: 45,
+        env,
+        options: [anthropicConnected, proxyOpt, echo],
+        currentVendor: "anthropic",
+        currentModel: VENDOR_PROFILES.anthropic.defaultModel,
+        onRefresh,
+      });
+      const rendered = frame();
+      expect(rendered).toContain("local-coder-70b");
+      expect(rendered).toContain("[proxy]");
+      const activeIdx = at(rendered, "now");
+      const proxyIdx = at(rendered, "local-coder-70b");
+      const olderAnthropicIdx = lines(rendered).findIndex(
+        (line, idx) => idx > activeIdx && line.includes("Anthropic") && !line.includes("now"),
+      );
+      expect(proxyIdx).toBeGreaterThan(activeIdx);
+      expect(olderAnthropicIdx).toBeGreaterThan(proxyIdx);
+      // Clicking "Look for new models" shows the custom proxy refresh result instead of only "+0 new".
+      stdin.write(UP);
+      stdin.write(UP);
+      await vi.waitFor(() => expect(marked(frame())).toBe("Look for new models"));
+      stdin.write("\r");
+      await sees("Loaded 2 models from my-proxy");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
 });

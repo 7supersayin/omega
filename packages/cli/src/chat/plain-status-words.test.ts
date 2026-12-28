@@ -264,6 +264,51 @@ describe("/status for a person", () => {
     expect(withAccount("ollama")).toBe("Account         Ollama");
   });
 
+  it("shows custom proxy route host and connected account/proxy counts cleanly", () => {
+    const proxyRow = rowOf("Account", {
+      forPerson: {
+        ...now,
+        account: {
+          vendor: "cliproxy",
+          isCustomProxy: true,
+          routeHost: "127.0.0.1:8317",
+          connectedCount: 3,
+          connectedProxies: 1,
+        },
+      },
+    });
+    expect(proxyRow).toBe("Account         cliproxy, custom proxy at 127.0.0.1:8317 · 3 connected accounts (1 proxy) · /model switches");
+    expect(proxyRow).not.toMatch(INNER);
+
+    const allProxies = rowOf("Account", {
+      forPerson: {
+        ...now,
+        account: {
+          vendor: "cliproxy",
+          isCustomProxy: true,
+          routeHost: "127.0.0.1:8317",
+          connectedCount: 2,
+          connectedProxies: 2,
+        },
+      },
+    });
+    expect(allProxies).toBe("Account         cliproxy, custom proxy at 127.0.0.1:8317 · 2 connected proxies · /model switches");
+
+    const customBase = rowOf("Account", {
+      forPerson: {
+        ...now,
+        account: {
+          vendor: "anthropic",
+          authMode: "apiKey",
+          routeHost: "127.0.0.1:8318",
+          connectedCount: 2,
+          connectedProxies: 0,
+        },
+      },
+    });
+    expect(customBase).toBe("Account         Anthropic, with an API key (via 127.0.0.1:8318) · 2 connected accounts · /model switches");
+  });
+
   it("says where Omega remembers, without the address of the server", () => {
     expect(rowOf("Memory", { trajectDb: memory(0) })).toBe("Memory          on, nothing saved yet");
     expect(rowOf("Memory", { trajectDb: memory(1, { recallEnabled: false }) })).toContain(

@@ -10,6 +10,7 @@
  * routes through the REAL `/model <id>` switch.
  */
 import { modelsOfOverlayProvider } from "../../connect/model-registry-providers.js";
+import { customProviderModels } from "../custom-providers/options.js";
 import { VENDOR_PROFILES, isCodexBackend } from "../../connect/backend.js";
 import { codexOfferedModels, codexSupportedModels } from "../../connect/codex-models.js";
 import { canonicalizeModelAlias, modelAliasNames } from "../../connect/model-aliases.js";
@@ -65,8 +66,11 @@ export function catalogModelsForVendor(
       : ids.filter((id) => !isModelHidden(vendor, id, registry));
   }
   if (!isConnectVendor(vendor)) {
-    // A provider from the model registry overlay (~/.omega/models.json) lists the models filed under it there.
-    return modelsOfOverlayProvider(vendor, registry);
+    // Providers from ~/.omega/models.json or ~/.omega/providers.json list their configured and discovered models here.
+    const ids = [...new Set([...modelsOfOverlayProvider(vendor, registry), ...customProviderModels(vendor, env)])];
+    return registry.hide.length === 0 && !registry.models.some((model) => model.hidden === true)
+      ? ids
+      : ids.filter((id) => !isModelHidden(vendor, id, registry));
   }
   // On the ChatGPT-account Codex backend (openai + oauth) the full OpenAI catalog does NOT apply — the
   // backend rejects everything except the Codex-supported ids. Listing gpt-5.5-pro/gpt-4o/etc. there
@@ -146,6 +150,16 @@ const ofTheAccount = new Map<string, readonly string[]>();
 
 export function rememberModelsOfAccount(vendor: string, models: readonly string[]): void {
   ofTheAccount.set(vendor, models);
+}
+
+/** Read models remembered for a vendor during this process (e.g. from /model refresh). */
+export function rememberedModelsOfAccount(vendor: string): readonly string[] | undefined {
+  return ofTheAccount.get(vendor);
+}
+
+/** Clear process-local remembered account model lists (for isolated tests). */
+export function resetModelsOfAccount(): void {
+  ofTheAccount.clear();
 }
 
 /** Whether a picked row is the custom-id sentinel (vs a real model id). */

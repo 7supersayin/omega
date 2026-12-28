@@ -119,7 +119,7 @@ export interface ModelListRefreshResult {
   /** Model ids this refresh added, per vendor (only from sources that had answered before). */
   readonly added: Readonly<Partial<Record<ConnectVendor, readonly string[]>>>;
   readonly addedCount: number;
-  readonly custom?: readonly { readonly id: string; readonly loaded?: number; readonly error?: string }[];
+  readonly custom?: readonly { readonly id: string; readonly loaded?: number; readonly added?: number; readonly error?: string }[];
   readonly sources: readonly ModelListSourceResult[];
   /** When the lists in use were last checked against the network (ms epoch), if ever. */
   readonly checkedAt?: number;
@@ -244,8 +244,7 @@ async function runRefresh(options: RefreshModelListOptions): Promise<ModelListRe
   // Every source in parallel; each settles on its own and none can reject (both callees never throw).
   const [custom, modelsDev, providerResults] = await Promise.all([
     trigger === "manual"
-      ? import("../models-registry-command.js").then(({ refreshCustomModelProviders }) =>
-          refreshCustomModelProviders({ env, fetch: fetchImpl, timeoutMs })).catch(() => [{ id: "custom", error: "Check models.json and try again." }])
+      ? refreshAllCustomProviders(env, fetchImpl, timeoutMs)
       : [],
     refreshModelsDev(env, dir, fetchImpl),
     Promise.all(
@@ -784,6 +783,59 @@ function pruneFirstSeen(
 }
 
 const SOURCES: readonly ModelListSource[] = ["models.dev", ...PROVIDER_LIST_VENDORS];
+
+/** Refresh connected custom providers from both models.json and providers.json (OpenAI-compatible and Anthropic proxies). */
+async function refreshAllCustomProviders(
+  env: NodeJS.ProcessEnv,
+  fetchImpl: typeof fetch,
+  timeoutMs: number,
+): Promise<readonly { readonly id: string; readonly loaded?: number; readonly added?: number; readonly error?: string }[]> {
+  const overlayResults = await import("../models-registry-command.js")
+    .then(({ refreshCustomModelProviders }) => refreshCustomModelProviders({ env, fetch: fetchImpl, timeoutMs }))
+    .catch(() => [{ id: "custom", error: "Check models.json and try again." }]);
+  const seen = new Set(overlayResults.map((entry) => entry.id.toLowerCase()));
+  const { loadCustomProviders: loadCustomProvidersFile } = await import("../chat/custom-providers/load.js");
+  const { rememberModelsOfAccount, rememberedModelsOfAccount } = await import("../chat/tui/model-catalog.js");
+  const fileProviders = loadCustomProvidersFile(env).filter(
+    (def) => !seen.has(def.id.toLowerCase()) && def.baseUrl !== undefined && !hasUnfilledPart(def.baseUrl),
+  );
+  const fileResults = await Promise.all(
+    fileProviders.map(async (def) => {
+      const key = def.keyless === true ? undefined : env[def.apiKeyEnv]?.trim();
+      if (def.keyless !== true && !key) return undefined;
+      const baseUrl = def.baseUrl;
+      if (baseUrl === undefined) return undefined;
+      const refusal = companyKeyRefusal(env, def.id, { address: baseUrl, added: true });
+      if (refusal !== undefined) return { id: def.id, error: `Not refreshing ${def.id}: ${refusal}` };
+      const trimmed = baseUrl.replace(/\/+$/u, "");
+      const url =
+        def.kind === "anthropic"
+          ? `${trimmed.endsWith("/v1") ? trimmed : `${trimmed}/v1`}/models?limit=1000`
+          : `${normalizeOpenAIBaseUrl(baseUrl)}/models`;
+      const headers: Record<string, string> =
+        def.kind === "anthropic"
+          ? { ...(key ? { "x-api-key": key } : {}), "anthropic-version": "2023-06-01" }
+          : key
+            ? { authorization: `Bearer ${key}` }
+            : {};
+      const body = await getJson(fetchImpl, url, headers, timeoutMs);
+      if (!body.ok) {
+        return { id: def.id, error: `Could not refresh ${def.id} (${body.reason}); kept its previous list.` };
+      }
+      const rows = dataModels(body.value);
+      if (rows === undefined) {
+        return { id: def.id, error: `Could not refresh ${def.id} (unreadable answer); kept its previous list.` };
+      }
+      const discovered = rows.map((row) => row.id);
+      const previous = new Set([def.defaultModel, ...def.models, ...(rememberedModelsOfAccount(def.id) ?? [])]);
+      const added = discovered.filter((id) => !previous.has(id)).length;
+      const merged = [...new Set([...discovered, def.defaultModel, ...def.models])].filter((id) => id.length > 0);
+      if (merged.length > 0) rememberModelsOfAccount(def.id, merged);
+      return { id: def.id, loaded: discovered.length, added };
+    }),
+  );
+  return [...overlayResults, ...fileResults.filter((entry): entry is NonNullable<typeof entry> => entry !== undefined)];
+}
 
 async function readModelListCache(dir: string): Promise<ModelListCache | undefined> {
   try {

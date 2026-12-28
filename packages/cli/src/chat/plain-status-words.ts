@@ -247,11 +247,19 @@ export interface StatusForPerson {
   /** The model has effort levels. Absent: nobody asked, and the level is named. */
   readonly hasEffort?: boolean;
   readonly effortLabel?: string | undefined;
-  /** Whose account answers, and whether it is a sign-in or a key. */
+  /** Whose account answers, whether it is a sign-in/key/proxy, and connected-account summary. */
   readonly account?:
     | {
         readonly vendor?: string | undefined;
         readonly authMode?: string | undefined;
+        /** Safe host (never credentials or query) when routed through a custom proxy or base URL. */
+        readonly routeHost?: string | undefined;
+        /** True when the active provider is a user-configured custom proxy/service. */
+        readonly isCustomProxy?: boolean | undefined;
+        /** Total connected accounts/proxies available to switch between (excluding echo). */
+        readonly connectedCount?: number | undefined;
+        /** Connected custom proxies counted within connectedCount. */
+        readonly connectedProxies?: number | undefined;
       }
     | undefined;
 }
@@ -322,9 +330,30 @@ function modelRows(status: ChatSessionStatus): readonly string[] {
 /** How the person is connected. The key itself, and the variable that holds it, are never said. */
 function accountWords(account: StatusForPerson["account"], provider: string): string {
   const vendor = account?.vendor ?? provider;
-  if (account?.authMode === "oauth") return `signed in to ${accountName(vendor)}`;
-  if (account?.authMode === "apiKey") return `${makerName(vendor)}, with an API key`;
-  return makerName(vendor);
+  const host = account?.routeHost ? nameOnScreen(account.routeHost) : undefined;
+  let base: string;
+  if (account?.isCustomProxy === true) {
+    base = host ? `${makerName(vendor)}, custom proxy at ${host}` : `${makerName(vendor)}, custom proxy`;
+  } else if (account?.authMode === "oauth") {
+    base = `signed in to ${accountName(vendor)}`;
+  } else if (account?.authMode === "apiKey") {
+    base = `${makerName(vendor)}, with an API key`;
+  } else {
+    base = makerName(vendor);
+  }
+  if (account?.isCustomProxy !== true && host !== undefined) {
+    base = `${base} (via ${host})`;
+  }
+  const total = account?.connectedCount ?? 0;
+  if (total <= 1) return base;
+  const proxies = account?.connectedProxies ?? 0;
+  const summary =
+    proxies >= total
+      ? some(total, "connected proxy", "connected proxies")
+      : proxies > 0
+        ? `${some(total, "connected account")} (${some(proxies, "proxy", "proxies")})`
+        : some(total, "connected account");
+  return `${base} · ${summary} · /model switches`;
 }
 
 function memoryWords({

@@ -726,4 +726,70 @@ describe("model registry effort constraints", () => {
     expect(levels(overlay.id, { vendor:"anthropic", overlay })).toEqual(["high"]);
     expect(levels(overlay.id, { customProvider:true, overlay:{...overlay, capabilities:{reasoningField:"none",reasoning:true}} })).toEqual([]);
   });
+
+  it("offers opt-in effort levels for custom proxy models from providers.json without sending effort until chosen", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "omega-custom-effort-"));
+    try {
+      writeFileSync(
+        path.join(dir, "providers.json"),
+        JSON.stringify({
+          providers: [
+            {
+              id: "local-proxy",
+              label: "Local Proxy",
+              kind: "openai-compatible",
+              baseUrl: "http://127.0.0.1:8317/v1",
+              apiKeyEnv: "LOCAL_PROXY_KEY",
+              defaultModel: "local-coder-70b",
+              models: ["local-coder-70b", "custom-pro-1", "my-tuned-coder-v2", "gpt-4o"],
+            },
+            {
+              id: "anthropic-proxy",
+              label: "Anthropic Proxy",
+              kind: "anthropic",
+              baseUrl: "http://127.0.0.1:8318",
+              apiKeyEnv: "ANTHROPIC_PROXY_KEY",
+              defaultModel: "claude-proxy-opus",
+              models: ["claude-proxy-opus"],
+            },
+          ],
+        }),
+      );
+      const env = { OMEGA_HOME: dir };
+      for (const id of ["local-coder-70b", "custom-pro-1", "my-tuned-coder-v2"]) {
+        const route = chatEffortRouteFor({ model: id, vendor: "local-proxy", env });
+        expect(route.customProvider).toBe(true);
+        const profile = chatModelEffortProfile(route);
+        expect(profile.levels).toEqual(["low", "medium", "high"]);
+        expect(profile.sendsWhenUnset).toBe(false);
+        expect(resolveChatEffort(settings(), profile)).toMatchObject({ level: undefined, modelDecides: true });
+        expect(resolveChatEffort(settings({ effort: "high", effortChosen: true }), profile)).toMatchObject({
+          level: "high",
+          modelDecides: false,
+        });
+      }
+      // Known non-reasoning models still have no effort levels unless overridden in models.json.
+      expect(
+        chatModelEffortProfile(chatEffortRouteFor({ model: "gpt-4o", vendor: "local-proxy", env })).levels,
+      ).toEqual([]);
+      // Anthropic custom proxy model gets effort levels and respects models.json overlay overrides.
+      writeFileSync(
+        path.join(dir, "models.json"),
+        JSON.stringify({
+          models: [
+            {
+              provider: "anthropic-proxy",
+              id: "claude-proxy-opus",
+              capabilities: { reasoning: ["low", "medium", "high", "max"] },
+            },
+          ],
+        }),
+      );
+      const anthropicRoute = chatEffortRouteFor({ model: "claude-proxy-opus", vendor: "anthropic-proxy", env });
+      expect(anthropicRoute.customProvider).toBe(true);
+      expect(chatModelEffortProfile(anthropicRoute).levels).toEqual(["low", "medium", "high", "max"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

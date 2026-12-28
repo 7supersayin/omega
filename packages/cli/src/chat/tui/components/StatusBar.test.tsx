@@ -1,4 +1,4 @@
-import { modelOnScreen } from "./StatusBar.js";
+import { modelLabel, modelOnScreen } from "./StatusBar.js";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 // Ink emits colour only when chalk detects a colour terminal, and chalk reads FORCE_COLOR once at
@@ -591,5 +591,14 @@ describe("the name of a model in the bottom line", () => {
   it("says whose free model it is", () => {
     expect(modelOnScreen({ model: "openrouter/free" })).toBe("OpenRouter free");
     expect(modelOnScreen({ model: "openai/gpt-6-luna" })).toBe("GPT 6 Luna");
+  });
+
+  it("keeps claude- prefix on custom proxy model ids while shortening known Claude families", () => {
+    expect(modelLabel("claude-proxy-opus")).toBe("claude-proxy-opus");
+    expect(modelOnScreen({ model: "claude-proxy-opus" })).toBe("claude-proxy-opus");
+    expect(modelLabel("claude-custom-1")).toBe("claude-custom-1");
+    expect(modelLabel("claude-opus-5-6")).toBe("opus-5-6");
+    expect(modelOnScreen({ model: "claude-opus-5-6" })).toBe("Opus 5.6");
+    expect(modelLabel("claude-3-5-sonnet-20241022")).toBe("3-5-sonnet-20241022");
   });
 });

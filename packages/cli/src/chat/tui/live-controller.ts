@@ -4645,7 +4645,9 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
     if (keyInstead !== undefined) handlers?.onMessage({ id: `account-${createIdentifierSuffix()}`, role: "system", text: keyInstead });
     if (payerLine !== undefined) handlers?.onMessage({ id: `payer-${createIdentifierSuffix()}`, role: "system", text: payerLine });
     const deprecated = switchOptions.automatic === true ? undefined : deprecatedModelNote(vendorForBackend(resolved.rebind.vendor), resolved.rebind.model, options.io.env ?? process.env); if (deprecated !== undefined) handlers?.onMessage({ id: `deprecated-${createIdentifierSuffix()}`, role: "system", text: deprecated });
-    void tuiHardBudget?.askWhereItRuns().then(() => { const why = tuiHardBudget?.modelNote(); if (why !== undefined) handlers?.onMessage({ id: `limit-model-${createIdentifierSuffix()}`, role: "system", text: why }); });
+    if (tuiHardBudget?.budgetUsd !== undefined) {
+      void tuiHardBudget.askWhereItRuns().then(() => { const why = tuiHardBudget?.modelNote(); if (why !== undefined) handlers?.onMessage({ id: `limit-model-${createIdentifierSuffix()}`, role: "system", text: why }); });
+    }
     if (switchOptions.automatic !== true) {
       committedLiveProvider = liveProvider;
       quarantinedAutomaticFailoverVendors.delete(resolved.rebind.vendor.trim().toLowerCase());
@@ -7467,7 +7469,19 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             const price = chatModelPrice(activeProviderId, liveProvider?.route?.providerId);
             return estimateInputPreview(input, toolRuntime.mentionSandbox, price, price === undefined ? "price unknown for this model" : undefined, options.headless === true ? {} : { forPerson: true });
           },
-          memory, operatorState, getEffortRoute: liveEffortRoute, goOnWithRoute: async (route) => {
+          memory, operatorState, getEffortRoute: liveEffortRoute,
+          getConnectedAccounts: () => {
+            const effectiveEnv = options.io.env ?? process.env;
+            const customIds = new Set(loadCustomProviders(effectiveEnv).map((entry) => entry.id.toLowerCase()));
+            const active = modelOptions().filter(
+              (option) => option.configured && option.vendor !== "echo" && option.waiting !== true,
+            );
+            return {
+              total: active.length,
+              proxies: active.filter((option) => customIds.has(option.vendor.toLowerCase())).length,
+            };
+          },
+          goOnWithRoute: async (route) => {
             const env = runningChatEnvironment(options.workspaceRoot, options.io);
             if (options.io.provider !== undefined || autoModelMode || environmentNamesRoute(env) || sameSessionRoute(liveRoute(), route)) return undefined;
             const barred = await barredRoute(route, options.workspaceRoot, env, options.io);

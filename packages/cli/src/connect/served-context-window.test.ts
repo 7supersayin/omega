@@ -310,4 +310,25 @@ describe("a chat on a local server measures against that window", () => {
     await servedContextWindowQuestion(result.provider.limits);
     expect(modelContextWindow(result.provider).tokens).toBe(16_384);
   });
+
+  it("does not probe /api/ps, /api/v0/models, or /props on authenticated custom proxies or proxy model lists", async () => {
+    answers = { "/v1/models": { data: [{ id: "local-coder-70b", owned_by: "anthropic" }] } };
+    const limits = withServedContextWindow(undefined, {
+      model: "local-coder-70b",
+      baseUrl: base,
+      apiKey: "sk-proxy",
+      customProxy: true,
+    });
+    expect(await windowOf(limits)).toBeUndefined();
+    expect(seen.map((req) => req.url)).toEqual(["/v1/models"]);
+    // Subsequent reads do not retry either.
+    expect(await windowOf(limits)).toBeUndefined();
+    expect(seen.map((req) => req.url)).toEqual(["/v1/models"]);
+
+    // Even without customProxy, a proxy-owned /v1/models list avoids /api/ps, /api/v0/models, /props noise.
+    seen = [];
+    const keylessProxy = withServedContextWindow(undefined, { model: "local-coder-70b", baseUrl: base });
+    expect(await windowOf(keylessProxy)).toBeUndefined();
+    expect(seen.map((req) => req.url)).toEqual(["/v1/models"]);
+  });
 });
