@@ -3,12 +3,12 @@
   "about": "Written by `node scripts/check-public-docs.mjs --update-lock`. Per page, per citation string, one entry per occurrence in page order: the trimmed first cited line and the first 12 hex of sha256(trimmed cited lines joined by \\n). The citation-lock check fails when the cited text changes. Re-record only after checking the citations point at what the page means.",
   "docs": {
     "README.md": {
-      "packages/core/src/azure-openai-endpoint.ts:136-142": [{ "text": "* returns a value, else `api-key` from a non-empty `apiKey`, else none (Azure then answers 401).", "sha": "f5f9d2c9a415" }],
+      "packages/core/src/azure-openai-endpoint.ts:138-144": [{ "text": "export async function azureOpenAIAuthHeaders(auth: AzureOpenAIAuth): Promise<Record<string, string>> {", "sha": "07b94c7a9bb3" }],
       "packages/core/src/framework.ts:2992-3020": [{ "text": "export async function runAgent(", "sha": "d1ce5e21a5a4" }],
-      "packages/core/src/models.ts:6993-7003": [{ "text": "summary: modelProviderConformanceSummary(options.provider.id, status)", "sha": "e3ca9be6b9a5" }],
-      "packages/core/src/models.ts:7203-7293": [{ "text": "const [name] = Object.keys(responsesOnlyOptionsSet(options));", "sha": "80d950d379b9" }],
-      "packages/core/src/runtime.ts:11698-11731": [{ "text": "messages: readonly Message[],", "sha": "d0b51a2b4a90" }],
-      "packages/core/src/runtime.ts:2448": [{ "text": "// On the default path the spec's sandbox IS the policy: validate it first (an operator who needs a floor passes sandboxFactory).", "sha": "3d1b48f66984" }]
+      "packages/core/src/models.ts:7020-7030": [{ "text": "requiredModalities: [...report.requiredModalities],", "sha": "8e4712782701" }],
+      "packages/core/src/models.ts:7245-7335": [{ "text": "}", "sha": "6911254f3a19" }],
+      "packages/core/src/runtime.ts:11894-11924": [{ "text": "}", "sha": "e9a95f73c172" }],
+      "packages/core/src/runtime.ts:2452": [{ "text": "this.executedVerifierSandboxFactory = runtimeGateOption(options, \"executedVerifierSandboxFactory\");", "sha": "9bf994d1c6af" }]
     }
   }
 }

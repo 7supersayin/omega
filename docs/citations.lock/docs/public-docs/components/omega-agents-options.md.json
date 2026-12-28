@@ -57,7 +57,7 @@
       "packages/core/src/models.ts:5267-5272": [{ "text": "...this.extraHeaders()", "sha": "2c19e88a459e" }],
       "packages/core/src/runtime-context-manager.ts:1463": [{ "text": "const replaced = priorSummary === undefined ? toSummarize : [priorSummary, ...toSummarize];", "sha": "1d3c07c7bf6d" }],
       "packages/core/src/runtime-context-manager.ts:1497-1501": [{ "text": "function fenceProgressSummary(message: Message): Message {", "sha": "ee5a2555582c" }],
-      "packages/core/src/runtime.ts:9494-9502": [{ "text": "async (kind, data) => { await this.trace.record(traceEvent(traceId, runId, kind, data)); },", "sha": "d6f8c850b380" }]
+      "packages/core/src/runtime.ts:9496-9504": [{ "text": ");", "sha": "25fdd30b0747" }]
     }
   }
 }

@@ -53,7 +53,7 @@ export async function main(root: string) {
 
 <details><summary>Source</summary>
 
-`NoopSandbox` throws on every call (`packages/core/src/sandbox.ts:647-675`), and it is what `createSandbox` builds for no policy (`packages/core/src/sandbox.ts:6755-6758`), the runtime's default sandbox factory (`packages/core/src/runtime.ts:2398-2402`).
+`NoopSandbox` throws on every call (`packages/core/src/sandbox.ts:647-675`), and it is what `createSandbox` builds for no policy (`packages/core/src/sandbox.ts:6755-6758`), the runtime's default sandbox factory (`packages/core/src/runtime.ts:2395-2399`).
 
 </details>
 
@@ -238,7 +238,7 @@ For a line a person should decide, pass a `commandApprover` next to `commandAppr
 
 <details><summary>Source</summary>
 
-`createOmegaWorkerCommandApproval` (`packages/core/src/worker-command-approval.ts:727-772`) and the refusal (`packages/core/src/sandbox.ts:1998-2017`).
+`createOmegaWorkerCommandApproval` (`packages/core/src/worker-command-approval.ts:903-948`) and the refusal (`packages/core/src/sandbox.ts:1998-2017`).
 
 </details>
 

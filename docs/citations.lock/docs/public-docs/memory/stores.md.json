@@ -4,7 +4,7 @@
   "docs": {
     "docs/public-docs/memory/stores.md": {
       "packages/cli/src/model-resolver.ts:173-185": [{ "text": "export function installDefaultMemoryEmbedder(options: ResolveDefaultEmbedderOptions = {}): void {", "sha": "7267a465e518" }],
-      "packages/core/src/runtime.ts:2424": [{ "text": "this.sessionStateAppId = this.sessionState === undefined ? undefined : ownField(options, \"sessionStateAppId\") ?? createId(\"app\");", "sha": "cf36d9cd12f2" }],
+      "packages/core/src/runtime.ts:2421": [{ "text": "this.memory = options.memory ?? new InMemoryMemoryStore({ writeGate: resolveRuntimeMemoryWriteGate(options.memoryWriteGate) ?? false });", "sha": "6ebfce41cdae" }],
       "packages/core/src/sqlite-memory-legs.ts:19-24": [{ "text": "/**", "sha": "1664577e0966" }],
       "packages/core/src/sqlite-memory-legs.ts:58-73": [{ "text": "/** Resolve the options into the store's legs, each through the same resolver the other stores use. */", "sha": "14e02fbc6a4c" }],
       "packages/core/src/sqlite.ts:1863-1877": [{ "text": "private constructor(", "sha": "ab2f2995f889" }],
@@ -66,7 +66,7 @@
       "packages/memory/src/stores/memory.ts:2996-3001": [{ "text": "readonly blockId?: string;", "sha": "7981d9b5e0d8" }],
       "packages/memory/src/stores/memory.ts:3169-3203": [{ "text": "constructor(private readonly filePath: string, private readonly options: FileMemoryStoreOptions & MemoryLocalLexicalOptions & MemoryReadLogOptions & MemoryTombstoneRetentionOptions = {}) { validateMemoryTombstoneRetention(options); filePath = pinStoreFilePath(filePath); Object.defineProperty(this, \"filePath\", { value: filePath, writable: true, enumerable: true, configurable: true }); this.rootPin = storeRootPin(path.dirname(filePath)); // the operator-configured root (it may be a symlink) is resolved once, here; every write below is named from this path and checked to lie in it", "sha": "8a79efbfde3d" }],
       "packages/memory/src/stores/memory.ts:318-341": [{ "text": "* The four operations every memory store implements. Stores with blocks, links and an operation log", "sha": "bd1e47cf9df4" }],
-      "packages/memory/src/stores/memory.ts:3200-3220": [{ "text": "if (cache !== undefined) this.selectionCacheHandle = cache;", "sha": "bef644c7126b" }],
+      "packages/memory/src/stores/memory.ts:3200-3255": [{ "text": "if (cache !== undefined) this.selectionCacheHandle = cache;", "sha": "a28e89d6baec" }],
       "packages/memory/src/stores/memory.ts:3550-3567": [{ "text": "async list(scope?: MemoryScope, options?: MemoryListOptions): Promise<MemoryRecord[]> {", "sha": "44b15ca62632" }],
       "packages/memory/src/stores/memory.ts:3569-3603": [{ "text": "* loss it produced the worst possible pairing, measured:", "sha": "2de2e1d916d8" }],
       "packages/memory/src/stores/memory.ts:3579-3596": [{ "text": "async isDurable(id: string): Promise<boolean> {", "sha": "121db1fbf87b" }],
@@ -74,7 +74,7 @@
       "packages/memory/src/stores/memory.ts:3675-3702": [{ "text": "describe(): MemoryConnectorDescriptor {", "sha": "6dd76c0e2688" }],
       "packages/memory/src/stores/memory.ts:370-376": [{ "text": "/**", "sha": "270e42ddf06f" }, { "text": "/**", "sha": "270e42ddf06f" }],
       "packages/memory/src/stores/memory.ts:3886-3912": [{ "text": "const records = (await this.listUnlogged(ownField(options, \"scope\"), { allTenants: true })).filter((record) => matchesProjectionRecord(record, options));", "sha": "83707fe0397f" }],
-      "packages/memory/src/stores/memory.ts:3976-4011": [{ "text": "...(ownField(options, \"metadata\") !== undefined ? { metadata: ownField(options, \"metadata\")! } : {})", "sha": "33bba87c8734" }],
+      "packages/memory/src/stores/memory.ts:3976-4494": [{ "text": "...(ownField(options, \"metadata\") !== undefined ? { metadata: ownField(options, \"metadata\")! } : {})", "sha": "c648faa3d361" }],
       "packages/memory/src/stores/memory.ts:4005-4040": [{ "text": "/**", "sha": "db431f7f35b6" }],
       "packages/memory/src/stores/memory.ts:4058-4111": [{ "text": "* out or was aborted (`options.signal`), which leaves nothing behind. A failed write is not retried by the", "sha": "e9032659fd46" }],
       "packages/memory/src/stores/memory.ts:4114-4116": [{ "text": "const byCreated = <T extends { readonly createdAt: string }>(entries: Iterable<T>) => [...entries].sort((a, b) => a.createdAt.localeCompare(b.createdAt));", "sha": "316992019fcf" }],

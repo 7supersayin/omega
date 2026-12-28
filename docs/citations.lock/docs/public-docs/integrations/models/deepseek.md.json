@@ -11,7 +11,7 @@
       "packages/core/src/framework.ts:4358-4364": [{ "text": "hardBudget: provider.hardBudget,", "sha": "49ecdf5c999a" }],
       "packages/core/src/framework.ts:5272-5293": [{ "text": "function runtimeRunOptionsForAgent(", "sha": "002627445a3f" }],
       "packages/core/src/framework.ts:5444-5466": [{ "text": "return output;", "sha": "b0de82526139" }],
-      "packages/core/src/model-call-deadline.ts:78-329": [{ "text": "/**", "sha": "f5c3033cd924" }, { "text": "/**", "sha": "f5c3033cd924" }],
+      "packages/core/src/model-call-deadline.ts:78-352": [{ "text": "/**", "sha": "6004f1f39308" }, { "text": "/**", "sha": "6004f1f39308" }],
       "packages/core/src/model-provider-http-error.ts:18-20": [{ "text": "export function isRetryableHttpStatus(status: number): boolean {", "sha": "2265ae4b79c8" }],
       "packages/core/src/model-provider-http-error.ts:90": [{ "text": "this.refused = isRetryableHttpStatus(status) && !(status === 429 && isSpentQuota(message, retryAfterMs));", "sha": "b2223405cae3" }],
       "packages/core/src/model-retry.ts:109-110": [{ "text": "// The words of a message that say to ask again, or not to, are in model-error-words.ts: an error that quotes nothing of", "sha": "ed323e530ccf" }],
@@ -44,11 +44,11 @@
       "packages/core/src/one-key-gateway.ts:1018-1034": [{ "text": "function oneKeyGatewayFetch(base: typeof fetch, context: GatewayFetchContext): typeof fetch {", "sha": "390cb1d79aed" }],
       "packages/core/src/one-key-gateway.ts:390-398": [{ "text": "/**", "sha": "f63dddc76ef3" }],
       "packages/core/src/one-key-gateway.ts:518-560": [{ "text": "export function oneKeyGatewayRoute(", "sha": "746d48c5fed4" }],
-      "packages/core/src/runtime.ts:10679-10682": [{ "text": "}));", "sha": "11a58a988b18" }],
-      "packages/core/src/runtime.ts:5464-5471": [{ "text": "// taken here; for any hard ledger the run cap rides as a default allowance, which the ledger lowers", "sha": "c85db49473d9" }, { "text": "// taken here; for any hard ledger the run cap rides as a default allowance, which the ledger lowers", "sha": "c85db49473d9" }],
-      "packages/core/src/runtime.ts:5464-5510": [{ "text": "// taken here; for any hard ledger the run cap rides as a default allowance, which the ledger lowers", "sha": "7da85a56a5d5" }],
-      "packages/core/src/runtime.ts:5488-5490": [{ "text": ": {}),", "sha": "cb853d998136" }],
-      "packages/core/src/runtime.ts:5491": [{ "text": "? { temperature: modelSettings.temperature }", "sha": "9a7c3f6f69ea" }],
+      "packages/core/src/runtime.ts:10681-10684": [{ "text": "const unsupported = unsupportedModalities(provider, requiredModalitiesForRequest(providerRequest));", "sha": "e4221fa25853" }],
+      "packages/core/src/runtime.ts:5466-5473": [{ "text": "const pidCap = pidDecision?.maxOutputTokens;", "sha": "1cc31a18067f" }, { "text": "const pidCap = pidDecision?.maxOutputTokens;", "sha": "1cc31a18067f" }],
+      "packages/core/src/runtime.ts:5466-5512": [{ "text": "const pidCap = pidDecision?.maxOutputTokens;", "sha": "cea1a4d09db3" }],
+      "packages/core/src/runtime.ts:5490-5492": [{ "text": "...(modelSettings?.temperature !== undefined", "sha": "be564fe14410" }],
+      "packages/core/src/runtime.ts:5493": [{ "text": "...(modelSettings?.topP !== undefined ? { topP: modelSettings.topP } : {}),", "sha": "0ee6c384c21f" }],
       "packages/core/src/spend-budget.ts:1069-1077": [{ "text": "private missingPriceDecision(providerId: string): OmegaSpendBudgetDecision {", "sha": "3d5a43eb38bb" }, { "text": "private missingPriceDecision(providerId: string): OmegaSpendBudgetDecision {", "sha": "3d5a43eb38bb" }]
     }
   }

@@ -3,7 +3,7 @@
   "about": "Written by `node scripts/check-public-docs.mjs --update-lock`. Per page, per citation string, one entry per occurrence in page order: the trimmed first cited line and the first 12 hex of sha256(trimmed cited lines joined by \\n). The citation-lock check fails when the cited text changes. Re-record only after checking the citations point at what the page means.",
   "docs": {
     "docs/public-docs/integrations/models/index.md": {
-      "packages/cli/src/chat/tui/model-catalog.ts:124-140": [{ "text": "export function ratesForVendor(vendor: string): ModelRateTable {", "sha": "11b3b70816dc" }],
+      "packages/cli/src/chat/tui/model-catalog.ts:130-146": [{ "text": "export function ratesForVendor(vendor: string): ModelRateTable {", "sha": "11b3b70816dc" }],
       "packages/cli/src/chat/turn-cost.ts:154-298": [{ "text": "/** A `vendor:` prefix, as on `vertex:gemini-3.5-flash` or `anthropic:claude-sonnet-5`. */", "sha": "e1ec2e43b9fc" }],
       "packages/cli/src/chat/turn-cost.ts:310-381": [{ "text": "/** One settled turn's price: its USD figure, or the reason it has none. */", "sha": "1c168d9f1e7e" }, { "text": "/** One settled turn's price: its USD figure, or the reason it has none. */", "sha": "1c168d9f1e7e" }],
       "packages/cli/src/connect/configured-endpoint.ts:59-110": [{ "text": "export function azureApiKeyProvider(", "sha": "c4ce6f7f9e4c" }],

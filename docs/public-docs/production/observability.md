@@ -532,7 +532,7 @@ From an Omega run's own trace, the extractors find memory reads only. The runtim
 
 <details><summary>Source</summary>
 
-The runtime's route event: `packages/core/src/runtime.ts:2511-2516`. The input and the scores: `packages/core/src/causal-attribution.ts:254-277`, `packages/core/src/causal-attribution.ts:338-529`. The extractors: `packages/core/src/causal-attribution.ts:672-821`. What the CLI reads: `packages/cli/src/attribute-command.ts:99-251`.
+The runtime's route event: `packages/core/src/runtime.ts:2508-2513`. The input and the scores: `packages/core/src/causal-attribution.ts:254-277`, `packages/core/src/causal-attribution.ts:338-529`. The extractors: `packages/core/src/causal-attribution.ts:672-821`. What the CLI reads: `packages/cli/src/attribute-command.ts:99-251`.
 
 </details>
 
@@ -553,7 +553,7 @@ A trace event is `{ id, traceId, runId, kind, timestamp, data }`; [Events and ho
 
 <details><summary>Source</summary>
 
-`TraceEvent` and `TraceEventKind` (`packages/core/src/types.ts:2539`, `packages/core/src/types.ts:2724-2731`); the `model.requested` data (`packages/core/src/runtime.ts:5462-5486`); the `tool.started` and `tool.finished` data (`packages/core/src/runtime.ts:8255-8276`, `packages/core/src/runtime.ts:8723-8732`); the hand-off message and its content (`packages/core/src/workflow.ts:3275-3299`).
+`TraceEvent` and `TraceEventKind` (`packages/core/src/types.ts:2539`, `packages/core/src/types.ts:2724-2731`); the `model.requested` data (`packages/core/src/runtime.ts:5464-5488`); the `tool.started` and `tool.finished` data (`packages/core/src/runtime.ts:8257-8278`, `packages/core/src/runtime.ts:8725-8734`); the hand-off message and its content (`packages/core/src/workflow.ts:3275-3299`).
 
 </details>
 
@@ -618,8 +618,8 @@ Future AGI is the exception: both `FI_API_KEY` and `FI_SECRET_KEY` enable automa
 
 <details><summary>Source</summary>
 
-The runtime's default (`packages/core/src/runtime.ts:2290-2295`); `resolveDefaultTraceSinkDetail`, its per-configuration cache, the in-memory copy and its bound (`packages/core/src/default-trace-sink.ts:57`, `packages/core/src/default-trace-sink.ts:196`, `packages/core/src/default-trace-sink.ts:271-309`); eviction (`packages/core/src/tracing.ts:46-88`, `packages/core/src/tracing.ts:327-340`); `teeWithDefaultTraceEgress` (`packages/core/src/default-trace-sink.ts:407-422`).
-The Future AGI sink added beside it (`packages/core/src/runtime.ts:2386`, `packages/core/src/futureagi-tracing.ts:329-336`).
+The runtime's default (`packages/core/src/runtime.ts:2287-2292`); `resolveDefaultTraceSinkDetail`, its per-configuration cache, the in-memory copy and its bound (`packages/core/src/default-trace-sink.ts:57`, `packages/core/src/default-trace-sink.ts:196`, `packages/core/src/default-trace-sink.ts:271-309`); eviction (`packages/core/src/tracing.ts:46-88`, `packages/core/src/tracing.ts:327-340`); `teeWithDefaultTraceEgress` (`packages/core/src/default-trace-sink.ts:407-422`).
+The Future AGI sink added beside it (`packages/core/src/runtime.ts:2383`, `packages/core/src/futureagi-tracing.ts:329-336`).
 
 </details>
 
@@ -762,7 +762,7 @@ pnpm --filter @omega/core test src/otel-genai-public-run-ttft-tokens.test.ts
 
 <details><summary>Source</summary>
 
-Request timing and refit (`packages/core/src/runtime.ts:5561-5562`, `packages/core/src/runtime.ts:5572-5576`, `packages/core/src/runtime.ts:6009`), output detection (`packages/core/src/runtime.ts:10698-10819`, `packages/core/src/runtime.ts:10840-10842`) and measurement before callbacks (`packages/core/src/runtime.ts:10843-10861`). The terminal-kind gate (`packages/core/src/otel-genai-spans.ts:427-431`), per-call attributes (`packages/core/src/otel-genai-spans.ts:423-463`), count validation (`packages/core/src/otel-genai-spans.ts:636-647`), provider normalization (`packages/core/src/models.ts:8879-8908`, `packages/core/src/bedrock-converse-answer.ts:192-218`, `packages/core/src/vertex-gemini-stream.ts:795-827`), usage passed through to the exporter (`packages/core/src/runtime-model-response-telemetry.ts:119-147`), OTLP number encoding (`packages/core/src/otel-export.ts:191-194`, `packages/core/src/runtime-model-response-telemetry.ts:56-57`) and the default allowlist (`packages/core/src/otel-attribute-allowlist.ts:34-66`). The keyless fixture asserts both the streamed values and their absence in the controls (`packages/core/src/otel-genai-public-run-ttft-tokens.test.ts:104-145`). Root span lookup attributes and wire trace IDs (`packages/core/src/otel-genai-spans.ts:184-185`, `packages/core/src/otel-egress.ts:934-939`).
+Request timing and refit (`packages/core/src/runtime.ts:5563-5564`, `packages/core/src/runtime.ts:5574-5578`, `packages/core/src/runtime.ts:6011`), output detection (`packages/core/src/runtime.ts:10700-10821`, `packages/core/src/runtime.ts:10843-10845`) and measurement before callbacks (`packages/core/src/runtime.ts:10846-10864`). The terminal-kind gate (`packages/core/src/otel-genai-spans.ts:427-431`), per-call attributes (`packages/core/src/otel-genai-spans.ts:423-463`), count validation (`packages/core/src/otel-genai-spans.ts:636-647`), provider normalization (`packages/core/src/models.ts:8879-8908`, `packages/core/src/bedrock-converse-answer.ts:192-218`, `packages/core/src/vertex-gemini-stream.ts:795-827`), usage passed through to the exporter (`packages/core/src/runtime-model-response-telemetry.ts:119-147`), OTLP number encoding (`packages/core/src/otel-export.ts:191-194`, `packages/core/src/runtime-model-response-telemetry.ts:56-57`) and the default allowlist (`packages/core/src/otel-attribute-allowlist.ts:34-66`). The keyless fixture asserts both the streamed values and their absence in the controls (`packages/core/src/otel-genai-public-run-ttft-tokens.test.ts:104-145`). Root span lookup attributes and wire trace IDs (`packages/core/src/otel-genai-spans.ts:184-185`, `packages/core/src/otel-egress.ts:934-939`).
 
 </details>
 
@@ -1045,7 +1045,7 @@ exported: 0, failed posts: 2, dropped: 4
 
 <details><summary>Source</summary>
 
-The retry and drop ([deliver and its failure regressions](../../../packages/core/src/otel-egress.test.ts)); the failed-run message (`packages/core/src/runtime.ts:843-847`); the tool span status ([toolSpan and the failed-tool regression](../../../packages/core/src/otel-egress.test.ts)). The test beside the example also runs it against a closed port.
+The retry and drop ([deliver and its failure regressions](../../../packages/core/src/otel-egress.test.ts)); the failed-run message (`packages/core/src/runtime.ts:840-844`); the tool span status ([toolSpan and the failed-tool regression](../../../packages/core/src/otel-egress.test.ts)). The test beside the example also runs it against a closed port.
 
 </details>
 

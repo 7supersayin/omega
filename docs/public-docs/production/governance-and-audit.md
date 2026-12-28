@@ -121,7 +121,7 @@ Pass a `signingKey` whenever someone who can write the file must not be able to 
 
 <details><summary>Source</summary>
 
-The constructors, the write path and the anchor (`packages/core/src/audit-log-store.ts:200-262`, `packages/core/src/audit-log-store.ts:346-390`); the keyed and unkeyed hashes (`packages/core/src/audit-log-store.ts:178-198`).
+The constructors, the write path and the anchor (`packages/core/src/audit-log-store.ts:201-263`, `packages/core/src/audit-log-store.ts:347-386`); the keyed and unkeyed hashes (`packages/core/src/audit-log-store.ts:179-199`).
 
 </details>
 
@@ -244,7 +244,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-`OmegaAuditLogFilter`, `OmegaAuditLogRecordOptions` and the sort (`packages/core/src/audit-log-store.ts:59-81`, `packages/core/src/audit-log-store.ts:120-176`); entry ids and the hashed fields (`packages/core/src/audit-log-store.ts:178-198`); `authorizeOmegaOperation` and its fingerprint (`packages/core/src/operation-authorization.ts:70-132`); the metadata the table sets (`packages/core/src/harness-os/syscall/table.ts:243-254`).
+`OmegaAuditLogFilter`, `OmegaAuditLogRecordOptions` and the sort (`packages/core/src/audit-log-store.ts:60-82`, `packages/core/src/audit-log-store.ts:121-177`); entry ids and the hashed fields (`packages/core/src/audit-log-store.ts:179-199`); `authorizeOmegaOperation` and its fingerprint (`packages/core/src/operation-authorization.ts:70-132`); the metadata the table sets (`packages/core/src/harness-os/syscall/table.ts:243-254`).
 
 </details>
 
@@ -279,7 +279,7 @@ A tool that declares no permissions is allowed without a check, and leaves no en
 
 <details><summary>Source</summary>
 
-The order of the checks and the refusal shape (`packages/core/src/runtime.ts:7799-8048`); one decision per grant, recorded before use (`packages/core/src/harness-os/syscall/table.ts:82-173`); the declaration boundary (`packages/core/src/harness-os/syscall/table.ts:1-28`).
+The order of the checks and the refusal shape (`packages/core/src/runtime.ts:7801-8050`); one decision per grant, recorded before use (`packages/core/src/harness-os/syscall/table.ts:82-173`); the declaration boundary (`packages/core/src/harness-os/syscall/table.ts:1-28`).
 
 </details>
 
@@ -343,7 +343,7 @@ An unkeyed ledger catches accidents, not someone who can rewrite the file. A key
 
 <details><summary>Source</summary>
 
-The entry (`packages/core/src/audit-log-store.ts:29-57`); `verifyChain` reads the file fresh (`packages/core/src/audit-log-store.ts:279-306`); the checks, the downgrade rule and the break reasons (`packages/core/src/audit-chain-verify.ts:32-36`, `packages/core/src/audit-chain-verify.ts:91-119`).
+The entry (`packages/core/src/audit-log-store.ts:30-58`); `verifyChain` reads the file fresh (`packages/core/src/audit-log-store.ts:280-307`); the checks, the downgrade rule and the break reasons (`packages/core/src/audit-chain-verify.ts:32-36`, `packages/core/src/audit-chain-verify.ts:91-119`).
 
 </details>
 
@@ -481,7 +481,7 @@ webhook posts: 0
 
 <details><summary>Source</summary>
 
-The table awaits `record` before deciding (`packages/core/src/harness-os/syscall/table.ts:125-132`); the runtime awaits the table with no guard (`packages/core/src/runtime.ts:8000-8010`); a keyed entry without a key (`packages/core/src/audit-chain-verify.ts:95-98`).
+The table awaits `record` before deciding (`packages/core/src/harness-os/syscall/table.ts:125-132`); the runtime awaits the table with no guard (`packages/core/src/runtime.ts:8002-8012`); a keyed entry without a key (`packages/core/src/audit-chain-verify.ts:95-98`).
 
 </details>
 

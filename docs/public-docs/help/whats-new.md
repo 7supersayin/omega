@@ -252,7 +252,7 @@ Studio records a run's subagent events and shows them as a tree grouped by paren
 Source:
 
 - `packages/studio-protocol/src/subagents.ts:121-161`
-- `packages/core/src/subagents.ts:2861-2878`
+- `packages/core/src/subagents.ts:2937-2954`
 - `packages/studio-ui/src/subagents/subagents-menu.ts:31-33`
 - `packages/studio-ui/src/subagents/subagent-keys.ts:5-5`
 

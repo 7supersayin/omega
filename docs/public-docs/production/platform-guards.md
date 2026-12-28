@@ -578,7 +578,7 @@ anchor edited to match: anchor invalid
 
 <details><summary>Source</summary>
 
-`packages/core/src/audit-chain-anchor.ts:5-35`, `packages/core/src/audit-chain-verify.ts:139-186`, `packages/core/src/audit-chain-verify.ts:120-137`, `packages/core/src/audit-log-store.ts:346-364`, `packages/core/src/audit-chain-anchor-offsite-witness.ts:11-56`.
+`packages/core/src/audit-chain-anchor.ts:6-36`, `packages/core/src/audit-chain-verify.ts:139-186`, `packages/core/src/audit-chain-verify.ts:120-137`, `packages/core/src/audit-log-store.ts:347-365`, `packages/core/src/audit-chain-anchor-offsite-witness.ts:11-56`.
 
 </details>
 
@@ -597,7 +597,7 @@ anchor edited to match: anchor invalid
 
 <details><summary>Source</summary>
 
-`packages/core/src/declined-write-ledger.ts:319-337`, `packages/core/src/network-isolation.ts:64-73`, `packages/core/src/audit-chain-verify.ts:144-186`, `packages/core/src/audit-chain-anchor.ts:115-138`, `packages/core/src/audit-chain-anchor-offsite-witness.ts:93-118`.
+`packages/core/src/declined-write-ledger.ts:319-337`, `packages/core/src/network-isolation.ts:64-73`, `packages/core/src/audit-chain-verify.ts:144-186`, `packages/core/src/audit-chain-anchor.ts:116-139`, `packages/core/src/audit-chain-anchor-offsite-witness.ts:93-118`.
 
 </details>
 
@@ -615,7 +615,7 @@ anchor edited to match: anchor invalid
 
 <details><summary>Source</summary>
 
-`packages/core/src/declined-write-ledger.ts:294-302`, `packages/core/src/audit-log-store.ts:346-349`, `packages/core/src/audit-chain-anchor.ts:20-31`, `packages/core/src/audit-chain-anchor-offsite-witness.ts:51-56`, `packages/core/src/capability-pack-journal-anchor.ts:517-545`, `packages/cli/src/capability-packs-command.ts:57-60`.
+`packages/core/src/declined-write-ledger.ts:294-302`, `packages/core/src/audit-log-store.ts:347-350`, `packages/core/src/audit-chain-anchor.ts:21-32`, `packages/core/src/audit-chain-anchor-offsite-witness.ts:51-56`, `packages/core/src/capability-pack-journal-anchor.ts:517-545`, `packages/cli/src/capability-packs-command.ts:57-60`.
 
 </details>
 

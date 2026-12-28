@@ -51,7 +51,7 @@
       "packages/core/src/openapi.ts:927-966": [{ "text": "function applyAuthCredential(", "sha": "6e938676d273" }, { "text": "function applyAuthCredential(", "sha": "6e938676d273" }, { "text": "function applyAuthCredential(", "sha": "6e938676d273" }],
       "packages/core/src/openapi.ts:968-987": [{ "text": "function credentialValue(", "sha": "34a6dd024fbe" }],
       "packages/core/src/openapi.ts:989-1021": [{ "text": "function runtimeCredentialBindings(executionContext: ToolExecutionContext): Readonly<Record<string, OpenApiCredentialBinding>> {", "sha": "f65cc68d562c" }],
-      "packages/core/src/runtime.ts:455-480": [{ "text": "* so an imported OpenAPI tool can authenticate its call (`openapi.ts`, `runtimeCredentialBindings`).", "sha": "97d9ecfbfb9a" }]
+      "packages/core/src/runtime.ts:452-477": [{ "text": "/**", "sha": "aa2e24b9d857" }]
     }
   }
 }

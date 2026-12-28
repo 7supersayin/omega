@@ -9,16 +9,16 @@
       "packages/core/src/delegate-society-tool.ts:196": [{ "text": "const DEFAULT_DEPTH = 2;", "sha": "c4172ae273e9" }],
       "packages/core/src/delegate-society-tool.ts:533-548": [{ "text": "if (!Number.isSafeInteger(defaultDepth) || defaultDepth < 0 || defaultDepth > bounds.maxDepth) {", "sha": "db25a71c010e" }],
       "packages/core/src/harness-os/society/scheduler.ts:231-241": [{ "text": "const overA = loadOf(a.process.id) - a.capacity;", "sha": "db0ea93678db" }],
-      "packages/core/src/society-runtime.ts:1724-1739": [{ "text": "", "sha": "c482bc7621e0" }],
-      "packages/core/src/society-runtime.ts:3128-3133": [{ "text": "const runMemberReply = <T>(memberId: string, operation: () => T): T =>", "sha": "926a989bccf8" }],
-      "packages/core/src/society-runtime.ts:4539-4547": [{ "text": "void execution.then(", "sha": "8ff661197217" }],
+      "packages/core/src/society-runtime.ts:1725-1740": [{ "text": "/**", "sha": "5cfb310aeb74" }],
+      "packages/core/src/society-runtime.ts:3133-3138": [{ "text": "if (workerProvider === undefined && options.workerExecutor === undefined && options.placeholderWorkers !== true) {", "sha": "fb30c8d3a8ba" }],
+      "packages/core/src/society-runtime.ts:4598-4606": [{ "text": "} catch (err) {", "sha": "fde2d56af07b" }],
       "packages/core/src/society-runtime.ts:532-539": [{ "text": "const DEFAULT_TERMINATION: Required<TerminationPolicy> = {", "sha": "238b85c9f523" }],
-      "packages/core/src/society-runtime.ts:6321-6323": [{ "text": "const checkWaveBudgets = (inFlightCount: number): string | undefined => {", "sha": "f324e4a394d6" }],
-      "packages/core/src/society-runtime.ts:6465-6467": [{ "text": ": memberAbortController.signal;", "sha": "92481c400c0d" }],
+      "packages/core/src/society-runtime.ts:6380-6382": [{ "text": "const nowMs = clock();", "sha": "5b8bb91316de" }],
+      "packages/core/src/society-runtime.ts:6465-6467": [{ "text": "", "sha": "5c0fab1e6b2a" }],
       "packages/core/src/society-termination-defaults.ts:51-54": [{ "text": "export function defaultSocietyMaxWallClockMs(input: SocietyWallClockDefaultInput): number {", "sha": "3672dac6afb5" }],
       "packages/core/src/society-termination-defaults.ts:94-104": [{ "text": "export function defaultSocietyWorkerWallClockMs(input: SocietyWorkerWallClockInput): number {", "sha": "338f48b26379" }],
-      "packages/core/src/subagents.ts:1111-1115": [{ "text": "const startedAt = nowIso();", "sha": "6e0ca42c3416" }, { "text": "const startedAt = nowIso();", "sha": "6e0ca42c3416" }],
-      "packages/core/src/subagents.ts:1171-1193": [{ "text": "});", "sha": "8bb52067dfa7" }]
+      "packages/core/src/subagents.ts:1187-1191": [{ "text": "const effectiveTimeoutMs = commandResult.timeoutMs ?? timeoutMs;", "sha": "e54d2eeedfc5" }, { "text": "const effectiveTimeoutMs = commandResult.timeoutMs ?? timeoutMs;", "sha": "e54d2eeedfc5" }],
+      "packages/core/src/subagents.ts:1247-1269": [{ "text": "return result;", "sha": "24df075b0235" }]
     }
   }
 }

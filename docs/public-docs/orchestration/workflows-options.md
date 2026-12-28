@@ -900,7 +900,7 @@ Pass a store as `childCheckpoints` to look up a nested run's checkpoints by chil
 
 The app passes the child checkpoint store and run id to the runner (`packages/core/src/framework.ts:2449-2450`).
 
-The inherited declaration is `packages/core/src/framework.ts:753`, `packages/core/src/workflow.ts:336-338` and `packages/core/src/types.ts:1505-1511`. The app forwards it at `packages/core/src/framework.ts:5484` and `packages/core/src/framework.ts:8111`; the runner consumes and forwards it at `packages/core/src/workflow.ts:1228-1229` and `packages/core/src/workflow.ts:3811-3819`. Agent trace ids, export parenting and tool headers are `packages/core/src/runtime.ts:2749-2750`, `packages/core/src/otel-genai-spans.ts:92-109` and `packages/core/src/trace-context/active-trace-headers.ts:83-88`.
+The inherited declaration is `packages/core/src/framework.ts:753`, `packages/core/src/workflow.ts:336-338` and `packages/core/src/types.ts:1505-1511`. The app forwards it at `packages/core/src/framework.ts:5484` and `packages/core/src/framework.ts:8111`; the runner consumes and forwards it at `packages/core/src/workflow.ts:1228-1229` and `packages/core/src/workflow.ts:3811-3819`. Agent trace ids, export parenting and tool headers are `packages/core/src/runtime.ts:2746-2747`, `packages/core/src/otel-genai-spans.ts:92-109` and `packages/core/src/trace-context/active-trace-headers.ts:83-88`.
 
 </details>
 
@@ -1353,7 +1353,7 @@ A checkpoint written before fingerprints existed has none to compare. A resume t
 
 <details><summary>Source</summary>
 
-The runner's options and defaults: `packages/core/src/workflow.ts:554-661`, `packages/core/src/runtime.ts:2366-2368`. Run, resume and the checkpoint check: `packages/core/src/workflow.ts:963-1020`, `packages/core/src/workflow.ts:4515-4528`. Budgets for tool steps: `packages/core/src/workflow.ts:4987-5047`.
+The runner's options and defaults: `packages/core/src/workflow.ts:554-661`, `packages/core/src/runtime.ts:2363-2365`. Run, resume and the checkpoint check: `packages/core/src/workflow.ts:963-1020`, `packages/core/src/workflow.ts:4515-4528`. Budgets for tool steps: `packages/core/src/workflow.ts:4987-5047`.
 
 </details>
 

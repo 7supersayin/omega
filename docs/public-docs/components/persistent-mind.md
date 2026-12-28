@@ -180,7 +180,7 @@ When your data outgrows a file, move to Postgres, Redis or another store in that
 
 <details><summary>Source</summary>
 
-`packages/core/src/unified-mind.ts:136-158`, `packages/memory/src/stores/memory.ts:317-340`, `packages/memory/src/memory-backend.ts:119-146`, `packages/core/src/brain-memory.ts:402`, `packages/core/src/sqlite-brain-memory.ts:408`.
+`packages/core/src/unified-mind.ts:136-158`, `packages/memory/src/stores/memory.ts:317-340`, `packages/memory/src/memory-backend.ts:119-146`, `packages/core/src/brain-memory.ts:407`, `packages/core/src/sqlite-brain-memory.ts:408`.
 
 </details>
 

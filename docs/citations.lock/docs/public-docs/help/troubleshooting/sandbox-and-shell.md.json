@@ -6,7 +6,7 @@
       "packages/core/src/harness-os/sandbox/local-provider.ts:140": [{ "text": "* directory let one workspace's commands read and replace another's temp files.", "sha": "47bc88108d4a" }],
       "packages/core/src/harness-os/sandbox/local-workspace-ownership.ts:48-66": [{ "text": "export async function resolveLocalWorkspaceBase(", "sha": "31d3722e33ec" }],
       "packages/core/src/personal-tools.ts:475-479": [{ "text": "const refusedLine = (input: JsonObject): CannotRun | undefined => {", "sha": "7dcc9bc98838" }],
-      "packages/core/src/runtime.ts:2398-2402": [{ "text": "/** The resolved `curiosity` option; see {@link OmegaRuntimeOptions.curiosity}. */", "sha": "2d663c264003" }],
+      "packages/core/src/runtime.ts:2395-2399": [{ "text": "private readonly availabilityExemptForgeTools = new Map<string, ToolDefinition>();", "sha": "7a0b16769a9b" }],
       "packages/core/src/sandbox-linux-landlock.ts:65-99": [{ "text": "const UNIX_SOCKET_FILTER_LINES = [", "sha": "07d4b090bd5f" }],
       "packages/core/src/sandbox-network-confinement.ts:168-283": [{ "text": "export function probeSandboxNetworkNamespace(): SandboxNetworkNamespaceProbe {", "sha": "d5b1b75b5e73" }],
       "packages/core/src/sandbox-network-confinement.ts:327-330": [{ "text": "export function sandboxNetworkRefusedError(plan: SandboxNetworkConfinement): Error {", "sha": "0117b3fea27f" }],
@@ -37,7 +37,7 @@
       "packages/core/src/sandbox.ts:7322-7390": [{ "text": "}", "sha": "d164beba1c33" }],
       "packages/core/src/sandbox.ts:8283-8302": [{ "text": "async function assertCommandEndedAndSnapshotsUnchanged(", "sha": "04612c4bbfdb" }],
       "packages/core/src/terminal-exec-command.ts:264-270": [{ "text": "export function terminalExecShellLineRefusal(line: string, construct: TerminalExecShellConstruct): string {", "sha": "f9ecfef33f9f" }],
-      "packages/core/src/worker-command-approval.ts:727-772": [{ "text": "const step = (ch === \"|\" && command[i + 1] === \"|\") || (ch === \"&\" && command[i + 1] === \"&\") ? 2 : 1;", "sha": "734877d17d4c" }]
+      "packages/core/src/worker-command-approval.ts:903-948": [{ "text": "*/", "sha": "e0e932d5f557" }]
     }
   }
 }

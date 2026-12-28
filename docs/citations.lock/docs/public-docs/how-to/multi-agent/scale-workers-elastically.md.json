@@ -6,14 +6,14 @@
       "examples/docs/how-to/multi-agent/hma2/elastic-workers.test.ts:73-146": [{ "text": "test(\"the circuit breaker stops after three rounds in which every worker failed\", async (t) => {", "sha": "bd42bd416e5e" }],
       "packages/core/src/elastic-society.ts:118-128": [{ "text": "/**", "sha": "d681faa892fe" }],
       "packages/core/src/elastic-society.ts:186-203": [{ "text": "/** Run N async thunks with at most `limit` in flight; returns results in input order (failures captured per-item). */", "sha": "fb64019134cf" }],
-      "packages/core/src/elastic-society.ts:241-495": [{ "text": "export async function runElasticSociety(options: ElasticSocietyOptions): Promise<ElasticSocietyResult> {", "sha": "6b8d7135cda4" }],
-      "packages/core/src/elastic-society.ts:263-492": [{ "text": "const stopIfAborted = (roundsRun: number): boolean => {", "sha": "0a350ed74f31" }],
+      "packages/core/src/elastic-society.ts:241-551": [{ "text": "export async function runElasticSociety(options: ElasticSocietyOptions): Promise<ElasticSocietyResult> {", "sha": "9269c5c35b7f" }],
+      "packages/core/src/elastic-society.ts:263-548": [{ "text": "const stopIfAborted = (roundsRun: number): boolean => {", "sha": "6e0546ba55d3" }],
       "packages/core/src/elastic-society.ts:293-300": [{ "text": "const replicate = units.length < minMembers;", "sha": "c52dd24748cb" }],
-      "packages/core/src/elastic-society.ts:309-425": [{ "text": "// FORK — solve units in PARALLEL (bounded concurrency), each isolated; a member failure is captured, not fatal.", "sha": "3b0c7329440a" }],
+      "packages/core/src/elastic-society.ts:309-481": [{ "text": "// FORK — solve units in PARALLEL (bounded concurrency), each isolated; a member failure is captured, not fatal.", "sha": "695afdd5e08f" }],
       "packages/core/src/elastic-society.ts:44-52": [{ "text": "/** One independent unit of parallel work the society will assign to a member. */", "sha": "ef8fde8def3a" }],
       "packages/core/src/society-tree.ts:1780-1815": [{ "text": "", "sha": "83ab5c58ca1e" }],
-      "packages/core/src/society-tree.ts:2119-2160": [{ "text": "coordWeight: 0.5,", "sha": "09553da9fc75" }],
-      "packages/core/src/society-tree.ts:2442-2451": [{ "text": "* ```", "sha": "d01a33e55f50" }],
+      "packages/core/src/society-tree.ts:2122-2163": [{ "text": "if (growth.kind !== \"none\") {", "sha": "f03b29497f61" }],
+      "packages/core/src/society-tree.ts:2445-2454": [{ "text": "export async function runSocietyTree(", "sha": "43fb7b20b56b" }],
       "packages/core/src/society-tree.ts:908-926": [{ "text": "/**", "sha": "c64d55fae2ef" }]
     }
   }

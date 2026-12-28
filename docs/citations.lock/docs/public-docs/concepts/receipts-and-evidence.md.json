@@ -5,11 +5,11 @@
     "docs/public-docs/concepts/receipts-and-evidence.md": {
       "packages/agent-harness/src/agent/governance.ts:100": [{ "text": "? new FileOmegaAuditLogStore(join(options.auditDir, \"syscall-audit.json\"))", "sha": "7518cc46c62a" }],
       "packages/cli/src/audit-command.ts:67-73": [{ "text": "out.write(", "sha": "8069029a3e2e" }],
-      "packages/core/src/audit-chain-anchor.ts:65-67": [{ "text": "/** Where the anchor for a given ledger file lives. Separate file: truncating the ledger cannot reach it. */", "sha": "04900b8a5e56" }],
+      "packages/core/src/audit-chain-anchor.ts:66-68": [{ "text": "export function auditChainAnchorPath(ledgerPath: string): string {", "sha": "2e4346fb4e63" }],
       "packages/core/src/audit-chain-verify.ts:95-103": [{ "text": "// A keyed (hmac) entry CANNOT be trusted without the key — treat as a break rather than silently passing.", "sha": "cea367739232" }],
-      "packages/core/src/audit-log-store.ts:243": [{ "text": "/** `signingKey` keys the chain with HMAC (insider-tamper-evident). Omit for the legacy unkeyed sha256 chain. */", "sha": "e63b4ebf25d9" }],
-      "packages/core/src/audit-log-store.ts:274-306": [{ "text": "", "sha": "a2de92c14470" }],
-      "packages/core/src/audit-log-store.ts:38-50": [{ "text": "*/", "sha": "0a33bb6f935c" }],
+      "packages/core/src/audit-log-store.ts:244": [{ "text": "constructor(private readonly filePath: string, private readonly signingKey?: Buffer) {}", "sha": "f70b6ad19edc" }],
+      "packages/core/src/audit-log-store.ts:275-307": [{ "text": "/**", "sha": "c488bb5908a9" }],
+      "packages/core/src/audit-log-store.ts:39-51": [{ "text": "readonly previousHash?: string | null;", "sha": "59f1bb05d748" }],
       "packages/core/src/harness-os/promotion/engine.ts:269-290": [{ "text": "if (!Array.isArray(customRules)) {", "sha": "bc208e46aba8" }],
       "packages/core/src/harness-os/promotion/engine.ts:362-369": [{ "text": "function deriveDecision(", "sha": "0b3b1d8e2ddf" }],
       "packages/core/src/harness-os/promotion/rules.ts:140-195": [{ "text": "/**", "sha": "6db057fb9324" }],
@@ -36,7 +36,7 @@
       "packages/memory/src/contracts.ts:594": [{ "text": "enforceGroundTruthContract(input.contract, verifier, checks);", "sha": "9f04a84a1ce4" }],
       "packages/memory/src/event-log/event-log.ts:376-436": [{ "text": "verifyChain(): MemoryChainVerification {", "sha": "0ab2d3de78b8" }],
       "packages/memory/src/event-log/hash-chain.ts:1-7": [{ "text": "/**", "sha": "09c4f74382ac" }],
-      "packages/memory/src/event-log/hash-chain.ts:38-60": [{ "text": "/** {@link verifyMemoryChain} for a caller that let the content of the events go: `contentHash` gives what {@link computeEventHash} gave for it. */", "sha": "853a195e9ce3" }],
+      "packages/memory/src/event-log/hash-chain.ts:103-106": [{ "text": "/** Recompute the hash chain over `events` (append order) and report the first break, if any. */", "sha": "e60c476655ad" }],
       "packages/memory/src/event-log/types.ts:18-25": [{ "text": "export type MemoryEventKind =", "sha": "f94697186abf" }]
     }
   }

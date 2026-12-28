@@ -15,8 +15,8 @@
       "packages/core/src/openapi.ts:590-617": [{ "text": "async function executeOpenApiPage(", "sha": "0273074e10c8" }],
       "packages/core/src/openapi.ts:927": [{ "text": "function applyAuthCredential(", "sha": "7b80a6481c24" }],
       "packages/core/src/openapi.ts:989-997": [{ "text": "function runtimeCredentialBindings(executionContext: ToolExecutionContext): Readonly<Record<string, OpenApiCredentialBinding>> {", "sha": "71a309580b74" }],
-      "packages/core/src/runtime.ts:448-466": [{ "text": "capped: characters >= MODEL_REQUEST_TELEMETRY_MAX_CHARACTERS", "sha": "99ef9a39823c" }],
-      "packages/core/src/runtime.ts:5744-5756": [{ "text": "structuredTool === undefined &&", "sha": "5a6a280a0cd0" }]
+      "packages/core/src/runtime.ts:445-463": [{ "text": "", "sha": "367cb2a59d8c" }],
+      "packages/core/src/runtime.ts:5746-5758": [{ "text": "toolGuidance.nonReadOnlyActionCalls > 0 &&", "sha": "75f004017b0f" }]
     }
   }
 }

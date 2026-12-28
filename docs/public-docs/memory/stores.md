@@ -136,7 +136,7 @@ Each store takes its options when it is built. [Full reference](../reference/mem
 
 <details><summary>Source</summary>
 
-`packages/memory/src/stores/memory.ts:370-376`, `packages/memory/src/stores/memory.ts:2424-2460`, `packages/memory/src/stores/memory.ts:3200-3220`, `packages/memory/src/stores/memory.ts:10164-10173`, `packages/memory/src/temporal/source-time-envelope.ts:5-47`, `packages/memory/src/temporal/envelope.ts:187-192`, `packages/memory/src/temporal/types.ts:66`.
+`packages/memory/src/stores/memory.ts:370-376`, `packages/memory/src/stores/memory.ts:2424-2460`, `packages/memory/src/stores/memory.ts:3200-3255`, `packages/memory/src/stores/memory.ts:10164-10173`, `packages/memory/src/temporal/source-time-envelope.ts:5-47`, `packages/memory/src/temporal/envelope.ts:187-192`, `packages/memory/src/temporal/types.ts:66`.
 
 </details>
 
@@ -1007,7 +1007,7 @@ Serves the embedding, BM25 and graph legs from SQLite. It implements `MemoryStor
 
 <details><summary>Source</summary>
 
-The capability flags: `packages/memory/src/stores/memory.ts:2777-2798`, `packages/memory/src/stores/memory.ts:3675-3702`, `packages/core/src/sqlite.ts:488-506`, `packages/memory/src/backends/memory-sqlite-vector.ts:218-235`. The default store: `packages/core/src/runtime.ts:2424`. The file document: `packages/memory/src/stores/memory.ts:4115-4127`; one read per instance: `packages/memory/src/stores/memory.ts:4005-4040`; `isDurable`: `packages/memory/src/stores/memory.ts:3579-3596`; `checkMemoryDurability`: `packages/memory/src/stores/memory.ts:10743-10750`. The vector store's `put`, `delete` and search: `packages/memory/src/backends/memory-sqlite-vector.ts:237-315`.
+The capability flags: `packages/memory/src/stores/memory.ts:2777-2798`, `packages/memory/src/stores/memory.ts:3675-3702`, `packages/core/src/sqlite.ts:488-506`, `packages/memory/src/backends/memory-sqlite-vector.ts:218-235`. The default store: `packages/core/src/runtime.ts:2421`. The file document: `packages/memory/src/stores/memory.ts:4115-4127`; one read per instance: `packages/memory/src/stores/memory.ts:4005-4040`; `isDurable`: `packages/memory/src/stores/memory.ts:3579-3596`; `checkMemoryDurability`: `packages/memory/src/stores/memory.ts:10743-10750`. The vector store's `put`, `delete` and search: `packages/memory/src/backends/memory-sqlite-vector.ts:237-315`.
 
 </details>
 
@@ -1061,7 +1061,7 @@ A writer waits at most 30 seconds for the lock, and a lock whose holder stopped 
 
 <details><summary>Source</summary>
 
-The write inside the lock: `packages/memory/src/stores/memory.ts:4058-4111`. The reload on read: `packages/memory/src/stores/memory.ts:3976-4011`. Adopting the file's current document: `packages/memory/src/stores/memory.ts:4162-4188`. The lock file, temporary path, time limits and `MemoryFileLockError`: `packages/memory/src/memory-file-lock.ts:54-109`, `packages/memory/src/memory-file-lock.ts:272-319`. The stale read is checked by `examples/docs/memory/stores/concurrent-writers.test.ts`.
+The write inside the lock: `packages/memory/src/stores/memory.ts:4058-4111`. The reload on read: `packages/memory/src/stores/memory.ts:3976-4494`. Adopting the file's current document: `packages/memory/src/stores/memory.ts:4162-4188`. The lock file, temporary path, time limits and `MemoryFileLockError`: `packages/memory/src/memory-file-lock.ts:54-109`, `packages/memory/src/memory-file-lock.ts:272-319`. The stale read is checked by `examples/docs/memory/stores/concurrent-writers.test.ts`.
 
 </details>
 

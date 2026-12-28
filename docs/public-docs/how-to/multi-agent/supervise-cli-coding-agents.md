@@ -124,7 +124,7 @@ export function compareRuns(baseline: SubagentSessionRecord, candidate: Subagent
 
 <details><summary>Source</summary>
 
-A run's working directory, time limit and environment (`packages/core/src/subagents.ts:1030-1040`), and the sandbox root it runs in (`packages/core/src/sandbox.ts:1161-1162`); a session's time limit and store (`packages/core/src/subagents.ts:782-894`); the status of a finished run (`packages/core/src/subagents.ts:1111-1115`); the comparison and its timing default (`packages/core/src/subagents.ts:1807-1835`, `packages/core/src/subagents.ts:2020-2042`, `packages/core/src/subagents.ts:1922-1925`).
+A run's working directory, time limit and environment (`packages/core/src/subagents.ts:1106-1116`), and the sandbox root it runs in (`packages/core/src/sandbox.ts:1161-1162`); a session's time limit and store (`packages/core/src/subagents.ts:858-970`); the status of a finished run (`packages/core/src/subagents.ts:1187-1191`); the comparison and its timing default (`packages/core/src/subagents.ts:1883-1911`, `packages/core/src/subagents.ts:2096-2118`, `packages/core/src/subagents.ts:1998-2001`).
 
 </details>
 
@@ -197,7 +197,7 @@ OPENAI_API_KEY="<your key>" node --import tsx --experimental-loader ./examples/d
 
 <details><summary>Source</summary>
 
-The task goes to the command's stdin, and the command runs through the sandbox (`packages/core/src/subagents.ts:1039`, `packages/core/src/subagents.ts:1107`); `confineShell` and `extraWritablePaths` apply to those commands (`packages/core/src/sandbox.ts:549-570`); the real-CLI profile is run against a stand-in in `examples/docs/how-to/multi-agent/hma2/real-coding-cli.test.ts`. `cancel` (`packages/core/src/subagents.ts:916-937`); the CLI's exit codes (`packages/cli/src/subagent-command.ts:161`, `packages/cli/src/subagent-command.ts:230`, `packages/cli/src/subagent-command.ts:457`), tested in `examples/cookbook/52-supervise-cli-subagents/index.test.mjs:115-138`; recovery, tested in `examples/cookbook/52-supervise-cli-subagents/index.test.mjs:140-191`.
+The task goes to the command's stdin, and the command runs through the sandbox (`packages/core/src/subagents.ts:1115`, `packages/core/src/subagents.ts:1183`); `confineShell` and `extraWritablePaths` apply to those commands (`packages/core/src/sandbox.ts:549-570`); the real-CLI profile is run against a stand-in in `examples/docs/how-to/multi-agent/hma2/real-coding-cli.test.ts`. `cancel` (`packages/core/src/subagents.ts:992-1013`); the CLI's exit codes (`packages/cli/src/subagent-command.ts:161`, `packages/cli/src/subagent-command.ts:230`, `packages/cli/src/subagent-command.ts:457`), tested in `examples/cookbook/52-supervise-cli-subagents/index.test.mjs:115-138`; recovery, tested in `examples/cookbook/52-supervise-cli-subagents/index.test.mjs:140-191`.
 
 </details>
 
@@ -225,7 +225,7 @@ More errors are listed under [Societies and subagents](../../help/troubleshootin
 
 <details><summary>Source</summary>
 
-The variables a sandbox with `inheritEnv: false` passes (`packages/core/src/sandbox.ts:7163-7199`); a program that cannot start (`packages/core/src/subagents.ts:1171-1193`); the failed and timed-out sessions, tested in `examples/docs/how-to/multi-agent/hma2/supervise-coding-agent.test.ts:57-86`.
+The variables a sandbox with `inheritEnv: false` passes (`packages/core/src/sandbox.ts:7163-7199`); a program that cannot start (`packages/core/src/subagents.ts:1247-1269`); the failed and timed-out sessions, tested in `examples/docs/how-to/multi-agent/hma2/supervise-coding-agent.test.ts:57-86`.
 
 </details>
 

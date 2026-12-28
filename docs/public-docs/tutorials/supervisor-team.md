@@ -91,7 +91,7 @@ Where each pattern you know lands on this page:
 
 LangGraph: [`Send` in the graph API](https://docs.langchain.com/oss/javascript/langgraph/graph-api), checked 2026-09-25; [hierarchical agent teams](https://github.com/langchain-ai/langgraph/blob/main/examples/multi_agent/hierarchical_agent_teams.ipynb), an archived notebook, checked 2026-09-30. Deep Agents: [subagents](https://docs.langchain.com/oss/javascript/deepagents/subagents) and [a hierarchical example](https://github.com/langchain-ai/deepagentsjs/tree/main/examples/hierarchical), checked 2026-09-30. LangChain: [the subagents tutorial](https://docs.langchain.com/oss/javascript/langchain/multi-agent/subagents-personal-assistant), checked 2026-09-30.
 
-A member's prompt is built by the runtime from its subtask (`packages/core/src/society-runtime.ts:4357-4363`), and the planner is offered the six subtask roles (`packages/core/src/society-runtime.ts:3335-3345`).
+A member's prompt is built by the runtime from its subtask (`packages/core/src/society-runtime.ts:4404-4410`), and the planner is offered the six subtask roles (`packages/core/src/society-runtime.ts:3340-3350`).
 
 </details>
 
@@ -202,7 +202,7 @@ The test checks what the lead was shown: one tool, `omega_handoff`, whose `agent
 
 <details><summary>Source</summary>
 
-`omega_handoff` is offered only to an agent with `handoffs` (`packages/core/src/runtime.ts:4893-4898`). The routing loop, the `maxHandoffs` default, the carried history and input, and `handoffChain`: `packages/core/src/framework.ts:1909-2063`.
+`omega_handoff` is offered only to an agent with `handoffs` (`packages/core/src/runtime.ts:4895-4900`). The routing loop, the `maxHandoffs` default, the carried history and input, and `handoffChain`: `packages/core/src/framework.ts:1909-2063`.
 
 </details>
 
@@ -322,7 +322,7 @@ In Deep Agents, the supervisor's model calls `task()` for each piece of work it 
 
 Deep Agents: [subagents](https://docs.langchain.com/oss/javascript/deepagents/subagents), checked 2026-09-30.
 
-The tool, its defaults and its input schema: `packages/core/src/delegate-society-tool.ts:490-531`, `packages/core/src/delegate-society-tool.ts:1204-1275`. The planner's message and the role list: `packages/core/src/society-runtime.ts:3333-3345`. The plan becomes waves: `packages/core/src/society-runtime.ts:3405-3409`. One subtask at a time by default: `packages/core/src/society-runtime.ts:3079`. A member's prompt and what it is sent: `packages/core/src/society-runtime.ts:4269-4287`, `packages/core/src/society-runtime.ts:4357-4375`. The notice and where the runtime applies it: `packages/core/src/society-answer-qualification.ts:389-391`, `packages/core/src/runtime.ts:9920-9923`. Tested in `examples/cookbook/48-delegate-to-society-tool/index.test.mjs` and this tutorial's `checkpoints.test.ts`.
+The tool, its defaults and its input schema: `packages/core/src/delegate-society-tool.ts:490-531`, `packages/core/src/delegate-society-tool.ts:1204-1275`. The planner's message and the role list: `packages/core/src/society-runtime.ts:3338-3350`. The plan becomes waves: `packages/core/src/society-runtime.ts:3410-3414`. One subtask at a time by default: `packages/core/src/society-runtime.ts:3084`. A member's prompt and what it is sent: `packages/core/src/society-runtime.ts:4316-4334`, `packages/core/src/society-runtime.ts:4404-4422`. The notice and where the runtime applies it: `packages/core/src/society-answer-qualification.ts:389-391`, `packages/core/src/runtime.ts:9922-9925`. Tested in `examples/cookbook/48-delegate-to-society-tool/index.test.mjs` and this tutorial's `checkpoints.test.ts`.
 
 </details>
 
@@ -412,7 +412,7 @@ A proposal admission rejects (3 and 5 here) counts as a delegation that did not 
 
 <details><summary>Source</summary>
 
-The specialist roles and the fan-out input: `packages/core/src/delegate-society-tool.ts:161-168`, `packages/core/src/delegate-society-tool.ts:1283-1363`. The one-delegation check: `packages/core/src/delegate-society-tool.ts:665-672`. Single and rejected proposals: `packages/core/src/delegate-society-tool.ts:1410-1420`, `packages/core/src/delegate-society-tool.ts:1441-1461`, and the `ok` each returns: `packages/core/src/delegate-society-tool.ts:1921-1925`. What admission accepts as a criterion: `packages/core/src/society-criterion-contract.ts:87-91`. The verifier matches tool evidence and runs only when configured: `packages/core/src/society-runtime.ts:2044-2053`, `packages/core/src/society-runtime.ts:4564`; without it, a quoted criterion is checked against the member's answer: `packages/core/src/society-runtime.ts:4590-4616`; its receipts join the result only then: `packages/core/src/delegate-society-tool.ts:1093-1096`. Which results count as a failed delegation: `packages/core/src/society-answer-qualification.ts:273-277`. Workspace isolation: `packages/core/src/delegate-society-tool.ts:1524-1535`.
+The specialist roles and the fan-out input: `packages/core/src/delegate-society-tool.ts:161-168`, `packages/core/src/delegate-society-tool.ts:1283-1363`. The one-delegation check: `packages/core/src/delegate-society-tool.ts:665-672`. Single and rejected proposals: `packages/core/src/delegate-society-tool.ts:1410-1420`, `packages/core/src/delegate-society-tool.ts:1441-1461`, and the `ok` each returns: `packages/core/src/delegate-society-tool.ts:1921-1925`. What admission accepts as a criterion: `packages/core/src/society-criterion-contract.ts:87-91`. The verifier matches tool evidence and runs only when configured: `packages/core/src/society-runtime.ts:2045-2054`, `packages/core/src/society-runtime.ts:4623`; without it, a quoted criterion is checked against the member's answer: `packages/core/src/society-runtime.ts:4649-4675`; its receipts join the result only then: `packages/core/src/delegate-society-tool.ts:1093-1096`. Which results count as a failed delegation: `packages/core/src/society-answer-qualification.ts:273-277`. Workspace isolation: `packages/core/src/delegate-society-tool.ts:1524-1535`.
 
 </details>
 
@@ -485,7 +485,7 @@ LangChain's budgets are model-call and tool-call limits per run or thread, and i
 
 LangChain: [built-in middleware](https://docs.langchain.com/oss/python/langchain/middleware/built-in), checked 2026-09-27.
 
-The runtime enables a hard budget when `spendBudget` is present and its mode is omitted or `block` (`packages/core/src/runtime.ts:3261`). It checks the listed tools' nested-model metadata and refuses a nested-model tool whose ledger id does not match the task's hard-budget ledger (`packages/core/src/runtime.ts:4028-4041`). When a society finds a shared ledger among its configured providers, it rejects a non-free provider bound to a different ledger or no ledger (`packages/core/src/society-runtime.ts:2898-2907`). The ledger and the bound provider: [Shared ledgers](../production/cost-and-budgets.md#shared-ledgers).
+The runtime enables a hard budget when `spendBudget` is present and its mode is omitted or `block` (`packages/core/src/runtime.ts:3258`). It checks the listed tools' nested-model metadata and refuses a nested-model tool whose ledger id does not match the task's hard-budget ledger (`packages/core/src/runtime.ts:4025-4038`). When a society finds a shared ledger among its configured providers, it rejects a non-free provider bound to a different ledger or no ledger (`packages/core/src/society-runtime.ts:2899-2908`). The ledger and the bound provider: [Shared ledgers](../production/cost-and-budgets.md#shared-ledgers).
 
 </details>
 
@@ -573,7 +573,7 @@ The test checks that the root's tabulating member was sent both teams' quotes, a
 
 <details><summary>Source</summary>
 
-The tree's options and its deadline: `packages/core/src/society-tree.ts:2442-2537`. Seeded teams and their depth: `packages/core/src/society-tree.ts:2637-2654`. Child teams run at the same time: `packages/core/src/society-tree.ts:1813-1815`. A failed check comes first when the tree decides to grow: `packages/core/src/society-tree.ts:1369-1371`. The helper's goal: `packages/core/src/society-tree.ts:2149-2151`. The join and the check after it: `packages/core/src/society-tree.ts:2243-2263`. The same tree, with a vendor choice: [Society tree and elastic workers](../../../examples/cookbook/49-society-tree-and-elastic-workers/README.md).
+The tree's options and its deadline: `packages/core/src/society-tree.ts:2445-2540`. Seeded teams and their depth: `packages/core/src/society-tree.ts:2640-2657`. Child teams run at the same time: `packages/core/src/society-tree.ts:1813-1815`. A failed check comes first when the tree decides to grow: `packages/core/src/society-tree.ts:1369-1371`. The helper's goal: `packages/core/src/society-tree.ts:2152-2154`. The join and the check after it: `packages/core/src/society-tree.ts:2246-2266`. The same tree, with a vendor choice: [Society tree and elastic workers](../../../examples/cookbook/49-society-tree-and-elastic-workers/README.md).
 
 </details>
 
@@ -832,7 +832,7 @@ The tests for both solutions are in `examples/docs/tutorials/supervisor-team/cha
 >
 <details><summary>Source</summary>
 
-The tool's risk: `packages/core/src/delegate-society-tool.ts:602-605`. The default threshold: `packages/core/src/runtime.ts:2461`. A member is an agent that gets the `ask_member` tool: `packages/core/src/society-runtime.ts:4248-4303`, because `askMember` is on by default and this tool does not turn it off: `packages/core/src/delegate-society-tool.ts:243-250`, `packages/core/src/society-member-ask.ts:80`. It runs through `runAgent` with a provider and the lead's approval settings when `memberApproval` carries them: `packages/core/src/society-runtime.ts:4438-4465`, `packages/core/src/society-runtime.ts:7656-7663`. One subtask at a time by default: `packages/core/src/society-runtime.ts:3079`; fan-out admission passes its width: `packages/core/src/delegate-society-tool.ts:844-845`. The criterion verifier: `packages/core/src/society-runtime.ts:2044-2053`, `packages/core/src/society-runtime.ts:4564-4616`. The charter's step and token budgets are enforced on each node (`packages/core/src/society-tree.ts:1920-1957`, `packages/core/src/society-tree.ts:2322-2328`); a helper gets half (`packages/core/src/society-tree.ts:2148-2156`), and an uncountable executor is refused (`packages/core/src/society-tree.ts:2480-2486`). Member approval settings are forwarded (`packages/core/src/delegate-society-tool.ts:376-380`, `packages/core/src/delegate-society-tool.ts:841`). The hard-budget switch: `packages/core/src/runtime.ts:3261`. Which results count as a failed delegation: `packages/core/src/society-answer-qualification.ts:273-277`.
+The tool's risk: `packages/core/src/delegate-society-tool.ts:602-605`. The default threshold: `packages/core/src/runtime.ts:2458`. A member is an agent that gets the `ask_member` tool: `packages/core/src/society-runtime.ts:4295-4350`, because `askMember` is on by default and this tool does not turn it off: `packages/core/src/delegate-society-tool.ts:243-250`, `packages/core/src/society-member-ask.ts:80`. It runs through `runAgent` with a provider and the lead's approval settings when `memberApproval` carries them: `packages/core/src/society-runtime.ts:4485-4512`, `packages/core/src/society-runtime.ts:7739-7746`. One subtask at a time by default: `packages/core/src/society-runtime.ts:3084`; fan-out admission passes its width: `packages/core/src/delegate-society-tool.ts:844-845`. The criterion verifier: `packages/core/src/society-runtime.ts:2045-2054`, `packages/core/src/society-runtime.ts:4623-4675`. The charter's step and token budgets are enforced on each node (`packages/core/src/society-tree.ts:1920-1957`, `packages/core/src/society-tree.ts:2325-2331`); a helper gets half (`packages/core/src/society-tree.ts:2151-2159`), and an uncountable executor is refused (`packages/core/src/society-tree.ts:2483-2489`). Member approval settings are forwarded (`packages/core/src/delegate-society-tool.ts:376-380`, `packages/core/src/delegate-society-tool.ts:841`). The hard-budget switch: `packages/core/src/runtime.ts:3258`. Which results count as a failed delegation: `packages/core/src/society-answer-qualification.ts:273-277`.
 
 </details>
 
