@@ -1,8 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { assessModelSwitchCost, persistSwitchOutcome, startTuiModelSwitch, typedModelName } from "./model-switch-action.js";
+import { assessModelSwitchCost, persistSwitchOutcome, saveKeptModel, startTuiModelSwitch, typedModelName } from "./model-switch-action.js";
 import type { UsageVolume } from "../model-cost.js";
 
 describe("startTuiModelSwitch", () => {
@@ -206,5 +206,49 @@ describe("the model that is chosen while none is in use", () => {
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
+  });
+});
+
+describe("saveKeptModel", () => {
+  const switchModel = vi.fn(async () => ({ ok: true as const, vendor: "openai", model: "gpt-4o", providerId: "gpt-4o" }));
+  const inUse = { vendor: "openai", providerId: "gpt-4o" };
+  type Args = Parameters<typeof saveKeptModel>;
+  const saved = (controller: Args[0], status: Args[1], vendor: string, isTaken = false) => {
+    const root = mkdtempSync(path.join(tmpdir(), "omega-kept-model-"));
+    const read = (file: string): unknown => {
+      if (!existsSync(file)) return undefined;
+      const { backend, model } = JSON.parse(readFileSync(file, "utf8")) as { backend?: string; model?: string };
+      return `${backend} ${model}`;
+    };
+    try {
+      const home = path.join(root, "home");
+      const persist = { workspaceRoot: path.join(root, "ws"), ...(isTaken ? { savesFor: "person" as const, env: { OMEGA_HOME: home } } : {}) };
+      const isSaved = saveKeptModel(controller, status, vendor, "gpt-4o", persist);
+      return { isSaved, project: read(path.join(root, "ws", ".omega", "chat.config.json")), person: read(path.join(home, "config.json")) };
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+  const nothing = { isSaved: false, project: undefined, person: undefined };
+
+  it("saves the model in use without a switch, and turns automatic model choice off as a switch does", () => {
+    const setAutoModel = vi.fn();
+    expect(saved({ switchModel, setAutoModel }, inUse, "openai")).toEqual({ isSaved: true, project: "openai gpt-4o", person: undefined });
+    expect(setAutoModel).not.toHaveBeenCalled();
+    expect(saved({ switchModel, setAutoModel }, { ...inUse, autoModel: true }, "openai").isSaved).toBe(true);
+    expect(setAutoModel).toHaveBeenCalledWith(false);
+    expect(switchModel).not.toHaveBeenCalled();
+  });
+
+  it("saves a model that Omega had taken by itself for the person's other folders too", () => {
+    expect(saved({ switchModel }, inUse, "openai", true)).toEqual({ isSaved: true, project: "openai gpt-4o", person: "openai gpt-4o" });
+  });
+
+  it("writes nothing in a demo, without a switch, with no model connected, for another provider's line or without a folder", () => {
+    expect(saved({ switchModel, signInRefusal: "demo" }, inUse, "openai")).toEqual(nothing);
+    expect(saved({}, inUse, "openai")).toEqual(nothing);
+    expect(saved({ switchModel }, { ...inUse, keylessFallback: true }, "openai")).toEqual(nothing);
+    expect(saved({ switchModel }, inUse, "openrouter")).toEqual(nothing);
+    expect(saveKeptModel({ switchModel }, inUse, "openai", "gpt-4o", {})).toBe(false);
   });
 });

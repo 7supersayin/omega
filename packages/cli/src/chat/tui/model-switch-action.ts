@@ -16,6 +16,7 @@ import {
 import type {
   ChatTuiController,
   TuiModelSwitchResult,
+  TuiStatus,
 } from "./types.js";
 
 /**
@@ -239,4 +240,22 @@ export function persistSwitchOutcome(
     // Fail-soft: the live switch already succeeded; only durability was lost — so no "(saved)" claim.
     return result;
   }
+}
+
+/**
+ * The model in use was chosen again: it is written down as a switch to it would be, without one, so that the next start begins with it.
+ * True only when it was written for the project. A demo, a chat that cannot switch and one without a model have nothing to write, and
+ * a line of another provider is not the model in use.
+ */
+export function saveKeptModel(
+  controller: Pick<ChatTuiController, "switchModel" | "signInRefusal" | "setAutoModel">,
+  status: Pick<TuiStatus, "vendor" | "providerId" | "keylessFallback" | "autoModel">,
+  vendor: string,
+  model: string,
+  persist: TuiModelSwitchPersistOptions,
+): boolean {
+  if (persist.workspaceRoot === undefined || controller.switchModel === undefined || controller.signInRefusal !== undefined) return false;
+  if (status.keylessFallback === true || vendor !== (status.vendor ?? status.providerId)) return false;
+  if (status.autoModel === true) controller.setAutoModel?.(false);
+  return persistSwitchOutcome({ ok: true, vendor, model, providerId: status.providerId ?? vendor }, persist, true).savedForProject === true;
 }

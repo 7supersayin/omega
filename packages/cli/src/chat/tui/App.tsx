@@ -202,7 +202,7 @@ import {
 import {
   FOLDER_NOT_SAID, nextStartHere, NOT_TRUSTED_ANY_MORE, NOT_TRUSTED_FROM_NOW_ON, startAnswerIsKept, TRUSTED_FROM_NOW_ON, yesForGood
 } from "../trust-answer-kept.js";
-import { persistSwitchOutcome, startTuiModelSwitch, typedModelName, type TuiModelSwitchOutcome } from "./model-switch-action.js";
+import { persistSwitchOutcome, saveKeptModel, startTuiModelSwitch, typedModelName, type TuiModelSwitchOutcome } from "./model-switch-action.js";
 const loadModelListRefresh = () => import("../../connect/model-list-refresh.js");
 import {
   renderWorkflowModeInspect,
@@ -8246,8 +8246,8 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
             setAuthOverlayOpen(true);
           }}
           onRefresh={() => runModelListRefresh(dispatch, () => controller.refreshModelOptions?.(), env)}
-          // F31 / F26 — Enter on the model in use, or Esc, changes nothing: no rebind, no "saved for this project"
-          // write. Enter says so in one line, Esc leaves nothing behind. The list of a new account takes the model also when it is in use already, and Esc
+          // F31 / F26 — Enter on the model in use rebinds nothing. It is a choice all the same, so it is saved like every other one, and one line says
+          // so. Esc saves nothing and leaves nothing behind. The list of a new account takes the model also when it is in use already, and Esc
           // goes one step back there: to the ways to connect, or to the whole list where the company was picked in it.
           onKeep={(vendor, modelId) => {
             if (modelsOf !== undefined) { takeModelOf(vendor, modelId); return; }
@@ -8255,7 +8255,13 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
             // After a sign-out it is the choice of the key or account that is left, so it does bind.
             // A chat that could not start has kept nothing yet either.
             if (controller.awaitsModelChoice?.() === true || controller.hasStartupFailure?.() === true) { pickModelOrAskForKey(vendor, modelId); return; }
-            dispatch({ type: "system", text: modelKeptLine(state.status, modelId) });
+            const isSaved = saveKeptModel(controller, state.status, vendor, modelId, {
+              ...(workspaceRoot !== undefined ? { workspaceRoot } : {}),
+              // Omega had taken it by itself, and now the person has chosen it: it counts for their other folders too, as with a switch.
+              ...(isModelTakenRef.current ? { savesFor: "person" as const, env: env ?? process.env, works: providerWorks } : {}),
+            });
+            if (isSaved) isModelTakenRef.current = false;
+            dispatch({ type: "system", text: `${modelKeptLine(state.status, modelId)}${isSaved ? " (saved for this project)" : ""}` });
           }}
           onCancel={() => {
             const words = modelWish.current;
