@@ -646,4 +646,51 @@ describe("saved model choices", () => {
     expect(result.code).toBe(1);
     expect(aborted).toBe(true);
   });
+
+  it("explicit refresh prefers authoritative providers.json over shadowed models.json", async () => {
+    env.AUTH_KEY = KEY;
+    writeFileSync(
+      path.join(home, "providers.json"),
+      JSON.stringify({
+        providers: [
+          {
+            id: "dup-proxy",
+            label: "Dup Proxy",
+            kind: "anthropic",
+            baseUrl: "http://127.0.0.1:9411",
+            apiKeyEnv: "AUTH_KEY",
+            defaultModel: "claude-proxy-opus",
+            models: ["claude-proxy-opus"],
+          },
+        ],
+      }),
+    );
+    writeFileSync(
+      path.join(home, "models.json"),
+      JSON.stringify({
+        providers: {
+          "dup-proxy": {
+            baseUrl: "https://shadowed.example.invalid/v1",
+            auth: { env: "AUTH_KEY" },
+          },
+        },
+      }),
+    );
+    const requested: Array<{ url: string; headers: Headers }> = [];
+    const result = await models(["refresh", "dup-proxy"], {
+      fetch: async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        requested.push({ url, headers: new Headers(init?.headers) });
+        return new Response(JSON.stringify({ data: [{ id: "claude-proxy-opus" }, { id: "claude-proxy-sonnet" }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain("Loaded 2 models from dup-proxy");
+    expect(requested.map((r) => r.url)).toEqual(["http://127.0.0.1:9411/v1/models?limit=1000"]);
+    expect(requested[0]!.headers.get("x-api-key")).toBe(KEY);
+    expect(requested[0]!.headers.get("anthropic-version")).toBe("2023-06-01");
+  });
 });

@@ -37,6 +37,8 @@ import { catalogModelsForVendor } from "./chat/tui/model-catalog.js";
 import { canonicalizeModelAlias, modelAliasNames } from "./connect/model-aliases.js";
 import { catalogModelIdsForVendor } from "./connect/models-dev.js";
 import { CONNECT_VENDORS } from "./connect/backend.js";
+import { normalizeOpenAIBaseUrl } from "@omega/core";
+import { hasUnfilledPart } from "./connect/configured-endpoint.js";
 import { loadCustomProviders } from "./chat/custom-providers/load.js";
 import { regExpReplace, regExpTest } from "./own-fields.js";
 import { OmegaProviderStore } from "./providers/provider-store.js";
@@ -1861,6 +1863,26 @@ export async function refreshCustomModelProviders(
   excludeIds?: ReadonlySet<string>,
 ): Promise<ProviderRefresh[]> {
   const env = io.env ?? process.env;
+  if (target !== undefined) {
+    // Authoritative providers.json wins over a shadowed same-ID entry in models.json.
+    const fileDef = loadCustomProviders(env).find((def) => def.id.toLowerCase() === target.toLowerCase());
+    if (fileDef !== undefined) {
+      try {
+        const { refreshFileCustomProvider } = await import("./connect/model-list-refresh.js");
+        const result = await refreshFileCustomProvider(
+          fileDef,
+          env,
+          io.fetch ?? fetch,
+          io.timeoutMs ?? MODEL_LIST_FETCH_TIMEOUT_MS,
+          { explicit: true },
+        );
+        return result !== undefined ? [result] : [];
+      } catch {
+        // Never print an exception that may contain request headers.
+        return [{ id: fileDef.id, error: `Could not refresh ${fileDef.id}. Check its URL, credentials and providers.json permissions.` }];
+      }
+    }
+  }
   const shadowed =
     target !== undefined
       ? undefined
@@ -1928,12 +1950,13 @@ export async function modelsAtAddress(
     readonly id: string;
     readonly baseUrl: string;
     readonly headers: Readonly<Record<string, string>>;
+    readonly modelsPath?: string;
   },
   io: { readonly env: NodeJS.ProcessEnv; readonly fetch?: typeof fetch; readonly timeoutMs?: number },
 ): Promise<ModelsAtAddress> {
   const rule = companyKeyRefusal(io.env, at.id, { address: at.baseUrl, added: true });
   if (rule !== undefined) return { ok: false, error: rule, refused: true };
-  const read = await readImportSource(`${at.baseUrl}/models`, {
+  const read = await readImportSource(`${at.baseUrl}${at.modelsPath ?? "/models"}`, {
     ...(io.fetch !== undefined ? { fetch: io.fetch } : {}),
     headers: at.headers,
     allowLoopbackHttp: true,
@@ -1954,6 +1977,47 @@ export async function modelsOfProvider(
   out: Pick<Out, "warn">,
 ): Promise<{ readonly url: string; readonly models: readonly OverlayModel[] } | undefined> {
   const env = io.env ?? process.env;
+  // Authoritative providers.json wins over a shadowed same-ID entry in models.json.
+  const fileDef = loadCustomProviders(env).find((entry) => entry.id.toLowerCase() === id.toLowerCase());
+  if (fileDef !== undefined) {
+    const baseUrl = fileDef.baseUrl;
+    if (baseUrl === undefined || hasUnfilledPart(baseUrl)) {
+      out.warn(`Not discovering ${fileDef.id}: its baseUrl in providers.json is missing or incomplete.`);
+      return undefined;
+    }
+    const urlRefusal = baseUrlCharacterProblem(baseUrl) ?? baseUrlProblem(baseUrl);
+    if (urlRefusal !== undefined) {
+      out.warn(`Not discovering ${fileDef.id}: ${urlRefusal}`);
+      return undefined;
+    }
+    const key = fileDef.keyless === true ? undefined : env[fileDef.apiKeyEnv]?.trim();
+    if (fileDef.keyless !== true && !key) {
+      out.warn(`Not discovering ${fileDef.id}: $${fileDef.apiKeyEnv} is not set.`);
+      return undefined;
+    }
+    const headers: Record<string, string> =
+      fileDef.kind === "anthropic"
+        ? { ...(key ? { "x-api-key": key } : {}), "anthropic-version": "2023-06-01" }
+        : key
+          ? { authorization: `Bearer ${key}` }
+          : {};
+    const trimmed = withoutTrailingSlashes(baseUrl);
+    const discoveryBase =
+      fileDef.kind === "anthropic"
+        ? (trimmed.endsWith("/v1") ? trimmed : `${trimmed}/v1`)
+        : normalizeOpenAIBaseUrl(baseUrl);
+    const modelsPath = fileDef.kind === "anthropic" ? "/models?limit=1000" : "/models";
+    const url = `${discoveryBase}${modelsPath}`;
+    const mapped = await modelsAtAddress(
+      { id: fileDef.id, baseUrl: discoveryBase, headers, modelsPath },
+      { env, ...(io.fetch !== undefined ? { fetch: io.fetch } : {}), ...(io.timeoutMs !== undefined ? { timeoutMs: io.timeoutMs } : {}) },
+    );
+    if (!mapped.ok) {
+      out.warn(mapped.refused === true ? `Not discovering ${fileDef.id}: ${mapped.error}` : `Discover failed for ${fileDef.id} (GET ${url}): ${mapped.error}`);
+      return undefined;
+    }
+    return { url, models: mapped.models };
+  }
   const registry = loadModelRegistry(locationOf(io));
   const provider = registry.providers.find((entry) => entry.id === id);
   if (provider === undefined) {

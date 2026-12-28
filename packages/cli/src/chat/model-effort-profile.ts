@@ -71,9 +71,10 @@ export function chatEffortRouteFor(input: {
     ? loadCustomProvidersFile(env as NodeJS.ProcessEnv).find((entry) => entry.id.toLowerCase() === vendor)
     : undefined;
   const customProvider = customOverlay !== undefined || customFile !== undefined;
-  const providerCapabilities = customOverlay?.capabilities ?? customFile?.capabilities;
+  // providers.json is authoritative over a shadowed same-ID entry in models.json (custom-providers/with-overlay.ts).
+  const providerCapabilities = customFile !== undefined ? customFile.capabilities : customOverlay?.capabilities;
   const model = registry && findOverlayModel(input.model, vendor, registry);
-  const customId = customOverlay?.id ?? customFile?.id;
+  const customId = customFile?.id ?? customOverlay?.id;
   const overlay = providerCapabilities && customId !== undefined
     ? { provider: customId, id: input.model, ...model, capabilities: { ...providerCapabilities, ...model?.capabilities } }
     : model;
@@ -439,7 +440,7 @@ export function chatModelEffortProfile(route: ChatEffortRoute): ChatModelEffortP
 function registryProfile(route: ChatEffortRoute, base: ChatModelEffortProfile): ChatModelEffortProfile {
   const entry = route.overlay;
   const proxy = route.customProvider === true || route.customBaseUrl === true;
-  if (!entry && route.customProvider !== true) {
+  if (!entry && !proxy) {
     return route.vendor === undefined ? base : { ...base, memoryKey: modelKey(route.vendor, route.model) };
   }
   const providerName = entry?.provider ?? route.vendor ?? "custom";
@@ -464,7 +465,7 @@ function registryProfile(route: ChatEffortRoute, base: ChatModelEffortProfile): 
   if (levels.length === 0) {
     return {
       ...noLevels(route.model, base.family, base.noLevelsReason ?? noLevelsOf(route.model)),
-      ...(route.customProvider === true ? { sendsWhenUnset: false } : {}),
+      ...(proxy ? { sendsWhenUnset: false } : {}),
       memoryKey,
       sendsNone,
       ...(configuredDefault === "off" ? { configuredDefault } : {}),
@@ -473,15 +474,16 @@ function registryProfile(route: ChatEffortRoute, base: ChatModelEffortProfile): 
   return {
     model: route.model,
     family: base.family === "model" ? providerName : base.family,
-    source: "registry",
+    source: entry !== undefined ? "registry" : base.source,
     memoryKey,
     sendsNone,
     levels,
-    // Custom proxies never send effort/adaptive thinking before the operator explicitly picks an effort
-    // (or configures a defaultEffort in models.json), even when the model id resembles a built-in family.
+    // Custom proxies and custom base URLs never send effort/adaptive thinking before the operator
+    // explicitly picks an effort (or configures a defaultEffort in models.json), even when the
+    // model id resembles a built-in family.
     sendsWhenUnset:
       (configuredDefault !== undefined && configuredDefault !== "off") ||
-      (route.customProvider !== true && !Array.isArray(declared) && base.sendsWhenUnset && base.levels.length > 0),
+      (!proxy && !Array.isArray(declared) && base.sendsWhenUnset && base.levels.length > 0),
     ...(base.fast ? { fast: base.fast } : {}),
     ...(configuredDefault ? { configuredDefault } : {}),
     ...(base.modelDefault && levels.includes(base.modelDefault) ? { modelDefault: base.modelDefault } : {}),

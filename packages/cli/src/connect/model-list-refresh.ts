@@ -791,6 +791,68 @@ function pruneFirstSeen(
 
 const SOURCES: readonly ModelListSource[] = ["models.dev", ...PROVIDER_LIST_VENDORS];
 
+/** Refresh a single custom provider defined in providers.json, enforcing URL policy and overlay/hide merging. */
+export async function refreshFileCustomProvider(
+  def: import("../chat/custom-providers/types.js").CustomProviderDef,
+  env: NodeJS.ProcessEnv,
+  fetchImpl: typeof fetch,
+  timeoutMs: number,
+  options?: { readonly explicit?: boolean },
+): Promise<{ readonly id: string; readonly loaded?: number; readonly added?: number; readonly error?: string } | undefined> {
+  const explicit = options?.explicit === true;
+  const baseUrl = def.baseUrl;
+  if (baseUrl === undefined || hasUnfilledPart(baseUrl)) {
+    return explicit ? { id: def.id, error: `Not refreshing ${def.id}: its baseUrl is missing or incomplete.` } : undefined;
+  }
+  const key = def.keyless === true ? undefined : env[def.apiKeyEnv]?.trim();
+  if (def.keyless !== true && !key) {
+    return explicit ? { id: def.id, error: `Not refreshing ${def.id}: $${def.apiKeyEnv} is not set.` } : undefined;
+  }
+  const refusal = companyKeyRefusal(env, def.id, { address: baseUrl, added: true });
+  if (refusal !== undefined) return { id: def.id, error: `Not refreshing ${def.id}: ${refusal}` };
+  // Enforce the HTTPS-or-loopback policy before sending credentials to any custom provider endpoint.
+  const urlRefusal = baseUrlCharacterProblem(baseUrl) ?? baseUrlProblem(baseUrl);
+  if (urlRefusal !== undefined) return { id: def.id, error: `Not refreshing ${def.id}: ${urlRefusal}` };
+  const trimmed = baseUrl.replace(/\/+$/u, "");
+  const url =
+    def.kind === "anthropic"
+      ? `${trimmed.endsWith("/v1") ? trimmed : `${trimmed}/v1`}/models?limit=1000`
+      : `${normalizeOpenAIBaseUrl(baseUrl)}/models`;
+  const headers: Record<string, string> =
+    def.kind === "anthropic"
+      ? { ...(key ? { "x-api-key": key } : {}), "anthropic-version": "2023-06-01" }
+      : key
+        ? { authorization: `Bearer ${key}` }
+        : {};
+  const body = await getJson(fetchImpl, url, headers, timeoutMs);
+  if (!body.ok) {
+    return { id: def.id, error: `Could not refresh ${def.id} (${body.reason}); kept its previous list.` };
+  }
+  const rows = dataModels(body.value);
+  if (rows === undefined) {
+    return { id: def.id, error: `Could not refresh ${def.id} (unreadable answer); kept its previous list.` };
+  }
+  const { rememberModelsOfAccount, rememberedModelsOfAccount } = await import("../chat/tui/model-catalog.js");
+  const registry = loadModelRegistry({ env });
+  const overlayIds = overlayModelsForVendor(def.id, registry).map((model) => model.id);
+  const hasHides = registry.hide.length > 0 || registry.models.some((model) => model.hidden === true);
+  const visible = (ids: readonly string[]): readonly string[] =>
+    hasHides ? ids.filter((id) => !isModelHidden(def.id, id, registry)) : ids;
+  const discovered = rows.map((row) => row.id);
+  const previous = new Set([
+    def.defaultModel,
+    ...def.models,
+    ...overlayIds,
+    ...(rememberedModelsOfAccount(def.id) ?? []),
+  ]);
+  const added = visible(discovered).filter((id) => !previous.has(id)).length;
+  const merged = visible(
+    [...new Set([...discovered, def.defaultModel, ...def.models, ...overlayIds])].filter((id) => id.length > 0),
+  );
+  rememberModelsOfAccount(def.id, merged);
+  return { id: def.id, loaded: discovered.length, added };
+}
+
 /** Refresh connected custom providers: authoritative providers.json first, then non-shadowed models.json entries. */
 async function refreshAllCustomProviders(
   env: NodeJS.ProcessEnv,
@@ -798,62 +860,11 @@ async function refreshAllCustomProviders(
   timeoutMs: number,
 ): Promise<readonly { readonly id: string; readonly loaded?: number; readonly added?: number; readonly error?: string }[]> {
   const { loadCustomProviders: loadCustomProvidersFile } = await import("../chat/custom-providers/load.js");
-  const { rememberModelsOfAccount, rememberedModelsOfAccount } = await import("../chat/tui/model-catalog.js");
   const allFileProviders = loadCustomProvidersFile(env);
   // providers.json wins over same-ID entries in models.json (matching custom-providers/with-overlay.ts).
   const shadowedIds = new Set(allFileProviders.map((def) => def.id.toLowerCase()));
-  const fileProviders = allFileProviders.filter(
-    (def) => def.baseUrl !== undefined && !hasUnfilledPart(def.baseUrl),
-  );
   const fileResults = await Promise.all(
-    fileProviders.map(async (def) => {
-      const key = def.keyless === true ? undefined : env[def.apiKeyEnv]?.trim();
-      if (def.keyless !== true && !key) return undefined;
-      const baseUrl = def.baseUrl;
-      if (baseUrl === undefined) return undefined;
-      const refusal = companyKeyRefusal(env, def.id, { address: baseUrl, added: true });
-      if (refusal !== undefined) return { id: def.id, error: `Not refreshing ${def.id}: ${refusal}` };
-      // Enforce the HTTPS-or-loopback policy before sending credentials to any custom provider endpoint.
-      const urlRefusal = baseUrlCharacterProblem(baseUrl) ?? baseUrlProblem(baseUrl);
-      if (urlRefusal !== undefined) return { id: def.id, error: `Not refreshing ${def.id}: ${urlRefusal}` };
-      const trimmed = baseUrl.replace(/\/+$/u, "");
-      const url =
-        def.kind === "anthropic"
-          ? `${trimmed.endsWith("/v1") ? trimmed : `${trimmed}/v1`}/models?limit=1000`
-          : `${normalizeOpenAIBaseUrl(baseUrl)}/models`;
-      const headers: Record<string, string> =
-        def.kind === "anthropic"
-          ? { ...(key ? { "x-api-key": key } : {}), "anthropic-version": "2023-06-01" }
-          : key
-            ? { authorization: `Bearer ${key}` }
-            : {};
-      const body = await getJson(fetchImpl, url, headers, timeoutMs);
-      if (!body.ok) {
-        return { id: def.id, error: `Could not refresh ${def.id} (${body.reason}); kept its previous list.` };
-      }
-      const rows = dataModels(body.value);
-      if (rows === undefined) {
-        return { id: def.id, error: `Could not refresh ${def.id} (unreadable answer); kept its previous list.` };
-      }
-      const registry = loadModelRegistry({ env });
-      const overlayIds = overlayModelsForVendor(def.id, registry).map((model) => model.id);
-      const hasHides = registry.hide.length > 0 || registry.models.some((model) => model.hidden === true);
-      const visible = (ids: readonly string[]): readonly string[] =>
-        hasHides ? ids.filter((id) => !isModelHidden(def.id, id, registry)) : ids;
-      const discovered = rows.map((row) => row.id);
-      const previous = new Set([
-        def.defaultModel,
-        ...def.models,
-        ...overlayIds,
-        ...(rememberedModelsOfAccount(def.id) ?? []),
-      ]);
-      const added = visible(discovered).filter((id) => !previous.has(id)).length;
-      const merged = visible(
-        [...new Set([...discovered, def.defaultModel, ...def.models, ...overlayIds])].filter((id) => id.length > 0),
-      );
-      rememberModelsOfAccount(def.id, merged);
-      return { id: def.id, loaded: discovered.length, added };
-    }),
+    allFileProviders.map((def) => refreshFileCustomProvider(def, env, fetchImpl, timeoutMs)),
   );
   const overlayResults = await import("../models-registry-command.js")
     .then(({ refreshCustomModelProviders }) =>

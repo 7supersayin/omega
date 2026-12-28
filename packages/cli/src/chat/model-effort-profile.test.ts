@@ -819,4 +819,90 @@ describe("model registry effort constraints", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("keeps sendsWhenUnset false on customBaseUrl routes (ANTHROPIC_BASE_URL / OPENAI_BASE_URL) until effort is chosen", () => {
+    const anthRoute = chatEffortRouteFor({
+      model: "claude-proxy-opus",
+      vendor: "anthropic",
+      env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:8318" },
+    });
+    expect(anthRoute.customBaseUrl).toBe(true);
+    const anthProfile = chatModelEffortProfile(anthRoute);
+    expect(anthProfile.levels).toEqual(["low", "medium", "high", "xhigh"]);
+    expect(anthProfile.sendsWhenUnset).toBe(false);
+    expect(resolveChatEffort(settings(), anthProfile)).toMatchObject({ level: undefined, modelDecides: true });
+    expect(chatEffortProviderBindings(settings(), () => anthRoute).getEffortChosen()).toBe(false);
+    expect(resolveChatEffort(settings({ effort: "high", effortChosen: true }), anthProfile)).toMatchObject({
+      level: "high",
+      modelDecides: false,
+    });
+
+    const openaiRoute = chatEffortRouteFor({
+      model: "gpt-5.2",
+      vendor: "openai",
+      env: { OPENAI_BASE_URL: "http://127.0.0.1:4000/v1" },
+    });
+    expect(openaiRoute.customBaseUrl).toBe(true);
+    const openaiProfile = chatModelEffortProfile(openaiRoute);
+    expect(openaiProfile.levels).toEqual(["low", "medium", "high", "xhigh"]);
+    expect(openaiProfile.sendsWhenUnset).toBe(false);
+    expect(resolveChatEffort(settings(), openaiProfile)).toMatchObject({ level: undefined, modelDecides: true });
+  });
+
+  it("prefers authoritative providers.json capabilities over shadowed models.json provider entries", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "omega-dup-cap-"));
+    try {
+      writeFileSync(
+        path.join(dir, "providers.json"),
+        JSON.stringify({
+          providers: [
+            {
+              id: "dup-proxy",
+              label: "Dup Proxy",
+              kind: "openai-compatible",
+              baseUrl: "http://127.0.0.1:8317/v1",
+              apiKeyEnv: "DUP_KEY",
+              defaultModel: "custom-model",
+              models: ["custom-model"],
+              capabilities: { reasoning: false },
+            },
+            {
+              id: "dup-plain",
+              label: "Dup Plain",
+              kind: "openai-compatible",
+              baseUrl: "http://127.0.0.1:8318/v1",
+              apiKeyEnv: "DUP_KEY",
+              defaultModel: "custom-model",
+              models: ["custom-model"],
+            },
+          ],
+        }),
+      );
+      writeFileSync(
+        path.join(dir, "models.json"),
+        JSON.stringify({
+          providers: {
+            "dup-proxy": {
+              baseUrl: "https://shadowed.example.test/v1",
+              capabilities: { reasoning: ["high"] },
+            },
+            "dup-plain": {
+              baseUrl: "https://shadowed.example.test/v1",
+              capabilities: { reasoning: ["high"] },
+            },
+          },
+        }),
+      );
+      const env = { OMEGA_HOME: dir };
+      const disabledProfile = chatModelEffortProfile(chatEffortRouteFor({ model: "custom-model", vendor: "dup-proxy", env }));
+      expect(disabledProfile.levels).toEqual([]);
+      expect(disabledProfile.sendsWhenUnset).toBe(false);
+      // Without capabilities on providers.json, shadowed models.json provider capabilities do not leak in.
+      const plainProfile = chatModelEffortProfile(chatEffortRouteFor({ model: "custom-model", vendor: "dup-plain", env }));
+      expect(plainProfile.levels).toEqual(["low", "medium", "high"]);
+      expect(plainProfile.sendsWhenUnset).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
