@@ -784,20 +784,21 @@ function withoutGrammar(body: string, plain: string): string {
 
 /** Programs that do nothing with a file whose name they get. */
 const ONLY_NAMES = /^(?:echo|printf|test|\[|basename|dirname|:)$/u;
-/** Whether the loop gives its names only to programs that print what they read there, and to at least one. */
-function readsWhatItIsGiven({ name, plainBody }: Loop): boolean {
+/** Whether the loop gives its names only to programs that print what they read there, and to at least one. Not through `echo $f | xargs rm`. */
+function readsWhatItIsGiven({ name, plainBody, after }: Loop): boolean {
   const names = new RegExp(`\\$(?:\\{${name}\\}|${name}(?!\\w))`, "u");
   if (!regExpTest(names, plainBody) || regExpTest(/`|\$\(/u, plainBody)) return false;
+  if (regExpTest(/^\s*\|/u, after) && regExpTest(/\bxargs\b/u, after)) return false;
   const { commands } = searchesOf(plainBody);
   let reads = false;
-  for (const command of commands) {
+  for (const [at, command] of commands.entries()) {
     const text = ({ start, end }: { readonly start: number; readonly end: number }): string =>
       plainBody.slice(start, end);
     if (command.output !== undefined && regExpTest(names, text(command.output))) return false;
     if (!command.words.some((word) => regExpTest(names, text(word)))) continue;
     const program = programOf(command.words)[0]?.text ?? "";
     if (isReader(program)) reads = true;
-    else if (!regExpTest(ONLY_NAMES, program)) return false;
+    else if (!regExpTest(ONLY_NAMES, program) || commands[at + 1]?.afterPipe === true) return false;
   }
   return reads;
 }

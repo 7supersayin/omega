@@ -217,6 +217,9 @@ it.each([
   "for f in $(find . -type f); do rm -f $f; done; grep a b",
   "for f in $(find . -type f); do grep a $f && rm -f $f; done",
   "for f in $(find . -type f); do grep a b > $f; done",
+  "for f in $(find . -type f); do grep -q a $f; echo $f | xargs rm -f; done",
+  'find . -type f | while read -r f; do grep -q a "$f" && printf \'%s\\n\' "$f" | xargs gzip; done',
+  "for f in $(find . -type f); do grep -q a $f && echo $f; done | sort | xargs rm -f",
   // Read to its end by the shell only.
   "for f in $(find . -type f); do for g in 1; do grep x $f; done; done",
   "(echo a); for f in $(find . -type f); do grep x $f; done",
