@@ -41,6 +41,8 @@ export interface TerminalInputGuardHookOptions {
   readonly metaChordIsLive?: (ch: string) => boolean;
   /** See {@link TerminalInputGuardOptions.isAsked}. */
   readonly isAsked?: () => boolean;
+  /** See {@link TerminalInputGuardOptions.isBoxMenu}. */
+  readonly isBoxMenu?: () => boolean;
   /** See {@link TerminalInputGuardOptions.takesText}. */
   readonly takesText?: () => boolean;
   /** An Enter right behind the answer to a question was not used: it did not send what stands in the message box. */
@@ -98,6 +100,7 @@ export function useTerminalInputGuard(options: TerminalInputGuardHookOptions): T
       metaChordIsLive: (ch) => latest.current.metaChordIsLive?.(ch) ?? true,
       takesText: () => latest.current.takesText?.() === true,
       isAsked: () => latest.current.isAsked?.() === true,
+      isBoxMenu: () => latest.current.isBoxMenu?.() === true,
       ...(latest.current.find !== undefined ? { find: latest.current.find } : {}),
     });
     installed.current = guard;

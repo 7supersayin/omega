@@ -89,6 +89,17 @@ describe("live-viewport: row estimates match what Ink paints", () => {
     });
   }
 
+  it("a body cut in a window wider than the lines of an answer takes the rows that were counted", () => {
+    const columns = insideMargins(200);
+    const words = "words that go on over the edge of the row ".repeat(8);
+    for (const body of [`\`\`\`js\n${longCode(12).join("\n")}\n\`\`\``, `| a | b |\n|---|---|\n${`| ${words}| ${words}|\n`.repeat(9)}`, `${words}\n`.repeat(9)]) {
+      const fit = fitLiveBody({ stable: body, air: 1, width: columns, columns, maxRows: 14 });
+      expect(fit.hiddenLines).toBeGreaterThan(0);
+      expect(fit.rows).toBeLessThanOrEqual(13);
+      expect({ body: body.slice(0, 20), rows: fit.rows }).toEqual({ body: body.slice(0, 20), rows: paintedRows(fit.stable, columns, defaultTuiTheme) + fit.tailRows.length });
+    }
+  });
+
   it("wrapped text rows mirror Ink's word wrap (a plain ceil under-counts)", () => {
     const text = `${"a".repeat(41)} ${"b".repeat(41)} ${"c".repeat(39)}`;
     expect(Math.ceil(text.length / 80)).toBe(2);

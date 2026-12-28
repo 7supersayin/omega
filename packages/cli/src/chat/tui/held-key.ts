@@ -117,6 +117,13 @@ export class KeyRuns {
     this.sincePress.restart();
   }
 
+  /** What came last was the text of a paste, which is no key: a line end in it is no Enter that can still be down. */
+  pasted(): void {
+    this.run = undefined;
+    this.lastKey = undefined;
+    this.sinceSame = undefined;
+  }
+
   /** The run of the latest press, until a pause that no held key makes. */
   current(): KeyRun | undefined {
     if (
@@ -175,6 +182,11 @@ export const enterThrownAway = (): void => {
 /** Reading time since `key` was pressed at this emitter, see {@link KeyRuns.sincePressed}. Without {@link keyRuns} nobody counts it. */
 export function sincePressed(emitter: object, key: string): number {
   return watched.get(emitter)?.sincePressed(key) ?? FIRST_REPEAT_MS;
+}
+
+/** The text of a paste came at this emitter, see {@link KeyRuns.pasted}. */
+export function pastedAt(emitter: object): void {
+  watched.get(emitter)?.pasted();
 }
 
 /** The runs of this emitter's keys. The App asks once when it starts, so a press before a card opens is known. */

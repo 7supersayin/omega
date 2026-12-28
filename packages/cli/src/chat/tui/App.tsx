@@ -3493,7 +3493,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     // otherwise the guard delivers Esc, then the key. The LIVE draft decides (a submit in the same read
     // has already emptied it before React repaints).
     // At a question it is always Esc: that is No, and what stands behind it answers nothing (behind-esc.ts).
-    isAsked: () => overlayActive || slashQuestion !== undefined || searchActiveRef.current || menuActiveRef.current,
+    isAsked: () => overlayActive || slashQuestion !== undefined || searchActiveRef.current || menuActiveRef.current, isBoxMenu: () => menuActiveRef.current && !overlayActive && slashQuestion === undefined && !searchActiveRef.current,
     metaChordIsLive: (ch) => metaChordActs(ch, { composerFocused: !overlayActive, draft: liveInput(), keymap: resolvedKeymap }), takesText: () => !overlayActive,
     onListenerError: (error) => {
       const text = safeTuiError("TUI-INPUT-001", "Handling that key", error);

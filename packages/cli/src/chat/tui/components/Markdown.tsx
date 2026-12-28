@@ -2,7 +2,7 @@ import { Box, Text, Transform, useStdout } from "ink";
 import { cellWidth, widthMayVary } from "../../cell-width.js";
 import { Fragment, memo, type ReactNode } from "react";
 import type { WithTheme } from "../types.js";
-import { codeWithoutMark, insideMargins, isLowWindow, marginOf, windowAround, withoutLooseSpace, withoutMark } from "../page.js";
+import { answerColumns, codeWithoutMark, isLowWindow, marginOf, windowAround, withoutLooseSpace, withoutMark } from "../page.js";
 import { BOX_DRAWING_RE, codeBlockGaps, codeHang, codeLanguageLabel, codeLinesWrap, codeFile, codeWithoutTabs, diffHeaderPath, fenceBareJson, isDiffFence, isMatchingFenceClose, isThematicBreak, layTable, numberedDiff, osc8Link, parseFenceOpen, parseListItem, parseTableAt, sanitizeLinkUrl, SET_IN, splitPictures, unwrapMarkdownFence, withEvenGaps, type DiffLineKind, type LaidRow } from "../markdown-format.js";
 import { linkCheck, matchesOf } from "../../../forward-match.js";
 import { guessLanguage, highlightLines, languageOfFile, type SyntaxToken } from "../syntax-highlight.js";
@@ -447,7 +447,7 @@ export const codeAir = (theme: WithTheme["theme"], rows: number | undefined): nu
 export const Markdown = memo(function Markdown({ theme, text, columns, files, wholeCode = false }: MarkdownProps) {
   const { stdout } = useStdout();
   // Words, code and tables begin and end in the same columns.
-  const page = Math.min(insideMargins(Infinity), Math.max(1, columns ?? stdout?.columns ?? 80));
+  const page = answerColumns(columns ?? stdout?.columns ?? 80);
   const place = usePlace(windowAround(page));
   const ink: Ink = { theme, files, on: undefined };
   // W2-14: a whole-message ```md wrapper renders as markdown, not one giant code block.

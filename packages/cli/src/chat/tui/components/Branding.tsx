@@ -64,12 +64,12 @@ export const WRITE_WHILE_IT_WORKS = "Write here";
 export const ASKS_WHAT_TO_DO = "What should we do?";
 
 /** Behind it on a person's very first start. */
-export const HOW_TO_LEAVE = "";
+export const HOW_TO_LEAVE = " · /exit quits";
 
 /** What a person may type who has never sent a message. */
 export const FIRST_TRY = "Try: explain this project";
 /** All of it in the box, where the window has room for the whole start: no row stands between that and the box. */
-export const FIRST_ON_PAGE = `${ASKS_WHAT_TO_DO}   ${FIRST_TRY}`;
+export const FIRST_ON_PAGE = `${ASKS_WHAT_TO_DO}   ${FIRST_TRY}${HOW_TO_LEAVE}`;
 
 /** `shop, main`: the folder by its name, as people say it, and the branch. */
 export function placeName(

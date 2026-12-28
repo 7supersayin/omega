@@ -365,7 +365,7 @@ export function createTerminalInputGuard(options: TerminalInputGuardOptions): Te
   const isAsked = (): boolean => questionIsOnScreen() || options.isAsked?.() === true;
   return {
     paste,
-    isAsked,
+    isAsked, isBoxMenu: () => !questionIsOnScreen() && options.isBoxMenu?.() === true,
     isForFind: (pasted) => options.find?.takes(pasted, true) === true,
     separate(event) {
       // Esc and Ctrl+F in one read are two keys: what is typed behind them is for the search.
@@ -627,6 +627,7 @@ export function installTerminalInputGuard(
         sent = pass(/^[\r\n]+$/u.test(text) ? text.replace(/\r\n?/gu, "\n") : text) || sent;
       } finally {
         isPasted = false;
+        pastedAt(emitter);
       }
     }
     sent = pass(PASTE_END_EVENT) || sent;
@@ -780,6 +781,8 @@ export function installTerminalInputGuard(
       return true;
     }
     const isEsc = isEscKey(asKey(read));
+    // It closes the menu and the text stays: a key in a later read is for that text. Only one of the same read came too early for it.
+    if (isEsc && guard.isBoxMenu()) return deliverWhole(read);
     if (!isEsc && !read.startsWith(ESC + ESC) && !(read.length === 2 || regExpTest(/^\u001b.$/u, read))) return deliverWhole(read);
     const isList = !questionIsOnScreen();
     // With the other signs of the key in it, Ink knows none of these codes.
@@ -976,6 +979,13 @@ export interface TerminalInputGuardOptions {
    * splits it into Esc then `ch`. Omitted: every chord is live (the event passes as before).
    */
   readonly metaChordIsLive?: (ch: string) => boolean;
+  /** Whether what {@link isAsked} tells of is only the menu above the message box, which keeps the keys and its text. */
+  readonly isBoxMenu?: () => boolean;
+}
+
+export interface TerminalInputGuard {
+  /** Only the menu above the message box is open: no question, no search and no list in the place of the box. */
+  isBoxMenu(): boolean;
 }
 
 /**
@@ -1055,7 +1065,7 @@ export function splitCoalescedEscape(event: string): string | undefined {
 import { regExpExec, regExpTest } from "../../own-fields.js";
 import { questionKey } from "../answer-words.js";
 import type { FindDoor } from "./find-door.js";
-import { HELD_ENTER_MS, isEnterPress, isOneKey, isOnePress, keyRuns, REPEAT_MS, SECOND_TAP_MS, sincePressed } from "./held-key.js";
+import { HELD_ENTER_MS, isEnterPress, isOneKey, isOnePress, keyRuns, pastedAt, REPEAT_MS, SECOND_TAP_MS, sincePressed } from "./held-key.js";
 import { createReadingClock } from "./reading-clock.js";
 import { heardPlace } from "./sign-widths.js";
 import { msSince, TYPING_PAUSE_MS } from "./typing-pause.js";

@@ -79,6 +79,9 @@ export const surfaceWidth = (columns: number): number => {
 /** The columns for words: inside a surface, and on the page between its margins. */
 export const insideMargins = (columns: number): number => Math.max(1, surfaceWidth(columns) - 2 * surfacePad(columns));
 
+/** The columns an answer is laid out in, given so many: in a very wide window the page is wider than its lines may be. */
+export const answerColumns = (columns: number): number => Math.min(insideMargins(Infinity), Math.max(1, Math.floor(columns)));
+
 /** The window whose words have so many columns: for parts that stand in a column of their own, beside a picture. */
 export function windowAround(words: number): number {
   for (let columns = words; columns <= words + 2 * NAME_MARGIN; columns += 1)
