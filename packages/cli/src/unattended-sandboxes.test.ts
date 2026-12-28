@@ -24,7 +24,9 @@ const PLACES: Record<
   "chat/cd-network.ts": { made: 1, answers: "asks" }, // runs no command: /cd only sees whether the start there could make it
   "chat/compile-cache-guard.ts": { made: 1, answers: "asks" }, // names the class: it wraps a sandbox made elsewhere
   "chat/forge-sandbox.ts": { made: 1, answers: "nobody" },
+  "chat/helper-searches.ts": { made: 1, answers: "asks" }, // names the class: it wraps the sandbox of a lane or of a member's copy, made in background-runtime.ts, read-root-sandbox.ts and society/member-copies-runtime.ts
   "chat/lane-compose.ts": { made: 1, answers: "asks" }, // names the class: it wraps the lane's sandbox, made in background-runtime.ts
+  "chat/own-stores.ts": { made: 1, answers: "asks" }, // names the class: it wraps the same ones of background-runtime.ts and society/member-copies-runtime.ts
   "chat/plugin-confinement.ts": { made: 1, answers: "nobody" },
   "chat/project-files.ts": { made: 1, answers: "off" }, // runs no command: it only asks which paths are closed
   "chat/read-root-sandbox.ts": { made: 5, answers: "asks" },
