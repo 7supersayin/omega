@@ -2412,15 +2412,13 @@ function take(screen: PageScreen, view: OnPage, choice: Choice): TeamPress {
     if ("task" in opens) return { view: kept, effect: { kind: "task", id: opens.task } };
     if ("retry" in opens) {
       const list = opens.retry
-        .slice(0, 8)
         .map(({ name, task }) => (task === "" ? name : `${name} (${task})`))
         .join("; ");
-      const rest = opens.retry.length > 8 ? ` and ${countOf(opens.retry.length - 8, "other")}` : "";
       return {
         view: kept,
         effect: {
           kind: "again",
-          text: `Finish the missing parts without redoing completed ones: ${list}${rest}`,
+          text: `Finish the missing parts without redoing completed ones: ${list}`,
         },
       };
     }

@@ -863,6 +863,33 @@ describe("rich swarm, agent, workflow, and large-scale drill-down pages", () => 
     });
   });
 
+  it("lists every missing agent in partial retry prompt without truncating past 8", () => {
+    const specs = Array.from({ length: 12 }, (_, index) => ({
+      name: `Part${index + 1}`,
+      task: `Build part ${index + 1}`,
+      end:
+        index < 2
+          ? { ok: true, says: "done" }
+          : { ok: false, says: "executor-error:the input is too long" },
+    }));
+    const boards = teamOf(specs);
+    boards.boards[0]!.endedAt = MADE_UP_AT;
+    const jobs = pagesOnBoards(boards);
+    let cur = screenOf(jobs, pageFor(pageAt(jobs.now().jobs[0]!.open)), "large");
+    for (let i = 0; i < 20; i += 1) {
+      if (markedLine(cur).includes("Finish the 10 that are missing")) break;
+      cur = after(cur, DOWN);
+    }
+    expect(markedLine(cur)).toContain("Finish the 10 that are missing");
+    const pressed = pressJobPage(cur, "", ENTER);
+    expect(pressed.effect).toMatchObject({ kind: "again" });
+    const retryText = (pressed.effect as { kind: "again"; text: string }).text;
+    expect(retryText).not.toMatch(/and \d+ other/u);
+    for (let index = 3; index <= 12; index += 1) {
+      expect(retryText).toContain(`Part${index} (Build part ${index})`);
+    }
+  });
+
   it("single agent page shows changed files, usage details, own model, live model wait, dynamic result height, zero 'It may in', and zero row jump", () => {
     const boards = teamOf([{ name: "Lights", task: "Write neon lights and bloom shader" }]);
     const board = boards.boards[0]!;
