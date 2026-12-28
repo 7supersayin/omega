@@ -38,9 +38,13 @@ function scriptedFetch(plans: ReadonlyArray<"dead" | ReadonlyArray<readonly [num
         }, ms);
         timers.add(t);
       });
-    signal?.addEventListener("abort", () => {
-      for (const t of timers) clearTimeout(t);
-    }, { once: true });
+    signal?.addEventListener(
+      "abort",
+      () => {
+        for (const t of timers) clearTimeout(t);
+      },
+      { once: true },
+    );
     let closed = false;
     return new Response(
       new ReadableStream<Uint8Array>({
@@ -74,7 +78,9 @@ function scriptedFetch(plans: ReadonlyArray<"dead" | ReadonlyArray<readonly [num
 describe("model-call-deadline stall guard race (N1), firstByte=0 (N2), and Esc abort (N5)", () => {
   beforeEach(() => {
     for (const key of KEYS) vi.stubEnv(key, "");
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance", "Date"] });
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance", "Date"],
+    });
   });
 
   afterEach(() => {
@@ -86,7 +92,12 @@ describe("model-call-deadline stall guard race (N1), firstByte=0 (N2), and Esc a
     // Bare provider (single attempt): when firstByteTimeoutMs equals default timeoutMs (300s), idleTimer was
     // scheduled at t=1s for 301s while stallTimer rescheduled at t=181s for 301s — idleTimer fired FIRST with
     // TimeoutError instead of ModelStreamStalledError! Same race occurs at 540s under real timer jitter.
-    const single = scriptedFetch([[[S, THOUGHT], [20 * M, END]]]);
+    const single = scriptedFetch([
+      [
+        [S, THOUGHT],
+        [20 * M, END],
+      ],
+    ]);
     const bare = new ChatCompletionsCompatibleProvider({
       id: "hosted-n1-bare",
       model: "m",
@@ -98,7 +109,9 @@ describe("model-call-deadline stall guard race (N1), firstByte=0 (N2), and Esc a
     } as never);
     let singleErr: unknown;
     const singleRun = (async () => {
-      for await (const _event of bare.stream!({ messages: [{ role: "user", content: "hi" }] } as never)) {
+      for await (const _event of bare.stream!({
+        messages: [{ role: "user", content: "hi" }],
+      } as never)) {
         // drain
       }
     })().catch((e) => {
@@ -110,8 +123,14 @@ describe("model-call-deadline stall guard race (N1), firstByte=0 (N2), and Esc a
 
     // Retrying provider: emits model.stream.retracted (proving stall retry ran, not a TimeoutError fallback) and recovers!
     const { fetch, calls } = scriptedFetch([
-      [[S, THOUGHT], [20 * M, END]],
-      [[S, TEXT], [S, END]],
+      [
+        [S, THOUGHT],
+        [20 * M, END],
+      ],
+      [
+        [S, TEXT],
+        [S, END],
+      ],
     ]);
     const provider = createRetryingModelProvider(
       new ChatCompletionsCompatibleProvider({
@@ -129,9 +148,15 @@ describe("model-call-deadline stall guard race (N1), firstByte=0 (N2), and Esc a
     let sawRetracted = false;
     let err: unknown;
     const run = (async () => {
-      for await (const event of provider.stream!({ messages: [{ role: "user", content: "hi" }] } as never)) {
-        if (event.kind === "model.stream.retracted") { sawRetracted = true; text = ""; }
-        if (event.kind === "model.stream.delta") text += String((event as { content?: string }).content ?? "");
+      for await (const event of provider.stream!({
+        messages: [{ role: "user", content: "hi" }],
+      } as never)) {
+        if (event.kind === "model.stream.retracted") {
+          sawRetracted = true;
+          text = "";
+        }
+        if (event.kind === "model.stream.delta")
+          text += String((event as { content?: string }).content ?? "");
       }
     })().catch((e) => {
       err = e;
@@ -144,7 +169,12 @@ describe("model-call-deadline stall guard race (N1), firstByte=0 (N2), and Esc a
     expect(text).toBe("final answer");
 
     // Also verify default 540s hosted stall after opening thought fails with ModelStreamStalledError (never TimeoutError) after 2 tries
-    const dead = scriptedFetch([[[S, THOUGHT], [30 * M, END]]]);
+    const dead = scriptedFetch([
+      [
+        [S, THOUGHT],
+        [30 * M, END],
+      ],
+    ]);
     const hosted = createRetryingModelProvider(
       new ChatCompletionsCompatibleProvider({
         id: "hosted-n1-540",
@@ -158,7 +188,9 @@ describe("model-call-deadline stall guard race (N1), firstByte=0 (N2), and Esc a
     );
     let deadErr: unknown;
     const deadRun = (async () => {
-      for await (const _event of hosted.stream!({ messages: [{ role: "user", content: "hi" }] } as never)) {
+      for await (const _event of hosted.stream!({
+        messages: [{ role: "user", content: "hi" }],
+      } as never)) {
         // drain
       }
     })().catch((e) => {
@@ -173,7 +205,10 @@ describe("model-call-deadline stall guard race (N1), firstByte=0 (N2), and Esc a
   it("N2: OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS=0 disables the pre-answer cutoff instead of falling back to the 300s default idle timeout", async () => {
     vi.stubEnv("OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS", "0");
     const { fetch, calls } = scriptedFetch([
-      [[10 * M, TEXT], [S, END]],
+      [
+        [10 * M, TEXT],
+        [S, END],
+      ],
     ]);
     const provider = createRetryingModelProvider(
       new ChatCompletionsCompatibleProvider({
@@ -189,8 +224,11 @@ describe("model-call-deadline stall guard race (N1), firstByte=0 (N2), and Esc a
     let text = "";
     let err: unknown;
     const run = (async () => {
-      for await (const event of provider.stream!({ messages: [{ role: "user", content: "hi" }] } as never)) {
-        if (event.kind === "model.stream.delta") text += String((event as { content?: string }).content ?? "");
+      for await (const event of provider.stream!({
+        messages: [{ role: "user", content: "hi" }],
+      } as never)) {
+        if (event.kind === "model.stream.delta")
+          text += String((event as { content?: string }).content ?? "");
       }
     })().catch((e) => {
       err = e;
@@ -204,7 +242,11 @@ describe("model-call-deadline stall guard race (N1), firstByte=0 (N2), and Esc a
     // Also with opening thought then 7m silence when firstByteTimeoutMs: 0
     vi.stubEnv("OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS", "");
     const thoughtSlow = scriptedFetch([
-      [[S, THOUGHT], [7 * M, TEXT], [S, END]],
+      [
+        [S, THOUGHT],
+        [7 * M, TEXT],
+        [S, END],
+      ],
     ]);
     const provider2 = createRetryingModelProvider(
       new ChatCompletionsCompatibleProvider({
@@ -221,8 +263,11 @@ describe("model-call-deadline stall guard race (N1), firstByte=0 (N2), and Esc a
     let text2 = "";
     let err2: unknown;
     const run2 = (async () => {
-      for await (const event of provider2.stream!({ messages: [{ role: "user", content: "hi" }] } as never)) {
-        if (event.kind === "model.stream.delta") text2 += String((event as { content?: string }).content ?? "");
+      for await (const event of provider2.stream!({
+        messages: [{ role: "user", content: "hi" }],
+      } as never)) {
+        if (event.kind === "model.stream.delta")
+          text2 += String((event as { content?: string }).content ?? "");
       }
     })().catch((e) => {
       err2 = e;
@@ -255,14 +300,19 @@ describe("model-call-deadline stall guard race (N1), firstByte=0 (N2), and Esc a
       let err: unknown;
       let finished = false;
       const run = (async () => {
-        for await (const _event of provider.stream!({ messages: [{ role: "user", content: "hi" }], signal: ac.signal } as never)) {
+        for await (const _event of provider.stream!({
+          messages: [{ role: "user", content: "hi" }],
+          signal: ac.signal,
+        } as never)) {
           // drain
         }
-      })().catch((e) => {
-        err = e;
-      }).finally(() => {
-        finished = true;
-      });
+      })()
+        .catch((e) => {
+          err = e;
+        })
+        .finally(() => {
+          finished = true;
+        });
       await vi.advanceTimersByTimeAsync(stopAtMs);
       expect(finished, label).toBe(false);
       ac.abort(new DOMException("stopped by Esc", "AbortError"));

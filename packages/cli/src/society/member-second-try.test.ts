@@ -41,7 +41,9 @@ function makeReadTool(): ToolDefinition {
     description: "Read a file",
     inputSchema: { type: "object", properties: { path: { type: "string" } } },
     annotations: { readOnly: true, risk: "low", provenance: CODE },
-    execute: async (args) => ({ content: `contents of ${String((args as { path?: unknown }).path ?? "")}` }),
+    execute: async (args) => ({
+      content: `contents of ${String((args as { path?: unknown }).path ?? "")}`,
+    }),
   };
 }
 
@@ -227,7 +229,9 @@ describe("automatic second try for a failed agent", () => {
     const out = await runner(elasticInput());
     expect(typeof out === "string" ? out : out.text).toBe("recovered elastic result");
     expect(seenInputs).toHaveLength(2);
-    expect(seenInputs[1]?.history?.some((m) => String(m.content).includes("found physics.js"))).toBe(true);
+    expect(
+      seenInputs[1]?.history?.some((m) => String(m.content).includes("found physics.js")),
+    ).toBe(true);
     expect(seenInputs[1]?.history?.some((m) => m.role === "system")).toBe(false);
     const [helper] = [...board.current()];
     expect(helper?.tries).toBe(2);
@@ -250,14 +254,37 @@ describe("automatic second try for a failed agent", () => {
 
   it("does NOT retry on Stop/abort, budget exhaustion, rate/plan limit, replay veto, or already-retried model stall (attempts >= 2)", async () => {
     const cases: Array<[string, () => Error, AbortController?]> = [
-      ["Stop/AbortError", () => Object.assign(new Error("aborted by user"), { name: "AbortError" })],
+      [
+        "Stop/AbortError",
+        () => Object.assign(new Error("aborted by user"), { name: "AbortError" }),
+      ],
       ["Spend budget", () => new SocietySpendBudgetError("session spend budget")],
       ["Rate limit 429", () => Object.assign(new Error("429 Too Many Requests"), { status: 429 })],
-      ["Plan/quota limit", () => new Error("You have reached your plan limit / insufficient_quota")],
+      [
+        "Plan/quota limit",
+        () => new Error("You have reached your plan limit / insufficient_quota"),
+      ],
       ["Auth 401", () => Object.assign(new Error("401 Unauthorized"), { status: 401 })],
-      ["Double model stall (attempts=2)", () => markModelTransportFinal(new ModelStreamStalledError({ phase: "first-byte", afterMs: 540_000, providerId: "p", attempts: 2 }))],
-      ["Replay veto (replaySafe: false)", () => Object.assign(new Error("connection reset"), { replaySafe: false })],
-      ["Replay veto (transportFinal without retries spent)", () => markModelTransportFinal(new Error("connection reset"), false)],
+      [
+        "Double model stall (attempts=2)",
+        () =>
+          markModelTransportFinal(
+            new ModelStreamStalledError({
+              phase: "first-byte",
+              afterMs: 540_000,
+              providerId: "p",
+              attempts: 2,
+            }),
+          ),
+      ],
+      [
+        "Replay veto (replaySafe: false)",
+        () => Object.assign(new Error("connection reset"), { replaySafe: false }),
+      ],
+      [
+        "Replay veto (transportFinal without retries spent)",
+        () => markModelTransportFinal(new Error("connection reset"), false),
+      ],
     ];
 
     for (const [label, makeError] of cases) {
@@ -411,7 +438,9 @@ describe("automatic second try for a failed agent", () => {
                 { role: "assistant", content: "checked physics.js" },
               ],
             });
-            throw Object.assign(new Error("connection dropped after committed turn"), { replaySafe: false });
+            throw Object.assign(new Error("connection dropped after committed turn"), {
+              replaySafe: false,
+            });
           }
           return {
             content: "continued cleanly after replaySafe:false",
@@ -430,6 +459,8 @@ describe("automatic second try for a failed agent", () => {
     const out = await runner(fixedInput());
     expect(out).toBe("continued cleanly after replaySafe:false");
     expect(calls).toBe(2);
-    expect(seenInputs[1]?.history?.some((m) => String(m.content).includes("checked physics.js"))).toBe(true);
+    expect(
+      seenInputs[1]?.history?.some((m) => String(m.content).includes("checked physics.js")),
+    ).toBe(true);
   });
 });

@@ -21,7 +21,6 @@ import { omegaWrote } from "./request-lines.js";
 import { isHomeFolder } from "./team-folder.js";
 import { TASK_CONTRACT_DESCRIPTION } from "./writing-team-guidance.js";
 
-
 /** What the agents of a team may do, for the model: in the description of the tool and in the facts about agents. */
 export const theyRead = (): string =>
   "They read files, search the folder and the web, compare and answer" +

@@ -15,7 +15,14 @@ import { createBackgroundTaskTool } from "./background-task-tool.js";
 import type { ChatPermissionMode } from "./operator-state.js";
 import type { TeamWatchEvent } from "../society/member-watch.js";
 import { SwarmOfChat } from "./swarm-of-chat.js";
-import { agentsOfCall, costReason, FEW_AGENTS, firstOnly, OFFER_ONLY_SOME_FROM, swarmQuestion } from "./swarm-question.js";
+import {
+  agentsOfCall,
+  costReason,
+  FEW_AGENTS,
+  firstOnly,
+  OFFER_ONLY_SOME_FROM,
+  swarmQuestion,
+} from "./swarm-question.js";
 import { CHAT_PLAN_BILLED_REASON, priceChatTurn } from "./turn-cost.js";
 import { approvalEnterDefault } from "./tui/components/approval-default-tier.js";
 import type { ChatCommandIo, ChatConfirmRequest } from "./types.js";
@@ -675,7 +682,7 @@ describe("what it costs", () => {
 });
 
 describe("onlySome threshold (Point 10 / #19.4)", () => {
-  it("omits \"start with 10 first\" for 12 and 20 agents, and offers it from 21 agents upward", () => {
+  it('omits "start with 10 first" for 12 and 20 agents, and offers it from 21 agents upward', () => {
     expect(OFFER_ONLY_SOME_FROM).toBe(21);
     const ask = (count: number) => swarmQuestion(teamOf(count), new SwarmOfChat(opus));
     expect(ask(12)?.yes.title).toContain("12 agents");

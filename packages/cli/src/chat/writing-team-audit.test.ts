@@ -111,29 +111,32 @@ describe("writing-team static integration audit", () => {
     ]);
   });
 
-  it("scans inline <script type=\"module\"> bodies for missing local imports and entry wiring", () => {
+  it('scans inline <script type="module"> bodies for missing local imports and entry wiring', () => {
     const physics = put("physics.js", "export const step = (dt) => dt;\n");
-    const main = put("main.js", 'import { step } from "./physics.js";\nexport const go = () => step(1);\n');
+    const main = put(
+      "main.js",
+      'import { step } from "./physics.js";\nexport const go = () => step(1);\n',
+    );
     const htmlGood = put(
       "index.html",
-      '<!doctype html><html><body>\n' +
+      "<!doctype html><html><body>\n" +
         '  <script type="module">\n' +
         '    import { go } from "./main.js";\n' +
-        '    go();\n' +
-        '  </script>\n' +
-        '</body></html>\n',
+        "    go();\n" +
+        "  </script>\n" +
+        "</body></html>\n",
     );
     expect(auditWrittenFiles(folder, [htmlGood, main, physics])).toEqual([]);
 
     const htmlBroken = put(
       "index.html",
-      '<!doctype html><html><body>\n' +
+      "<!doctype html><html><body>\n" +
         '  <script type="module">\n' +
         '    import { go } from "./main.js";\n' +
         '    import { missing } from "./not-there.js";\n' +
-        '    go(missing);\n' +
-        '  </script>\n' +
-        '</body></html>\n',
+        "    go(missing);\n" +
+        "  </script>\n" +
+        "</body></html>\n",
     );
     expect(auditWrittenFiles(folder, [htmlBroken, main, physics])).toEqual([
       expect.objectContaining({
@@ -151,10 +154,10 @@ describe("writing-team static integration audit", () => {
       '  import { ok } from "./present.js";\n' +
         '  export { ok } from "./present.js";\n' +
         "import{a}from'./missing-minified.js';export*from'./missing-star.js';\n" +
-        'const r1 = /[/*]/;\n' +
-        'const r2 = /`/;\n' +
+        "const r1 = /[/*]/;\n" +
+        "const r2 = /`/;\n" +
         '  import { afterRegex } from "./missing-after-regex.js";\n' +
-        'export { ok, a, r1, r2, afterRegex };\n',
+        "export { ok, a, r1, r2, afterRegex };\n",
     );
     const html = put("index.html", '<!doctype html><script src="bundle.js"></script>');
 
@@ -195,7 +198,7 @@ describe("writing-team static integration audit", () => {
       "src/page.tsx",
       'import type { PageLoad } from "./$types";\n' +
         'import { Card } from "./Card.jsx";\n' +
-        'export const load: PageLoad = () => Card;\n',
+        "export const load: PageLoad = () => Card;\n",
     );
     expect(auditWrittenFiles(folder, [html, css, spaced, card, page])).toEqual([]);
 
@@ -213,10 +216,7 @@ describe("writing-team static integration audit", () => {
   });
 
   it("finishes an import line followed by 8,000 spaces in <20ms with zero ReDoS backtracking", () => {
-    const file = put(
-      "spaces.js",
-      `import${" ".repeat(8_000)}x\nexport${" ".repeat(8_000)}y\n`,
-    );
+    const file = put("spaces.js", `import${" ".repeat(8_000)}x\nexport${" ".repeat(8_000)}y\n`);
     auditWrittenFiles(folder, []);
     const started = performance.now();
     const issues = auditWrittenFiles(folder, [file]);
@@ -261,7 +261,7 @@ describe("writing-team static integration audit", () => {
     expect(performance.now() - started).toBeLessThan(50);
   });
 
-  it("handles thousands of unclosed <script> and <script type=\"module\"> tags in linear time without quadratic backtracking", () => {
+  it('handles thousands of unclosed <script> and <script type="module"> tags in linear time without quadratic backtracking', () => {
     const html = put(
       "index.html",
       `${"<script>".repeat(5_000)}${'<script type="module">'.repeat(2_000)}<script src="ok.js">`,

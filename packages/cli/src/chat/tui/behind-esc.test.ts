@@ -498,7 +498,13 @@ describe("text behind an Esc at a question", () => {
           expect(toBox.join(""), JSON.stringify([text, enter, gapMs])).toBe(text);
           end();
         }
-        for (const text of ["hello", "use the other file", "/model", "12 files", "no, the other one"]) {
+        for (const text of [
+          "hello",
+          "use the other file",
+          "/model",
+          "12 files",
+          "no, the other one",
+        ]) {
           const { emitter, toBox, end } = questions(1);
           await send(emitter, gapMs === 0 ? [ESC + text + enter] : [ESC, text, enter], gapMs);
           await vi.advanceTimersByTimeAsync(1_000);
@@ -511,7 +517,12 @@ describe("text behind an Esc at a question", () => {
   it("goes to a list that has opened by itself as a paste, without its Enter, and a key goes nowhere", () => {
     const list = { isAsked: true, isQuestion: false, isText: false };
     const isQuestion = { isAsked: true, isQuestion: true, isText: false };
-    for (const [part, text] of [["3", "3"], ["hello\r", "hello"], ["3\r", "3"], ["\thi\n", "hi"]] as const) {
+    for (const [part, text] of [
+      ["3", "3"],
+      ["hello\r", "hello"],
+      ["3\r", "3"],
+      ["\thi\n", "hi"],
+    ] as const) {
       expect(goesOn(part, list)).toBe(`${ESC}[200~${text}${ESC}[201~`);
       expect(goesOn(part, isQuestion)).toBe("");
     }

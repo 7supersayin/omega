@@ -303,7 +303,15 @@ function aboutSomeMore(
   agents: number | undefined,
   counted: number,
   swarm: SwarmOfChat,
-  { isAsked, writes = false, does = {} }: { readonly isAsked: boolean; readonly writes?: boolean; readonly does?: Pick<CardYes, "warns"> | undefined },
+  {
+    isAsked,
+    writes = false,
+    does = {},
+  }: {
+    readonly isAsked: boolean;
+    readonly writes?: boolean;
+    readonly does?: Pick<CardYes, "warns"> | undefined;
+  },
 ): SwarmQuestion {
   const inAll =
     Math.ceil((counted + Math.min(Math.floor(counted / 2), ROOM)) / FEW_AGENTS) * FEW_AGENTS;
@@ -383,14 +391,20 @@ export function writersOf(
   request: ToolApprovalRequest,
   swarm: SwarmOfChat | undefined,
 ): { readonly place: TeamFolder | undefined; readonly do: string } | undefined {
-  if (swarm === undefined || builtInToolCallName(request) !== "delegate_to_society") return undefined;
+  if (swarm === undefined || builtInToolCallName(request) !== "delegate_to_society")
+    return undefined;
   if (!swarm.agentsWrite(request.arguments)) return undefined;
   const found = swarm.places.of(request.arguments);
   const place = found !== undefined && "why" in found ? undefined : found;
   return { place, do: whatTheyDo(place, swarm.filesAsk) };
 }
 
-function aboutTheFolder({ name }: TeamFolder, does: string, inAll: number, agents: number): SwarmQuestion {
+function aboutTheFolder(
+  { name }: TeamFolder,
+  does: string,
+  inAll: number,
+  agents: number,
+): SwarmQuestion {
   return {
     inAll,
     agents,

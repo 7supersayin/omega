@@ -41,7 +41,7 @@ describe("clean waiting words across full-screen, below-box, and line chat", () 
     const row = () => tally!.getSnapshot().rows.find((r) => r.first)?.text ?? "";
     const below = () => {
       const rows = tally!.getSnapshot().rows;
-      return rows.at(-1)?.first ? "" : rows.at(-1)?.text ?? "";
+      return rows.at(-1)?.first ? "" : (rows.at(-1)?.text ?? "");
     };
 
     // 1. Waiting without thinking signal: never claims "is thinking", never shows premature 30s advice
@@ -132,7 +132,9 @@ describe("clean waiting words across full-screen, below-box, and line chat", () 
       answerStreaming: false,
       outputChars: 0,
     });
-    const rendered = fitLiveActivity(view180, 120).map((s) => s.text).join("");
+    const rendered = fitLiveActivity(view180, 120)
+      .map((s) => s.text)
+      .join("");
     expect(rendered).toContain("Opus 5.6 is thinking");
     expect(rendered).toContain("A long thought can take minutes. Esc stops.");
   });
@@ -174,7 +176,8 @@ describe("clean waiting words across full-screen, below-box, and line chat", () 
       model: "Opus 5.6",
       maxAttempts: 1,
       interruptHint: "Esc stops",
-      getQueueSnapshot: () => ({ totals: { nextTurnInputs: 0, afterTurnCommands: 0, loopCommands: 0 } }) as never,
+      getQueueSnapshot: () =>
+        ({ totals: { nextTurnInputs: 0, afterTurnCommands: 0, loopCommands: 0 } }) as never,
     });
     activity.start();
     activity.set({ phase: "thinking", attempt: 1, detail: "generating" });
@@ -188,7 +191,10 @@ describe("clean waiting words across full-screen, below-box, and line chat", () 
     expect(latestLine).not.toContain("is thinking");
 
     // Receive thinking block at 31s
-    nextEvent({ kind: "model.stream.raw", raw: { type: "content_block_start", index: 0, content_block: { type: "thinking" } } });
+    nextEvent({
+      kind: "model.stream.raw",
+      raw: { type: "content_block_start", index: 0, content_block: { type: "thinking" } },
+    });
     await vi.advanceTimersByTimeAsync(0);
     void events.next();
     await vi.advanceTimersByTimeAsync(69_000); // 100s total, 69s since thinking sign

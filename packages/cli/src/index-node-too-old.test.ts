@@ -16,14 +16,21 @@ describe("direct omega.mjs / dist/index.js old-Node error handling", () => {
     const tsErr = Object.assign(new Error('Unknown file extension ".ts" for /tmp/agent.ts'), {
       code: "ERR_UNKNOWN_FILE_EXTENSION",
     });
-    expect(formatNodeTooOldError(sqliteErr, { nodeVersion: "22.8.0", hasSqliteBuiltin: false })).toContain(
-      "omega requires Node.js 22.18 or later (this is v22.8.0).",
-    );
-    expect(formatNodeTooOldError(tsErr, { nodeVersion: "22.14.0", hasSqliteBuiltin: true })).toContain(
-      "omega requires Node.js 22.18 or later (this is v22.14.0).",
-    );
-    expect(formatNodeTooOldError(sqliteErr, { nodeVersion: "22.18.0", hasSqliteBuiltin: true })).toBeUndefined();
-    expect(formatNodeTooOldError(new SyntaxError("Unexpected token } in JSON"), { nodeVersion: "22.8.0", hasSqliteBuiltin: false })).toBeUndefined();
+    expect(
+      formatNodeTooOldError(sqliteErr, { nodeVersion: "22.8.0", hasSqliteBuiltin: false }),
+    ).toContain("omega requires Node.js 22.18 or later (this is v22.8.0).");
+    expect(
+      formatNodeTooOldError(tsErr, { nodeVersion: "22.14.0", hasSqliteBuiltin: true }),
+    ).toContain("omega requires Node.js 22.18 or later (this is v22.14.0).");
+    expect(
+      formatNodeTooOldError(sqliteErr, { nodeVersion: "22.18.0", hasSqliteBuiltin: true }),
+    ).toBeUndefined();
+    expect(
+      formatNodeTooOldError(new SyntaxError("Unexpected token } in JSON"), {
+        nodeVersion: "22.8.0",
+        hasSqliteBuiltin: false,
+      }),
+    ).toBeUndefined();
   });
 
   it("prints the clear upgrade message instead of a raw ERR_UNKNOWN_BUILTIN_MODULE when dist/index.js runs without node:sqlite", () => {

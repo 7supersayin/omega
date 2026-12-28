@@ -172,7 +172,11 @@ async function screen(
     onModelOptions: () => {},
     onSocietyTree: () => {},
     onTeamWatch: (event) => {
-      if ((event.kind === "forming" || event.kind === "tasks") && event.beside !== undefined && !beside.includes(event.beside))
+      if (
+        (event.kind === "forming" || event.kind === "tasks") &&
+        event.beside !== undefined &&
+        !beside.includes(event.beside)
+      )
         beside.push(event.beside);
     },
     onExit: () => {},

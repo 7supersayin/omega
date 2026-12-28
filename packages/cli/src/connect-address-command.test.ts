@@ -30,12 +30,25 @@ beforeEach(async () => {
   asked = 0;
   server = http.createServer((request, response) => {
     asked += 1;
-    const given = request.headers.authorization?.replace(/^Bearer /u, "") ?? request.headers["x-api-key"] ?? "";
+    const given =
+      request.headers.authorization?.replace(/^Bearer /u, "") ?? request.headers["x-api-key"] ?? "";
     const status =
-      given !== taken ? 401 : team !== undefined && request.headers["x-team"] !== team ? 403 : request.url === "/v1/models" ? 200 : request.url === chatPath ? 400 : 404;
+      given !== taken
+        ? 401
+        : team !== undefined && request.headers["x-team"] !== team
+          ? 403
+          : request.url === "/v1/models"
+            ? 200
+            : request.url === chatPath
+              ? 400
+              : 404;
     request.resume();
     response.writeHead(status, { "content-type": "application/json" });
-    response.end(JSON.stringify(status === 200 ? { data: [{ id: "claude-opus-5-6" }, { id: "team-model" }] } : {}));
+    response.end(
+      JSON.stringify(
+        status === 200 ? { data: [{ id: "claude-opus-5-6" }, { id: "team-model" }] } : {},
+      ),
+    );
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -46,15 +59,47 @@ afterEach(async () => {
   rmSync(home, { recursive: true, force: true });
 });
 
-const env = (): NodeJS.ProcessEnv => ({ HOME: home, OMEGA_HOME: path.join(home, ".omega"), PATH: process.env.PATH, OMEGA_NO_UPDATE_CHECK: "1" });
-const sink = { write: (text: string) => { out += text; return true; } };
+const env = (): NodeJS.ProcessEnv => ({
+  HOME: home,
+  OMEGA_HOME: path.join(home, ".omega"),
+  PATH: process.env.PATH,
+  OMEGA_NO_UPDATE_CHECK: "1",
+});
+const sink = {
+  write: (text: string) => {
+    out += text;
+    return true;
+  },
+};
 const typed = (key: string) => async (): Promise<string> => key;
-const login = (args: readonly string[], key: string): Promise<number> => loginCommand(args, { stdout: sink, stderr: sink, env: env(), isTty: true, prompt: typed(key) });
-const provider = (args: readonly string[], key?: string): Promise<number> => providersCommand(args, { stdout: sink, stderr: sink, env: env(), ancestry: () => [], ...(key !== undefined ? { readStdin: async () => key } : {}) });
+const login = (args: readonly string[], key: string): Promise<number> =>
+  loginCommand(args, { stdout: sink, stderr: sink, env: env(), isTty: true, prompt: typed(key) });
+const provider = (args: readonly string[], key?: string): Promise<number> =>
+  providersCommand(args, {
+    stdout: sink,
+    stderr: sink,
+    env: env(),
+    ancestry: () => [],
+    ...(key !== undefined ? { readStdin: async () => key } : {}),
+  });
 const added = () => loadModelRegistry({ env: env(), projectRoot: home }).providers;
-const doctor = async (...args: readonly string[]): Promise<{ code: number; rows: { id: string; status: string; measured: string; fixCommand?: string }[] }> => {
+const doctor = async (
+  ...args: readonly string[]
+): Promise<{
+  code: number;
+  rows: { id: string; status: string; measured: string; fixCommand?: string }[];
+}> => {
   let text = "";
-  const code = await runDoctorCommand(["--json", ...args], { stdout: { write: (part: string) => { text += part; return true; } }, env: env(), workspace: home } as never);
+  const code = await runDoctorCommand(["--json", ...args], {
+    stdout: {
+      write: (part: string) => {
+        text += part;
+        return true;
+      },
+    },
+    env: env(),
+    workspace: home,
+  } as never);
   return { code, rows: JSON.parse(text).checks };
 };
 const row = (rows: { id: string }[], id: string) => rows.find((one) => one.id === id);
@@ -108,7 +153,16 @@ describe("omega login <address>", () => {
 
   it("a command that a model wrote adds the server, and leaves what new chats run on to the person", async () => {
     const byModel = { ...env(), OMEGA_TOOL_CALL: "omega chat" };
-    expect(await loginCommand([url, "--id", "mine"], { stdout: sink, stderr: sink, env: byModel, isTty: true, prompt: typed(KEY) }), out).toBe(0);
+    expect(
+      await loginCommand([url, "--id", "mine"], {
+        stdout: sink,
+        stderr: sink,
+        env: byModel,
+        isTty: true,
+        prompt: typed(KEY),
+      }),
+      out,
+    ).toBe(0);
     expect(added()).toHaveLength(1);
     expect(existsSync(path.join(home, ".omega", "config.json"))).toBe(false);
     expect(out).toContain("omega chat --backend mine");
@@ -132,7 +186,12 @@ describe("omega login <address>", () => {
 
 describe("omega provider with an added server", () => {
   it("add --discover keeps no key that the server refuses", async () => {
-    expect(await provider(["add", "--openai-compatible", `${url}/v1`, "--id", "mine", "--key-stdin", "--discover"], OTHER)).toBe(1);
+    expect(
+      await provider(
+        ["add", "--openai-compatible", `${url}/v1`, "--id", "mine", "--key-stdin", "--discover"],
+        OTHER,
+      ),
+    ).toBe(1);
     expect(added()).toEqual([]);
     expect(existsSync(path.join(home, ".omega", "providers.json"))).toBe(false);
   });
@@ -154,7 +213,9 @@ describe("omega provider with an added server", () => {
   });
 
   it("/provider add <address> in a chat, which has no hidden question there, names the command that asks", async () => {
-    expect(await runModelRegistryArgv(["providers", "add", url], { env: env(), cwd: home })).toContain("wants a key. In a chat: /login");
+    expect(
+      await runModelRegistryArgv(["providers", "add", url], { env: env(), cwd: home }),
+    ).toContain("wants a key. In a chat: /login");
   });
 });
 
@@ -165,7 +226,10 @@ describe("another key for a server that is saved", () => {
     team = "blue";
     await login([url, "--id", "mine", "--header", "X-Team=blue"], KEY);
     const [before] = added();
-    expect(await giveKey("mine", OTHER, host())).toMatchObject({ ok: false, why: expect.stringContaining("did not accept this key") });
+    expect(await giveKey("mine", OTHER, host())).toMatchObject({
+      ok: false,
+      why: expect.stringContaining("did not accept this key"),
+    });
     taken = OTHER;
     expect(await giveKey("mine", OTHER, host())).toMatchObject({ ok: true, id: "mine" });
     expect(added()).toEqual([before]);
@@ -183,30 +247,50 @@ describe("another key for a server that is saved", () => {
 });
 
 describe("omega doctor --online and the rules of a company", () => {
-  it.each([[["google"], 0], [["anthropic"], 2]] as const)("with %j allowed, the server of ANTHROPIC_BASE_URL is asked %i times (its list, and whether a chat takes the key)", async (allowedProviders, times) => {
-    const rules = path.join(home, "managed.json");
-    writeFileSync(rules, JSON.stringify({ auth: { allowedProviders } }));
-    setManagedSettingsSystemPathForTests(rules);
-    try {
-      let text = "";
-      const own = { ...env(), ANTHROPIC_BASE_URL: url, ANTHROPIC_API_KEY: KEY };
-      await runDoctorCommand(["--json", "--online"], { stdout: { write: (part: string) => { text += part; return true; } }, env: own, workspace: home } as never);
-      expect(asked, text).toBe(times);
-    } finally {
-      setManagedSettingsSystemPathForTests(undefined);
-    }
-  });
+  it.each([
+    [["google"], 0],
+    [["anthropic"], 2],
+  ] as const)(
+    "with %j allowed, the server of ANTHROPIC_BASE_URL is asked %i times (its list, and whether a chat takes the key)",
+    async (allowedProviders, times) => {
+      const rules = path.join(home, "managed.json");
+      writeFileSync(rules, JSON.stringify({ auth: { allowedProviders } }));
+      setManagedSettingsSystemPathForTests(rules);
+      try {
+        let text = "";
+        const own = { ...env(), ANTHROPIC_BASE_URL: url, ANTHROPIC_API_KEY: KEY };
+        await runDoctorCommand(["--json", "--online"], {
+          stdout: {
+            write: (part: string) => {
+              text += part;
+              return true;
+            },
+          },
+          env: own,
+          workspace: home,
+        } as never);
+        expect(asked, text).toBe(times);
+      } finally {
+        setManagedSettingsSystemPathForTests(undefined);
+      }
+    },
+  );
 });
 
 describe("omega doctor with an added server", () => {
   it("counts it as connected without asking it, and as tested once it was asked", async () => {
     await login([url, "--id", "mine"], KEY);
     const files = await doctor();
-    expect(row(files.rows, "credentials")).toMatchObject({ status: "ok", measured: expect.stringContaining("not checked") });
+    expect(row(files.rows, "credentials")).toMatchObject({
+      status: "ok",
+      measured: expect.stringContaining("not checked"),
+    });
     expect(row(files.rows, "backend-vendor")).toMatchObject({ status: "ok" });
     const online = await doctor("--online");
     expect(online.code).toBe(0);
-    expect(row(online.rows, "credentials")).toMatchObject({ measured: expect.stringMatching(/^verified: mine/u) });
+    expect(row(online.rows, "credentials")).toMatchObject({
+      measured: expect.stringMatching(/^verified: mine/u),
+    });
     expect(row(online.rows, "model-server")).toMatchObject({ status: "ok" });
   });
 
@@ -215,12 +299,18 @@ describe("omega doctor with an added server", () => {
     taken = OTHER;
     const refused = await doctor("--online");
     expect(refused.code).toBe(1);
-    expect(row(refused.rows, "model-server")).toMatchObject({ status: "fail", fixCommand: "omega provider rotate mine" });
+    expect(row(refused.rows, "model-server")).toMatchObject({
+      status: "fail",
+      fixCommand: "omega provider rotate mine",
+    });
     expect(JSON.stringify(refused.rows)).not.toContain(KEY);
     server.closeAllConnections();
     await new Promise((done) => server.close(done));
     const silent = await doctor("--online");
-    expect(row(silent.rows, "model-server")).toMatchObject({ status: "fail", measured: expect.stringContaining("Nothing answers") });
+    expect(row(silent.rows, "model-server")).toMatchObject({
+      status: "fail",
+      measured: expect.stringContaining("Nothing answers"),
+    });
     server = http.createServer().listen(0, "127.0.0.1");
   });
 });

@@ -469,8 +469,24 @@ describe("the jobs of a chat", () => {
 
   it("memoizes jobsNow and caches ordered agents per board version", () => {
     const boards = new TeamBoards(() => ({ text: "go", at: START }));
-    boards.watch({ kind: "lane", at: START, id: "a", role: "builder", task: "build", by: "omega", group: { id: "g1", name: "alpha", kind: "swarm" } });
-    boards.watch({ kind: "lane", at: START + 50, id: "b", role: "tester", task: "test", by: "omega", group: { id: "g1", name: "alpha", kind: "swarm" } });
+    boards.watch({
+      kind: "lane",
+      at: START,
+      id: "a",
+      role: "builder",
+      task: "build",
+      by: "omega",
+      group: { id: "g1", name: "alpha", kind: "swarm" },
+    });
+    boards.watch({
+      kind: "lane",
+      at: START + 50,
+      id: "b",
+      role: "tester",
+      task: "test",
+      by: "omega",
+      group: { id: "g1", name: "alpha", kind: "swarm" },
+    });
     const first = jobsNow(boards, [], START);
     const second = jobsNow(boards, [], START);
     expect(second).toBe(first);

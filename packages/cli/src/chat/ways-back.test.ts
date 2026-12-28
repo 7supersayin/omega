@@ -158,7 +158,8 @@ async function said(
     arguments: { command },
     reason: "x",
   } as unknown as ToolApprovalRequest);
-  const context = agentId === null ? undefined : ({ agent: { id: agentId, name: agentId } } as never);
+  const context =
+    agentId === null ? undefined : ({ agent: { id: agentId, name: agentId } } as never);
   const run = () => approve(req, context);
   const { approved } = isLane ? await askingAsLane((ask) => ask, run) : await run();
   return cards > 0 ? "asks" : approved ? "runs" : "refused";
@@ -180,7 +181,9 @@ describe.skipIf(process.platform === "win32")("a way back inside the folder", ()
     expect([...waysThatStay(top, "cd shop && cat ../.zshrc")]).toEqual([]);
     expect(await said("cd shop && cat ../.zshrc", { dir: top, trusted: true })).not.toBe("runs");
     expect(await said("cd ~/shop && cat a.txt && cd ..", { dir: top, trusted: true })).toBe("runs");
-    expect(await said("cd ~/shop && cat a.txt && cd ..", { dir: top, trusted: false })).toBe("asks");
+    expect(await said("cd ~/shop && cat a.txt && cd ..", { dir: top, trusted: false })).toBe(
+      "asks",
+    );
   });
 
   it("never relaxes when unconfined, for /delegate helpers, or for lanes", async () => {

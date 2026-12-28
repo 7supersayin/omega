@@ -176,7 +176,8 @@ export function fromTheTop(asWritten: string, { root, folder, name }: CopyOfFold
   if (isPlain(written)) {
     // `space-game/a.js`, as the chat itself names it from the home folder. A project can hold a folder of its own name.
     const plain = plainName(written);
-    const isFromAbove = name !== undefined && plain.startsWith(`${name}/`) && !isThere(path.join(root, name));
+    const isFromAbove =
+      name !== undefined && plain.startsWith(`${name}/`) && !isThere(path.join(root, name));
     return isFromAbove ? plain.slice(name.length + 1) : written;
   }
   const place = path.resolve(root, written);

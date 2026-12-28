@@ -27,14 +27,17 @@ afterEach(() => {
   state.injectPid = 0;
 });
 
-describe.skipIf(process.platform !== "linux")("governedProcessSnapshotAsync /proc error fallback", () => {
-  it.each(["EMFILE", "EIO"] as const)(
-    "falls back to ps instead of dropping live processes when /proc/<pid>/stat throws %s",
-    async (code) => {
-      state.injectPid = process.pid;
-      state.injectCode = code;
-      const rows = await governedProcessSnapshotAsync();
-      expect(rows.some((row) => row.pid === process.pid)).toBe(true);
-    },
-  );
-});
+describe.skipIf(process.platform !== "linux")(
+  "governedProcessSnapshotAsync /proc error fallback",
+  () => {
+    it.each(["EMFILE", "EIO"] as const)(
+      "falls back to ps instead of dropping live processes when /proc/<pid>/stat throws %s",
+      async (code) => {
+        state.injectPid = process.pid;
+        state.injectCode = code;
+        const rows = await governedProcessSnapshotAsync();
+        expect(rows.some((row) => row.pid === process.pid)).toBe(true);
+      },
+    );
+  },
+);

@@ -52,7 +52,10 @@ function setupSwarmBatch(): void {
     "vehicles.js",
     "police.js",
   ]);
-  writeFileSync(path.join(root, "physics.js"), "export const gravity = 12.5;\nexport const drag = 0.02;\n");
+  writeFileSync(
+    path.join(root, "physics.js"),
+    "export const gravity = 12.5;\nexport const drag = 0.02;\n",
+  );
   writeFileSync(path.join(root, "vehicles.js"), "export const topSpeed = 240;\n");
   writeFileSync(path.join(root, "police.js"), "export const patrol = true;\n");
   done();
@@ -66,9 +69,18 @@ describe("per-file /undo across multi-file turns and writing teams", () => {
       force: true,
       file: "src/cart.js",
     });
-    expect(resolveTuiSlash("/undo docs/my report.md")).toEqual({ kind: "undo", file: "docs/my report.md" });
-    expect(resolveTuiSlash('/undo "docs/my report.md"')).toEqual({ kind: "undo", file: "docs/my report.md" });
-    expect(resolveTuiSlash("/undo 'src/my file.ts'")).toEqual({ kind: "undo", file: "src/my file.ts" });
+    expect(resolveTuiSlash("/undo docs/my report.md")).toEqual({
+      kind: "undo",
+      file: "docs/my report.md",
+    });
+    expect(resolveTuiSlash('/undo "docs/my report.md"')).toEqual({
+      kind: "undo",
+      file: "docs/my report.md",
+    });
+    expect(resolveTuiSlash("/undo 'src/my file.ts'")).toEqual({
+      kind: "undo",
+      file: "src/my file.ts",
+    });
     expect(resolveTuiSlash('/undo --force "docs/my report.md"')).toEqual({
       kind: "undo",
       force: true,
@@ -102,7 +114,9 @@ describe("per-file /undo across multi-file turns and writing teams", () => {
     // Undo ONLY vehicles.js: physics.js and police.js remain intact on disk and on undoStack!
     const step = stepSingleFile("undo", history, root, "vehicles.js");
     expect(step?.written).toEqual(["vehicles.js"]);
-    expect(readFileSync(path.join(root, "vehicles.js"), "utf8")).toBe("export const topSpeed = 120;\n");
+    expect(readFileSync(path.join(root, "vehicles.js"), "utf8")).toBe(
+      "export const topSpeed = 120;\n",
+    );
     expect(readFileSync(path.join(root, "physics.js"), "utf8")).toContain("gravity = 12.5");
     expect(existsSync(path.join(root, "police.js"))).toBe(true);
     expect(fileUndoState(history, root, "vehicles.js")).toBe("redo");
@@ -112,7 +126,9 @@ describe("per-file /undo across multi-file turns and writing teams", () => {
     // Bring vehicles.js back cleanly via single-file redo.
     const redone = stepSingleFile("redo", history, root, "vehicles.js");
     expect(redone?.written).toEqual(["vehicles.js"]);
-    expect(readFileSync(path.join(root, "vehicles.js"), "utf8")).toBe("export const topSpeed = 240;\n");
+    expect(readFileSync(path.join(root, "vehicles.js"), "utf8")).toBe(
+      "export const topSpeed = 240;\n",
+    );
     expect(fileUndoState(history, root, "vehicles.js")).toBe("undo");
 
     // Undo newly created police.js -> file removed, others untouched!
@@ -143,11 +159,18 @@ describe("per-file /undo across multi-file turns and writing teams", () => {
           if (step && step.written.length + step.removed.length > 0) {
             return { ok: true, note: `undid ${filePath}` };
           }
-          return { ok: false, ...(step?.left.some((l) => l.force) ? { needsForce: true } : {}), note: "blocked" };
+          return {
+            ok: false,
+            ...(step?.left.some((l) => l.force) ? { needsForce: true } : {}),
+            note: "blocked",
+          };
         }}
         onRedoFile={(filePath) => {
           const step = stepSingleFile("redo", history, root, filePath);
-          return { ok: (step?.written.length ?? 0) + (step?.removed.length ?? 0) > 0, note: `redid ${filePath}` };
+          return {
+            ok: (step?.written.length ?? 0) + (step?.removed.length ?? 0) > 0,
+            note: `redid ${filePath}`,
+          };
         }}
       />,
     );
@@ -174,7 +197,9 @@ describe("per-file /undo across multi-file turns and writing teams", () => {
     // Press Enter -> undoes ONLY vehicles.js!
     screen.stdin.write(ENTER);
     await vi.waitFor(() => expect(frame()).toContain("Undone vehicles.js"));
-    expect(readFileSync(path.join(root, "vehicles.js"), "utf8")).toBe("export const topSpeed = 120;\n");
+    expect(readFileSync(path.join(root, "vehicles.js"), "utf8")).toBe(
+      "export const topSpeed = 120;\n",
+    );
     expect(readFileSync(path.join(root, "physics.js"), "utf8")).toContain("gravity = 12.5");
     expect(existsSync(path.join(root, "police.js"))).toBe(true);
 
@@ -200,7 +225,8 @@ describe("per-file /undo across multi-file turns and writing teams", () => {
       "chat-model-skeptic-verifier",
     ]);
     const SKEPTIC_OK: ModelResponse = {
-      content: 'VERDICT: CORRECT\n{"deliverables":[],"statedCheck":null,"properties":[],"examples":[],"requiredMechanisms":[],"mechanismGroundings":[],"sizeLimits":[]}',
+      content:
+        'VERDICT: CORRECT\n{"deliverables":[],"statedCheck":null,"properties":[],"examples":[],"requiredMechanisms":[],"mechanismGroundings":[],"sizeLimits":[]}',
     };
 
     const provider: ModelProvider = {
@@ -217,12 +243,21 @@ describe("per-file /undo across multi-file turns and writing teams", () => {
         }
         const lastUser = [...request.messages].reverse().find((m) => m.role === "user");
         const prompt = String(lastUser?.content ?? "");
-        const hadTool = request.messages.some((m) => m.role === "tool" && m.toolCallId === "w-alpha");
+        const hadTool = request.messages.some(
+          (m) => m.role === "tool" && m.toolCallId === "w-alpha",
+        );
         if (prompt.includes("write alpha")) {
           if (!hadTool) {
-            const toolCall = { id: "w-alpha", name: "file_write", arguments: { path: "alpha.ts", content: "export const a = 1;\n" } };
+            const toolCall = {
+              id: "w-alpha",
+              name: "file_write",
+              arguments: { path: "alpha.ts", content: "export const a = 1;\n" },
+            };
             yield { kind: "model.stream.tool_call", toolCall };
-            yield { kind: "model.stream.completed", response: { content: "", toolCalls: [toolCall] } };
+            yield {
+              kind: "model.stream.completed",
+              response: { content: "", toolCalls: [toolCall] },
+            };
             return;
           }
           yield { kind: "model.stream.delta", content: "Wrote alpha.ts." };

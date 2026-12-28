@@ -7,7 +7,12 @@ import { fileOfOwnAddress, lookForFilesIn } from "./answer-files.js";
 import { ChatPictures, pictureLooks } from "./components/Picture.js";
 import { MessageLine } from "./components/MessageLine.js";
 import { StreamingAssistant } from "./components/StreamingAssistant.js";
-import { extractToolImagePaths, extractUserImagePaths, isImageFilePath, themeGroundRgb } from "./inline-media.js";
+import {
+  extractToolImagePaths,
+  extractUserImagePaths,
+  isImageFilePath,
+  themeGroundRgb,
+} from "./inline-media.js";
 import { formatPictureSize, pictureMeta, pictureRow } from "./picture-row.js";
 import {
   askForPictures,
@@ -101,7 +106,9 @@ describe("inline terminal image protocols & media previews", () => {
       rerenderSelf();
     });
     const renderMsg = () => (
-      <ChatPictures.Provider value={{ pictures, looks, window: { columns: 100, rows: 50 }, revision }}>
+      <ChatPictures.Provider
+        value={{ pictures, looks, window: { columns: 100, rows: 50 }, revision }}
+      >
         <MessageLine
           theme={defaultTuiTheme}
           columns={80}
@@ -129,7 +136,9 @@ describe("inline terminal image protocols & media previews", () => {
     });
     const looks = pictureLooks(pictures, () => {});
     const screen = render(
-      <ChatPictures.Provider value={{ pictures, looks, window: { columns: 100, rows: 50 }, revision: 0 }}>
+      <ChatPictures.Provider
+        value={{ pictures, looks, window: { columns: 100, rows: 50 }, revision: 0 }}
+      >
         <StreamingAssistant
           theme={defaultTuiTheme}
           streamingText={"Here is the chart:\n\n![Sales](out/sales.png)\n"}
@@ -156,7 +165,9 @@ describe("inline terminal image protocols & media previews", () => {
       rerenderSelf();
     });
     const renderMsg = () => (
-      <ChatPictures.Provider value={{ pictures: undefined, looks, window: { columns: 100, rows: 50 }, revision }}>
+      <ChatPictures.Provider
+        value={{ pictures: undefined, looks, window: { columns: 100, rows: 50 }, revision }}
+      >
         <MessageLine
           theme={plainTuiTheme}
           columns={80}
@@ -178,7 +189,9 @@ describe("inline terminal image protocols & media previews", () => {
   it("detects and previews user-attached images and JSON/detail tool-produced images cleanly", async () => {
     expect(isImageFilePath("out/sales.png")).toBe(true);
     expect(isImageFilePath("https://example.com/a.png")).toBe(false);
-    expect(extractUserImagePaths("check @shot.png please").map((r) => r.display)).toEqual(["shot.png"]);
+    expect(extractUserImagePaths("check @shot.png please").map((r) => r.display)).toEqual([
+      "shot.png",
+    ]);
     expect(
       extractToolImagePaths({
         name: "browser_screenshot",
@@ -209,7 +222,9 @@ describe("inline terminal image protocols & media previews", () => {
       rerenderSelf();
     });
     const renderCards = () => (
-      <ChatPictures.Provider value={{ pictures: undefined, looks, window: { columns: 100, rows: 50 }, revision }}>
+      <ChatPictures.Provider
+        value={{ pictures: undefined, looks, window: { columns: 100, rows: 50 }, revision }}
+      >
         <MessageLine
           theme={plainTuiTheme}
           columns={80}

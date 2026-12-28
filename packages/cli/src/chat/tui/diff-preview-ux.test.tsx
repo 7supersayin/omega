@@ -121,7 +121,9 @@ describe("world-class edit/diff & file preview UX", () => {
 
     // Safe 2-step per-file undo right from DiffView (`u` arms confirm, `Enter` confirms) -> `undone` badge, `u`+`Enter` brings it back!
     screen.stdin.write("u");
-    await vi.waitFor(() => expect(frame()).toContain("Undo changes in src/cart.js? Enter confirms"));
+    await vi.waitFor(() =>
+      expect(frame()).toContain("Undo changes in src/cart.js? Enter confirms"),
+    );
     screen.stdin.write("\r");
     await vi.waitFor(() => expect(frame()).toContain("Undone src/cart.js"));
     expect(frame()).toContain("undone");

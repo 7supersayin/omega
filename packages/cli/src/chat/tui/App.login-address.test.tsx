@@ -22,20 +22,43 @@ const folder = (): string => {
 };
 const WORD = ["made", "up", "word", "0003"].join("-");
 const status: TuiStatus = {
-  vendor: "openai", model: "gpt-4o", providerId: "gpt-4o", sandbox: false, turn: 0, inputTokens: 0, outputTokens: 0,
-  costUsd: 0, costPriced: true, bgTasks: 0, busy: false, statusLabel: "ready",
+  vendor: "openai",
+  model: "gpt-4o",
+  providerId: "gpt-4o",
+  sandbox: false,
+  turn: 0,
+  inputTokens: 0,
+  outputTokens: 0,
+  costUsd: 0,
+  costPriced: true,
+  bgTasks: 0,
+  busy: false,
+  statusLabel: "ready",
 };
 const controller: ChatTuiController = {
-  start: async (handlers) => handlers.onStatus({ busy: false, statusLabel: "ready", sessionReady: true }),
-  submit: () => {}, interrupt: () => {}, resolveApproval: () => {}, selectModel: () => {},
-  switchModel: async () => ({ ok: true, vendor: "openai", model: "gpt-4o", providerId: "gpt-4o", liveRebound: true }),
+  start: async (handlers) =>
+    handlers.onStatus({ busy: false, statusLabel: "ready", sessionReady: true }),
+  submit: () => {},
+  interrupt: () => {},
+  resolveApproval: () => {},
+  selectModel: () => {},
+  switchModel: async () => ({
+    ok: true,
+    vendor: "openai",
+    model: "gpt-4o",
+    providerId: "gpt-4o",
+    liveRebound: true,
+  }),
   invalidateCredentials: async () => ({ invalidatedActive: true }),
   stop: () => {},
 };
 const packed = (text: string): string => text.replace(/[\s│┃|]/gu, "");
 const filesBelow = (dir: string): string =>
   existsSync(dir)
-    ? readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => readFileSync(path.join(entry.parentPath, entry.name), "utf8")).join("\n")
+    ? readdirSync(dir, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => readFileSync(path.join(entry.parentPath, entry.name), "utf8"))
+        .join("\n")
     : "";
 
 describe("/login <address> with more than an address in it", { timeout: 60_000 }, () => {
@@ -46,10 +69,18 @@ describe("/login <address> with more than an address in it", { timeout: 60_000 }
     const home = folder();
     const inst = render(
       React.createElement(ChatApp, {
-        controller, initialStatus: status, workspaceRoot: folder(), env: { OMEGA_HOME: home, HOME: home }, fullscreen: true, initialSubmits: [{ text: submit }],
+        controller,
+        initialStatus: status,
+        workspaceRoot: folder(),
+        env: { OMEGA_HOME: home, HOME: home },
+        fullscreen: true,
+        initialSubmits: [{ text: submit }],
       }),
     );
-    await vi.waitFor(() => expect(packed(inst.lastFrame() ?? "")).toContain(packed("The key for llm.example.com")), { timeout: 20_000 });
+    await vi.waitFor(
+      () => expect(packed(inst.lastFrame() ?? "")).toContain(packed("The key for llm.example.com")),
+      { timeout: 20_000 },
+    );
     const seen = packed(inst.frames.join("\n"));
     expect(seen).toContain(packed("/login https://llm.example.com/v1"));
     expect(seen).not.toContain(WORD);
@@ -75,25 +106,51 @@ describe("a server without a key in the list of accounts", { timeout: 60_000 }, 
     const [home, project] = [folder(), folder()];
     const env: NodeJS.ProcessEnv = { OMEGA_HOME: home, HOME: home };
     const silent = { write: () => true };
-    expect(await connectAddress(`http://${name}`, ["--id", "mine", "--keyless"], { env, cwd: project, stdout: silent, stderr: silent, ancestry: () => [] })).toBe(0);
+    expect(
+      await connectAddress(`http://${name}`, ["--id", "mine", "--keyless"], {
+        env,
+        cwd: project,
+        stdout: silent,
+        stderr: silent,
+        ancestry: () => [],
+      }),
+    ).toBe(0);
     const settings = path.join(home, "config.json");
     expect(JSON.parse(readFileSync(settings, "utf8")).backend).toBe("mine");
     stalls = true;
-    const mine = { vendor: "mine", model: "team-model", configured: true, authMode: "apiKey" } as const;
+    const mine = {
+      vendor: "mine",
+      model: "team-model",
+      configured: true,
+      authMode: "apiKey",
+    } as const;
     const invalidateCredentials = vi.fn(async () => ({ invalidatedActive: true }));
     const inst = render(
       React.createElement(ChatApp, {
-        controller: { ...controller, invalidateCredentials, modelOptionsNow: () => [mine] as never },
+        controller: {
+          ...controller,
+          invalidateCredentials,
+          modelOptionsNow: () => [mine] as never,
+        },
         initialStatus: { ...status, vendor: "mine", model: "team-model", providerId: "team-model" },
-        workspaceRoot: project, env, fullscreen: true, initialSubmits: [{ text: "/login" }],
+        workspaceRoot: project,
+        env,
+        fullscreen: true,
+        initialSubmits: [{ text: "/login" }],
       }),
     );
     const shows = async (words: string): Promise<void> =>
-      await vi.waitFor(() => expect(packed(inst.lastFrame() ?? "")).toContain(packed(words)), { timeout: 20_000 });
+      await vi.waitFor(() => expect(packed(inst.lastFrame() ?? "")).toContain(packed(words)), {
+        timeout: 20_000,
+      });
     const choose = async (words: string): Promise<void> => {
       await shows(words);
       await promptTakesEnter();
-      for (let step = 0; step < 8 && !new RegExp(`❯\\s*${words}`, "u").test(inst.lastFrame() ?? ""); step += 1) {
+      for (
+        let step = 0;
+        step < 8 && !new RegExp(`❯\\s*${words}`, "u").test(inst.lastFrame() ?? "");
+        step += 1
+      ) {
         inst.stdin.write("\u001b[B");
         await new Promise((done) => setTimeout(done, 60));
       }

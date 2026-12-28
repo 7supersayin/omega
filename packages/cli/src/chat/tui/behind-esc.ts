@@ -70,7 +70,8 @@ export const isEscKey = (event: string): boolean =>
 
 const ENTER_IN_A_CODE = /^\u001b\[(?:13|57414)(?:;[0-9;:]*)?u$/u;
 /** One sign, a yes or a no: it was typed for the question that the Esc has closed, and is no message. */
-const isAnswerOnly = (text: string): boolean => !saysSomething(text) && !regExpTest(/^\s*[/!]/u, text);
+const isAnswerOnly = (text: string): boolean =>
+  !saysSomething(text) && !regExpTest(/^\s*[/!]/u, text);
 
 /** A key that only moves: a mark, a page or the cursor. */
 const MOVES = /^\u001b(?:O[A-DFH]|\[(?:1;\d+(?::[12])?)?[A-DFH]|\[[1-8](?:;\d+(?::[12])?)?~)$/u;
@@ -104,7 +105,9 @@ export function goesOn(
     return part;
   if (isFromList && !isQuestion && regExpTest(MOVES, part)) return part;
   if (part.startsWith(ESC))
-    return isText && !isAsked && !(regExpTest(ENTER_IN_A_CODE, part) && isAnswerOnly(typed)) ? part : "";
+    return isText && !isAsked && !(regExpTest(ENTER_IN_A_CODE, part) && isAnswerOnly(typed))
+      ? part
+      : "";
   if (isFromList && isAsked && !isQuestion)
     return part.replace(/[\u0000-\u0002\u0005-\u001f\u007f]+/gu, "");
   if (isAsked) {

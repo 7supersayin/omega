@@ -26,7 +26,13 @@ import {
 } from "./agent-groups.js";
 import { FROM_COLUMNS, FROM_ROWS, insideMargins, withoutMark } from "./page.js";
 import { cells, fit, type Row, type Tone } from "./team-cells.js";
-import { countedTokens, longWaitOf, timeOfHelper, type TeamHelper, waitWords } from "./team-rows.js";
+import {
+  countedTokens,
+  longWaitOf,
+  timeOfHelper,
+  type TeamHelper,
+  waitWords,
+} from "./team-rows.js";
 import type { At } from "./team-table.js";
 import { countOf, plainNumber, teamClock } from "./team-words.js";
 
@@ -39,7 +45,8 @@ const CODE_FILE_RE =
   /^(?:.*[\\/])?([\p{L}\p{N}_-]+)(?:\.(?:test|spec|d))?\.(?:[jt]sx?|mjs|cjs|py|rs|go|rb|css|scss|html|json|yaml|yml|md|sh|sql|java|cpp|c|h|swift|kt)$/iu;
 
 /** Human role name for an agent: turns bare filenames like `physics.js` into `Physics`, leaves non-filenames as they are. */
-const FILLER_PREFIX_RE = /^(?:(?:write|build|create|implement|add|make)\s+(?!and\b)(?:the\s+|a\s+|an\s+)?|the\s+)/iu;
+const FILLER_PREFIX_RE =
+  /^(?:(?:write|build|create|implement|add|make)\s+(?!and\b)(?:the\s+|a\s+|an\s+)?|the\s+)/iu;
 const DANGLING_END_RE = /\s+(?:with|for|of|and|the|to)$/iu;
 
 function shortenAgentName(name: string): string {
@@ -56,11 +63,16 @@ function shortenAgentName(name: string): string {
     }
     return name;
   }
-  const parts = trimmed.split(/[\\/]/u).filter((part) => part !== "" && part !== "." && part !== "..");
+  const parts = trimmed
+    .split(/[\\/]/u)
+    .filter((part) => part !== "" && part !== "." && part !== "..");
   if (parts.length === 0) return name;
   const raw = parts.at(-1)!.replace(/(?:\.(?:test|spec|d))?\.[a-z][a-z0-9]{0,7}$/iu, "");
   const tidy = (value: string): string =>
-    value.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").replace(/[-_.]+/gu, " ").trim();
+    value
+      .replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2")
+      .replace(/[-_.]+/gu, " ")
+      .trim();
   let words = tidy(raw);
   if ((!/\p{L}{2}/u.test(words) || NO_SUBJECT_RE.test(words)) && parts.length > 1) {
     words = tidy(parts.at(-2)!);
@@ -112,7 +124,8 @@ export function humanAgentName(name: string, siblings?: readonly string[]): stri
 
 /** Token usage of one agent when known (`14k`, `≥ 33k`), undefined before the first usage report. */
 export function helperTokens(helper: TeamHelper): string | undefined {
-  if (helper.tokens === undefined || helper.tokens.input + helper.tokens.output <= 0) return undefined;
+  if (helper.tokens === undefined || helper.tokens.input + helper.tokens.output <= 0)
+    return undefined;
   const cut = helper.end === "stopped" || helper.end === "no end";
   return countedTokens(helper.tokens, cut);
 }
@@ -610,7 +623,10 @@ export function agentDoes(helper: TeamHelper, now?: number): readonly string[] {
       safe(`${capital(did)}${did === "searched" && subject !== "" ? " for" : ""} ${subject}`),
     );
   }
-  const task = safe(helper.task).split(/[.;!?](?:\s|$)/u, 1)[0]?.trim() ?? "";
+  const task =
+    safe(helper.task)
+      .split(/[.;!?](?:\s|$)/u, 1)[0]
+      ?.trim() ?? "";
   const role = safe(humanAgentName(helper.name)).toLowerCase();
   if (
     task !== "" &&
@@ -709,7 +725,8 @@ interface Columns {
 function columnsIn(columns: number, longest: number): Columns {
   if (columns >= FROM_COLUMNS.wide) return { name: NAME_ROOM, kind: 21, state: 37, does: 50 };
   // `Make the checkout` has no room in the usual column, and `Make` says nothing: then all rows of the picture stand further to the right.
-  if (longest > NAME_ROOM_NARROW && columns >= NAMES_FROM) return { name: NAME_ROOM, kind: undefined, state: 21, does: 33 };
+  if (longest > NAME_ROOM_NARROW && columns >= NAMES_FROM)
+    return { name: NAME_ROOM, kind: undefined, state: 21, does: 33 };
   return { name: NAME_ROOM_NARROW, kind: undefined, state: 17, does: 29 };
 }
 /** Below this the state and the numbers need the room more than a name. */
@@ -743,7 +760,8 @@ export function inRoom(texts: readonly string[], room: number): string {
     .replace(/[,:;·]$/u, "");
 }
 /** What stands before a word that went. */
-const LOOSE_END = /(?:\s(?:a|an|and|are|as|at|be|by|for|from|has|have|in|into|is|of|on|or|that|the|to|was|were|which|with))+$/iu;
+const LOOSE_END =
+  /(?:\s(?:a|an|and|are|as|at|be|by|for|from|has|have|in|into|is|of|on|or|that|the|to|was|were|which|with))+$/iu;
 
 /** Of the job itself less than this says nothing. */
 const LEAST_ABOUT = 16;
@@ -755,7 +773,8 @@ function doesInRoom({ does, isAbout }: AgentRow, room: number): string {
 }
 
 /** The longest name of a job in this picture. */
-export const longestName = (rows: readonly AgentRow[]): number => rows.reduce((most, { name, isBelow }) => (isBelow ? most : Math.max(most, cells(name))), 0);
+export const longestName = (rows: readonly AgentRow[]): number =>
+  rows.reduce((most, { name, isBelow }) => (isBelow ? most : Math.max(most, cells(name))), 0);
 
 /** One row laid out for a window of so many columns, without the sign before it. `longest`: {@link longestName} of the picture. */
 export function rowPieces(row: AgentRow, columns: number, longest = 0): readonly At[] {

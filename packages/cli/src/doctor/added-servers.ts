@@ -7,9 +7,7 @@ import { loadCustomProviders } from "../chat/custom-providers.js";
 import { saidOfAdded } from "../connect-address-command.js";
 import { askAddress, isKeyRefusal, silenceOf, statusOf } from "../connect/ask-address.js";
 import { loadModelRegistry } from "../connect/model-registry-overlay.js";
-import {
-  overlayProviderInactiveReason,
-} from "../connect/model-registry-providers.js";
+import { overlayProviderInactiveReason } from "../connect/model-registry-providers.js";
 import { addressFor, isVendorAddress, usesOwnAddress } from "../connect/own-address.js";
 import { shownAddress } from "../connect/service-address.js";
 import type { ConnectVendor } from "../connect/store.js";
@@ -122,9 +120,17 @@ export function withAddedServers(
       if (server === undefined) return row;
       return server.unusable === undefined
         ? { ...rest, status: "ok", measured: `${server.id} → ${server.address}` }
-        : { ...row, status: "warn", measured: `${said(server)} cannot be used: ${server.unusable}` };
+        : {
+            ...row,
+            status: "warn",
+            measured: `${said(server)} cannot be used: ${server.unusable}`,
+          };
     }
-    if (row.id === "chat-backend" && row.measured.startsWith("chat pinned") && usable[0] !== undefined)
+    if (
+      row.id === "chat-backend" &&
+      row.measured.startsWith("chat pinned") &&
+      usable[0] !== undefined
+    )
       return row.measured.includes("no AI is connected")
         ? {
             ...rest,
@@ -179,10 +185,10 @@ export async function askedServers(
         status: state === "works" ? "ok" : state !== "answers" && isNeeded ? "fail" : "warn",
         measured: words,
         expected: "it answers, and accepts the key",
-        ...(state === "refused" ? { fixCommand: `omega provider rotate ${wordToCopy(server.id, "NAME")}` } : {}),
-        ...(state === "silent"
-          ? { fixHint: "start it, or choose another model with /model" }
+        ...(state === "refused"
+          ? { fixCommand: `omega provider rotate ${wordToCopy(server.id, "NAME")}` }
           : {}),
+        ...(state === "silent" ? { fixHint: "start it, or choose another model with /model" } : {}),
       };
     }),
   );
@@ -230,7 +236,8 @@ export async function verifyAtOwnAddress(
   if (!address || isVendorAddress(address) || env.OMEGA_OFFLINE === "1") return undefined;
   const kind = vendor === "anthropic" ? "anthropic" : "openai-compatible";
   const io = { env, timeoutMs: ANSWER_MS, ...(fetch !== undefined ? { fetch } : {}) };
-  const ask = (baseUrl: string) => askAddress({ id: vendor, baseUrl, key, kind, testsKey: true }, io);
+  const ask = (baseUrl: string) =>
+    askAddress({ id: vendor, baseUrl, key, kind, testsKey: true }, io);
   const baseUrl = address.replace(/\/+$/u, "");
   const answer = await ask(baseUrl);
   if (answer.ok) return { status: "verified", httpStatus: 200, url: answer.url };
@@ -241,11 +248,15 @@ export async function verifyAtOwnAddress(
   if (status !== undefined && isKeyRefusal(status))
     return { status: "rejected", httpStatus: status, url: answer.url };
   if (status !== undefined && (status >= 500 || status === 429))
-    return { status: "offline", reason: `${hostOf(address)} returned HTTP ${status}`, url: answer.url };
+    return {
+      status: "offline",
+      reason: `${hostOf(address)} returned HTTP ${status}`,
+      url: answer.url,
+    };
   const whole = `${shownAddress(baseUrl)}/v1`;
   if (vendor === "openai" && !/\/v\d[^/]*$/u.test(shownAddress(baseUrl)) && (await ask(whole)).ok)
     return { status: "misplaced", variable: "OPENAI_BASE_URL", address: whole };
-  const isChatUrl = (answer.url.endsWith("/chat/completions") || answer.url.endsWith("/messages"));
+  const isChatUrl = answer.url.endsWith("/chat/completions") || answer.url.endsWith("/messages");
   return {
     status: "unsupported",
     reason: isChatUrl

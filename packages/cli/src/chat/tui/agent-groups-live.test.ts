@@ -713,7 +713,9 @@ describe("the numbers of the answer and of the screen", () => {
     first.hand("p3", "Write physics.js", { runId: "r2", at: START + 6000 });
     first.hand("p4", "Write lights.js", { runId: "r2", at: START + 6500 });
     const jobs = jobsNow(first.boards, [], START + 7000).jobs;
-    const neonJobs = jobs.filter((job) => job.kind === "swarm" && job.name === "Make Neon District");
+    const neonJobs = jobs.filter(
+      (job) => job.kind === "swarm" && job.name === "Make Neon District",
+    );
     expect(neonJobs).toHaveLength(1);
     expect(neonJobs[0]!.endedAt).toBeUndefined();
   });
@@ -723,7 +725,12 @@ describe("the numbers of the answer and of the screen", () => {
     let wishAt = START;
     const boards = new TeamBoards(() => ({ text: "Make Neon District", at: wishAt }));
     let seq = 0;
-    const tell = (kind: string, metadata: Record<string, unknown>, runId: string, at: number): void => {
+    const tell = (
+      kind: string,
+      metadata: Record<string, unknown>,
+      runId: string,
+      at: number,
+    ): void => {
       seq += 1;
       boards.event({
         protocol: "omega-society-tree-event/v0",
@@ -736,17 +743,47 @@ describe("the numbers of the answer and of the screen", () => {
       } as unknown as SocietyBoardEvent);
     };
     boards.messageBegan();
-    tell("agent.task.delegated", { memberId: "m1", subtaskId: "p1", objective: "Physics" }, "run-a", START + 1000);
-    tell("agent.task.delegated", { memberId: "m2", subtaskId: "p2", objective: "Lights" }, "run-a", START + 1200);
-    tell("agent.task.completed", { memberId: "m1", subtaskId: "p1", ok: true, summary: "ok" }, "run-a", START + 2000);
-    tell("agent.task.completed", { memberId: "m2", subtaskId: "p2", ok: true, summary: "ok" }, "run-a", START + 2200);
+    tell(
+      "agent.task.delegated",
+      { memberId: "m1", subtaskId: "p1", objective: "Physics" },
+      "run-a",
+      START + 1000,
+    );
+    tell(
+      "agent.task.delegated",
+      { memberId: "m2", subtaskId: "p2", objective: "Lights" },
+      "run-a",
+      START + 1200,
+    );
+    tell(
+      "agent.task.completed",
+      { memberId: "m1", subtaskId: "p1", ok: true, summary: "ok" },
+      "run-a",
+      START + 2000,
+    );
+    tell(
+      "agent.task.completed",
+      { memberId: "m2", subtaskId: "p2", ok: true, summary: "ok" },
+      "run-a",
+      START + 2200,
+    );
     boards.messageEnded("ended", "done");
 
     // Different board timestamp AND different group id -> unrelated board/group, both must survive.
     wishAt = START + 5000;
     boards.messageBegan();
-    tell("agent.task.delegated", { memberId: "m3", subtaskId: "p3", objective: "Audio" }, "run-b", START + 6000);
-    tell("agent.task.delegated", { memberId: "m4", subtaskId: "p4", objective: "HUD" }, "run-b", START + 6200);
+    tell(
+      "agent.task.delegated",
+      { memberId: "m3", subtaskId: "p3", objective: "Audio" },
+      "run-b",
+      START + 6000,
+    );
+    tell(
+      "agent.task.delegated",
+      { memberId: "m4", subtaskId: "p4", objective: "HUD" },
+      "run-b",
+      START + 6200,
+    );
 
     const unrelated = jobsNow(boards, [], START + 7000).jobs.filter((job) => job.kind === "swarm");
     expect(unrelated).toHaveLength(2);
@@ -754,10 +791,13 @@ describe("the numbers of the answer and of the screen", () => {
     // Equal-timestamp distinct runs on the same board timestamp also must both survive.
     const sameTs = chat("Make Neon District");
     sameTs.boards.messageBegan();
-    sameTs.parts([
-      ["p1", "Physics"],
-      ["p2", "Lights"],
-    ], { at: START + 1000, runId: "r-eq-1" });
+    sameTs.parts(
+      [
+        ["p1", "Physics"],
+        ["p2", "Lights"],
+      ],
+      { at: START + 1000, runId: "r-eq-1" },
+    );
     sameTs.hand("p1", "Write physics.js", { at: START + 1000, runId: "r-eq-1" });
     sameTs.hand("p2", "Write lights.js", { at: START + 1000, runId: "r-eq-1" });
     sameTs.ends("p1", "ok", true, { at: START + 2000, runId: "r-eq-1" });
@@ -765,14 +805,19 @@ describe("the numbers of the answer and of the screen", () => {
     sameTs.boards.messageEnded("ended", "done");
 
     sameTs.boards.messageBegan();
-    sameTs.parts([
-      ["p3", "Audio"],
-      ["p4", "HUD"],
-    ], { at: START + 1000, runId: "r-eq-2" });
+    sameTs.parts(
+      [
+        ["p3", "Audio"],
+        ["p4", "HUD"],
+      ],
+      { at: START + 1000, runId: "r-eq-2" },
+    );
     sameTs.hand("p3", "Write audio.js", { at: START + 1000, runId: "r-eq-2" });
     sameTs.hand("p4", "Write hud.js", { at: START + 1000, runId: "r-eq-2" });
 
-    const equalJobs = jobsNow(sameTs.boards, [], START + 3000).jobs.filter((job) => job.kind === "swarm");
+    const equalJobs = jobsNow(sameTs.boards, [], START + 3000).jobs.filter(
+      (job) => job.kind === "swarm",
+    );
     expect(equalJobs).toHaveLength(2);
   });
 
@@ -786,7 +831,16 @@ describe("the numbers of the answer and of the screen", () => {
       open: { board: 1_000, group: PLAN_JOB },
       startedAt: START,
       endedAt: START + 1_000,
-      numbers: { all: 2, needsYou: 0, failed: 0, working: 0, stopping: 0, waiting: 0, done: 2, stopped: 0 },
+      numbers: {
+        all: 2,
+        needsYou: 0,
+        failed: 0,
+        working: 0,
+        stopping: 0,
+        waiting: 0,
+        done: 2,
+        stopped: 0,
+      },
       agents: () => [],
     };
     const secondPlan: Job = {
@@ -797,7 +851,16 @@ describe("the numbers of the answer and of the screen", () => {
       tryNumber: 1,
       open: { board: 5_000, group: PLAN_JOB },
       startedAt: START + 4_000,
-      numbers: { all: 2, needsYou: 0, failed: 0, working: 2, stopping: 0, waiting: 0, done: 0, stopped: 0 },
+      numbers: {
+        all: 2,
+        needsYou: 0,
+        failed: 0,
+        working: 2,
+        stopping: 0,
+        waiting: 0,
+        done: 0,
+        stopped: 0,
+      },
       agents: () => [],
     };
     const isSuperseded = isSupersededEndedJob([firstPlan, secondPlan]);

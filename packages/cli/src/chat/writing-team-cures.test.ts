@@ -117,9 +117,10 @@ it("lets an agent edit, move and delete the files it has made, at the level that
       step("edit_file", { path: "src/main.js", oldString: "start = 2", newString: "start = 3" }),
     ],
   });
-  expect(
-    await call([writer("a", { scope: ["src"] }), looks]),
-  ).toMatchObject({ ok: true, files: { madeByAgents: 2 } });
+  expect(await call([writer("a", { scope: ["src"] }), looks])).toMatchObject({
+    ok: true,
+    files: { madeByAgents: 2 },
+  });
   expect(results.join("\n")).not.toMatch(/No such file|not found/u);
   expect(files()).toEqual(["a.js", "main.js"]);
   expect(readFileSync(at("src/a.js"), "utf8")).toBe("export const a = 2;\n");
@@ -414,9 +415,9 @@ describe("names of files", () => {
           ? [write("src/sub/one.js"), write("src/sub/two.js"), write("src/app.js")]
           : [write("src/b.js"), write("AGENTS.md")],
     });
-    expect(
-      await call([writer("a", { scope: ["src/sub"] }), writer("b")]),
-    ).toMatchObject({ files: { inTheFolder: 3 } });
+    expect(await call([writer("a", { scope: ["src/sub"] }), writer("b")])).toMatchObject({
+      files: { inTheFolder: 3 },
+    });
     expect(existsSync(at("src/sub/one.js"))).toBe(true);
     expect(existsSync(at("src/sub/two.js"))).toBe(true);
     expect(existsSync(at("src/app.js"))).toBe(false);
@@ -503,7 +504,10 @@ it("shows what has changed in a very long file, and takes no text that is too lo
               write("src/huge.js", "x".repeat(1_000_000)),
             ],
   });
-  const answer = await call([writer("long", { role: "fix" }), writer("larger", { role: "fix", scope: ["src/larger.js", "src/huge.js"] })]);
+  const answer = await call([
+    writer("long", { role: "fix" }),
+    writer("larger", { role: "fix", scope: ["src/larger.js", "src/huge.js"] }),
+  ]);
   expect(answer).toMatchObject({ files: { inTheFolder: 2 } });
   expect(cards[0]!.detail).toBe(
     [

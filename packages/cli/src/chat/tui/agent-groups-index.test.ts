@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import type { TeamHelper } from "./team-rows.js";
 import { createAgentGroupsIndex, indexAgentGroups } from "./agent-groups-index.js";
 
-function helper(index: number, state: "working" | "waiting" | "done" | "failed" = "working"): TeamHelper {
+function helper(
+  index: number,
+  state: "working" | "waiting" | "done" | "failed" = "working",
+): TeamHelper {
   return {
     id: `helper-${index}`,
     team: `team-${index}`,
@@ -16,7 +19,11 @@ function helper(index: number, state: "working" | "waiting" | "done" | "failed" 
     handedAt: 0,
     begunAt: 0,
     heardAt: 0,
-    ...(state === "done" ? { end: "done" as const } : state === "failed" ? { end: "failed" as const } : {}),
+    ...(state === "done"
+      ? { end: "done" as const }
+      : state === "failed"
+        ? { end: "failed" as const }
+        : {}),
     queued: state === "waiting",
     lane: undefined,
     teams: [],
@@ -43,7 +50,18 @@ describe("agent groups index", () => {
   });
 
   it.each([50, 200, 1_000])("keeps rollups, admission and queries fast for %s agents", (size) => {
-    const rows = Array.from({ length: size }, (_, index) => helper(index, index % 7 === 0 ? "done" : index % 5 === 0 ? "failed" : index % 3 === 0 ? "waiting" : "working"));
+    const rows = Array.from({ length: size }, (_, index) =>
+      helper(
+        index,
+        index % 7 === 0
+          ? "done"
+          : index % 5 === 0
+            ? "failed"
+            : index % 3 === 0
+              ? "waiting"
+              : "working",
+      ),
+    );
     const cache = createAgentGroupsIndex();
     const started = performance.now();
     const index = cache.get(size, rows);
@@ -61,7 +79,9 @@ describe("agent groups index", () => {
     expect(index.query("FILE-1.TS")).toContain(rows[1]);
     expect(index.prefix("agent")).toHaveLength(size);
     expect(index.query("agent", "prefix")).toBe(index.prefix("agent"));
-    expect(index.retainSelectionKey(rows[Math.floor(size / 2)]!.id)).toBe(rows[Math.floor(size / 2)]!.id);
+    expect(index.retainSelectionKey(rows[Math.floor(size / 2)]!.id)).toBe(
+      rows[Math.floor(size / 2)]!.id,
+    );
     expect(elapsed).toBeLessThan(size === 1_000 ? 250 : 100);
   });
 
@@ -110,9 +130,7 @@ describe("agent groups index", () => {
       { ...helper(0), id: "a-0", team: teamGroupA } as unknown as TeamHelper,
       { ...helper(1), id: "a-1", team: teamGroupA } as unknown as TeamHelper,
     ];
-    const teamB = [
-      { ...helper(2), id: "b-0", team: teamGroupB } as unknown as TeamHelper,
-    ];
+    const teamB = [{ ...helper(2), id: "b-0", team: teamGroupB } as unknown as TeamHelper];
 
     const firstA = indexAgentGroups(1, teamA);
     const firstB = indexAgentGroups(1, teamB);

@@ -57,7 +57,10 @@ function makeGate({
   readonly confined?: () => boolean;
   readonly onConfirm: (card: ChatConfirmRequest) => boolean | Promise<boolean>;
 }) {
-  const sandbox = createReadRootSandbox({ primaryRoot: root, policyOptions: { confineShell: "off" } });
+  const sandbox = createReadRootSandbox({
+    primaryRoot: root,
+    policyOptions: { confineShell: "off" },
+  });
   Object.assign(sandbox, {
     describeConfinement: () => ({
       shell: confined()
@@ -151,7 +154,13 @@ describe.skipIf(process.platform === "win32")("session approvals hold cleanly ac
     // A background lane gets its own answers and does not inherit the chat session approval
     const laneDecision = await askingAsLane(
       {
-        io: { stdout: { write: () => true }, confirm: async () => { cards += 1; return true; } } as never,
+        io: {
+          stdout: { write: () => true },
+          confirm: async () => {
+            cards += 1;
+            return true;
+          },
+        } as never,
         isTty: true,
         confirm: (ask) => ask,
         answers: new SessionToolApprovals(),
@@ -228,7 +237,9 @@ describe.skipIf(process.platform === "win32")("session approvals hold cleanly ac
     expect((await approve(shellReq("npm run build"), coderCtx)).approved).toBe(false);
     expect(cards).toBe(1);
 
-    expect((await approve(writeReq("src/a.js", "export const a = 2;\n"), coderCtx)).approved).toBe(false);
+    expect((await approve(writeReq("src/a.js", "export const a = 2;\n"), coderCtx)).approved).toBe(
+      false,
+    );
     expect(cards).toBe(2);
     // Same-turn declined write blocks a shell bypass inside the same /delegate without asking again
     expect((await approve(shellReq("echo x > src/a.js"), coderCtx)).approved).toBe(false);

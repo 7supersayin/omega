@@ -212,11 +212,13 @@ export class SwarmOfChat {
   event(event: SocietyBoardEvent | SocietyTreeStreamEvent): void {
     if (event.kind === "agent.task.progress") return;
     const boardEvent = event as SocietyBoardEvent;
-    const beside = boardEvent.metadata !== undefined ? ownField(boardEvent.metadata, "beside") : undefined;
+    const beside =
+      boardEvent.metadata !== undefined ? ownField(boardEvent.metadata, "beside") : undefined;
     const ownerKey =
       (typeof boardEvent.runId === "string" ? this.runOwner.get(boardEvent.runId) : undefined) ??
       (typeof beside === "string" ? this.besideOwner.get(beside) : undefined);
-    const target = ownerKey !== undefined ? (this.boardsByChat.get(ownerKey) ?? this.boards) : this.boards;
+    const target =
+      ownerKey !== undefined ? (this.boardsByChat.get(ownerKey) ?? this.boards) : this.boards;
     const resolvedKey = ownerKey ?? this.chatKey();
     if (!this.boardsByChat.has(resolvedKey)) this.boardsByChat.set(resolvedKey, target);
     if (typeof boardEvent.runId === "string" && !this.runOwner.has(boardEvent.runId)) {
@@ -238,11 +240,15 @@ export class SwarmOfChat {
       (ids.lane !== undefined ? this.besideOwner.get(ids.lane) : undefined) ??
       (ids.within !== undefined ? this.besideOwner.get(ids.within) : undefined);
     const resolvedKey = ownerKey ?? this.chatKey();
-    const target = ownerKey !== undefined ? (this.boardsByChat.get(ownerKey) ?? this.boards) : this.boards;
+    const target =
+      ownerKey !== undefined ? (this.boardsByChat.get(ownerKey) ?? this.boards) : this.boards;
     if (!this.boardsByChat.has(resolvedKey)) this.boardsByChat.set(resolvedKey, target);
-    if (ids.runId !== undefined && !this.runOwner.has(ids.runId)) this.runOwner.set(ids.runId, resolvedKey);
-    if (ids.beside !== undefined && !this.besideOwner.has(ids.beside)) this.besideOwner.set(ids.beside, resolvedKey);
-    if (ids.lane !== undefined && !this.besideOwner.has(ids.lane)) this.besideOwner.set(ids.lane, resolvedKey);
+    if (ids.runId !== undefined && !this.runOwner.has(ids.runId))
+      this.runOwner.set(ids.runId, resolvedKey);
+    if (ids.beside !== undefined && !this.besideOwner.has(ids.beside))
+      this.besideOwner.set(ids.beside, resolvedKey);
+    if (ids.lane !== undefined && !this.besideOwner.has(ids.lane))
+      this.besideOwner.set(ids.lane, resolvedKey);
     target.watch(kept);
   }
 
@@ -336,7 +342,9 @@ export class SwarmOfChat {
   }
 
   isAllowed(agents: number, isToWrite = false): boolean {
-    return agents <= (isToWrite ? this.allowedToWrite : Math.max(this.allowed, this.allowedToWrite));
+    return (
+      agents <= (isToWrite ? this.allowedToWrite : Math.max(this.allowed, this.allowedToWrite))
+    );
   }
 
   isAllowedOnPlan(agents: number): boolean {

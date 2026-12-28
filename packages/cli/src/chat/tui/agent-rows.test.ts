@@ -193,7 +193,9 @@ describe("which rows stand there", () => {
   });
 
   it("keeps the name of a swarm whole at 80 and 60 columns, and what it does gives way", () => {
-    const jobs = scene("two swarms").jobs.map((job, at) => (at === 0 ? { ...job, name: "Make the checkout" } : job));
+    const jobs = scene("two swarms").jobs.map((job, at) =>
+      at === 0 ? { ...job, name: "Make the checkout" } : job,
+    );
     for (const columns of [80, 60]) {
       const { rows } = chooseRows(asked(jobs, 3));
       const lines = rows.map((row) => words(row, columns, longestName(rows)));
@@ -531,9 +533,13 @@ describe("human role names, live activity, and adaptive height", () => {
 
 describe("helperElapsed, humanAgentName, and narrow below-box polish", () => {
   it("helperElapsed works with handedAt-only helpers and respects queued state", () => {
-    const { end: _end, endedAt: _endedAt, begunAt: _begunAt, queued: _queued, ...base } = [
-      ...scene("two swarms").jobs[0]!.agents(),
-    ][0]!;
+    const {
+      end: _end,
+      endedAt: _endedAt,
+      begunAt: _begunAt,
+      queued: _queued,
+      ...base
+    } = [...scene("two swarms").jobs[0]!.agents()][0]!;
     const working = {
       ...base,
       id: "h1",
@@ -570,7 +576,9 @@ describe("helperElapsed, humanAgentName, and narrow below-box polish", () => {
     expect(disambiguated.get("Write tests")).toBe("Write tests");
     expect(disambiguated.get("Build tests")).toBe("Build tests");
     expect(disambiguated.get("Write physics")).toBe("Physics");
-    expect(agentDoes({ ...working, name: "hash-chained", task: "Write the hash-chained ledger" })).toEqual(["Starting"]);
+    expect(
+      agentDoes({ ...working, name: "hash-chained", task: "Write the hash-chained ledger" }),
+    ).toEqual(["Starting"]);
   });
 
   it("omits repeated job-name prefix in narrow below-box when child rows stand below", () => {
@@ -596,7 +604,15 @@ describe("helperElapsed, humanAgentName, and narrow below-box polish", () => {
     ];
     const swarm: Job = {
       ...checkout!,
-      numbers: { ...checkout!.numbers, all: 3, working: 3, done: 0, waiting: 0, failed: 0, needsYou: 0 },
+      numbers: {
+        ...checkout!.numbers,
+        all: 3,
+        working: 3,
+        done: 0,
+        waiting: 0,
+        failed: 0,
+        needsYou: 0,
+      },
       agents: () => [...helpers].reverse(),
     };
     const chosen = chooseRows(asked([swarm], 6));

@@ -2,7 +2,15 @@
  * Hardened `withoutHarmlessLooks`: version and non-secret env checks run without a card ONLY in a
  * trusted folder, when kernel-confined, and for `omega-chat` itself (`npx` requires `--no-install`/`--no`).
  */
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ToolApprovalRequest } from "@omega/core";
@@ -30,7 +38,10 @@ beforeAll(() => {
   mkdirSync(bin);
   mkdirSync(path.join(root, "src"));
   writeFileSync(path.join(root, "package.json"), "{}\n");
-  for (const file of [path.join(root, "node_modules", "tsc", "tsc.js"), path.join(top, "away.js")]) {
+  for (const file of [
+    path.join(root, "node_modules", "tsc", "tsc.js"),
+    path.join(top, "away.js"),
+  ]) {
     writeFileSync(file, "#!/usr/bin/env node\n");
     chmodSync(file, 0o755);
   }
@@ -61,7 +72,10 @@ async function said(
   } = {},
 ): Promise<"runs" | "asks" | "refused"> {
   let cards = 0;
-  const sandbox = createReadRootSandbox({ primaryRoot: root, policyOptions: { confineShell: "off" } });
+  const sandbox = createReadRootSandbox({
+    primaryRoot: root,
+    policyOptions: { confineShell: "off" },
+  });
   Object.assign(sandbox, {
     describeConfinement: () => ({
       shell: confined
@@ -99,7 +113,8 @@ async function said(
     arguments: { command },
     reason: "x",
   } as unknown as ToolApprovalRequest);
-  const context = agentId === null ? undefined : ({ agent: { id: agentId, name: agentId } } as never);
+  const context =
+    agentId === null ? undefined : ({ agent: { id: agentId, name: agentId } } as never);
   const run = () => approve(req, context);
   const inLane = () => (isLane ? askingAsLane((ask) => ask, run) : run());
   const { approved } = inBackgroundLane ? await runAsBackgroundLane(inLane) : await inLane();
@@ -180,7 +195,12 @@ describe.skipIf(process.platform === "win32")("harmless looks", () => {
     expect(await said(line, { trusted: false })).toBe("asks");
   });
   it("never relaxes when unconfined, for /delegate helpers, lanes, or nobody", async () => {
-    for (const line of ["ssh -V", "echo $SHELL", "printenv HOME", "npx --no-install tsc --version"]) {
+    for (const line of [
+      "ssh -V",
+      "echo $SHELL",
+      "printenv HOME",
+      "npx --no-install tsc --version",
+    ]) {
       expect(await said(line, { confined: false }), line).toBe("asks");
       expect(await said(line, { agentId: "chat-sub-coder" }), line).toBe("asks");
       expect(await said(line, { isLane: true }), line).toBe("asks");

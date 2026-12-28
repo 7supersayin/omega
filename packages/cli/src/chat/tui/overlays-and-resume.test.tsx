@@ -21,7 +21,11 @@ import { ModelPicker } from "./components/ModelPicker.js";
 import { PermissionPicker } from "./components/PermissionPicker.js";
 import { ScrollSpeedList } from "./components/ScrollSpeedList.js";
 import { SessionPicker } from "./components/SessionPicker.js";
-import { filterSlashEntries, slashMenuAction, type SlashMenuEntry } from "./components/SlashMenu.js";
+import {
+  filterSlashEntries,
+  slashMenuAction,
+  type SlashMenuEntry,
+} from "./components/SlashMenu.js";
 import { SpeedPicker } from "./components/SpeedPicker.js";
 import { ToolsExplorerOverlay } from "./components/ToolsExplorerOverlay.js";
 import { mentionMenuAction } from "./components/mention-menu.js";
@@ -37,7 +41,8 @@ const UP = "\u001b[A";
 const DOWN = "\u001b[B";
 const ENTER = "\r";
 const ESC = "\u001b";
-const stripAnsi = (s: string | undefined): string => (s ?? "").replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "");
+const stripAnsi = (s: string | undefined): string =>
+  (s ?? "").replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "");
 const settle = (ms = 35): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const assertFits = (frame: string | undefined, columns: number): void => {
   for (const line of stripAnsi(frame).split("\n")) {
@@ -55,9 +60,18 @@ describe("Interactive overlays: Up, Down, Enter, and Esc work everywhere with ze
     ];
     const filtered = filterSlashEntries("/mo", entries);
     expect(filtered.map((e) => e.name)).toEqual(["/model", "/mode"]);
-    expect(slashMenuAction("", { downArrow: true }, 0, filtered.length)).toEqual({ kind: "move", index: 1 });
-    expect(slashMenuAction("", { upArrow: true }, 1, filtered.length)).toEqual({ kind: "move", index: 0 });
-    expect(slashMenuAction("", { return: true }, 1, filtered.length)).toEqual({ kind: "apply", index: 1 });
+    expect(slashMenuAction("", { downArrow: true }, 0, filtered.length)).toEqual({
+      kind: "move",
+      index: 1,
+    });
+    expect(slashMenuAction("", { upArrow: true }, 1, filtered.length)).toEqual({
+      kind: "move",
+      index: 0,
+    });
+    expect(slashMenuAction("", { return: true }, 1, filtered.length)).toEqual({
+      kind: "apply",
+      index: 1,
+    });
     expect(slashMenuAction("", { escape: true }, 0, filtered.length)).toEqual({ kind: "dismiss" });
 
     expect(mentionMenuAction("", { downArrow: true }, 0, 3)).toEqual({ kind: "move", index: 1 });
@@ -181,9 +195,27 @@ describe("Interactive overlays: Up, Down, Enter, and Esc work everywhere with ze
     const onSelect = vi.fn();
     const onClose = vi.fn();
     const tools = [
-      { id: "github.pr", name: "github.pr", connector: "github", category: "code", description: "Open PR" },
-      { id: "stripe.bill", name: "stripe.bill", connector: "stripe", category: "billing", description: "Create invoice" },
-      { id: "slack.post", name: "slack.post", connector: "slack", category: "chat", description: "Post message" },
+      {
+        id: "github.pr",
+        name: "github.pr",
+        connector: "github",
+        category: "code",
+        description: "Open PR",
+      },
+      {
+        id: "stripe.bill",
+        name: "stripe.bill",
+        connector: "stripe",
+        category: "billing",
+        description: "Create invoice",
+      },
+      {
+        id: "slack.post",
+        name: "slack.post",
+        connector: "slack",
+        category: "chat",
+        description: "Post message",
+      },
     ];
     const ui = render(
       <ToolsExplorerOverlay
@@ -213,7 +245,13 @@ describe("Interactive overlays: Up, Down, Enter, and Esc work everywhere with ze
     ui.unmount();
 
     const ui2 = render(
-      <ToolsExplorerOverlay theme={theme} columns={64} tools={tools} onSelect={vi.fn()} onClose={onClose} />,
+      <ToolsExplorerOverlay
+        theme={theme}
+        columns={64}
+        tools={tools}
+        onSelect={vi.fn()}
+        onClose={onClose}
+      />,
     );
     await settle();
     ui2.stdin.write(ESC);
@@ -224,7 +262,13 @@ describe("Interactive overlays: Up, Down, Enter, and Esc work everywhere with ze
   it("ModelPicker and SessionPicker filter instantly, clear search on first Esc, and select with Up/Down/Enter", async () => {
     const models: readonly TuiModelOption[] = [
       { vendor: "openai", label: "OpenAI", defaultModel: "gpt-5", configured: true, via: "env" },
-      { vendor: "anthropic", label: "Anthropic", defaultModel: "claude-sonnet-4-5", configured: true, via: "env" },
+      {
+        vendor: "anthropic",
+        label: "Anthropic",
+        defaultModel: "claude-sonnet-4-5",
+        configured: true,
+        via: "env",
+      },
     ];
     const onCancelModel = vi.fn();
     const mp = render(
@@ -253,8 +297,20 @@ describe("Interactive overlays: Up, Down, Enter, and Esc work everywhere with ze
     mp.unmount();
 
     const sessions: readonly ChatSessionSummary[] = [
-      { id: "chat-a", title: "Alpha build", turns: 4, createdAt: "2026-06-23T10:00:00Z", current: true },
-      { id: "chat-b", title: "Neon District swarm", turns: 12, createdAt: "2026-06-22T09:00:00Z", current: false },
+      {
+        id: "chat-a",
+        title: "Alpha build",
+        turns: 4,
+        createdAt: "2026-06-23T10:00:00Z",
+        current: true,
+      },
+      {
+        id: "chat-b",
+        title: "Neon District swarm",
+        turns: 12,
+        createdAt: "2026-06-22T09:00:00Z",
+        current: false,
+      },
     ];
     const onResume = vi.fn();
     const onSessionCancel = vi.fn();
@@ -306,26 +362,46 @@ describe("/sessions resume: smooth swarm board restoration with zero lag or stal
   it("useTeamBoard drops Session A open board on switch, restores Session B 12-agent swarm across transient empty transcript, and clears only on a new message", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "omega-resume-board-"));
     dirs.push(root);
-    const dirOf = (chatId: string): string => toolOutputSessionDirectory(path.join(root, "tool-output"), chatId);
+    const dirOf = (chatId: string): string =>
+      toolOutputSessionDirectory(path.join(root, "tool-output"), chatId);
 
     const placeB: TeamLogPlace = { directory: () => dirOf("chat-B"), mask: (s) => s };
-    const writerBoards = new TeamBoards(() => ({ text: "Build Neon District with 12 agents", at: 1_000 }), placeB);
+    const writerBoards = new TeamBoards(
+      () => ({ text: "Build Neon District with 12 agents", at: 1_000 }),
+      placeB,
+    );
     writerBoards.messageBegan();
     let seq = 0;
-    const makeEvt = (runId: string, kind: string, name: string, ts: number, data: Record<string, unknown>): SocietyBoardEvent => ({
-      protocol: "omega-society-tree-event/v0",
-      runId,
-      sequence: seq++,
-      timestamp: new Date(ts).toISOString(),
-      kind,
-      nodeId: "root",
-      metadata: { memberId: name, subtaskId: name, taskId: "task-" + name, ...data },
-    }) as SocietyBoardEvent;
+    const makeEvt = (
+      runId: string,
+      kind: string,
+      name: string,
+      ts: number,
+      data: Record<string, unknown>,
+    ): SocietyBoardEvent =>
+      ({
+        protocol: "omega-society-tree-event/v0",
+        runId,
+        sequence: seq++,
+        timestamp: new Date(ts).toISOString(),
+        kind,
+        nodeId: "root",
+        metadata: { memberId: name, subtaskId: name, taskId: "task-" + name, ...data },
+      }) as SocietyBoardEvent;
 
     for (let i = 1; i <= 12; i += 1) {
       const id = "agent-" + i;
-      writerBoards.event(makeEvt("run-b", "agent.task.delegated", id, 1_000 + i * 10, { objective: "Work on module " + i }));
-      writerBoards.event(makeEvt("run-b", "agent.task.completed", id, 2_000 + i * 10, { ok: true, summary: "Finished module " + i }));
+      writerBoards.event(
+        makeEvt("run-b", "agent.task.delegated", id, 1_000 + i * 10, {
+          objective: "Work on module " + i,
+        }),
+      );
+      writerBoards.event(
+        makeEvt("run-b", "agent.task.completed", id, 2_000 + i * 10, {
+          ok: true,
+          summary: "Finished module " + i,
+        }),
+      );
     }
     writerBoards.messageEnded("ended", "All 12 modules built.");
     writerBoards.leaving();
@@ -353,7 +429,15 @@ describe("/sessions resume: smooth swarm board restoration with zero lag or stal
       return (
         <KeepsPaste.Provider value={() => {}}>
           <Box>
-            <Text>{rev + ":" + activeChat + ":" + (team.open ? "open" : "closed") + ":" + team.boards.boards.length}</Text>
+            <Text>
+              {rev +
+                ":" +
+                activeChat +
+                ":" +
+                (team.open ? "open" : "closed") +
+                ":" +
+                team.boards.boards.length}
+            </Text>
           </Box>
         </KeepsPaste.Provider>
       );
@@ -363,8 +447,15 @@ describe("/sessions resume: smooth swarm board restoration with zero lag or stal
     await settle();
 
     team.onStatus({ busy: true });
-    team.onEvent(makeEvt("run-a", "agent.task.delegated", "alpha", 5_000, { objective: "Working in chat A" }));
-    team.onEvent(makeEvt("run-a", "agent.task.completed", "alpha", 5_500, { ok: true, summary: "Done in chat A" }));
+    team.onEvent(
+      makeEvt("run-a", "agent.task.delegated", "alpha", 5_000, { objective: "Working in chat A" }),
+    );
+    team.onEvent(
+      makeEvt("run-a", "agent.task.completed", "alpha", 5_500, {
+        ok: true,
+        summary: "Done in chat A",
+      }),
+    );
     team.onStatus({ busy: false });
     team.openBoard();
     await settle();
@@ -392,18 +483,22 @@ describe("/sessions resume: smooth swarm board restoration with zero lag or stal
     await settle();
     expect(team.boards.fromBefore).toBeDefined();
 
-    msgs = [
-      ...msgs,
-      { id: "u-live-2", role: "user", text: "Now add sound effects" },
-    ];
+    msgs = [...msgs, { id: "u-live-2", role: "user", text: "Now add sound effects" }];
     ui.rerender(<Harness rev={5} />);
     await settle();
     expect(team.boards.fromBefore).toBeUndefined();
 
     // /clear in the same chat (wish drops from u-live-2 to undefined) clears last ended team row cleanly
     team.onStatus({ busy: true });
-    team.onEvent(makeEvt("run-b2", "agent.task.delegated", "beta", 9_000, { objective: "Add audio" }));
-    team.onEvent(makeEvt("run-b2", "agent.task.completed", "beta", 9_500, { ok: true, summary: "Audio ready" }));
+    team.onEvent(
+      makeEvt("run-b2", "agent.task.delegated", "beta", 9_000, { objective: "Add audio" }),
+    );
+    team.onEvent(
+      makeEvt("run-b2", "agent.task.completed", "beta", 9_500, {
+        ok: true,
+        summary: "Audio ready",
+      }),
+    );
     team.onStatus({ busy: false });
     await settle();
     expect(team.boards.ofNewest).toBeDefined();

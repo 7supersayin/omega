@@ -167,7 +167,8 @@ it("keeps /status and StatusBar effort synced across no-effort model switches, s
         .writeHead(200, { "content-type": "application/json" })
         .end(JSON.stringify({ data: [{ id: "local-coder-70b", owned_by: "custom" }] }));
     }
-    if (req.url !== "/v1/chat/completions" || req.method !== "POST") return res.writeHead(404).end();
+    if (req.url !== "/v1/chat/completions" || req.method !== "POST")
+      return res.writeHead(404).end();
     let raw = "";
     for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw) as Record<string, unknown>;
@@ -176,10 +177,18 @@ it("keeps /status and StatusBar effort synced across no-effort model switches, s
     const event = {
       id: "chatcmpl-ch07",
       model: body.model,
-      choices: [{ index: 0, ...(body.stream ? { delta: reply } : { message: reply }), finish_reason: "stop" }],
+      choices: [
+        {
+          index: 0,
+          ...(body.stream ? { delta: reply } : { message: reply }),
+          finish_reason: "stop",
+        },
+      ],
     };
     if (body.stream) {
-      return res.writeHead(200, { "content-type": "text/event-stream" }).end("data: " + JSON.stringify(event) + "\n\ndata: [DONE]\n\n");
+      return res
+        .writeHead(200, { "content-type": "text/event-stream" })
+        .end("data: " + JSON.stringify(event) + "\n\ndata: [DONE]\n\n");
     }
     return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(event));
   });
@@ -306,19 +315,30 @@ it("keeps /status and StatusBar effort synced across no-effort model switches, s
     // claude-opus-5-6 -> /effort max -> claude-haiku-4-5 (no effort) -> /effort high -> claude-opus-5-6
     controller.dispatchSlash?.("/effort max");
     await vi.waitFor(() => expect(statusEffortTag(status)).toBe("max"), 5000);
-    expect(await latestStatus("Opus 5.6, max effort")).toContain("3 connected accounts (2 proxies)");
+    expect(await latestStatus("Opus 5.6, max effort")).toContain(
+      "3 connected accounts (2 proxies)",
+    );
 
-    expect(await controller.switchModel?.("anthropic", "claude-haiku-4-5")).toMatchObject({ ok: true, model: "claude-haiku-4-5" });
+    expect(await controller.switchModel?.("anthropic", "claude-haiku-4-5")).toMatchObject({
+      ok: true,
+      model: "claude-haiku-4-5",
+    });
     expect(statusEffortTag(status)).toBeUndefined();
     controller.dispatchSlash?.("/effort high");
     await vi.waitFor(() => expect(messages.join("\n")).toContain("claude-haiku-4-5"), 5000);
 
-    expect(await controller.switchModel?.("anthropic", "claude-opus-5-6")).toMatchObject({ ok: true, model: "claude-opus-5-6" });
+    expect(await controller.switchModel?.("anthropic", "claude-opus-5-6")).toMatchObject({
+      ok: true,
+      model: "claude-opus-5-6",
+    });
     expect(statusEffortTag(status)).toBe("max");
     await latestStatus("Opus 5.6, max effort");
 
     // 2 + 4. Switch to custom OpenAI proxy: /effort works cleanly, zero unauthenticated Ollama/LMStudio/llama.cpp probes!
-    expect(await controller.switchModel?.("oai-proxy", "local-coder-70b")).toMatchObject({ ok: true, model: "local-coder-70b" });
+    expect(await controller.switchModel?.("oai-proxy", "local-coder-70b")).toMatchObject({
+      ok: true,
+      model: "local-coder-70b",
+    });
     // Session has effortChosen=true from earlier /effort high, so local-coder-70b fits "high".
     controller.dispatchSlash?.("/effort off");
     await vi.waitFor(() => expect(statusEffortTag(status)).toBe("off"), 5000);
@@ -333,7 +353,10 @@ it("keeps /status and StatusBar effort synced across no-effort model switches, s
     expect(oaiBodies[1]).toMatchObject({ model: "local-coder-70b", reasoning_effort: "high" });
 
     // 2 + 4 + 5. Switch to custom Anthropic proxy: clean display name, output_config.effort, /status proxy route host!
-    expect(await controller.switchModel?.("ant-proxy", "claude-proxy-opus")).toMatchObject({ ok: true, model: "claude-proxy-opus" });
+    expect(await controller.switchModel?.("ant-proxy", "claude-proxy-opus")).toMatchObject({
+      ok: true,
+      model: "claude-proxy-opus",
+    });
     expect(modelOnScreen({ model: status.model ?? "" })).toBe("claude-proxy-opus");
     controller.dispatchSlash?.("/effort high");
     await vi.waitFor(() => expect(statusEffortTag(status)).toBe("high"), 5000);
@@ -377,13 +400,25 @@ it("honors --effort off in full-screen TUI so no reasoning effort or adaptive th
     const body = JSON.parse(raw) as Record<string, unknown>;
     bodies.push(body);
     const sse = [
-      { type: "message_start", message: { id: "msg_off", type: "message", role: "assistant", content: [], model: body.model, usage: { input_tokens: 10, output_tokens: 1 } } },
+      {
+        type: "message_start",
+        message: {
+          id: "msg_off",
+          type: "message",
+          role: "assistant",
+          content: [],
+          model: body.model,
+          usage: { input_tokens: 10, output_tokens: 1 },
+        },
+      },
       { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
       { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "off-reply" } },
       { type: "content_block_stop", index: 0 },
       { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 5 } },
       { type: "message_stop" },
-    ].map((ev) => `event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`).join("");
+    ]
+      .map((ev) => `event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`)
+      .join("");
     return res.writeHead(200, { "content-type": "text/event-stream" }).end(sse);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

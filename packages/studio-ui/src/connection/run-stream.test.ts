@@ -291,7 +291,12 @@ describe("followRun", () => {
       const phase = idx < 12 ? "started" : "completed";
       return JSON.stringify({
         kind: "studio.agent_run",
-        metadata: { id: `ar_${String((idx % 12) + 1)}`, agentId: agent, name: agent, status: phase },
+        metadata: {
+          id: `ar_${String((idx % 12) + 1)}`,
+          agentId: agent,
+          name: agent,
+          status: phase,
+        },
       });
     });
     const run = server(0, (n) => payloads[n - 1] ?? `{"n":${String(n)}}`);
@@ -310,12 +315,12 @@ describe("followRun", () => {
     await pause(25);
     for (let i = 12; i < 24; i += 1) run.send();
     await expect.poll(() => events(runView.got).length, { timeout: 3_000 }).toBe(24);
-    expect([events(runView.got), events(subgraphs.got), events(teamPanel.got), events(stepView.got)]).toEqual([
-      upTo(24),
-      upTo(24),
-      upTo(24),
-      upTo(24, 4),
-    ]);
+    expect([
+      events(runView.got),
+      events(subgraphs.got),
+      events(teamPanel.got),
+      events(stepView.got),
+    ]).toEqual([upTo(24), upTo(24), upTo(24), upTo(24, 4)]);
     // End the run and verify a follower joining right as studio.end arrives also observes studio.end.
     run.end();
     const atEnd = follower(run.api, 20);

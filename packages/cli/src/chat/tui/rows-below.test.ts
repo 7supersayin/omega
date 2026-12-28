@@ -312,7 +312,12 @@ describe("deduplicating superseded ended swarms", () => {
     wait(1500);
     set([second]);
     wait(1500);
-    expect(below.current().jobs.map(({ id }) => id).sort()).toEqual(["1/lang", "2/neon"]);
+    expect(
+      below
+        .current()
+        .jobs.map(({ id }) => id)
+        .sort(),
+    ).toEqual(["1/lang", "2/neon"]);
   });
 
   it("keeps ended jobs from unrelated boards/groups and equal-timestamp distinct jobs", () => {
@@ -337,7 +342,12 @@ describe("deduplicating superseded ended swarms", () => {
     // Different board AND different group -> must NOT drop the ended job just because names match.
     set([newerUnrelated]);
     wait(1500);
-    expect(below.current().jobs.map(({ id }) => id).sort()).toEqual(["1/group-a", "2/group-b"]);
+    expect(
+      below
+        .current()
+        .jobs.map(({ id }) => id)
+        .sort(),
+    ).toEqual(["1/group-a", "2/group-b"]);
 
     // Equal-timestamp distinct jobs even with matching group must NOT drop the ended job.
     const eqEnded: Job = {

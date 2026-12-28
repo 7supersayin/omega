@@ -16,8 +16,17 @@ const EXT_URL = /^(?:https?:|data:|blob:|mailto:|javascript:|\/\/)/iu;
 const SVELTEKIT_TYPES = /^\.\/\$types(?:\.(?:[cm]?js|d\.ts|[cm]?ts))?$/iu;
 const TS_EXTS = [".ts", ".tsx", ".mts", ".cts", ".d.ts"];
 const AUTO_EXTS = [
-  ".ts", ".tsx", ".js", ".mjs", ".cjs", ".jsx", ".json",
-  "/index.ts", "/index.tsx", "/index.js", "/index.mjs",
+  ".ts",
+  ".tsx",
+  ".js",
+  ".mjs",
+  ".cjs",
+  ".jsx",
+  ".json",
+  "/index.ts",
+  "/index.tsx",
+  "/index.js",
+  "/index.mjs",
 ];
 
 const ATTR_REL = /(?:^|\s)rel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/iu;
@@ -26,10 +35,40 @@ const ATTR_SRC = /(?:^|\s)src\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/iu;
 const ATTR_TYPE = /(?:^|\s)type\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/iu;
 
 const REGEX_PREV_PUNCT = new Set([
-  "", "=", "(", "[", ",", ";", ":", "!", "&", "|", "?", "{", "}", "~", "+", "-", "*", "%", "^",
+  "",
+  "=",
+  "(",
+  "[",
+  ",",
+  ";",
+  ":",
+  "!",
+  "&",
+  "|",
+  "?",
+  "{",
+  "}",
+  "~",
+  "+",
+  "-",
+  "*",
+  "%",
+  "^",
 ]);
 const REGEX_PREV_WORDS = new Set([
-  "return", "case", "throw", "in", "of", "typeof", "void", "delete", "await", "yield", "else", "do", "new",
+  "return",
+  "case",
+  "throw",
+  "in",
+  "of",
+  "typeof",
+  "void",
+  "delete",
+  "await",
+  "yield",
+  "else",
+  "do",
+  "new",
 ]);
 
 const posix = (f: string): string => f.replace(/\\/gu, "/").replace(/^\.\//u, "");
@@ -64,8 +103,7 @@ const stripHtmlComments = (s: string): string => {
 };
 const isIdentStart = (code: number): boolean =>
   (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 36;
-const isIdentPart = (code: number): boolean =>
-  isIdentStart(code) || (code >= 48 && code <= 57);
+const isIdentPart = (code: number): boolean => isIdentStart(code) || (code >= 48 && code <= 57);
 const isHorizWs = (code: number): boolean => code === 32 || code === 9 || code === 13;
 
 /**

@@ -169,11 +169,11 @@ describe("names and what they do", () => {
     const painted = paintSide(rows, room, 50, defaultTuiTheme);
     await new Promise<void>((done) => terminal.write(painted.join("\r\n"), done));
     const cell = (x: number): string => terminal.buffer.active.getLine(4)!.getCell(x)!.getChars();
-    expect([cell(room.from + 2), cell(room.from + room.columns - 3), cell(room.from + room.columns - 2)]).toEqual([
-      "\u6771",
-      "e",
-      " ",
-    ]);
+    expect([
+      cell(room.from + 2),
+      cell(room.from + room.columns - 3),
+      cell(room.from + room.columns - 2),
+    ]).toEqual(["\u6771", "e", " "]);
   });
 
   it("behind a sign whose width nobody knows every column is told", () => {
@@ -181,7 +181,8 @@ describe("names and what they do", () => {
     const room = sideRoom(200, 50)!;
     const rowOf = (name: string): string =>
       paintSide(
-        layOutSide(only([{ ...checkout!, name }, server!]), { columns: room.columns, rows: 50 }).rows,
+        layOutSide(only([{ ...checkout!, name }, server!]), { columns: room.columns, rows: 50 })
+          .rows,
         room,
         50,
         defaultTuiTheme,
@@ -406,14 +407,30 @@ describe("world-class live right side", () => {
       ...checkout!,
       name: "Make Neon District",
       about: "Make Neon District playable.",
-      numbers: { all: 2, working: 1, waiting: 0, done: 0, failed: 1, stopped: 0, stopping: 0, needsYou: 0 },
+      numbers: {
+        all: 2,
+        working: 1,
+        waiting: 0,
+        done: 0,
+        failed: 1,
+        stopped: 0,
+        stopping: 0,
+        needsYou: 0,
+      },
       agents: () => [...helpers].reverse(),
     };
     const room = sideRoom(221, 61)!;
-    const { rows } = layOutSide(only([job]), { columns: room.columns, rows: 61 }, undefined, new Map(), now, {
-      ...job.open,
-      agent: "h1",
-    });
+    const { rows } = layOutSide(
+      only([job]),
+      { columns: room.columns, rows: 61 },
+      undefined,
+      new Map(),
+      now,
+      {
+        ...job.open,
+        agent: "h1",
+      },
+    );
     const rendered = (await read(paintSide(rows, room, 61, defaultTuiTheme), 221))
       .map((line) => line.slice(room.from + 2).trimEnd())
       .join("\n");
@@ -428,7 +445,10 @@ describe("world-class live right side", () => {
     const [checkout] = madeUpJobs("two swarms").jobs;
     let tick = 2_000_000;
     const repaints: number[] = [];
-    const side = new RightSide(() => repaints.push(tick), () => tick);
+    const side = new RightSide(
+      () => repaints.push(tick),
+      () => tick,
+    );
     side.take({
       current: () => ({ jobs: only([checkout!]), at: tick }),
       onOpen: () => {},
@@ -464,20 +484,51 @@ describe("right-side agent row alignment and metadata polish", () => {
       ...extra,
     });
     const agents = [
-      mk("a1", "physics.js", { asks: { is: "sent", at: 20_000 }, tokens: { input: 20_000, output: 7_000 } }),
-      mk("a2", "Write the marketing home", { asks: { is: "sent", at: 20_000 }, tokens: { input: 20_000, output: 7_000 } }),
-      mk("a3", "collision.js", { end: "done", endedAt: 58_000, changed: new Set(["neon-district/collision.js"]), tokens: { input: 20_000, output: 6_000 } }),
-      mk("a4", "police.js", { end: "failed", endedAt: 55_000, reason: "Too much for this model to read", tokens: { input: 8_000, output: 1_000 } }),
+      mk("a1", "physics.js", {
+        asks: { is: "sent", at: 20_000 },
+        tokens: { input: 20_000, output: 7_000 },
+      }),
+      mk("a2", "Write the marketing home", {
+        asks: { is: "sent", at: 20_000 },
+        tokens: { input: 20_000, output: 7_000 },
+      }),
+      mk("a3", "collision.js", {
+        end: "done",
+        endedAt: 58_000,
+        changed: new Set(["neon-district/collision.js"]),
+        tokens: { input: 20_000, output: 6_000 },
+      }),
+      mk("a4", "police.js", {
+        end: "failed",
+        endedAt: 55_000,
+        reason: "Too much for this model to read",
+        tokens: { input: 8_000, output: 1_000 },
+      }),
     ];
     const swarm: Job = {
       ...base!,
       name: "Make Neon District",
       about: "Make Neon District",
-      numbers: { all: 4, working: 2, waiting: 0, done: 1, failed: 1, stopped: 0, stopping: 0, needsYou: 0 },
+      numbers: {
+        all: 4,
+        working: 2,
+        waiting: 0,
+        done: 1,
+        failed: 1,
+        stopped: 0,
+        stopping: 0,
+        needsYou: 0,
+      },
       agents: () => agents as never,
     };
     const room = sideRoom(221, 61)!;
-    const { rows } = layOutSide(only([swarm]), { columns: room.columns, rows: 30 }, undefined, new Map(), now);
+    const { rows } = layOutSide(
+      only([swarm]),
+      { columns: room.columns, rows: 30 },
+      undefined,
+      new Map(),
+      now,
+    );
     const painted = paintSide(rows, room, 30, defaultTuiTheme);
     const rendered = text(await read(painted, 221));
     expect(rendered).toMatch(/1\/4 done · 1 failed +━+/u);
@@ -519,7 +570,13 @@ describe("right-side agent row alignment and metadata polish", () => {
           },
           agents: () => [],
         };
-        const { rows } = layOutSide(only([swarm]), { columns: room.columns, rows: 30 }, undefined, new Map(), 60_000);
+        const { rows } = layOutSide(
+          only([swarm]),
+          { columns: room.columns, rows: 30 },
+          undefined,
+          new Map(),
+          60_000,
+        );
         for (const theme of [plainTuiTheme, defaultTuiTheme]) {
           const painted = paintSide(rows, room, 30, theme);
           for (const row of painted) {
@@ -565,7 +622,16 @@ describe("right-side agent row alignment and metadata polish", () => {
       ...base!,
       name: "Verify release",
       about: "Verify release",
-      numbers: { all: 3, working: 3, waiting: 0, done: 0, failed: 0, stopped: 0, stopping: 0, needsYou: 0 },
+      numbers: {
+        all: 3,
+        working: 3,
+        waiting: 0,
+        done: 0,
+        failed: 0,
+        stopped: 0,
+        stopping: 0,
+        needsYou: 0,
+      },
       agents: () => [...agents].reverse(),
     };
     const out = text(await shown(only([swarm]), [221, 61]));
@@ -600,7 +666,10 @@ describe("right-side agent row alignment and metadata polish", () => {
       onTop: ["a,b"],
       marked: { board: 1, group: "a:b", agent: "" },
     };
-    const side = new RightSide(() => {}, () => 1_000_000);
+    const side = new RightSide(
+      () => {},
+      () => 1_000_000,
+    );
     side.take({ current: () => current, onOpen: () => {} });
 
     const first = side.paint(picture, at);

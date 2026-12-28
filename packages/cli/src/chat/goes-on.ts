@@ -44,7 +44,11 @@ const KEPT_IN = new RegExp(`(?:^|[\\s;(])([A-Za-z_]\\w*)=["']?(${PLACE})`, "giu"
 /** The place as a card names it. */
 const shown = (place: string): string =>
   regExpReplace(
-    regExpReplace(place, new RegExp(`^(?:${ownHomePatternFragment()}|\\$env:USERPROFILE|%USERPROFILE%)`, "iu"), "~"),
+    regExpReplace(
+      place,
+      new RegExp(`^(?:${ownHomePatternFragment()}|\\$env:USERPROFILE|%USERPROFILE%)`, "iu"),
+      "~",
+    ),
     /\/$/u,
     "",
   );
@@ -131,7 +135,10 @@ export function goesOnInText(text: string, dir?: string): string | undefined {
 const BEHIND_C =
   /(?:^|[\s;|&(])(?:(?:ba|z|da|k)?sh\s+(?:-\w+\s+)*-\w*c|eval)\s+(["'])((?:\\[\s\S]|(?!\1)[\s\S])*)\1/gu;
 /** `cd`, `cd ~` and `cd "$HOME"` */
-const GOES_HOME = new RegExp(`(?:^|[\\n;&(])\\s*cd(?:\\s+["']?${ownHomePatternFragment()}\\/?["']?)?\\s*(?=$|[\\n;&)])`, "u");
+const GOES_HOME = new RegExp(
+  `(?:^|[\\n;&(])\\s*cd(?:\\s+["']?${ownHomePatternFragment()}\\/?["']?)?\\s*(?=$|[\\n;&)])`,
+  "u",
+);
 const NAMES_OWN = new RegExp(`(?<![\\w./-])(?:\\./)?(?:${OWN})`, "iu");
 /** `for rc in ~/.bashrc ~/.zshrc; do` */
 const IN_TURN = /(?:^|[\s;(])for\s+([A-Za-z_]\w*)\s+in\s+([^;\n]*)/gu;

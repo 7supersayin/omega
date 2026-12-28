@@ -11,7 +11,13 @@ import { savedKeyStore } from "./chat/key-stores.js";
 import { modelSaid } from "./chat/model-name.js";
 import { bestModel } from "./chat/tui/model-order.js";
 import { readAddress, serviceId } from "./chat/tui/own-service.js";
-import { findServer, gaveNoList, isKeyRefusal, silenceOf, statusOf } from "./connect/ask-address.js";
+import {
+  findServer,
+  gaveNoList,
+  isKeyRefusal,
+  silenceOf,
+  statusOf,
+} from "./connect/ask-address.js";
 import { insideOmega } from "./connect/inside-omega.js";
 import { loadModelRegistry } from "./connect/model-registry-overlay.js";
 import { wordToCopy } from "./copy-line.js";
@@ -47,8 +53,19 @@ function valuesOf(args: readonly string[], flag: string): readonly string[] {
 
 /** Every flag, and whether a value follows it. */
 const FLAGS: Readonly<Record<string, boolean>> = {
-  "--id": true, "--label": true, "--header": true, "--model": true, "--default-model": true, "--auth-env": true, "--key": true,
-  "--api-key": true, "--key-stdin": false, "--keyless": false, "--replace": false, "--discover": false, "--json": false,
+  "--id": true,
+  "--label": true,
+  "--header": true,
+  "--model": true,
+  "--default-model": true,
+  "--auth-env": true,
+  "--key": true,
+  "--api-key": true,
+  "--key-stdin": false,
+  "--keyless": false,
+  "--replace": false,
+  "--discover": false,
+  "--json": false,
 };
 
 /** The first flag that is none of these, so that a slip in one is not passed over. Its value is never repeated. */
@@ -79,8 +96,9 @@ async function keyFor(
   }
   const isAtTerminal = io.isTty ?? (io.readStdin === undefined && process.stdin.isTTY === true);
   if (io.prompt !== undefined || (isAtTerminal && io.readStdin === undefined)) {
-    const { readLine, closeInteractivePrompt, PromptInterruptedError } =
-      await import("./auth-command.js");
+    const { readLine, closeInteractivePrompt, PromptInterruptedError } = await import(
+      "./auth-command.js"
+    );
     try {
       return await (io.prompt ?? readLine)(
         `Key for ${name} (input hidden, press Enter if it needs none): `,
@@ -279,7 +297,10 @@ export function addedProviderNamed(
 export function saidOfAdded(
   name: string,
   answer: AddedProviderAnswer,
-): { readonly state: "works" | "answers" | "refused" | "silent" | "unusable"; readonly words: string } {
+): {
+  readonly state: "works" | "answers" | "refused" | "silent" | "unusable";
+  readonly words: string;
+} {
   if (answer.ok) {
     const count = answer.models.length;
     return {
@@ -287,14 +308,18 @@ export function saidOfAdded(
       words: `${name} answers and has ${count} ${count === 1 ? "model" : "models"}`,
     };
   }
-  if ("notAsked" in answer) return { state: "unusable", words: `${name} was not asked: ${answer.notAsked}` };
+  if ("notAsked" in answer)
+    return { state: "unusable", words: `${name} was not asked: ${answer.notAsked}` };
   if (answer.refused === true) return { state: "unusable", words: answer.error };
   if (answer.isUnreachable === true) return { state: "silent", words: silenceOf(name, answer) };
   const status = statusOf(answer);
   if (isKeyRefusal(status))
     return { state: "refused", words: `${name} does not accept the key (HTTP ${status})` };
   return gaveNoList(answer)
-    ? { state: "answers", words: `${name} answers, but does not say which models it has, so the key was not tested` }
+    ? {
+        state: "answers",
+        words: `${name} answers, but does not say which models it has, so the key was not tested`,
+      }
     : { state: "silent", words: `${name} has a problem now: ${answer.error}` };
 }
 
@@ -316,8 +341,11 @@ export async function checkAdded(
     return 0;
   }
   const { state, words } = saidOfAdded(name, await askAddedProvider(id, { ...io, testsKey: true }));
-  line(`${state === "works" ? "active" : state === "answers" ? "not checked" : state}  ${id}  ${words}.`);
-  if (state === "refused") line(`Give it another key: omega provider rotate ${wordToCopy(id, "NAME")}`);
+  line(
+    `${state === "works" ? "active" : state === "answers" ? "not checked" : state}  ${id}  ${words}.`,
+  );
+  if (state === "refused")
+    line(`Give it another key: omega provider rotate ${wordToCopy(id, "NAME")}`);
   if (state === "silent") line("Start it, or check its address with: omega provider list");
   return state === "works" ? 0 : 1; // one that was not tested is not called good, as with a company's key
 }

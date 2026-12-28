@@ -5,7 +5,14 @@
  *
  * What is known of them is read from the disk each time. A run whose Omega still lives and works is none of them.
  */
-import { appendFileSync, existsSync, lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import type { SocietyWorkDirectorySnapshotEntry } from "@omega/core";
 import { ownField, regExpTest } from "../own-fields.js";
@@ -129,8 +136,7 @@ function readState(
 }
 
 /** The files of this run wait for the person. */
-export const isKept = (runDirectory: string): boolean =>
-  (readState(runDirectory)?.files ?? 0) > 0;
+export const isKept = (runDirectory: string): boolean => (readState(runDirectory)?.files ?? 0) > 0;
 
 export function isAlive(pid: number): boolean {
   try {

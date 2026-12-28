@@ -7,7 +7,13 @@
  * row that one scrolls. A painted row is kept until its words change, so for a scrolled row two strings are joined.
  */
 import { stripVTControlCharacters } from "node:util";
-import { cellWidth, cutToCells, frameSigns, headOf as headCells, widthMayVary } from "../cell-width.js";
+import {
+  cellWidth,
+  cutToCells,
+  frameSigns,
+  headOf as headCells,
+  widthMayVary,
+} from "../cell-width.js";
 import { sanitizeExternalTerminalText } from "../terminal-text-sanitizer.js";
 import {
   type AgentState,
@@ -21,7 +27,13 @@ import {
   shortName,
   sumWords,
 } from "./agent-groups.js";
-import { agentDoes, helperElapsed, helperTokens, humanAgentName, humanAgentNames } from "./agent-rows.js";
+import {
+  agentDoes,
+  helperElapsed,
+  helperTokens,
+  humanAgentName,
+  humanAgentNames,
+} from "./agent-rows.js";
 import { bidiVisualText } from "./bidi.js";
 import type { MouseButtonEvent } from "./mouse.js";
 import { FROM_COLUMNS, FROM_ROWS, surfaceEdge, surfaceWidth, withoutMark } from "./page.js";
@@ -211,7 +223,11 @@ function agentRowOf(
         : right === undefined
           ? { text: "working", look: "soft" }
           : undefined;
-    return { ...base, ...(does !== undefined ? { does } : {}), ...(right !== undefined ? { right } : {}) };
+    return {
+      ...base,
+      ...(does !== undefined ? { does } : {}),
+      ...(right !== undefined ? { right } : {}),
+    };
   }
 
   const right: Words = { text: state, look: state };
@@ -239,7 +255,8 @@ function agentRowOf(
       }
       if (mid === undefined && cellWidth(meta.full) <= avail) mid = meta.full;
       if (mid === undefined && cellWidth(meta.compact) <= avail) mid = meta.compact;
-      if (mid === undefined && shortDoes !== undefined && avail >= 4) mid = fitted(shortDoes, avail);
+      if (mid === undefined && shortDoes !== undefined && avail >= 4)
+        mid = fitted(shortDoes, avail);
     } else if (doesClean !== undefined && avail >= 4) {
       const preferred = cellWidth(doesClean) <= avail ? doesClean : (shortDoes ?? doesClean);
       mid = fitted(preferred, avail);
@@ -248,7 +265,11 @@ function agentRowOf(
     } else if (meta !== undefined && cellWidth(meta.compact) <= avail) {
       mid = meta.compact;
     }
-    return { ...base, ...(mid !== undefined && mid !== "" ? { does: { text: mid, look: "soft" } } : {}), right };
+    return {
+      ...base,
+      ...(mid !== undefined && mid !== "" ? { does: { text: mid, look: "soft" } } : {}),
+      right,
+    };
   }
 
   if (state === "stopping" && doesClean !== undefined && avail >= 4) {
@@ -256,7 +277,11 @@ function agentRowOf(
   }
   if (state !== "waiting" && meta !== undefined) {
     const picked =
-      cellWidth(meta.full) <= avail ? meta.full : cellWidth(meta.compact) <= avail ? meta.compact : undefined;
+      cellWidth(meta.full) <= avail
+        ? meta.full
+        : cellWidth(meta.compact) <= avail
+          ? meta.compact
+          : undefined;
     if (picked !== undefined) return { ...base, does: { text: picked, look: "soft" }, right };
   }
   return { ...base, right };
@@ -286,7 +311,12 @@ function stepRowOf(
 }
 
 /** Quiet reason line tucked directly under a failed agent when vertical room allows. */
-function failedReasonRow(helper: TeamHelper, job: Job, room: number, now?: number): SideRow | undefined {
+function failedReasonRow(
+  helper: TeamHelper,
+  job: Job,
+  room: number,
+  now?: number,
+): SideRow | undefined {
   const raw = agentDoes(helper, now)[0];
   if (raw === undefined) return undefined;
   const text = fitted(clean(raw), room - SET_IN - 2);
@@ -347,7 +377,14 @@ function agentRows(
 ): Body {
   const { numbers, open } = job;
   const row = (helper: TeamHelper, labels?: ReadonlyMap<string, string>): SideRow =>
-    agentRowOf(helper, job, room, now, samePage(pageOf(job, helper), activeMark), labels?.get(helper.name));
+    agentRowOf(
+      helper,
+      job,
+      room,
+      now,
+      samePage(pageOf(job, helper), activeMark),
+      labels?.get(helper.name),
+    );
 
   if (numbers.all < PARTS_FROM && numbers.all <= most) {
     const all = [...job.agents()];
@@ -507,7 +544,8 @@ function stepRows(
 ): Body {
   const { open } = job;
   const row = (step: JobStep): SideRow => {
-    const opens = step.agent !== undefined && "board" in open ? { ...open, agent: step.agent } : open;
+    const opens =
+      step.agent !== undefined && "board" in open ? { ...open, agent: step.agent } : open;
     return stepRowOf(step.name, step.state, step.now, room, opens, samePage(opens, activeMark));
   };
   if (steps.length <= most) return { rows: steps.map(row) };
@@ -551,7 +589,10 @@ const bodyOf = (
 /** Whole objective clause for a single-job header when it begins with the job name and fits cleanly. */
 function singleTitle(job: Job, room: number): string {
   const name = clean(job.name);
-  const clause = clean(job.about).split(/[.;!?](?:\s|$)/u, 1)[0]?.trim() ?? "";
+  const clause =
+    clean(job.about)
+      .split(/[.;!?](?:\s|$)/u, 1)[0]
+      ?.trim() ?? "";
   if (
     clause !== "" &&
     clause.toLowerCase().startsWith(name.toLowerCase()) &&
@@ -581,7 +622,8 @@ function progressRow(job: Job, room: number, now?: number): SideRow {
   }
   const done = steps !== undefined ? steps.filter((s) => s.state === "done").length : numbers.done;
   const total = steps !== undefined ? steps.length : numbers.all;
-  const failed = steps !== undefined ? steps.filter((s) => s.state === "failed").length : numbers.failed;
+  const failed =
+    steps !== undefined ? steps.filter((s) => s.state === "failed").length : numbers.failed;
   const allGood = total > 0 && done === total && failed === 0;
   let countText =
     steps !== undefined
@@ -600,7 +642,9 @@ function progressRow(job: Job, room: number, now?: number): SideRow {
       : 0;
   const rest = barWidth - filled;
   const bar: Words[] = [
-    ...(filled > 0 ? [{ text: frameSigns("━".repeat(filled)), look: (allGood ? "done" : "barDone") as Look }] : []),
+    ...(filled > 0
+      ? [{ text: frameSigns("━".repeat(filled)), look: (allGood ? "done" : "barDone") as Look }]
+      : []),
     ...(rest > 0 ? [{ text: frameSigns("━".repeat(rest)), look: "barRest" as const }] : []),
   ];
   return {
@@ -797,7 +841,8 @@ export function paintSide(
   const empty =
     ground === "" ? "" : `${RESET}${toColumn(from)}${ground}${" ".repeat(columns)}${RESET}`;
   const restGlyph = !roles.hasColour && cellWidth("·") === 1 ? "·" : ".";
-  const isBarLook = (look: Look): boolean => look === "barDone" || look === "barRest" || look === "done";
+  const isBarLook = (look: Look): boolean =>
+    look === "barDone" || look === "barRest" || look === "done";
   const substitutePiece = (piece: Words): Words =>
     piece.look === "barRest" && !roles.hasColour
       ? { ...piece, text: piece.text.replaceAll("━", restGlyph).replaceAll("-", restGlyph) }
@@ -808,7 +853,11 @@ export function paintSide(
     const rowGround = marked === true && ground !== "" ? plate : ground;
     let painted = `${RESET}${toColumn(from)}${rowGround}`;
     let [at, before, isBold, isSure] = [0, "", false, true];
-    const write = ({ text: rawWords, look }: Words, targetColumn: number, maxEnd = contentLimit): void => {
+    const write = (
+      { text: rawWords, look }: Words,
+      targetColumn: number,
+      maxEnd = contentLimit,
+    ): void => {
       const start = Math.max(at, targetColumn);
       const avail = maxEnd - start;
       if (avail <= 0) return;
@@ -868,7 +917,9 @@ export function paintSide(
             clampedRight.push(piece);
             remaining -= width;
           } else {
-            const trimmed = isBar ? headCells(piece.text, remaining) : cutToCells(piece.text, remaining);
+            const trimmed = isBar
+              ? headCells(piece.text, remaining)
+              : cutToCells(piece.text, remaining);
             if (trimmed !== "") {
               clampedRight.push({ ...piece, text: trimmed });
               remaining -= cellWidth(trimmed);
@@ -937,7 +988,8 @@ export interface RightSideInput {
 /** So long after the last report of a wheel its words stand still (ms). */
 const WHEEL_RESTS_MS = 150;
 
-const secondOf = (at: number | undefined): number => (at === undefined ? -1 : Math.floor(at / 1000));
+const secondOf = (at: number | undefined): number =>
+  at === undefined ? -1 : Math.floor(at / 1000);
 
 const isSame = (one: SideNow | undefined, other: SideNow | undefined): boolean =>
   one?.jobs === other?.jobs &&

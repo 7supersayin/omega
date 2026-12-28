@@ -208,11 +208,12 @@ describe("the folder in which a team writes", () => {
       expect(refused(call(["a.js"], { folder: "my-tools/scripts/sub" }))).toMatch(/PATH/u);
       // A project folder that merely contains a PATH subdir, or a nested `library` folder, is allowed.
       expect(taken(call(["a.js"], { folder: "my-tools" }))).toMatchObject({ name: "my-tools" });
-      expect(taken(call(["a.js"], { folder: "projects/library" }))).toMatchObject({ name: "projects/library" });
+      expect(taken(call(["a.js"], { folder: "projects/library" }))).toMatchObject({
+        name: "projects/library",
+      });
     } finally {
       if (prev === undefined) delete process.env["PATH"];
       else process.env["PATH"] = prev;
     }
   });
 });
-

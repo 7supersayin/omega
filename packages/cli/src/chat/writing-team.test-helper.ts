@@ -111,7 +111,10 @@ export function chatIn(
         part = /Subtask contract:\\nid: ([\w-]+)/u.exec(text)?.[1] ?? "";
       const seen = request.messages.filter(({ role }) => role === "tool");
       for (const result of seen)
-        if (JSON.stringify(result).includes("belongs to another") || JSON.stringify(result).includes("was not assigned to this agent"))
+        if (
+          JSON.stringify(result).includes("belongs to another") ||
+          JSON.stringify(result).includes("was not assigned to this agent")
+        )
           refusals.push(JSON.stringify(result));
       if (seen.length > 0 && part !== LOOKS) results.push(JSON.stringify(seen.at(-1)));
       if (part === LOOKS) return "I have looked.";

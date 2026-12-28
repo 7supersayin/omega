@@ -24,7 +24,9 @@ export function isServerAddress(text: string): boolean {
   return (
     LOOPBACK.test(hostname) ||
     port !== "" ||
-    /\/v\d[^/]*(?:\/(?:chat\/completions|messages|models|responses))?\/*$|\/(?:openai|anthropic)\/*$/iu.test(pathname)
+    /\/v\d[^/]*(?:\/(?:chat\/completions|messages|models|responses))?\/*$|\/(?:openai|anthropic)\/*$/iu.test(
+      pathname,
+    )
   );
 }
 
@@ -55,14 +57,19 @@ const ADDRESS_IN_LINE =
 
 /** A line with each address in it as {@link shownAddress} shows it. */
 export const withShownAddresses = (line: string): string =>
-  line.replace(ADDRESS_IN_LINE, (_, before: string, address: string) => `${before}${shownAddress(address)}`);
+  line.replace(
+    ADDRESS_IN_LINE,
+    (_, before: string, address: string) => `${before}${shownAddress(address)}`,
+  );
 
 /** A command that connects a server, with the address alone: so it is shown, kept for the next time and run. Any other line stays as it is. */
 export function shownCommand(line: string): string {
   if (!/^\/(?:login|auth|providers?)\s/iu.test(line)) return line;
   // The first word is meant as the address, also without `https://`.
-  const named = line.replace(/^(\/(?:login|providers?\s+add)\s+)([^\s-]\S*)/iu, (whole, command: string, word: string) =>
-    /[?#@]/u.test(word) ? `${command}${shownAddress(word)}` : whole,
+  const named = line.replace(
+    /^(\/(?:login|providers?\s+add)\s+)([^\s-]\S*)/iu,
+    (whole, command: string, word: string) =>
+      /[?#@]/u.test(word) ? `${command}${shownAddress(word)}` : whole,
   );
   return withShownAddresses(named).trimEnd();
 }

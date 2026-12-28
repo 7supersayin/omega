@@ -350,7 +350,11 @@ export function writingFilesOfCall(
   const normalized = withNamedFiles(input);
   const given = place === undefined ? normalized : namedFromItsTop(normalized, place);
   const parts = partsOf(given, folder);
-  return [...new Set(parts.filter((part) => isWriter(part) && part.files.length > 0).flatMap((part) => part.files))];
+  return [
+    ...new Set(
+      parts.filter((part) => isWriter(part) && part.files.length > 0).flatMap((part) => part.files),
+    ),
+  ];
 }
 
 /** What is said beside the answer of agents who were called writers and named no file: they could only read. */
@@ -536,7 +540,10 @@ export async function startWritingTeam(
     releaseClaim = claimed.release;
   }
   let copies: SocietyMemberCopiesRun;
-  const made = { isNewFolder: !existsSync(folder), isNewState: !existsSync(path.join(folder, ".omega")) };
+  const made = {
+    isNewFolder: !existsSync(folder),
+    isNewState: !existsSync(path.join(folder, ".omega")),
+  };
   let isOver = (): void => {};
   try {
     if (place !== undefined) await makeFolder(place, open);
@@ -554,7 +561,8 @@ export async function startWritingTeam(
       return notStarted(closed);
     }
     noteBegin(copies, linkedNames);
-    if (place !== undefined) isOver = noteCopies({ runDirectory: copies.runDirectory, folder, ...made });
+    if (place !== undefined)
+      isOver = noteCopies({ runDirectory: copies.runDirectory, folder, ...made });
   } catch (error) {
     if (place !== undefined) leaveNothingEmpty({ folder, ...made });
     releaseClaim();
@@ -563,7 +571,8 @@ export async function startWritingTeam(
     );
   }
   if (place !== undefined) places.worksIn(place);
-  const wasDisclosed = frozen !== undefined ? frozen.disclosed === true : places.wasShown(asWritten);
+  const wasDisclosed =
+    frozen !== undefined ? frozen.disclosed === true : places.wasShown(asWritten);
   if (!wasDisclosed) writing.say?.(whatTheyDo(place, edits === "asked"));
   const copy: CopyOfFolder = {
     root: copies.stagingRoot,
@@ -723,9 +732,10 @@ export async function startWritingTeam(
             whose: (file) => owners.other(file, NOBODY)?.id,
             arrived: work.arrived,
           });
-        came = writing.claims !== undefined
-          ? await writing.claims.withMergeLock(folder, doBring)
-          : await doBring();
+        came =
+          writing.claims !== undefined
+            ? await writing.claims.withMergeLock(folder, doBring)
+            : await doBring();
       } finally {
         releaseClaim();
       }
@@ -1013,7 +1023,9 @@ export async function bringKeptFilesIn(
   const no = (why: string): JsonObject => ({ ok: false, agentsStarted: 0, error: why });
   if (writing === undefined) return no("Kept files cannot be brought in from here.");
   if (writing.places?.isBringInRefused() === true)
-    return no("The person already said not now to these files in this message. Wait until they ask to bring them in.");
+    return no(
+      "The person already said not now to these files in this message. Wait until they ask to bring them in.",
+    );
   const edits = writing.edits();
   if (edits === "refused") return no(`${ONLY_PLANS} The files stay kept.`);
   if (edits === "asked" && writing.confirm === undefined) return no(NOBODY_ANSWERS);
@@ -1178,7 +1190,10 @@ async function makeFolder({ folder, name }: TeamFolder, open: string): Promise<v
 }
 
 /** The step of an agent with the names that its files have in the open folder. */
-function withNames(event: SocietyMemberToolEvent, asOpened: (file: string) => string): SocietyMemberToolEvent {
+function withNames(
+  event: SocietyMemberToolEvent,
+  asOpened: (file: string) => string,
+): SocietyMemberToolEvent {
   const named = (fields: JsonObject): JsonObject => ({
     ...fields,
     ...Object.fromEntries(
@@ -1194,9 +1209,14 @@ function withNames(event: SocietyMemberToolEvent, asOpened: (file: string) => st
     const head = at < 0 ? diff : diff.slice(0, at);
     return (
       head
-        .replace(/^diff --git a\/(.+) b\/(.+)$/gmu, (_all, a: string, b: string) => `diff --git a/${asOpened(a)} b/${asOpened(b)}`)
-        .replace(/^(--- a\/|\+\+\+ b\/|rename from |rename to )(.+)$/gmu, (_all, what: string, file: string) => what + asOpened(file)) +
-      diff.slice(head.length)
+        .replace(
+          /^diff --git a\/(.+) b\/(.+)$/gmu,
+          (_all, a: string, b: string) => `diff --git a/${asOpened(a)} b/${asOpened(b)}`,
+        )
+        .replace(
+          /^(--- a\/|\+\+\+ b\/|rename from |rename to )(.+)$/gmu,
+          (_all, what: string, file: string) => what + asOpened(file),
+        ) + diff.slice(head.length)
     );
   };
   const { content } = event.result;
@@ -1206,7 +1226,10 @@ function withNames(event: SocietyMemberToolEvent, asOpened: (file: string) => st
     const diff = ownField(fields, "diff");
     return { ...named(fields), ...(typeof diff === "string" ? { diff: headNamed(diff) } : {}) };
   };
-  const all = { ...named(content), ...(isObject(evidence) ? { evidence: withDiff(evidence) } : {}) };
+  const all = {
+    ...named(content),
+    ...(isObject(evidence) ? { evidence: withDiff(evidence) } : {}),
+  };
   return { ...event, result: { ...event.result, content: all } };
 }
 
@@ -1432,4 +1455,3 @@ const bareName = (name: string): string =>
 
 const safeName = (name: string): string =>
   /[\p{Cc}\p{Cf}]/u.test(name) ? stringifyTerminalSafeJson(name) : name;
-

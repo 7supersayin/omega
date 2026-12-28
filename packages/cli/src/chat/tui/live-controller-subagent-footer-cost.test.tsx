@@ -6,7 +6,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
-import { InMemoryMemoryStore, type ModelProvider, type ModelRequest, type ModelResponse, type ModelStreamEvent } from "@omega/core";
+import {
+  InMemoryMemoryStore,
+  type ModelProvider,
+  type ModelRequest,
+  type ModelResponse,
+  type ModelStreamEvent,
+} from "@omega/core";
 import { render } from "ink-testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { recordDirectoryTrustDecision } from "../directory-trust.js";
@@ -36,28 +42,43 @@ function statusBarText(status: Partial<TuiStatus>): string {
     ...(status.usedUsdIsPart !== undefined ? { usedUsdIsPart: status.usedUsdIsPart } : {}),
   };
   const { lastFrame, unmount } = render(
-    <StatusBar
-      theme={defaultTuiTheme}
-      status={full}
-      columns={120}
-    />,
+    <StatusBar theme={defaultTuiTheme} status={full} columns={120} />,
   );
   const frame = stripVTControlCharacters(lastFrame() ?? "");
   unmount();
   return frame;
 }
 
-async function readCostJson(chat: SwarmChat): Promise<{ readonly inputTokens: number; readonly outputTokens: number; readonly usd?: number; readonly priced: boolean }> {
+async function readCostJson(chat: SwarmChat): Promise<{
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly usd?: number;
+  readonly priced: boolean;
+}> {
   const floor = chat.messages.length;
   chat.controller.dispatchSlash!("/cost --json");
-  await vi.waitFor(() => {
-    expect(chat.messages.slice(floor).some((m) => m.text.includes("omega-chat-cost/v0"))).toBe(true);
-  }, { timeout: 15_000 });
+  await vi.waitFor(
+    () => {
+      expect(chat.messages.slice(floor).some((m) => m.text.includes("omega-chat-cost/v0"))).toBe(
+        true,
+      );
+    },
+    { timeout: 15_000 },
+  );
   const line = chat.messages
     .slice(floor)
     .flatMap((m) => m.text.split("\n"))
     .find((l) => l.includes("omega-chat-cost/v0"))!;
-  return (JSON.parse(line) as { readonly cost: { readonly inputTokens: number; readonly outputTokens: number; readonly usd: number; readonly priced: boolean } }).cost;
+  return (
+    JSON.parse(line) as {
+      readonly cost: {
+        readonly inputTokens: number;
+        readonly outputTokens: number;
+        readonly usd: number;
+        readonly priced: boolean;
+      };
+    }
+  ).cost;
 }
 
 describe("real-time subagent cost rollup in the TUI footer", () => {
@@ -70,7 +91,11 @@ describe("real-time subagent cost rollup in the TUI footer", () => {
       chat = undefined;
       workspaceToClean = undefined;
     } else if (workspaceToClean !== undefined) {
-      const reopened = await openSwarmChat({ reopen: workspaceToClean, replies: [], hasMoneyLimit: true });
+      const reopened = await openSwarmChat({
+        reopen: workspaceToClean,
+        replies: [],
+        hasMoneyLimit: true,
+      });
       await reopened.close();
       workspaceToClean = undefined;
     }
@@ -124,7 +149,8 @@ describe("real-time subagent cost rollup in the TUI footer", () => {
     // Release the second subagent and wait for the follow-up turn to settle completely.
     chat.release(FIRST[1]);
     await chat.until(
-      () => chat!.answers().includes("Both checkout agents finished.") && chat!.status.busy === false,
+      () =>
+        chat!.answers().includes("Both checkout agents finished.") && chat!.status.busy === false,
     );
     await new Promise((resolve) => setTimeout(resolve, 150));
 
@@ -158,11 +184,15 @@ describe("real-time subagent cost rollup in the TUI footer", () => {
     // One more foreground turn after resume increments by that turn alone, matching /cost exactly.
     reopened.send("follow up");
     await reopened.until(
-      () => reopened.answers().includes("Session resumed cleanly.") && reopened.status.busy === false,
+      () =>
+        reopened.answers().includes("Session resumed cleanly.") && reopened.status.busy === false,
     );
     const costAfterResumeTurn = await readCostJson(reopened);
     expect(reopened.status.usedUsd).toBeCloseTo(reopened.status.costUsd!, 8);
-    expect(Number(reopened.status.usedUsd!.toFixed(4))).toBeCloseTo(costAfterResumeTurn.usd ?? 0, 4);
+    expect(Number(reopened.status.usedUsd!.toFixed(4))).toBeCloseTo(
+      costAfterResumeTurn.usd ?? 0,
+      4,
+    );
     expect(reopened.status.usedTokens).toBe(
       costAfterResumeTurn.inputTokens + costAfterResumeTurn.outputTokens,
     );
@@ -195,7 +225,9 @@ describe("real-time subagent cost rollup in the TUI footer", () => {
 
     // Release subagent 1 so session 1 accumulates real cost and tokens.
     chat.release(FIRST[0]);
-    await chat.until(() => (chat!.status.usedTokens ?? 0) >= 120_000 && (chat!.status.usedUsd ?? 0) > 0.02);
+    await chat.until(
+      () => (chat!.status.usedTokens ?? 0) >= 120_000 && (chat!.status.usedUsd ?? 0) > 0.02,
+    );
     expect(chat.atWork(FIRST[1]), "second subagent is still running before /new").toBe(true);
 
     // Reset into a fresh session via /new while subagent 2 from the old session is still in flight.
@@ -339,14 +371,26 @@ describe("real-time subagent cost rollup in the TUI footer", () => {
       const costFloor = messages.length;
       controller.dispatchSlash!("/cost --json");
       await vi.waitFor(
-        () => expect(messages.slice(costFloor).some((m) => m.text.includes("omega-chat-cost/v0"))).toBe(true),
+        () =>
+          expect(messages.slice(costFloor).some((m) => m.text.includes("omega-chat-cost/v0"))).toBe(
+            true,
+          ),
         { timeout: 15_000 },
       );
       const costLine = messages
         .slice(costFloor)
         .flatMap((m) => m.text.split("\n"))
         .find((l) => l.includes("omega-chat-cost/v0"))!;
-      const costAfterLateFg = (JSON.parse(costLine) as { readonly cost: { readonly inputTokens: number; readonly outputTokens: number; readonly usd?: number; readonly priced: boolean } }).cost;
+      const costAfterLateFg = (
+        JSON.parse(costLine) as {
+          readonly cost: {
+            readonly inputTokens: number;
+            readonly outputTokens: number;
+            readonly usd?: number;
+            readonly priced: boolean;
+          };
+        }
+      ).cost;
       expect(costAfterLateFg.inputTokens).toBe(0);
       expect(costAfterLateFg.outputTokens).toBe(0);
       expect(costAfterLateFg.usd ?? 0).toBe(0);
@@ -355,7 +399,10 @@ describe("real-time subagent cost rollup in the TUI footer", () => {
       // Next fresh foreground turn counts ONLY its own 110 tokens.
       controller.submit("fresh question");
       await vi.waitFor(
-        () => expect(messages.some((m) => m.text.includes("Fresh reply to")) && status.busy === false).toBe(true),
+        () =>
+          expect(
+            messages.some((m) => m.text.includes("Fresh reply to")) && status.busy === false,
+          ).toBe(true),
         { timeout: 15_000 },
       );
       expect(status.usedTokens).toBe(110);

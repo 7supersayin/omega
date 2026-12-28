@@ -101,9 +101,9 @@ describe("canonical home-path resolution", () => {
     expect(homeSignAt(signs, "cat ~/work/a", 4, false)).toEqual({ text: home, length: 1 });
     expect(homeSignAt(signs, 'cat "$HOME/work/a"', 5, true)).toEqual({ text: home, length: 5 });
     expect(homeSignAt(signs, 'cat "~/work/a"', 5, true)).toBeUndefined();
-    expect(
-      homeSignAt({ home: "/home/alice", ownUser: "alice" }, "cat ~alice/a", 4, false),
-    ).toEqual({ text: "/home/alice", length: 6 });
+    expect(homeSignAt({ home: "/home/alice", ownUser: "alice" }, "cat ~alice/a", 4, false)).toEqual(
+      { text: "/home/alice", length: 6 },
+    );
     expect(
       homeSignAt({ home: "/home/alice", ownUser: "alice" }, "cat ~ana/a", 4, false),
     ).toBeUndefined();

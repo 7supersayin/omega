@@ -28,7 +28,12 @@ vi.mock("node:fs", async (importOriginal) => {
   return { ...actual, default: { ...actual, renameSync }, renameSync };
 });
 import { ChatSlashRegistry } from "../chat-slash-registry.js";
-import { beginReply, editBatchOf, forgetOldContent, noteFilesThatCome } from "./edit-history-recorder.js";
+import {
+  beginReply,
+  editBatchOf,
+  forgetOldContent,
+  noteFilesThatCome,
+} from "./edit-history-recorder.js";
 import { createEditHistorySlashCommands } from "./edit-history-surface.js";
 import { TeamPlaces } from "./team-folder.js";
 import type { ChatEditDelta } from "./types.js";
@@ -118,7 +123,13 @@ function chatIn(
       () => true,
     ),
   });
-  const baseAgent: AgentSpec = { id: "omega-chat", name: "Omega", instructions: "base", model: "writers-undo", tools: [] };
+  const baseAgent: AgentSpec = {
+    id: "omega-chat",
+    name: "Omega",
+    instructions: "base",
+    model: "writers-undo",
+    tools: [],
+  };
   const wiring = createDelegateSocietyWiring();
   wiring.attachMemberBinding({
     runtime,
@@ -126,7 +137,15 @@ function chatIn(
     tools,
     sessionId: "s-undo",
     workspaceId: "w-undo",
-    writing: teamWriting({ workspaceRoot: folder, tools, level: levelNow, history, places, confirm, say: () => {} }),
+    writing: teamWriting({
+      workspaceRoot: folder,
+      tools,
+      level: levelNow,
+      history,
+      places,
+      confirm,
+      say: () => {},
+    }),
   });
   const tool = createCooperativeDelegateSocietyTool({ provider: model, wiring });
   const callWith = async (args: JsonObject): Promise<JsonObject> =>
@@ -207,7 +226,14 @@ function runSlash(
       asked.push(prompt);
       return answer;
     },
-    io: { stdout: { write: (chunk: string) => { out += chunk; return true; } } as NodeJS.WriteStream },
+    io: {
+      stdout: {
+        write: (chunk: string) => {
+          out += chunk;
+          return true;
+        },
+      } as NodeJS.WriteStream,
+    },
     json: false,
   })) {
     registry.register(cmd);
@@ -245,7 +271,12 @@ describe("12-agent writing team /undo in ~/neon-district", () => {
       steps: (id) => {
         const part = parts.find((p) => p.id === id)!;
         const target = part.files[0]!;
-        return [write(target, `// upgraded by ${id}\nexport const upgraded = ${JSON.stringify(target)};\n`)];
+        return [
+          write(
+            target,
+            `// upgraded by ${id}\nexport const upgraded = ${JSON.stringify(target)};\n`,
+          ),
+        ];
       },
     });
 
@@ -270,7 +301,10 @@ describe("12-agent writing team /undo in ~/neon-district", () => {
     }
 
     // Confirm planUndo sees all 12 files cleanly with zero directory/cannotUndo errors
-    const plan = planUndo({ undoStack }, { workspaceRoot: home, lastMessage: reply, replies: [reply] });
+    const plan = planUndo(
+      { undoStack },
+      { workspaceRoot: home, lastMessage: reply, replies: [reply] },
+    );
     expect(plan).toBeDefined();
     expect(plan!.takes).toBe(true);
     expect(plan!.asks).toBe(true);
@@ -291,7 +325,9 @@ describe("12-agent writing team /undo in ~/neon-district", () => {
       expect(existsSync(path.join(neon, file))).toBe(false);
     }
     // Untouched files in ~/neon-district and HOME stay intact
-    expect(readFileSync(path.join(neon, "README.md"), "utf8")).toBe("# Neon District original readme\n");
+    expect(readFileSync(path.join(neon, "README.md"), "utf8")).toBe(
+      "# Neon District original readme\n",
+    );
     expect(readFileSync(path.join(home, ".zshrc"), "utf8")).toBe("export PATH=$PATH\n");
 
     // /redo brings all 12 files back cleanly
@@ -350,9 +386,7 @@ describe("12-agent writing team /undo in ~/neon-district", () => {
       places,
       reply,
       answers: () => approve,
-      steps: (id) => [
-        write(id === "part1" ? "game.js" : "src/new-feature.js", `// from ${id}\n`),
-      ],
+      steps: (id) => [write(id === "part1" ? "game.js" : "src/new-feature.js", `// from ${id}\n`)],
     });
 
     const declined = await callWith({
@@ -375,11 +409,10 @@ describe("12-agent writing team /undo in ~/neon-district", () => {
     expect(existsSync(path.join(neon, "src/new-feature.js"))).toBe(true);
 
     // Also test noteFilesThatCome ignores newly created empty directories and duplicate names
-    const finishDir = noteFilesThatCome(
-      { undoStack, redoStack, reply: () => reply },
-      home,
-      ["neon-district/empty-dir", "neon-district/empty-dir"],
-    );
+    const finishDir = noteFilesThatCome({ undoStack, redoStack, reply: () => reply }, home, [
+      "neon-district/empty-dir",
+      "neon-district/empty-dir",
+    ]);
     mkdirSync(path.join(neon, "empty-dir"), { recursive: true });
     finishDir();
     expect(undoStack.some((d) => d.cannotUndo !== undefined)).toBe(false);
@@ -423,7 +456,11 @@ describe("12-agent writing team /undo in ~/neon-district", () => {
     writeFileSync(path.join(neon, "audio.js"), "// hand-edited after swarm\n");
 
     // 1. Direct stepEditHistory (non-interactive /undo) leaves ALL 12 files untouched and keeps all 12 deltas retryable
-    const direct = stepEditHistory("undo", { undoStack, redoStack }, { workspaceRoot: home, wholeReply: true, force: false });
+    const direct = stepEditHistory(
+      "undo",
+      { undoStack, redoStack },
+      { workspaceRoot: home, wholeReply: true, force: false },
+    );
     expect(direct?.written).toEqual([]);
     expect(direct?.removed).toEqual([]);
     expect(direct?.left[0]?.at).toContain("audio.js");
@@ -438,9 +475,10 @@ describe("12-agent writing team /undo in ~/neon-district", () => {
     expect(undoStack).toHaveLength(12);
     expect(redoStack).toHaveLength(0);
     for (const [idx, file] of ALL_FILES.entries()) {
-      const expected = file === "audio.js"
-        ? "// hand-edited after swarm\n"
-        : `// written by part${idx + 1} for ${file}\n`;
+      const expected =
+        file === "audio.js"
+          ? "// hand-edited after swarm\n"
+          : `// written by part${idx + 1} for ${file}\n`;
       expect(readFileSync(path.join(neon, file), "utf8")).toBe(expected);
     }
 
@@ -461,11 +499,10 @@ describe("12-agent writing team /undo in ~/neon-district", () => {
 
     const undoStack: ChatEditDelta[] = [];
     const redoStack: ChatEditDelta[] = [];
-    const finish = noteFilesThatCome(
-      { undoStack, redoStack, reply: () => reply },
-      home,
-      ["neon-district/game.js", "neon-district/src/locked/mod.js"],
-    );
+    const finish = noteFilesThatCome({ undoStack, redoStack, reply: () => reply }, home, [
+      "neon-district/game.js",
+      "neon-district/src/locked/mod.js",
+    ]);
     writeFileSync(path.join(neon, "game.js"), "// team game.js\n");
     mkdirSync(path.join(neon, "src/locked"), { recursive: true });
     writeFileSync(path.join(neon, "src/locked/mod.js"), "// team mod.js\n");
@@ -502,7 +539,9 @@ describe("12-agent writing team /undo in ~/neon-district", () => {
     try {
       const linkTarget = path.join(neon, "sub/swap.js");
       symlinkSync(victimFile, linkTarget);
-      expect(() => putWorkspaceSafe(home, linkTarget, { bytes: "OVERWRITTEN\n" }, false)).toThrow(/link|outside/u);
+      expect(() => putWorkspaceSafe(home, linkTarget, { bytes: "OVERWRITTEN\n" }, false)).toThrow(
+        /link|outside/u,
+      );
       expect(readFileSync(victimFile, "utf8")).toBe("SECRET_INTACT\n");
 
       const linkParent = path.join(neon, "escaped");
@@ -525,11 +564,10 @@ describe("12-agent writing team /undo in ~/neon-district", () => {
     const undoStack: ChatEditDelta[] = [];
     const redoStack: ChatEditDelta[] = [];
 
-    const finish = noteFilesThatCome(
-      { undoStack, redoStack, reply: () => reply },
-      home,
-      ["neon-district/run.sh", "neon-district/src/locked/mod.js"],
-    );
+    const finish = noteFilesThatCome({ undoStack, redoStack, reply: () => reply }, home, [
+      "neon-district/run.sh",
+      "neon-district/src/locked/mod.js",
+    ]);
     writeFileSync(path.join(neon, "run.sh"), "#!/bin/sh\necho v2\n");
     chmodSync(path.join(neon, "run.sh"), 0o750);
     writeFileSync(path.join(neon, "src/locked/mod.js"), "// mod\n");
@@ -538,7 +576,11 @@ describe("12-agent writing team /undo in ~/neon-district", () => {
     const lockedDir = path.join(neon, "src/locked");
     chmodSync(lockedDir, 0o555);
     try {
-      const step = stepEditHistory("undo", { undoStack, redoStack }, { workspaceRoot: home, wholeReply: true, force: false });
+      const step = stepEditHistory(
+        "undo",
+        { undoStack, redoStack },
+        { workspaceRoot: home, wholeReply: true, force: false },
+      );
       if (process.getuid?.() !== 0) {
         expect(step?.left.length).toBeGreaterThan(0);
         expect(readFileSync(path.join(neon, "run.sh"), "utf8")).toBe("#!/bin/sh\necho v2\n");
@@ -591,7 +633,12 @@ describe("12-agent writing team /undo in ~/neon-district", () => {
       ]);
 
       const message = describeEditStep("undo", step!);
-      for (const failed of ["neon-district/b.js", "neon-district/c.js", "neon-district/d.js", "neon-district/e.js"]) {
+      for (const failed of [
+        "neon-district/b.js",
+        "neon-district/c.js",
+        "neon-district/d.js",
+        "neon-district/e.js",
+      ]) {
         expect(message).toContain(failed);
       }
       expect(message).toContain(
@@ -606,7 +653,11 @@ describe("12-agent writing team /undo in ~/neon-district", () => {
     for (const name of names) writeFileSync(path.join(neon, name), `${name}:v1\n`);
     const uStep: ChatEditDelta[] = [];
     const rStep: ChatEditDelta[] = [];
-    const finishStep = noteFilesThatCome({ undoStack: uStep, redoStack: rStep, reply: () => reply }, home, relPaths);
+    const finishStep = noteFilesThatCome(
+      { undoStack: uStep, redoStack: rStep, reply: () => reply },
+      home,
+      relPaths,
+    );
     for (const name of names) writeFileSync(path.join(neon, name), `${name}:v2\n`);
     finishStep();
 
@@ -622,7 +673,12 @@ describe("12-agent writing team /undo in ~/neon-district", () => {
     };
     try {
       const { out } = await runSlash(home, uStep, rStep, reply, "/undo --json");
-      for (const failed of ["neon-district/b.js", "neon-district/c.js", "neon-district/d.js", "neon-district/e.js"]) {
+      for (const failed of [
+        "neon-district/b.js",
+        "neon-district/c.js",
+        "neon-district/d.js",
+        "neon-district/e.js",
+      ]) {
         expect(out).toContain(failed);
       }
       expect(out.toLowerCase()).not.toContain("nothing was changed");
@@ -641,19 +697,29 @@ describe("12-agent writing team /undo in ~/neon-district", () => {
     const undoStack: ChatEditDelta[] = [];
     const redoStack: ChatEditDelta[] = [];
 
-    const f1 = noteFilesThatCome({ undoStack, redoStack, reply: () => reply }, home, ["neon-district/a.js", "neon-district/shared.js"]);
+    const f1 = noteFilesThatCome({ undoStack, redoStack, reply: () => reply }, home, [
+      "neon-district/a.js",
+      "neon-district/shared.js",
+    ]);
     writeFileSync(path.join(neon, "a.js"), "a1\n");
     writeFileSync(path.join(neon, "shared.js"), "v1\n");
     f1();
 
-    const f2 = noteFilesThatCome({ undoStack, redoStack, reply: () => reply }, home, ["neon-district/shared.js", "neon-district/b.js"]);
+    const f2 = noteFilesThatCome({ undoStack, redoStack, reply: () => reply }, home, [
+      "neon-district/shared.js",
+      "neon-district/b.js",
+    ]);
     writeFileSync(path.join(neon, "shared.js"), "v2\n");
     writeFileSync(path.join(neon, "b.js"), "b2\n");
     f2();
 
     // Mutate b.js (Team 2) -> unioned component leaves Team 1 a.js untouched too
     writeFileSync(path.join(neon, "b.js"), "hand-edit\n");
-    const conflict = stepEditHistory("undo", { undoStack, redoStack }, { workspaceRoot: home, wholeReply: true, force: false });
+    const conflict = stepEditHistory(
+      "undo",
+      { undoStack, redoStack },
+      { workspaceRoot: home, wholeReply: true, force: false },
+    );
     expect(conflict?.written).toEqual([]);
     expect(readFileSync(path.join(neon, "a.js"), "utf8")).toBe("a1\n");
     expect(readFileSync(path.join(neon, "shared.js"), "utf8")).toBe("v2\n");
@@ -674,12 +740,19 @@ describe("12-agent writing team /undo in ~/neon-district", () => {
     const reply2 = beginReply(8, "Mixed batch with un-undoable");
     const u2: ChatEditDelta[] = [];
     const r2: ChatEditDelta[] = [];
-    const f3 = noteFilesThatCome({ undoStack: u2, redoStack: r2, reply: () => reply2 }, home, ["neon-district/clean1.js", "neon-district/clean2.js"]);
+    const f3 = noteFilesThatCome({ undoStack: u2, redoStack: r2, reply: () => reply2 }, home, [
+      "neon-district/clean1.js",
+      "neon-district/clean2.js",
+    ]);
     writeFileSync(path.join(neon, "clean1.js"), "c1\n");
     writeFileSync(path.join(neon, "clean2.js"), "c2\n");
     f3();
     forgetOldContent(u2, 1);
-    const stepMixed = stepEditHistory("undo", { undoStack: u2, redoStack: r2 }, { workspaceRoot: home, wholeReply: true, force: false });
+    const stepMixed = stepEditHistory(
+      "undo",
+      { undoStack: u2, redoStack: r2 },
+      { workspaceRoot: home, wholeReply: true, force: false },
+    );
     expect(stepMixed?.left.some((l) => l.retry === false)).toBe(true);
     expect(stepMixed?.removed).toContain("neon-district/clean2.js");
     expect(u2).toHaveLength(0);

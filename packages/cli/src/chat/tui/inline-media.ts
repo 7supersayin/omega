@@ -22,7 +22,8 @@ import { type ChatPicturesValue, pictureLooks } from "./components/Picture.js";
 
 const IMAGE_EXT_RE = /\.(?:png|jpe?g|gif|webp|bmp)$/iu;
 const IMAGE_EXT_ANY_RE = /\.(?:png|jpe?g|gif|webp|bmp)/iu;
-const BARE_IMAGE_TOKEN_RE = /(?:^|[\s(\[{"'`])(@?[\w./~-][\w./~+-]*\.(?:png|jpe?g|gif|webp|bmp))(?=[\s)\]}"'`,;:!?]|$)/giu;
+const BARE_IMAGE_TOKEN_RE =
+  /(?:^|[\s(\[{"'`])(@?[\w./~-][\w./~+-]*\.(?:png|jpe?g|gif|webp|bmp))(?=[\s)\]}"'`,;:!?]|$)/giu;
 const MAX_MEDIA_PER_MESSAGE = 2;
 
 export interface MediaRef {
@@ -58,13 +59,22 @@ export function extractUserImagePaths(text: string): readonly MediaRef[] {
   return out;
 }
 
-const IMAGE_PATH_FIELD_KEYS = ["path", "filePath", "file_path", "outputPath", "output_path", "screenshotPath", "imagePath"] as const;
+const IMAGE_PATH_FIELD_KEYS = [
+  "path",
+  "filePath",
+  "file_path",
+  "outputPath",
+  "output_path",
+  "screenshotPath",
+  "imagePath",
+] as const;
 
 /** Up to 2 deduplicated local image paths produced or saved by a successful tool call. */
 export function extractToolImagePaths(tool: NonNullable<TuiMessage["tool"]>): readonly MediaRef[] {
   if (tool.state !== "ok") return [];
   const candidates: string[] = [];
-  if (tool.detail !== undefined && isImageFilePath(tool.detail)) candidates.push(tool.detail.trim());
+  if (tool.detail !== undefined && isImageFilePath(tool.detail))
+    candidates.push(tool.detail.trim());
   const collectFields = (record: Record<string, unknown>): void => {
     for (const key of IMAGE_PATH_FIELD_KEYS) {
       if (!Object.hasOwn(record, key)) continue;

@@ -20,7 +20,14 @@ import { ownField } from "../own-fields.js";
 import { currentHelper, type TeamWatchEvent } from "../society/member-watch.js";
 import { helpersOnlyRead } from "../society/tool-member-runner.js";
 import type { ChatBackgroundRuntime } from "./background-runtime.js";
-import { type BesideScope, besideNow, editModeBeside, type FrozenWritingScope, type KeepsForMessage, runBeside } from "./beside-scope.js";
+import {
+  type BesideScope,
+  besideNow,
+  editModeBeside,
+  type FrozenWritingScope,
+  type KeepsForMessage,
+  runBeside,
+} from "./beside-scope.js";
 import { classifyBesideTeam, writingFilesOfCall } from "./writing-team.js";
 import type { ChatDelegateSocietyWiring } from "./delegate-society-wiring.js";
 import { partGoals } from "./delegate-parts.js";
@@ -120,7 +127,8 @@ export function swarmCallSignature(input: JsonObject, options?: SwarmCallSignatu
   const task = normalizeKeyPart(String(ownField(input, "task") ?? ""));
   const folder = normalizePathEntry(String(ownField(input, "folder") ?? ""));
   const newFolder = normalizePathEntry(String(ownField(input, "newFolder") ?? ""));
-  const targetFolder = options?.targetFolder !== undefined ? normalizePathEntry(options.targetFolder) : "";
+  const targetFolder =
+    options?.targetFolder !== undefined ? normalizePathEntry(options.targetFolder) : "";
   const allowedFiles = normalizePathList(options?.allowedFiles);
   const topScope = normalizePathList(ownField(input, "scope"));
   const rawChildren = ownField(input, "children");
@@ -128,7 +136,9 @@ export function swarmCallSignature(input: JsonObject, options?: SwarmCallSignatu
   if (Array.isArray(rawChildren)) {
     for (const child of rawChildren) {
       if (child === null || typeof child !== "object" || Array.isArray(child)) continue;
-      const goal = normalizeKeyPart(String(ownField(child, "goal") ?? ownField(child, "task") ?? ""));
+      const goal = normalizeKeyPart(
+        String(ownField(child, "goal") ?? ownField(child, "task") ?? ""),
+      );
       const role = normalizeRolePart(String(ownField(child, "role") ?? ""));
       const scope = normalizePathList(ownField(child, "scope"));
       const files = normalizePathList(ownField(child, "files"));
@@ -154,7 +164,8 @@ function resolveSwarmSignatureOptions(
   const places = binding.writing.places;
   if (places !== undefined) places.open = wsRoot;
   const resolvedPlace = places?.of(input);
-  const validPlace = resolvedPlace !== undefined && !("why" in resolvedPlace) ? resolvedPlace : undefined;
+  const validPlace =
+    resolvedPlace !== undefined && !("why" in resolvedPlace) ? resolvedPlace : undefined;
   const targetFolder = validPlace?.folder ?? wsRoot;
   return {
     targetFolder,
@@ -203,7 +214,12 @@ export class SwarmsBeside {
         const teamKind =
           binding === undefined
             ? "foreground"
-            : classifyBesideTeam(input, workspaceRoot, binding.writing !== undefined, binding.writing?.places);
+            : classifyBesideTeam(
+                input,
+                workspaceRoot,
+                binding.writing !== undefined,
+                binding.writing?.places,
+              );
         if (
           wiring !== undefined &&
           chat !== undefined &&
@@ -287,7 +303,8 @@ export class SwarmsBeside {
       const places = binding.writing.places;
       if (places !== undefined) places.open = wsRoot;
       const resolvedPlace = places?.of(input);
-      const validPlace = resolvedPlace !== undefined && !("why" in resolvedPlace) ? resolvedPlace : undefined;
+      const validPlace =
+        resolvedPlace !== undefined && !("why" in resolvedPlace) ? resolvedPlace : undefined;
       const targetFolder = validPlace?.folder ?? wsRoot;
       return {
         chatId: binding.sessionId,
@@ -295,7 +312,11 @@ export class SwarmsBeside {
         workspaceRoot: wsRoot,
         allowedFiles: writingFilesOfCall(input, targetFolder, validPlace),
         ...(validPlace !== undefined
-          ? { folder: validPlace.folder, folderName: validPlace.name, folderKnown: validPlace.isKnown }
+          ? {
+              folder: validPlace.folder,
+              folderName: validPlace.name,
+              folderKnown: validPlace.isKnown,
+            }
           : {}),
         disclosed: places?.wasShown(input) === true,
       };

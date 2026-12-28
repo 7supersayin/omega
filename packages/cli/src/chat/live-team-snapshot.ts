@@ -13,12 +13,7 @@ import { redactSecretValuesInText } from "@omega/core";
 import type { ActiveWritingClaimSnapshot } from "./active-writing-claims.js";
 import { redactSensitiveText } from "./local-diagnostics.js";
 import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js";
-import {
-  type AgentState,
-  agentStateOf,
-  type JobKind,
-  jobsOf,
-} from "./tui/agent-groups.js";
+import { type AgentState, agentStateOf, type JobKind, jobsOf } from "./tui/agent-groups.js";
 import type { TeamBoards } from "./tui/team-boards.js";
 import { lastOf, type TeamHelper } from "./tui/team-rows.js";
 
@@ -93,17 +88,17 @@ export interface LiveTeamSnapshotOptions {
  */
 const ABS_POSIX_MULTI_PATH =
   /(?:^|(?<=[\s("'`,:=]))\/(?:[^/\s"'`,;:|<>()]+\/)+[^/\s"'`,;:|<>()]*/gu;
-const ABS_POSIX_SINGLE_PATH =
-  /(?:^|(?<=[\s("'`,:=]))\/[A-Za-z0-9._-]+(?=$|[\s)"'`,;:|<>()])/gu;
-const ABS_WIN_PATH =
-  /(?:^|(?<=[\s("'`,:=]))(?:[A-Za-z]:[\\/]|\\\\)[^\s"'`,;)|<>]+/gu;
-const HOME_TILDE_PATH =
-  /(?:^|(?<=[\s("'`,:=]))~\/[^\s"'`,;:|<>()]+/gu;
+const ABS_POSIX_SINGLE_PATH = /(?:^|(?<=[\s("'`,:=]))\/[A-Za-z0-9._-]+(?=$|[\s)"'`,;:|<>()])/gu;
+const ABS_WIN_PATH = /(?:^|(?<=[\s("'`,:=]))(?:[A-Za-z]:[\\/]|\\\\)[^\s"'`,;)|<>]+/gu;
+const HOME_TILDE_PATH = /(?:^|(?<=[\s("'`,:=]))~\/[^\s"'`,;:|<>()]+/gu;
 
 /** Strip any POSIX/Windows absolute path or `~/...` path while preserving relative paths and ratios. */
 export function stripAbsolutePaths(value: string): string {
   return value
-    .replace(ABS_POSIX_MULTI_PATH, (match) => path.posix.basename(match.replace(/\/+$/u, "")) || "file")
+    .replace(
+      ABS_POSIX_MULTI_PATH,
+      (match) => path.posix.basename(match.replace(/\/+$/u, "")) || "file",
+    )
     .replace(ABS_POSIX_SINGLE_PATH, "[path]")
     .replace(ABS_WIN_PATH, (match) => path.win32.basename(match.replace(/[\\/]+$/u, "")) || "file")
     .replace(HOME_TILDE_PATH, (match) => path.posix.basename(match.replace(/\/+$/u, "")) || "file");
@@ -191,7 +186,10 @@ function safeAction(helper: TeamHelper): string | undefined {
 /** Allowlisted fixed Omega failure/stop reasons — never echoes raw untrusted error/model prose. */
 const FAILURE_REASON_PATTERNS: readonly (readonly [RegExp, string])[] = [
   [/too many requests|rate limit|429/iu, "provider rate limit (too many requests)"],
-  [/did not accept the key|api key|unauthorized|sign-in|401|403/iu, "provider rejected sign-in or API key"],
+  [
+    /did not accept the key|api key|unauthorized|sign-in|401|403/iu,
+    "provider rejected sign-in or API key",
+  ],
   [/too much for this model|context|too large/iu, "context limit reached"],
   [/usage limit|plan|quota|credit/iu, "provider usage limit reached"],
   [/no answer|stalled|timed out|time limit|limit of/iu, "model timed out or did not respond"],
@@ -223,16 +221,25 @@ function safeFailureReason(helper: TeamHelper): string {
   }
 }
 
-function elapsedSec(startedAt: number | undefined, endedAt: number | undefined, now: number): number {
+function elapsedSec(
+  startedAt: number | undefined,
+  endedAt: number | undefined,
+  now: number,
+): number {
   if (startedAt === undefined || !Number.isFinite(startedAt)) return 0;
   return Math.max(0, Math.round(((endedAt ?? now) - startedAt) / 1000));
 }
 
-function agentSnapshot(helper: TeamHelper, now: number, includeReason: boolean): LiveTeamAgentSnapshot {
+function agentSnapshot(
+  helper: TeamHelper,
+  now: number,
+  includeReason: boolean,
+): LiveTeamAgentSnapshot {
   const state = agentStateOf(helper);
   const action = safeAction(helper);
   const elapsed = elapsedSec(helper.begunAt ?? helper.handedAt, helper.endedAt, now);
-  const file = helper.file !== undefined && helper.file.trim() !== "" ? cleanFilePath(helper.file) : undefined;
+  const file =
+    helper.file !== undefined && helper.file.trim() !== "" ? cleanFilePath(helper.file) : undefined;
   return {
     name: cleanIdentifier(helper.name || helper.file || helper.id, 48, "agent"),
     state,
@@ -270,7 +277,12 @@ export function buildLiveTeamSnapshot(
       for (const helper of helpers) {
         if (helper.beside !== undefined) besideIds.add(helper.beside);
         const state = agentStateOf(helper);
-        if (state === "needs you" || state === "working" || state === "stopping" || state === "waiting") {
+        if (
+          state === "needs you" ||
+          state === "working" ||
+          state === "stopping" ||
+          state === "waiting"
+        ) {
           activeHelpers.push(helper);
         } else if (state === "failed" || state === "stopped") {
           failedHelpers.push(helper);
@@ -329,7 +341,12 @@ export function buildLiveTeamSnapshot(
   }
 
   const activeWritingFiles = [
-    ...new Set(claims.flatMap((claim) => claim.files).map(cleanFilePath).filter((f) => f !== "")),
+    ...new Set(
+      claims
+        .flatMap((claim) => claim.files)
+        .map(cleanFilePath)
+        .filter((f) => f !== ""),
+    ),
   ].slice(0, 24);
 
   if (rawTeams.length === 0 && activeWritingFiles.length === 0) {
@@ -430,7 +447,9 @@ export function formatLiveTeamContext(snapshot: LiveTeamSnapshot): string {
         .map((agent) => {
           const detail = agent.action ?? agent.state;
           const fileSuffix =
-            agent.file !== undefined && !agent.name.includes(agent.file) && !detail.includes(agent.file)
+            agent.file !== undefined &&
+            !agent.name.includes(agent.file) &&
+            !detail.includes(agent.file)
               ? ` [${agent.file}]`
               : "";
           return `${agent.name}${fileSuffix} (${detail}, ${agent.elapsedSeconds ?? 0}s)`;

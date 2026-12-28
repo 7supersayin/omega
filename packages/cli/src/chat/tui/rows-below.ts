@@ -6,7 +6,13 @@
  * The box moves up once, when the first job has lived a second, and never while words stand in it or right after a key. The rows go in the
  * picture in which a message goes out that was begun after everything had ended.
  */
-import { chooseRows, rowsWanted, type AgentRow, type HeldRows, type RowsAsked } from "./agent-rows.js";
+import {
+  chooseRows,
+  rowsWanted,
+  type AgentRow,
+  type HeldRows,
+  type RowsAsked,
+} from "./agent-rows.js";
 import { isSupersededEndedJob, type Job, type JobsNow, sumOf } from "./agent-groups.js";
 
 /** Numbers, words and times change together, this often. */
@@ -126,7 +132,10 @@ export class RowsBelow {
     if (text !== "" && this.#words === "") this.#begun = this.#now();
     if (text === "" && this.#words !== "" && this.#begun !== undefined) {
       this.#waiting.delete(this.#words);
-      this.#waiting.set(this.#words, { begun: this.#begun, queued: this.#source.isBusy?.() === true });
+      this.#waiting.set(this.#words, {
+        begun: this.#begun,
+        queued: this.#source.isBusy?.() === true,
+      });
       for (const oldest of this.#waiting.keys()) {
         if (this.#waiting.size <= REMEMBERED) break;
         this.#waiting.delete(oldest);
@@ -282,7 +291,9 @@ export class RowsBelow {
     });
     this.#held = held;
     this.#rows = rows;
-    this.#height = this.#window.hasRightSide ? 0 : Math.min(this.#window.most, Math.max(this.#height, rows.length));
+    this.#height = this.#window.hasRightSide
+      ? 0
+      : Math.min(this.#window.most, Math.max(this.#height, rows.length));
   }
 
   /** In the order they began; a job in which somebody needs you goes to the top, but never under a hand or a mark. */

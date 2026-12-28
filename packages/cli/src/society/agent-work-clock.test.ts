@@ -10,7 +10,10 @@ import {
   type SocietyCandidate,
   type ToolDefinition,
 } from "@omega/core";
-import { createToolCapableElasticMemberRunner, createToolCapableSocietyMemberRunner } from "./tool-member-runner.js";
+import {
+  createToolCapableElasticMemberRunner,
+  createToolCapableSocietyMemberRunner,
+} from "./tool-member-runner.js";
 import { runElasticSocietyChatTurn } from "./elastic-turn.js";
 import { doingOf, endsIn, TeamBoardModel } from "../chat/tui/team-rows.js";
 
@@ -30,7 +33,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function advanceUntilSettled<T>(promise: Promise<T>, maxMs: number, stepMs = 10 * SECOND): Promise<T> {
+async function advanceUntilSettled<T>(
+  promise: Promise<T>,
+  maxMs: number,
+  stepMs = 10 * SECOND,
+): Promise<T> {
   let settled = false;
   let value!: T;
   let err: unknown;
@@ -54,7 +61,11 @@ async function advanceUntilSettled<T>(promise: Promise<T>, maxMs: number, stepMs
   return value;
 }
 
-function delayedAbortable<T>(ms: number, signal: AbortSignal | undefined, produce: () => T): Promise<T> {
+function delayedAbortable<T>(
+  ms: number,
+  signal: AbortSignal | undefined,
+  produce: () => T,
+): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     if (signal?.aborted) {
       reject(signal.reason ?? Object.assign(new Error("aborted"), { name: "AbortError" }));
@@ -83,7 +94,9 @@ function makeReadTool(durationMs: number, hangMatch?: string): ToolDefinition {
       if (hangMatch !== undefined && (hangMatch === "*" || path.includes(hangMatch))) {
         return new Promise((_resolve, reject) => {
           const onAbort = () =>
-            reject(context.signal?.reason ?? Object.assign(new Error("aborted"), { name: "AbortError" }));
+            reject(
+              context.signal?.reason ?? Object.assign(new Error("aborted"), { name: "AbortError" }),
+            );
           if (context.signal?.aborted) onAbort();
           else context.signal?.addEventListener("abort", onAbort, { once: true });
         });
@@ -109,7 +122,13 @@ function makeMultiThinkProvider(opts: {
         if (turn < opts.answersPerAgent) {
           return {
             content: "",
-            toolCalls: [{ id: `tc-${callSeq}-${turn}`, name: "read_file", arguments: { path: `f-${turn}.ts` } }],
+            toolCalls: [
+              {
+                id: `tc-${callSeq}-${turn}`,
+                name: "read_file",
+                arguments: { path: `f-${turn}.ts` },
+              },
+            ],
           };
         }
         return { content: `done after ${turn} answers` };
@@ -216,7 +235,13 @@ describe("W9: agent work clock pauses while model is thinking", () => {
         {
           roles: [{ name: "researcher", description: "explore research", required: true }],
           decompositionProvider: createMockDecompositionProvider([
-            { id: "p1", objective: "Read file", role: "explore", dependsOn: [], successCriterion: "read" },
+            {
+              id: "p1",
+              objective: "Read file",
+              role: "explore",
+              dependsOn: [],
+              successCriterion: "read",
+            },
           ]),
           decompositionAuthority: "fixed",
           workerExecutor: runner,
@@ -270,7 +295,13 @@ describe("W9: agent work clock pauses while model is thinking", () => {
         {
           roles: [{ name: "researcher", description: "explore research", required: true }],
           decompositionProvider: createMockDecompositionProvider([
-            { id: "p1", objective: "Loop forever", role: "explore", dependsOn: [], successCriterion: "done" },
+            {
+              id: "p1",
+              objective: "Loop forever",
+              role: "explore",
+              dependsOn: [],
+              successCriterion: "done",
+            },
           ]),
           decompositionAuthority: "fixed",
           workerExecutor: runner,
@@ -347,7 +378,12 @@ describe("W9: agent work clock pauses while model is thinking", () => {
         const callSeq = ++seq;
         return await delayedAbortable(8 * MINUTE, request.signal, () =>
           turn < 3
-            ? { content: "", toolCalls: [{ id: `e-${callSeq}-${turn}`, name: "read_file", arguments: { path: "x.ts" } }] }
+            ? {
+                content: "",
+                toolCalls: [
+                  { id: `e-${callSeq}-${turn}`, name: "read_file", arguments: { path: "x.ts" } },
+                ],
+              }
             : { content: `elastic done after ${turn} turns` },
         );
       },
@@ -405,7 +441,9 @@ describe("W9: agent work clock pauses while model is thinking", () => {
         if (isHung && turn === 1) {
           return {
             content: "",
-            toolCalls: [{ id: `h-${callSeq}`, name: "read_file", arguments: { path: "hang-here.ts" } }],
+            toolCalls: [
+              { id: `h-${callSeq}`, name: "read_file", arguments: { path: "hang-here.ts" } },
+            ],
           };
         }
         return { content: "good-part finished" };
@@ -453,7 +491,13 @@ describe("W9: agent work clock pauses while model is thinking", () => {
   it("team-rows endsIn never shows an untrue countdown while a helper waits on the model", () => {
     const start = Date.now();
     const board = new TeamBoardModel("Build game", start);
-    board.watch({ kind: "forming", at: start, talk: true, helperLimitMs: 20 * MINUTE, teamLimitMs: 60 * MINUTE });
+    board.watch({
+      kind: "forming",
+      at: start,
+      talk: true,
+      helperLimitMs: 20 * MINUTE,
+      teamLimitMs: 60 * MINUTE,
+    });
     board.apply({
       protocol: "omega-society-tree-event/v0",
       runId: "r1",

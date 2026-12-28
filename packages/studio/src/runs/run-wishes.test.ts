@@ -282,7 +282,10 @@ describe.each(
       return await origIsTaken(wishId);
     });
     const answer = await b.post(`/studio/v1/runs/${id}/cancel`, { reason: "retry-once" });
-    expect([answer.status, ((await answer.json()) as { status: string }).status]).toEqual([200, "cancelled"]);
+    expect([answer.status, ((await answer.json()) as { status: string }).status]).toEqual([
+      200,
+      "cancelled",
+    ]);
     expect(failedOnce).toBe(true);
     spy.mockRestore();
 

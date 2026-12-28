@@ -7,7 +7,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const getRunCalls = vi.hoisted(() => vi.fn());
 const mockConn = vi.hoisted(() => ({ value: undefined as unknown }));
 vi.mock("@omega/studio-protocol/client", async () => {
-  const actual = await vi.importActual<typeof import("@omega/studio-protocol/client")>("@omega/studio-protocol/client");
+  const actual = await vi.importActual<typeof import("@omega/studio-protocol/client")>(
+    "@omega/studio-protocol/client",
+  );
   return { ...actual, getRunCalls };
 });
 vi.mock("../connection/ConnectionProvider.js", () => ({
@@ -36,7 +38,14 @@ describe("useStepCalls concurrency cap", () => {
       return new Promise((resolve) => {
         waiters.push(() => {
           inFlight -= 1;
-          resolve({ runId, nodeId, contentLane: "local", throughSeq: 1, streaming: null, calls: [] });
+          resolve({
+            runId,
+            nodeId,
+            contentLane: "local",
+            throughSeq: 1,
+            streaming: null,
+            calls: [],
+          });
         });
       });
     });
@@ -71,7 +80,9 @@ describe("useStepCalls concurrency cap", () => {
     expect(peak).toBe(2);
     expect(getRunCalls).toHaveBeenCalledTimes(40);
     expect(latest.size).toBe(40);
-    await act(async () => { root.unmount(); });
+    await act(async () => {
+      root.unmount();
+    });
 
     getRunCalls.mockClear();
     waiters.length = 0;
@@ -81,7 +92,9 @@ describe("useStepCalls concurrency cap", () => {
       root2.render(createElement(Probe));
     });
     expect(getRunCalls).toHaveBeenCalledTimes(2);
-    await act(async () => { root2.unmount(); });
+    await act(async () => {
+      root2.unmount();
+    });
     while (waiters.length > 0) waiters.shift()!();
     await Promise.resolve();
     expect(getRunCalls).toHaveBeenCalledTimes(2);

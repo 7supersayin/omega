@@ -115,7 +115,11 @@ const NO_KEY = "omega-key-check-not-a-key";
  * {@link chatStatus} as an answer about the key. Some proxies (CLIProxyAPI 7.0.0 to 7.2.120) let the key in and then answer an empty request
  * with a 5xx, because it names no model. There the same request with a key that cannot be right tells whether the key was looked at.
  */
-async function keyStatus(kind: EndpointKind, at: AskedAddress, io: AskIo): Promise<number | undefined> {
+async function keyStatus(
+  kind: EndpointKind,
+  at: AskedAddress,
+  io: AskIo,
+): Promise<number | undefined> {
   const status = await chatStatus(kind, at, io);
   if (status === undefined || status < 500 || at.key === "") return status;
   return isKeyRefusal(await chatStatus(kind, { ...at, key: NO_KEY }, io)) ? 400 : status;
@@ -312,5 +316,7 @@ export async function findServer(at: AskedAddress, io: AskIo): Promise<FoundServ
   const { baseUrl, answer } = silent!;
   if (answer.ok) return { baseUrl, answer, hasNoList: { kind: answer.kind } };
   const { kind, refusal } = await chatOf({ ...at, baseUrl }, io);
-  return refusal !== undefined ? { baseUrl, answer: refusal } : { baseUrl, answer, hasNoList: { kind } };
+  return refusal !== undefined
+    ? { baseUrl, answer: refusal }
+    : { baseUrl, answer, hasNoList: { kind } };
 }

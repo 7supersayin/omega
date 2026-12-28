@@ -4,7 +4,12 @@
  */
 import type { JsonObject, ToolDefinition, ToolExecutionContext, ToolResult } from "@omega/core";
 import { afterEach, describe, expect, it } from "vitest";
-import { SwarmsBeside, swarmCallSignature, wiringBeside, type BesideTheChat } from "../swarm-beside.js";
+import {
+  SwarmsBeside,
+  swarmCallSignature,
+  wiringBeside,
+  type BesideTheChat,
+} from "../swarm-beside.js";
 import type { ChatDelegateSocietyWiring } from "../delegate-society-wiring.js";
 import { openSwarmChat, type SwarmChat, swarmCall, textOf } from "./swarm-chat.test-helper.js";
 import { sumOf } from "./agent-groups.js";
@@ -271,7 +276,9 @@ describe("swarms beside the chat", () => {
     tick += 1_000;
     below.look();
     chat.release(...FIRST);
-    await chat.until(() => chat!.answers().includes("Checkout swarm is complete.") && chat!.status.busy === false);
+    await chat.until(
+      () => chat!.answers().includes("Checkout swarm is complete.") && chat!.status.busy === false,
+    );
     tick += 1_500;
     below.look();
 
@@ -284,46 +291,65 @@ describe("swarms beside the chat", () => {
   it("distinguishes swarmCallSignature by role, scope, and case-sensitive normalized files", () => {
     const base = {
       task: "update modules",
-      children: [{ goal: "edit entry", role: "implement", scope: ["src/App.ts"], files: ["src/App.ts"] }],
+      children: [
+        { goal: "edit entry", role: "implement", scope: ["src/App.ts"], files: ["src/App.ts"] },
+      ],
     };
     // Equivalent normalized file/scope paths match:
     expect(
       swarmCallSignature({
         task: "  Update   Modules ",
-        children: [{ goal: "Edit entry", role: "implement", scope: ["./src//App.ts"], files: ["src\\App.ts"] }],
+        children: [
+          {
+            goal: "Edit entry",
+            role: "implement",
+            scope: ["./src//App.ts"],
+            files: ["src\\App.ts"],
+          },
+        ],
       }),
     ).toBe(swarmCallSignature(base));
     // Case-sensitive files never collide on POSIX filesystems:
     expect(
       swarmCallSignature({
         task: "update modules",
-        children: [{ goal: "edit entry", role: "implement", scope: ["src/App.ts"], files: ["src/app.ts"] }],
+        children: [
+          { goal: "edit entry", role: "implement", scope: ["src/App.ts"], files: ["src/app.ts"] },
+        ],
       }),
     ).not.toBe(swarmCallSignature(base));
     // Distinct scope (including case-only differences) never collides:
     expect(
       swarmCallSignature({
         task: "update modules",
-        children: [{ goal: "edit entry", role: "implement", scope: ["src/Other.ts"], files: ["src/App.ts"] }],
+        children: [
+          { goal: "edit entry", role: "implement", scope: ["src/Other.ts"], files: ["src/App.ts"] },
+        ],
       }),
     ).not.toBe(swarmCallSignature(base));
     expect(
       swarmCallSignature({
         task: "update modules",
-        children: [{ goal: "edit entry", role: "implement", scope: ["src/app.ts"], files: ["src/App.ts"] }],
+        children: [
+          { goal: "edit entry", role: "implement", scope: ["src/app.ts"], files: ["src/App.ts"] },
+        ],
       }),
     ).not.toBe(swarmCallSignature(base));
     // Distinct role never collides:
     expect(
       swarmCallSignature({
         task: "update modules",
-        children: [{ goal: "edit entry", role: "fix", scope: ["src/App.ts"], files: ["src/App.ts"] }],
+        children: [
+          { goal: "edit entry", role: "fix", scope: ["src/App.ts"], files: ["src/App.ts"] },
+        ],
       }),
     ).not.toBe(swarmCallSignature(base));
     expect(
       swarmCallSignature({
         task: "update modules",
-        children: [{ goal: "edit entry", role: "explore", scope: ["src/App.ts"], files: ["src/App.ts"] }],
+        children: [
+          { goal: "edit entry", role: "explore", scope: ["src/App.ts"], files: ["src/App.ts"] },
+        ],
       }),
     ).not.toBe(swarmCallSignature(base));
   });
@@ -366,7 +392,10 @@ describe("swarms beside the chat", () => {
     chat.send(ASK);
     await chat.until(() => work([...FIRST]) && chat!.status.busy === false);
     chat.release(...FIRST);
-    await chat.until(() => chat!.answers().includes("Second distinct swarm finished.") && chat!.status.busy === false);
+    await chat.until(
+      () =>
+        chat!.answers().includes("Second distinct swarm finished.") && chat!.status.busy === false,
+    );
 
     // Both swarms ran: 2 initial agents + 2 distinct follow-up agents = 4 agent calls total.
     expect(chat.model.agents).toHaveLength(4);
@@ -387,18 +416,28 @@ describe("swarms beside the chat", () => {
     // Signature distinguishes newFolder, folder, targetFolder, and resolved allowedFiles.
     expect(swarmCallSignature(alphaCall)).not.toBe(swarmCallSignature(betaCall));
     expect(
-      swarmCallSignature(
-        { task: "scaffold starter app", folder: "alpha", children: [{ goal: "create entry", role: "implement", files: ["index.html"] }] },
-      ),
+      swarmCallSignature({
+        task: "scaffold starter app",
+        folder: "alpha",
+        children: [{ goal: "create entry", role: "implement", files: ["index.html"] }],
+      }),
     ).not.toBe(
-      swarmCallSignature(
-        { task: "scaffold starter app", folder: "beta", children: [{ goal: "create entry", role: "implement", files: ["index.html"] }] },
-      ),
+      swarmCallSignature({
+        task: "scaffold starter app",
+        folder: "beta",
+        children: [{ goal: "create entry", role: "implement", files: ["index.html"] }],
+      }),
     );
     expect(
-      swarmCallSignature(alphaCall, { targetFolder: "/ws/alpha", allowedFiles: ["/ws/alpha/index.html"] }),
+      swarmCallSignature(alphaCall, {
+        targetFolder: "/ws/alpha",
+        allowedFiles: ["/ws/alpha/index.html"],
+      }),
     ).not.toBe(
-      swarmCallSignature(alphaCall, { targetFolder: "/ws/beta", allowedFiles: ["/ws/beta/index.html"] }),
+      swarmCallSignature(alphaCall, {
+        targetFolder: "/ws/beta",
+        allowedFiles: ["/ws/beta/index.html"],
+      }),
     );
 
     // End-to-end SwarmsBeside cache check: completing writing swarm for `alpha` must never replay for `beta`.
@@ -414,7 +453,15 @@ describe("swarms beside the chat", () => {
       start: async (spec) => {
         const id = `lane-${(laneSeq += 1)}`;
         const controller = new AbortController();
-        lanes.push(spec.run({ taskId: id, signal: controller.signal, update: () => {}, checkpoint: async () => {}, notify: () => {} }));
+        lanes.push(
+          spec.run({
+            taskId: id,
+            signal: controller.signal,
+            update: () => {},
+            checkpoint: async () => {},
+            notify: () => {},
+          }),
+        );
         return { ok: true, id };
       },
       isLimited: () => false,
@@ -439,7 +486,13 @@ describe("swarms beside the chat", () => {
             open: "/ws",
             of: (given: JsonObject) => {
               const name = String(given["newFolder"] ?? "alpha");
-              return { name, folder: `/ws/${name}`, isNew: true, isKnown: true, inside: (file: string) => file };
+              return {
+                name,
+                folder: `/ws/${name}`,
+                isNew: true,
+                isKnown: true,
+                inside: (file: string) => file,
+              };
             },
             wasShown: () => true,
           },

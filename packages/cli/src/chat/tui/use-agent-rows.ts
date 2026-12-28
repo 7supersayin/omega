@@ -21,7 +21,7 @@ import {
   boxSays,
   boxSaysOfMarked,
   liveWords,
-    rowsKept,
+  rowsKept,
   whoNeedsYou,
 } from "./agent-rows.js";
 import { type Job, type JobPage, jobsNow } from "./agent-groups.js";
@@ -193,7 +193,8 @@ export function useAgentRows(seams: AgentRowsSeams): AgentRowsHandle {
   const lastSent = useRef(wish?.id);
   if (lastSent.current !== wish?.id) {
     lastSent.current = wish?.id;
-    if (wish !== undefined && !wish.id.startsWith("resumed-") && store.sent(wish.text)) isChanged = true;
+    if (wish !== undefined && !wish.id.startsWith("resumed-") && store.sent(wish.text))
+      isChanged = true;
   }
   useLayoutEffect(() => {
     if (isChanged) store.tell();

@@ -109,7 +109,11 @@ export function folderName(words: string): string {
 }
 
 /** Whether `real` coincides with, lies inside, or contains a directory on PATH below `realHome`. */
-function isPathDirectory(real: string, realHome: string, env: NodeJS.ProcessEnv = process.env): boolean {
+function isPathDirectory(
+  real: string,
+  realHome: string,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
   const raw = env["PATH"] ?? env["Path"] ?? "";
   for (const entry of raw.split(path.delimiter)) {
     const trimmed = entry.trim();
@@ -123,7 +127,10 @@ function isPathDirectory(real: string, realHome: string, env: NodeJS.ProcessEnv 
     const resolved = placeOnDisk(expanded) ?? path.resolve(expanded);
     if (resolved === realHome) continue;
     const relToPath = path.relative(resolved, real).split(path.sep).join("/");
-    if (relToPath === "" || (relToPath !== ".." && !relToPath.startsWith("../") && !path.isAbsolute(relToPath)))
+    if (
+      relToPath === "" ||
+      (relToPath !== ".." && !relToPath.startsWith("../") && !path.isAbsolute(relToPath))
+    )
       return true;
   }
   return false;
@@ -248,7 +255,10 @@ export class TeamPlaces {
     if ([asked, wanted].some((one) => one === "" || one === "." || one === "here"))
       return { why: HERE };
     const isThere = (name: string | undefined): name is string =>
-      name !== undefined && !path.isAbsolute(name) && !/^[a-z]:/iu.test(name) && isInUse(path.join(home, name));
+      name !== undefined &&
+      !path.isAbsolute(name) &&
+      !/^[a-z]:/iu.test(name) &&
+      isInUse(path.join(home, name));
     const ofFiles = asked ?? wanted ?? folderOfFiles(files, home);
     // What this chat has made for the same name is meant again, and nothing else that is there.
     const fresh =

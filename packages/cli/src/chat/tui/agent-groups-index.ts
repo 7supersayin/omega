@@ -11,7 +11,8 @@ import type { TeamGroup, TeamHelper } from "./team-rows.js";
 import { foldersIn } from "./team-names.js";
 import type { JobNumbers } from "./agent-groups.js";
 
-export type AgentPriority = "needsYou" | "failed" | "working" | "waiting" | "done" | "stopping" | "stopped";
+export type AgentPriority =
+  "needsYou" | "failed" | "working" | "waiting" | "done" | "stopping" | "stopped";
 
 export interface AgentAdmissionSummary {
   readonly requested: number;
@@ -106,7 +107,8 @@ const EMPTY_ADMISSION: AgentAdmissionSummary = {
   failed: 0,
 };
 
-const value = (one: unknown): string => (typeof one === "string" ? one : one == null ? "" : String(one));
+const value = (one: unknown): string =>
+  typeof one === "string" ? one : one == null ? "" : String(one);
 
 const stateBucket = (state: AgentState): AgentPriority =>
   state === "needs you" ? "needsYou" : state;
@@ -129,7 +131,9 @@ function signatureOf(helper: TeamHelper, state: AgentState): string {
     helper.sentence,
     helper.reason,
     helper.teams.length,
-  ].map(value).join("\u0001");
+  ]
+    .map(value)
+    .join("\u0001");
 }
 
 function recordOf(helper: TeamHelper, previous?: RecordOfHelper): RecordOfHelper {
@@ -146,7 +150,10 @@ function recordOf(helper: TeamHelper, previous?: RecordOfHelper): RecordOfHelper
     helper.file,
     helper.partId,
     ...folders,
-  ].filter((one) => one !== undefined && one !== "").join(" ").toLowerCase();
+  ]
+    .filter((one) => one !== undefined && one !== "")
+    .join(" ")
+    .toLowerCase();
   return {
     helper,
     state,
@@ -210,10 +217,12 @@ function rollups(
       else rows.push(record);
     }
   }
-  return new Map([...grouped].map(([name, rows]) => [
-    name,
-    { name, numbers: numbersOf(rows), helpers: rows.map(({ helper }) => helper) },
-  ]));
+  return new Map(
+    [...grouped].map(([name, rows]) => [
+      name,
+      { name, numbers: numbersOf(rows), helpers: rows.map(({ helper }) => helper) },
+    ]),
+  );
 }
 
 function emptyIndex(version: number): AgentGroupsIndex {
@@ -279,13 +288,16 @@ export function createAgentGroupsIndex(): AgentGroupsIndexCache {
         const cacheKey = mode + ":" + needle;
         const cached = queryCache.get(cacheKey);
         if (cached !== undefined) return cached;
-        const result = needle === ""
-          ? all
-          : searchIndex.filter(({ text }) =>
-              mode === "prefix"
-                ? text.split(" ").some((word) => word.startsWith(needle))
-                : text.includes(needle),
-            ).map(({ helper }) => helper);
+        const result =
+          needle === ""
+            ? all
+            : searchIndex
+                .filter(({ text }) =>
+                  mode === "prefix"
+                    ? text.split(" ").some((word) => word.startsWith(needle))
+                    : text.includes(needle),
+                )
+                .map(({ helper }) => helper);
         queryCache.set(cacheKey, result);
         return result;
       };
@@ -367,11 +379,7 @@ function rootTeamObjectOf(helper: TeamHelper): object | undefined {
   if (typeof team !== "object" || team === null) return undefined;
   let current = team as TeamGroup;
   const visited = new Set<object>();
-  while (
-    typeof current.parent === "object" &&
-    current.parent !== null &&
-    !visited.has(current)
-  ) {
+  while (typeof current.parent === "object" && current.parent !== null && !visited.has(current)) {
     visited.add(current);
     current = current.parent;
   }

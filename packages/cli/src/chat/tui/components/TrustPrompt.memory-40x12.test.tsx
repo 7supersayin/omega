@@ -20,7 +20,7 @@ describe("TrustPrompt memory notice at 40x12 and 80x24", () => {
     const project = path.join(root, "shop");
     dirs.push(root);
     mkdirSync(path.join(project, ".omega"), { recursive: true });
-    writeFileSync(path.join(project, ".omega", "memory.json"), "{\"omegaMemoryEncrypted\":1}");
+    writeFileSync(path.join(project, ".omega", "memory.json"), '{"omegaMemoryEncrypted":1}');
     writeFileSync(path.join(project, ".omega", "memory.json.key"), "ab".repeat(32));
     const env: NodeJS.ProcessEnv = { ...process.env, HOME: root, OMEGA_HOME: home };
     const waits = waitsForYes(project, env);
@@ -36,7 +36,7 @@ describe("TrustPrompt memory notice at 40x12 and 80x24", () => {
         opensOn="reduced"
         loosens={waits.memory}
         onDecide={() => {}}
-      />
+      />,
     );
     try {
       const frame = small.lastFrame() ?? "";
@@ -56,7 +56,7 @@ describe("TrustPrompt memory notice at 40x12 and 80x24", () => {
         opensOn="reduced"
         loosens={waits.memory}
         onDecide={() => {}}
-      />
+      />,
     );
     try {
       const frame = normal.lastFrame() ?? "";

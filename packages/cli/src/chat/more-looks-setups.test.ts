@@ -96,14 +96,7 @@ let home = "";
 const shop = (): string => path.join(home, "shop");
 beforeAll(() => {
   home = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-more-looks-")));
-  for (const dir of [
-    "shop/src",
-    "other",
-    ".ssh",
-    ".config/rclone",
-    "Library/Cookies",
-    "notes",
-  ]) {
+  for (const dir of ["shop/src", "other", ".ssh", ".config/rclone", "Library/Cookies", "notes"]) {
     mkdirSync(path.join(home, dir), { recursive: true });
   }
   for (const [file, text] of [
@@ -164,7 +157,9 @@ async function said(
   const approve = makeChatApproveTool(
     {
       stdout: { write: () => true },
-      ...(who === "background own copy (no sessionToolApprovals)" ? {} : { sessionToolApprovals: new SessionToolApprovals() }),
+      ...(who === "background own copy (no sessionToolApprovals)"
+        ? {}
+        : { sessionToolApprovals: new SessionToolApprovals() }),
       confirm: async () => {
         cards += 1;
         return true;
@@ -188,9 +183,7 @@ async function said(
     reason: "test",
   } as unknown as ToolApprovalRequest);
   const context =
-    agentId === undefined
-      ? undefined
-      : ({ agent: { id: agentId, name: agentId } } as never);
+    agentId === undefined ? undefined : ({ agent: { id: agentId, name: agentId } } as never);
   const run = () => approve(req, context);
   const decision = isLane ? await askingAsLane((ask) => ask, run) : await run();
   return cards > 0 ? "asks" : decision.approved ? "runs" : "refused";
@@ -207,22 +200,25 @@ describe.skipIf(process.platform === "win32")("more-looks confinement and caller
     },
   );
 
-  it.each(Object.entries(WHO))(
-    "caller %s (allowed=%s)",
-    async (who, [, , isOwnChat]) => {
-      for (const line of SAFE_LOOKS) {
-        const res = await said(line, {
-          setup: "Linux, Landlock and namespace",
-          who: who as keyof typeof WHO,
-          trusted: true,
-        });
-        expect(res, `${who}: ${line}`).toBe(isOwnChat ? "runs" : "asks");
-      }
-    },
-  );
+  it.each(Object.entries(WHO))("caller %s (allowed=%s)", async (who, [, , isOwnChat]) => {
+    for (const line of SAFE_LOOKS) {
+      const res = await said(line, {
+        setup: "Linux, Landlock and namespace",
+        who: who as keyof typeof WHO,
+        trusted: true,
+      });
+      expect(res, `${who}: ${line}`).toBe(isOwnChat ? "runs" : "asks");
+    }
+  });
 
   it("allows safe HOME-folder looks while still asking on every private/dot-dir/network/daemon command", async () => {
-    for (const line of ["ls ~", "ls $HOME", "cat ~/notes.txt", "cat ~/shop/README.md", "cd ~/shop && git status"]) {
+    for (const line of [
+      "ls ~",
+      "ls $HOME",
+      "cat ~/notes.txt",
+      "cat ~/shop/README.md",
+      "cd ~/shop && git status",
+    ]) {
       expect(
         await said(line, { setup: "Linux, Landlock and namespace", open: "home", trusted: true }),
         line,

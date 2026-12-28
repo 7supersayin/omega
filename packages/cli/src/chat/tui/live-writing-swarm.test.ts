@@ -8,7 +8,15 @@
  *      settlement approval card, while switching to /mode plan tightens to refused.
  *   4. Main-chat file_write cannot collide with files owned by a running beside writing swarm.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -124,7 +132,10 @@ class GatedWritingModel implements ModelProvider {
             {
               id: `w-${base}`,
               name: "file_write",
-              arguments: { path: file, content: `// built ${base}\nexport const mod = "${base}";\n` },
+              arguments: {
+                path: file,
+                content: `// built ${base}\nexport const mod = "${base}";\n`,
+              },
             },
           ],
         };
@@ -142,7 +153,10 @@ class GatedWritingModel implements ModelProvider {
 
     this.chatRequests.push(request);
     const lastUser = [...request.messages].reverse().find(({ role }) => role === "user");
-    const userText = typeof lastUser?.content === "string" ? lastUser.content : JSON.stringify(lastUser?.content ?? "");
+    const userText =
+      typeof lastUser?.content === "string"
+        ? lastUser.content
+        : JSON.stringify(lastUser?.content ?? "");
 
     // Completion turn after beside swarm settles.
     if (all.includes("Swarms that worked beside the chat and have ended.")) {
@@ -155,8 +169,16 @@ class GatedWritingModel implements ModelProvider {
         return {
           content: "",
           toolCalls: [
-            { id: "col-1", name: "file_write", arguments: { path: "src/physics.js", content: "// conflict\n" } },
-            { id: "ok-1", name: "file_write", arguments: { path: "README.md", content: "# Game\n" } },
+            {
+              id: "col-1",
+              name: "file_write",
+              arguments: { path: "src/physics.js", content: "// conflict\n" },
+            },
+            {
+              id: "ok-1",
+              name: "file_write",
+              arguments: { path: "README.md", content: "# Game\n" },
+            },
           ],
         };
       }
@@ -272,7 +294,10 @@ describe("Beside-chat writing swarms, live board Q&A, frozen scope, and collisio
       onModelOptions: () => {},
       onSocietyTree: () => {},
       onSocietyBoardEvent: (ev) => {
-        if (ev.kind === "agent.task.completed" && (ev.metadata as { readonly ok?: boolean } | undefined)?.ok === false) {
+        if (
+          ev.kind === "agent.task.completed" &&
+          (ev.metadata as { readonly ok?: boolean } | undefined)?.ok === false
+        ) {
           failedEvents += 1;
         }
       },
@@ -308,7 +333,9 @@ describe("Beside-chat writing swarms, live board Q&A, frozen scope, and collisio
     controller!.submit("Create neon district, use 12 agents");
     await vi.waitFor(
       () => {
-        expect(chat.answers.some((a) => a.includes("Writing swarm started beside the chat"))).toBe(true);
+        expect(chat.answers.some((a) => a.includes("Writing swarm started beside the chat"))).toBe(
+          true,
+        );
         expect(chat.isBusy()).toBe(false);
       },
       { timeout: 60_000 },
@@ -358,7 +385,9 @@ describe("Beside-chat writing swarms, live board Q&A, frozen scope, and collisio
     // Settlement approval card was shown in default mode.
     expect(chat.cards.some((c) => /put 10 new files/iu.test(c.yes?.title ?? c.command))).toBe(true);
     expect(existsSync(path.join(workspace, "src/physics.js"))).toBe(true);
-    expect(readFileSync(path.join(workspace, "src/physics.js"), "utf8")).toContain("built physics.js");
+    expect(readFileSync(path.join(workspace, "src/physics.js"), "utf8")).toContain(
+      "built physics.js",
+    );
     expect(existsSync(path.join(workspace, "src/police.js"))).toBe(false);
   });
 
@@ -415,10 +444,9 @@ describe("Beside-chat writing swarms, live board Q&A, frozen scope, and collisio
 
     // Main-chat turn tries to write src/physics.js (claimed!) AND README.md (free!).
     controller!.submit("edit physics and readme");
-    await vi.waitFor(
-      () => expect(chat.answers).toContain("Handled collision safely."),
-      { timeout: 30_000 },
-    );
+    await vi.waitFor(() => expect(chat.answers).toContain("Handled collision safely."), {
+      timeout: 30_000,
+    });
     const resultsJoined = provider.toolResults.join("\n");
     expect(resultsJoined).toContain("Cannot modify src/physics.js");
     expect(existsSync(path.join(workspace, "README.md"))).toBe(true);
@@ -430,7 +458,9 @@ describe("Beside-chat writing swarms, live board Q&A, frozen scope, and collisio
       () => expect(chat.answers).toContain("All finished writing agents settled cleanly."),
       { timeout: 60_000 },
     );
-    expect(readFileSync(path.join(workspace, "src/physics.js"), "utf8")).toContain("built physics.js");
+    expect(readFileSync(path.join(workspace, "src/physics.js"), "utf8")).toContain(
+      "built physics.js",
+    );
   });
 
   it("suppresses turn-complete even if a fast beside swarm finishes before Turn 1 settles, firing ONCE on SWARMS_HAVE_ENDED", async () => {
@@ -455,7 +485,10 @@ describe("Beside-chat writing swarms, live board Q&A, frozen scope, and collisio
     // Release Turn 1 AFTER the fast swarm already ended (runningTeams is now 0, results are pending in SwarmResults!).
     provider.release("turn1:finish");
     await vi.waitFor(
-      () => expect(chat.answers.some((a) => a.includes("Writing swarm started beside the chat"))).toBe(true),
+      () =>
+        expect(chat.answers.some((a) => a.includes("Writing swarm started beside the chat"))).toBe(
+          true,
+        ),
       { timeout: 30_000 },
     );
     // Turn 1 MUST NOT fire a premature "Omega — finished" notification!

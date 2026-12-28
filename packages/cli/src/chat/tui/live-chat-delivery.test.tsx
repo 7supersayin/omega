@@ -30,7 +30,12 @@ import {
   type SteerTarget,
   type TuiSteerAck,
 } from "../steer-delivery.js";
-import { applyTuiEvent, boundPendingBusyEchoes, initialTuiState, partitionActiveTurnEchoes } from "./state.js";
+import {
+  applyTuiEvent,
+  boundPendingBusyEchoes,
+  initialTuiState,
+  partitionActiveTurnEchoes,
+} from "./state.js";
 import { omegaBegins } from "./who-speaks.js";
 import { questionAbove } from "./use-question-under-list.js";
 import type { ChatTuiController, TuiEventHandlers, TuiStatus } from "./types.js";
@@ -172,7 +177,9 @@ describe("Live busy chat message delivery (Section 3.1)", () => {
 
     // Turn 1 settles -> queued turn drains ONCE, clears `waits`, NEVER double-echoes.
     harness.settleTurn("Started the team.");
-    await vi.waitFor(() => expect(harness.submitted).toEqual(["build neon district", "why did few failed?"]));
+    await vi.waitFor(() =>
+      expect(harness.submitted).toEqual(["build neon district", "why did few failed?"]),
+    );
     await tick(60);
 
     const frameAfter = stripAnsi(app.lastFrame() ?? "");
@@ -356,7 +363,10 @@ describe("Live busy chat message delivery (Section 3.1)", () => {
     expect(state.rowRewrites).toBe(rewritesBefore + 1);
 
     // Subsequent assistant reply lands as a brand-new role:"assistant" message (triggers New message when scrolled up).
-    state = applyTuiEvent(state, { type: "streamDelta", text: "police.js and weather.js hit a rate limit." });
+    state = applyTuiEvent(state, {
+      type: "streamDelta",
+      text: "police.js and weather.js hit a rate limit.",
+    });
     state = applyTuiEvent(state, { type: "streamEnd" });
     expect(state.messages).toHaveLength(2);
     expect(state.messages[1]!.role).toBe("assistant");
@@ -542,7 +552,9 @@ describe("Live busy chat message delivery (Section 3.1)", () => {
       detail: "spec/db-requirements.md",
       state: "running",
     });
-    await vi.waitFor(() => expect(stripAnsi(app.lastFrame() ?? "")).toContain("I'll read the spec now."));
+    await vi.waitFor(() =>
+      expect(stripAnsi(app.lastFrame() ?? "")).toContain("I'll read the spec now."),
+    );
 
     // User queues a message via Enter AND sends a Ctrl+S steer while Turn 1 is still streaming.
     app.stdin.write("why did few failed?");
@@ -603,8 +615,19 @@ describe("Live busy chat message delivery (Section 3.1)", () => {
     let s1 = initialTuiState({ ...READY_STATUS, busy: true });
     s1 = applyTuiEvent(s1, { type: "localEcho", text: "Turn 1 prompt", echoId: "e1" });
     s1 = applyTuiEvent(s1, { type: "streamDelta", text: "Turn 1 answer" });
-    s1 = applyTuiEvent(s1, { type: "localEcho", text: "Queued Turn 2", echoId: "e2", delivery: "waiting" });
-    s1 = applyTuiEvent(s1, { type: "localEcho", text: "Mid-turn steer", echoId: "e3", delivery: "steering", steered: true });
+    s1 = applyTuiEvent(s1, {
+      type: "localEcho",
+      text: "Queued Turn 2",
+      echoId: "e2",
+      delivery: "waiting",
+    });
+    s1 = applyTuiEvent(s1, {
+      type: "localEcho",
+      text: "Mid-turn steer",
+      echoId: "e3",
+      delivery: "steering",
+      steered: true,
+    });
     s1 = applyTuiEvent(s1, { type: "updateLocalEcho", echoId: "e3", delivery: "delivered" });
     s1 = applyTuiEvent(s1, {
       type: "message",
@@ -613,7 +636,11 @@ describe("Live busy chat message delivery (Section 3.1)", () => {
     // While Turn 1 is still active, delivered steer stays below live work and ahead of queued Turn 2.
     const live = partitionActiveTurnEchoes(s1.messages, true);
     expect(live.history.map((m) => m.text)).toEqual(["Turn 1 prompt"]);
-    expect(live.pending.map((m) => m.text)).toEqual(["Mid-turn steer", "Omega read this.", "Queued Turn 2"]);
+    expect(live.pending.map((m) => m.text)).toEqual([
+      "Mid-turn steer",
+      "Omega read this.",
+      "Queued Turn 2",
+    ]);
     // Settle Turn 1 -> prompt -> answer -> steer -> queued (and delivery receipt pruned).
     s1 = applyTuiEvent(s1, { type: "streamEnd" });
     s1 = applyTuiEvent(s1, { type: "status", status: { busy: false, settledTurn: true } });
@@ -639,10 +666,24 @@ describe("Live busy chat message delivery (Section 3.1)", () => {
     // Path 2: Turn 1 commits via assistant `message` + `status` (no streamEnd).
     let s2 = initialTuiState({ ...READY_STATUS, busy: true });
     s2 = applyTuiEvent(s2, { type: "localEcho", text: "Prompt 1", echoId: "p1" });
-    s2 = applyTuiEvent(s2, { type: "localEcho", text: "Queued 2", echoId: "p2", delivery: "waiting" });
-    s2 = applyTuiEvent(s2, { type: "localEcho", text: "Steer 1", echoId: "p3", delivery: "steering", steered: true });
+    s2 = applyTuiEvent(s2, {
+      type: "localEcho",
+      text: "Queued 2",
+      echoId: "p2",
+      delivery: "waiting",
+    });
+    s2 = applyTuiEvent(s2, {
+      type: "localEcho",
+      text: "Steer 1",
+      echoId: "p3",
+      delivery: "steering",
+      steered: true,
+    });
     s2 = applyTuiEvent(s2, { type: "updateLocalEcho", echoId: "p3", delivery: "delivered" });
-    s2 = applyTuiEvent(s2, { type: "message", message: { id: "a-1", role: "assistant", text: "Answer 1" } });
+    s2 = applyTuiEvent(s2, {
+      type: "message",
+      message: { id: "a-1", role: "assistant", text: "Answer 1" },
+    });
     s2 = applyTuiEvent(s2, { type: "status", status: { busy: false, settledTurn: true } });
     expect(s2.messages.map((m) => `${m.role}:${m.text}`)).toEqual([
       "user:Prompt 1",
@@ -730,7 +771,8 @@ describe("Live busy chat message delivery (Section 3.1)", () => {
     await tick();
     appSmall.stdin.write("\r");
     await vi.waitFor(() => expect(hSmall.submitted).toEqual(["start"]));
-    const longMsg = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega";
+    const longMsg =
+      "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega";
     expect(longMsg.length).toBeGreaterThanOrEqual(120);
     appSmall.stdin.write(longMsg);
     await tick(15);
@@ -778,7 +820,13 @@ describe("Live busy chat message delivery (Section 3.1)", () => {
     let s = initialTuiState({ ...READY_STATUS, busy: true });
     s = applyTuiEvent(s, { type: "localEcho", text: "Prompt 1", echoId: "e1" });
     s = applyTuiEvent(s, { type: "streamDelta", text: "Answer 1" });
-    s = applyTuiEvent(s, { type: "localEcho", text: "Steer 1", echoId: "e2", delivery: "steering", steered: true });
+    s = applyTuiEvent(s, {
+      type: "localEcho",
+      text: "Steer 1",
+      echoId: "e2",
+      delivery: "steering",
+      steered: true,
+    });
     s = applyTuiEvent(s, { type: "updateLocalEcho", echoId: "e2", delivery: "delivered" });
     const beforeSettle = s.rowRewrites;
     s = applyTuiEvent(s, { type: "streamEnd" });
@@ -787,18 +835,35 @@ describe("Live busy chat message delivery (Section 3.1)", () => {
     // Refused steer reason MUST NOT be deleted at settle (both with and without steerEchoId).
     let r = initialTuiState({ ...READY_STATUS, busy: true });
     r = applyTuiEvent(r, { type: "localEcho", text: "Prompt 1", echoId: "r1" });
-    r = applyTuiEvent(r, { type: "localEcho", text: "Late steer", echoId: "r2", delivery: "steering", steered: true });
+    r = applyTuiEvent(r, {
+      type: "localEcho",
+      text: "Late steer",
+      echoId: "r2",
+      delivery: "steering",
+      steered: true,
+    });
     r = applyTuiEvent(r, { type: "updateLocalEcho", echoId: "r2", delivery: "refused" });
     r = applyTuiEvent(r, {
       type: "message",
-      message: { id: "refuse-reason", role: "system", text: "Queue is full (max 12).", steerEchoId: "r2" },
+      message: {
+        id: "refuse-reason",
+        role: "system",
+        text: "Queue is full (max 12).",
+        steerEchoId: "r2",
+      },
     });
     r = applyTuiEvent(r, { type: "status", status: { busy: false, settledTurn: true } });
     expect(r.messages.some((m) => m.text.includes("Queue is full"))).toBe(true);
 
     // 2. Inline-mode (fullscreen=false) real-terminal check via @xterm/headless:
     // clearScreen() + <Static key={resetKey}> redraws cleanly so the You line never vanishes and later rows never duplicate.
-    const terminal = new Terminal({ cols: 100, rows: 30, scrollback: 200, allowProposedApi: true, convertEol: true });
+    const terminal = new Terminal({
+      cols: 100,
+      rows: 30,
+      scrollback: 200,
+      allowProposedApi: true,
+      convertEol: true,
+    });
     class InlineOut extends EventEmitter {
       readonly isTTY = true;
       readonly columns = 100;
@@ -841,7 +906,13 @@ describe("Live busy chat message delivery (Section 3.1)", () => {
     const queue = createTuiTurnQueue();
     const harness = createHarnessController(queue, { steerable: () => true });
     const inst = inkRender(
-      <ChatApp controller={harness.controller} initialStatus={READY_STATUS} columns={100} rows={30} fullscreen={false} />,
+      <ChatApp
+        controller={harness.controller}
+        initialStatus={READY_STATUS}
+        columns={100}
+        rows={30}
+        fullscreen={false}
+      />,
       {
         stdout: stdout as unknown as NodeJS.WriteStream,
         stdin: stdin as unknown as NodeJS.ReadStream,
@@ -869,7 +940,9 @@ describe("Live busy chat message delivery (Section 3.1)", () => {
       harness.deliverSteers();
       await tick(40);
       harness.settleTurn(" Inline answer one.");
-      await vi.waitFor(() => expect(harness.submitted).toEqual(["inline prompt one", "inline queued two"]));
+      await vi.waitFor(() =>
+        expect(harness.submitted).toEqual(["inline prompt one", "inline queued two"]),
+      );
       await tick(40);
       harness.settleTurn("Inline answer two.");
       await tick(100);
@@ -975,6 +1048,10 @@ describe("Live busy chat message delivery (Section 3.1)", () => {
     ]);
     // Every assistant turn gets its own `◆ Omega` speaker header.
     const begins = omegaBegins(state.messages, () => true);
-    expect([...begins].map((m) => m.text)).toEqual(["Turn 1 answer", "Turn 2 answer", "Turn 3 answer"]);
+    expect([...begins].map((m) => m.text)).toEqual([
+      "Turn 1 answer",
+      "Turn 2 answer",
+      "Turn 3 answer",
+    ]);
   });
 });

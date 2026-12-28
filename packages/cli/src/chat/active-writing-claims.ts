@@ -168,7 +168,12 @@ function resolveCandidate(baseDir: string, raw: string): string | undefined {
 }
 
 function targetPathsOfTool(toolName: string, args: unknown): readonly string[] {
-  if (!FILE_MUTATION_TOOLS.has(toolName) || args === null || typeof args !== "object" || Array.isArray(args)) {
+  if (
+    !FILE_MUTATION_TOOLS.has(toolName) ||
+    args === null ||
+    typeof args !== "object" ||
+    Array.isArray(args)
+  ) {
     return [];
   }
   const obj = args as JsonObject;
@@ -249,12 +254,7 @@ const SHELL_PREFIX_KEYWORDS: ReadonlySet<string> = new Set([
   "!",
 ]);
 
-const SHELL_NOOP_KEYWORDS: ReadonlySet<string> = new Set([
-  "fi",
-  "done",
-  "true",
-  "false",
-]);
+const SHELL_NOOP_KEYWORDS: ReadonlySet<string> = new Set(["fi", "done", "true", "false"]);
 
 /** Only pure display/locale env prefixes are allowed ahead of read-only commands; fail closed on GIT_*, PATH, LD_*, etc. */
 const SAFE_READ_ONLY_ENV_NAMES: ReadonlySet<string> = new Set([
@@ -419,7 +419,22 @@ function isSafeSedArgs(args: readonly string[]): boolean {
 }
 
 const SAFE_SORT_SHORT_BOOLS: ReadonlySet<string> = new Set([
-  "b", "c", "C", "d", "f", "g", "h", "i", "M", "n", "r", "R", "s", "u", "V", "z",
+  "b",
+  "c",
+  "C",
+  "d",
+  "f",
+  "g",
+  "h",
+  "i",
+  "M",
+  "n",
+  "r",
+  "R",
+  "s",
+  "u",
+  "V",
+  "z",
 ]);
 const SAFE_SORT_SHORT_VALUE: ReadonlySet<string> = new Set(["k", "t"]);
 const SAFE_SORT_LONG_BOOLS: ReadonlySet<string> = new Set([
@@ -499,7 +514,27 @@ const SAFE_GIT_GLOBAL_VALUE: ReadonlySet<string> = new Set([
   "--namespace",
 ]);
 const SAFE_GIT_GREP_SHORT_BOOLS: ReadonlySet<string> = new Set([
-  "a", "c", "E", "F", "G", "h", "H", "i", "I", "l", "L", "n", "o", "p", "P", "q", "r", "v", "w", "W", "z",
+  "a",
+  "c",
+  "E",
+  "F",
+  "G",
+  "h",
+  "H",
+  "i",
+  "I",
+  "l",
+  "L",
+  "n",
+  "o",
+  "p",
+  "P",
+  "q",
+  "r",
+  "v",
+  "w",
+  "W",
+  "z",
 ]);
 const SAFE_GIT_GREP_SHORT_VALUE: ReadonlySet<string> = new Set(["e", "A", "B", "C", "m"]);
 const SAFE_GIT_GREP_LONG_BOOLS: ReadonlySet<string> = new Set([
@@ -618,7 +653,13 @@ function isReadOnlyCommandSegment(tokens: readonly string[]): boolean {
   if (bin === "[" || bin === "test") return true;
   if (bin === "go" && args.length === 1 && args[0] === "version") return true;
   if (
-    (bin === "python" || bin === "python3" || bin === "gcc" || bin === "g++" || bin === "clang" || bin === "rustc" || bin === "cargo") &&
+    (bin === "python" ||
+      bin === "python3" ||
+      bin === "gcc" ||
+      bin === "g++" ||
+      bin === "clang" ||
+      bin === "rustc" ||
+      bin === "cargo") &&
     args.length === 1 &&
     (args[0] === "-V" || args[0] === "--version")
   ) {
@@ -666,7 +707,17 @@ function isReadOnlyCommandSegment(tokens: readonly string[]): boolean {
     return true;
   }
   if (bin === "find") {
-    const mutatingFindFlags = new Set(["-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"]);
+    const mutatingFindFlags = new Set([
+      "-delete",
+      "-exec",
+      "-execdir",
+      "-ok",
+      "-okdir",
+      "-fprint",
+      "-fprint0",
+      "-fprintf",
+      "-fls",
+    ]);
     return !args.some((arg) => mutatingFindFlags.has(arg));
   }
   if (bin === "cd") {
@@ -723,7 +774,14 @@ function isReadOnlyCommandSegment(tokens: readonly string[]): boolean {
       }
       if (!endOfFlags && arg.startsWith("-") && arg !== "-") {
         // Options taking a value argument (`-f`, `-s`, `-w`, `--skip-fields`, `--skip-chars`, `--check-chars`).
-        if (arg === "-f" || arg === "-s" || arg === "-w" || arg === "--skip-fields" || arg === "--skip-chars" || arg === "--check-chars") {
+        if (
+          arg === "-f" ||
+          arg === "-s" ||
+          arg === "-w" ||
+          arg === "--skip-fields" ||
+          arg === "--skip-chars" ||
+          arg === "--check-chars"
+        ) {
           i += 1;
         }
         continue;
@@ -825,7 +883,12 @@ function shellPathCandidates(command: string): readonly string[] {
   // Capture explicit redirection targets first (e.g., `> src/physics.js`, `>>out.txt`, `>&/proj/file`, `&>/proj/file`).
   for (const match of command.matchAll(SHELL_REDIR_TARGET_RE)) {
     const target = (match[1] ?? match[2] ?? match[3] ?? "").trim();
-    if (target !== "" && !target.startsWith("-") && target !== "/dev/null" && !/^&\d+$/u.test(target)) {
+    if (
+      target !== "" &&
+      !target.startsWith("-") &&
+      target !== "/dev/null" &&
+      !/^&\d+$/u.test(target)
+    ) {
       found.push(target);
     }
   }
@@ -834,7 +897,8 @@ function shellPathCandidates(command: string): readonly string[] {
   for (const rawSegment of stripped.split(/[;|&()\n\r]+/u)) {
     const segment = rawSegment.trim();
     if (segment === "") continue;
-    const tokens = tokenizeSegment(segment) ?? segment.split(/\s+/u).map((t) => t.replace(/^["']|["']$/gu, ""));
+    const tokens =
+      tokenizeSegment(segment) ?? segment.split(/\s+/u).map((t) => t.replace(/^["']|["']$/gu, ""));
     let index = 0;
     while (
       index < tokens.length &&
@@ -893,7 +957,8 @@ function shellArgsOf(args: unknown): ParsedShellArgs | undefined {
       if (collected.length > 0) argv = collected;
     }
   }
-  const rawCwd = ownField(obj, "cwd") ?? ownField(obj, "workdir") ?? ownField(obj, "workingDirectory");
+  const rawCwd =
+    ownField(obj, "cwd") ?? ownField(obj, "workdir") ?? ownField(obj, "workingDirectory");
   return {
     command: rawCommand,
     ...(argv !== undefined ? { argv } : {}),
@@ -961,14 +1026,19 @@ export class ActiveWritingClaims {
     };
   }
 
-  conflictFor(workspaceRoot: string, toolName: string, args: unknown): ActiveWritingConflict | undefined {
+  conflictFor(
+    workspaceRoot: string,
+    toolName: string,
+    args: unknown,
+  ): ActiveWritingConflict | undefined {
     if (this.claims.size === 0) return undefined;
     if (SHELL_TOOLS.has(toolName)) {
       const shell = shellArgsOf(args);
       if (shell === undefined || isStrictlyReadOnlyShellCall(shell)) return undefined;
-      const effectiveCwd = shell.cwd !== undefined
-        ? path.resolve(workspaceRoot, shell.cwd)
-        : path.resolve(workspaceRoot);
+      const effectiveCwd =
+        shell.cwd !== undefined
+          ? path.resolve(workspaceRoot, shell.cwd)
+          : path.resolve(workspaceRoot);
       const cwdKey = normalizePathKey(effectiveCwd);
       const baseCandidates = shellPathCandidates(shell.command);
       const argvCandidates =
@@ -982,7 +1052,8 @@ export class ActiveWritingClaims {
                 !SHELL_NOOP_KEYWORDS.has(token),
             )
           : [];
-      const candidates = argvCandidates.length > 0 ? [...baseCandidates, ...argvCandidates] : baseCandidates;
+      const candidates =
+        argvCandidates.length > 0 ? [...baseCandidates, ...argvCandidates] : baseCandidates;
       // 1a. Prefer exact/descendant claimed file paths first (so `cd /ws && rm src/physics.js` names `src/physics.js`).
       for (const candidate of candidates) {
         const key = resolveCandidate(effectiveCwd, candidate);
@@ -1085,7 +1156,9 @@ export class ActiveWritingClaims {
 
   active(chatId?: string): readonly ActiveWritingClaimSnapshot[] {
     return [...this.claims.values()]
-      .filter((claim) => chatId === undefined || claim.chatId === undefined || claim.chatId === chatId)
+      .filter(
+        (claim) => chatId === undefined || claim.chatId === undefined || claim.chatId === chatId,
+      )
       .map(({ id, chatId: claimChat, folder, files, job }) => ({
         id,
         ...(claimChat !== undefined ? { chatId: claimChat } : {}),
@@ -1109,9 +1182,10 @@ export function writingCollisionMiddleware(
       const conflict = claims.conflictFor(workspaceRoot, call.name, call.arguments);
       if (conflict === undefined) return undefined;
       const safeFile = sanitizeExternalTerminalText(conflict.file).slice(0, 120);
-      const error = conflict.viaShell === true
-        ? `Cannot run mutating shell command touching ${safeFile}: a running agent team (${conflict.ownerId}) is currently writing files in that folder in an isolated copy. Wait for the team to finish, or stop it first, so changes do not collide.`
-        : `Cannot modify ${safeFile}: a running agent team (${conflict.ownerId}) is currently writing it in an isolated copy. Wait for the team to finish, or stop it first, so changes do not collide.`;
+      const error =
+        conflict.viaShell === true
+          ? `Cannot run mutating shell command touching ${safeFile}: a running agent team (${conflict.ownerId}) is currently writing files in that folder in an isolated copy. Wait for the team to finish, or stop it first, so changes do not collide.`
+          : `Cannot modify ${safeFile}: a running agent team (${conflict.ownerId}) is currently writing it in an isolated copy. Wait for the team to finish, or stop it first, so changes do not collide.`;
       return {
         result: {
           id: call.id,

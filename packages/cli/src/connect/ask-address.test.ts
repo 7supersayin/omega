@@ -70,7 +70,9 @@ describe("a model server says how it is talked to", () => {
     const answer = await askAddress(at(`${url}/v1`), io());
     expect(answer).toMatchObject({ ok: true, kind });
     // Nothing that a server could answer with a model, and so bill, was sent.
-    expect(asked.filter(({ at: where }) => where.startsWith("POST")).every(({ body }) => body === "{}")).toBe(true);
+    expect(
+      asked.filter(({ at: where }) => where.startsWith("POST")).every(({ body }) => body === "{}"),
+    ).toBe(true);
   });
 
   it("one that takes no bearer token is asked the way of Anthropic", async () => {
@@ -80,7 +82,9 @@ describe("a model server says how it is talked to", () => {
 
   it("a known kind is asked in its own way only", async () => {
     const { url, asked } = await proxy(["/v1/messages"]);
-    expect(await askAddress(at(`${url}/v1`, { kind: "anthropic" }), io())).toMatchObject({ ok: true });
+    expect(await askAddress(at(`${url}/v1`, { kind: "anthropic" }), io())).toMatchObject({
+      ok: true,
+    });
     expect(asked).toEqual([{ at: "GET /v1/models", bearer: false, apiKey: true, body: "" }]);
   });
 
@@ -93,7 +97,10 @@ describe("a model server says how it is talked to", () => {
 
   it("an address without a path is tried with /v1 first", async () => {
     const { url } = await proxy(["/v1/chat/completions"]);
-    expect(await findServer(at(url), io())).toMatchObject({ baseUrl: `${url}/v1`, answer: { ok: true } });
+    expect(await findServer(at(url), io())).toMatchObject({
+      baseUrl: `${url}/v1`,
+      answer: { ok: true },
+    });
   });
 
   it("nobody there", async () => {
@@ -112,14 +119,21 @@ describe("a model server says how it is talked to", () => {
 });
 
 describe("an address where a name or a key is expected", () => {
-  it.each(["http://127.0.0.1:8317", "127.0.0.1:8317/v1", "https://llm.example.com/v1", "https://llm.example.com:4000", "https://api.example.com/anthropic"])(
-    "%s is one of a model server",
-    (text) => expect(isServerAddress(text)).toBe(true),
-  );
-  it.each(["https://github.com/acme/repo", "look at http://127.0.0.1:3000", "openai", `https://me:${KEY}@llm.example.com/v1`, `https://llm.example.com/v1?key=${KEY}`, "localhost"])(
-    "%s is none",
-    (text) => expect(isServerAddress(text)).toBe(false),
-  );
+  it.each([
+    "http://127.0.0.1:8317",
+    "127.0.0.1:8317/v1",
+    "https://llm.example.com/v1",
+    "https://llm.example.com:4000",
+    "https://api.example.com/anthropic",
+  ])("%s is one of a model server", (text) => expect(isServerAddress(text)).toBe(true));
+  it.each([
+    "https://github.com/acme/repo",
+    "look at http://127.0.0.1:3000",
+    "openai",
+    `https://me:${KEY}@llm.example.com/v1`,
+    `https://llm.example.com/v1?key=${KEY}`,
+    "localhost",
+  ])("%s is none", (text) => expect(isServerAddress(text)).toBe(false));
   it("a page is an address all the same where a server was asked for", () =>
     expect(isServiceAddress("https://github.com/acme/repo")).toBe(true));
 });
@@ -129,18 +143,33 @@ describe("a proxy that answers an empty request with a 5xx", () => {
   const answers = (chat: (key: string) => number) =>
     (async (input: RequestInfo | URL, init?: RequestInit) => {
       const headers = new Headers(init?.headers);
-      const key = headers.get("x-api-key") ?? headers.get("authorization")?.replace("Bearer ", "") ?? "";
+      const key =
+        headers.get("x-api-key") ?? headers.get("authorization")?.replace("Bearer ", "") ?? "";
       return String(input).endsWith("/models")
         ? Response.json({ data: [{ id: "m-one" }] })
         : new Response("{}", { status: chat(key) });
     }) as typeof fetch;
-  const at = { id: "srv", baseUrl: "http://127.0.0.1:8317/v1", key: "good-key", testsKey: true } as const;
-  it.each([undefined, "openai-compatible", "anthropic"] as const)("takes the key that it does not refuse (%s)", async (kind) => {
-    const fetch = answers((key) => (key === "good-key" ? 502 : 401));
-    expect(await askAddress({ ...at, kind }, { env: {}, fetch })).toMatchObject({ ok: true });
-    expect(await askAddress({ ...at, kind, key: "old-key" }, { env: {}, fetch })).toMatchObject({ ok: false, status: 401 });
-  });
+  const at = {
+    id: "srv",
+    baseUrl: "http://127.0.0.1:8317/v1",
+    key: "good-key",
+    testsKey: true,
+  } as const;
+  it.each([undefined, "openai-compatible", "anthropic"] as const)(
+    "takes the key that it does not refuse (%s)",
+    async (kind) => {
+      const fetch = answers((key) => (key === "good-key" ? 502 : 401));
+      expect(await askAddress({ ...at, kind }, { env: {}, fetch })).toMatchObject({ ok: true });
+      expect(await askAddress({ ...at, kind, key: "old-key" }, { env: {}, fetch })).toMatchObject({
+        ok: false,
+        status: 401,
+      });
+    },
+  );
   it("takes no key where every key gets the same answer", async () => {
-    expect(await askAddress(at, { env: {}, fetch: answers(() => 503) })).toMatchObject({ ok: false, status: 503 });
+    expect(await askAddress(at, { env: {}, fetch: answers(() => 503) })).toMatchObject({
+      ok: false,
+      status: 503,
+    });
   });
 });

@@ -10,36 +10,41 @@ const OUTPUT_LIMIT_ERRORS = [
 ] as const;
 
 describe("output-limit not-run tool cards", () => {
-  it.each(OUTPUT_LIMIT_ERRORS)("explains the output limit honestly without the connection/config fallback: %s", (error) => {
-    const card = formatTuiToolNotRun("shell", error);
-    expect(card).toBeDefined();
-    expect(card).toContain("The model hit its output limit before finishing this tool call.");
-    expect(card).not.toMatch(/couldn't complete|Check the connection|TUI-TOOL-001/u);
-    expect(whyToolDidNotRun(card!)).toBe("the model hit its output limit before finishing this tool call");
+  it.each(OUTPUT_LIMIT_ERRORS)(
+    "explains the output limit honestly without the connection/config fallback: %s",
+    (error) => {
+      const card = formatTuiToolNotRun("shell", error);
+      expect(card).toBeDefined();
+      expect(card).toContain("The model hit its output limit before finishing this tool call.");
+      expect(card).not.toMatch(/couldn't complete|Check the connection|TUI-TOOL-001/u);
+      expect(whyToolDidNotRun(card!)).toBe(
+        "the model hit its output limit before finishing this tool call",
+      );
 
-    const preview = previewToolResult({
-      id: "c1",
-      name: "shell",
-      ok: false,
-      content: null,
-      error,
-      metadata: { runtimeNotRun: "output_limit_stop", providerStopReason: "max_tokens" },
-    }).output;
-    expect(preview).toBe(card);
-    expect(preview).not.toMatch(/couldn't complete|Check the connection|TUI-TOOL-001/u);
-
-    const end = stepEnd(
-      {
+      const preview = previewToolResult({
         id: "c1",
         name: "shell",
-        state: "failed",
-        output: preview,
-      },
-      () => undefined,
-    );
-    expect(end.state).toBe("notRun");
-    expect(end.result).toBe("the model hit its output limit before finishing this tool call");
-  });
+        ok: false,
+        content: null,
+        error,
+        metadata: { runtimeNotRun: "output_limit_stop", providerStopReason: "max_tokens" },
+      }).output;
+      expect(preview).toBe(card);
+      expect(preview).not.toMatch(/couldn't complete|Check the connection|TUI-TOOL-001/u);
+
+      const end = stepEnd(
+        {
+          id: "c1",
+          name: "shell",
+          state: "failed",
+          output: preview,
+        },
+        () => undefined,
+      );
+      expect(end.state).toBe("notRun");
+      expect(end.result).toBe("the model hit its output limit before finishing this tool call");
+    },
+  );
 
   it("explains a provider-declined turn honestly without blaming the connection", () => {
     const error = "not run: the provider declined this turn";
@@ -66,17 +71,29 @@ describe("output-limit not-run tool cards", () => {
       "Cannot edit src/app.ts: a running agent team (bg-3) is currently writing it in an isolated copy. Wait for the team to finish, or stop it first, so changes do not collide.",
       "a running agent team (bg-3) is writing src/app.ts",
     ],
-  ])("surfaces writingCollisionMiddleware refusals cleanly without the connection fallback (%s)", (tool, error, expectedWhy) => {
-    const card = formatTuiToolNotRun(tool, error);
-    expect(card).toBeDefined();
-    expect(card).toContain(error);
-    expect(card).not.toMatch(/couldn't complete|Check the connection|TUI-TOOL-001/u);
-    expect(whyToolDidNotRun(card!)).toBe(expectedWhy);
+  ])(
+    "surfaces writingCollisionMiddleware refusals cleanly without the connection fallback (%s)",
+    (tool, error, expectedWhy) => {
+      const card = formatTuiToolNotRun(tool, error);
+      expect(card).toBeDefined();
+      expect(card).toContain(error);
+      expect(card).not.toMatch(/couldn't complete|Check the connection|TUI-TOOL-001/u);
+      expect(whyToolDidNotRun(card!)).toBe(expectedWhy);
 
-    const preview = previewToolResult({ id: "c2", name: tool, ok: false, content: null, error }).output;
-    expect(preview).toBe(card);
-    const end = stepEnd({ id: "c2", name: tool, state: "failed", output: preview }, () => undefined);
-    expect(end.state).toBe("notRun");
-    expect(end.result).toBe(expectedWhy);
-  });
+      const preview = previewToolResult({
+        id: "c2",
+        name: tool,
+        ok: false,
+        content: null,
+        error,
+      }).output;
+      expect(preview).toBe(card);
+      const end = stepEnd(
+        { id: "c2", name: tool, state: "failed", output: preview },
+        () => undefined,
+      );
+      expect(end.state).toBe("notRun");
+      expect(end.result).toBe(expectedWhy);
+    },
+  );
 });

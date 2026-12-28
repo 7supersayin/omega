@@ -240,7 +240,9 @@ describe.each(e2eEngines())("the page of a running run in %s", (engine) => {
         await expect.poll(() => stopButton(two.page).innerText()).toBe("Stop");
         const home = await tab(context, "#/");
         await quiet();
-        expect(one.streams().length + two.streams().length + home.streams().length).toBeLessThanOrEqual(4);
+        expect(
+          one.streams().length + two.streams().length + home.streams().length,
+        ).toBeLessThanOrEqual(4);
         expect(await stop(two.page, ids[1]!)).toBeLessThan(3_000);
         expect(await stop(one.page, ids[0]!)).toBeLessThan(3_000);
       }),

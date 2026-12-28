@@ -112,29 +112,35 @@ it("Ctrl+C clears what was typed while the chat starts", async () => {
 it.each([
   ["Down", DOWN],
   ["Enter", ENTER],
-])("Esc+%s in one read closes Ctrl+R history search cleanly without accepting a match", async (_label, trailing) => {
-  const { frame, submit, type, press } = await chat("ready", false);
-  await type("one two");
-  press(ENTER);
-  await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
-  press(CTRL_R);
-  await vi.waitFor(() => expect(frame()).toContain("Type to search"));
-  press(`${ESC}${trailing}`);
-  await vi.waitFor(() => expect(frame()).not.toContain("Type to search"));
-  await pause(150);
-  expect(frame()).not.toMatch(/^[ │]*one two/mu);
-});
+])(
+  "Esc+%s in one read closes Ctrl+R history search cleanly without accepting a match",
+  async (_label, trailing) => {
+    const { frame, submit, type, press } = await chat("ready", false);
+    await type("one two");
+    press(ENTER);
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    press(CTRL_R);
+    await vi.waitFor(() => expect(frame()).toContain("Type to search"));
+    press(`${ESC}${trailing}`);
+    await vi.waitFor(() => expect(frame()).not.toContain("Type to search"));
+    await pause(150);
+    expect(frame()).not.toMatch(/^[ │]*one two/mu);
+  },
+);
 
 it.each([
   ["Down", DOWN],
   ["Enter", ENTER],
-])("Esc+%s in one read closes the slash menu cleanly without submitting or inserting a newline", async (_label, trailing) => {
-  const { frame, submit, press } = await chat("ready", false);
-  press("/");
-  await vi.waitFor(() => expect(frame()).toContain("/help"));
-  press(`${ESC}${trailing}`);
-  await vi.waitFor(() => expect(frame()).not.toContain("/help"));
-  await pause(150);
-  expect(submit).not.toHaveBeenCalled();
-  expect(frame()).not.toMatch(/^[ │]*\/\s*$/mu);
-});
+])(
+  "Esc+%s in one read closes the slash menu cleanly without submitting or inserting a newline",
+  async (_label, trailing) => {
+    const { frame, submit, press } = await chat("ready", false);
+    press("/");
+    await vi.waitFor(() => expect(frame()).toContain("/help"));
+    press(`${ESC}${trailing}`);
+    await vi.waitFor(() => expect(frame()).not.toContain("/help"));
+    await pause(150);
+    expect(submit).not.toHaveBeenCalled();
+    expect(frame()).not.toMatch(/^[ │]*\/\s*$/mu);
+  },
+);
