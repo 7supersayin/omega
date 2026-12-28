@@ -1519,5 +1519,8 @@ function without(now: Standing, known: Standing): Standing {
   return out;
 }
 
-const keyOf = ({ at, stayed, isUnknown }: Standing): string =>
-  JSON.stringify([isUnknown, ...[at, stayed].map((places) => [...places].map(([directory, { before, stacks }]) => [directory, [...before].sort(), [...stacks.keys()].sort()]).sort())]);
+/** Each text in quotes, so that no text can look like two of them. */
+const quoted = (texts: Iterable<string>): string => [...texts].map((text) => JSON.stringify(text)).sort().join(",");
+const keyOfPlaces = (places: Places): string =>
+  [...places].map(([directory, { before, stacks }]) => `${JSON.stringify(directory)}:${quoted(before)}|${quoted(stacks.keys())}`).sort().join(";");
+const keyOf = ({ at, stayed, isUnknown }: Standing): string => `${isUnknown} ${keyOfPlaces(at)} / ${keyOfPlaces(stayed)}`;
