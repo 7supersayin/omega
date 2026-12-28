@@ -24,7 +24,7 @@
       "packages/core/src/delegate-society-tool.ts:663-725": [{ "text": "if (requiredAdmission || (admission === \"proposals\" && input.children !== undefined)) {", "sha": "b553cfffcec2" }],
       "packages/core/src/delegate-society-tool.ts:862-885": [{ "text": "const treeOptions: RunSocietyTreeOptions = {", "sha": "a546c6527ac4" }],
       "packages/core/src/delegate-society-tool.ts:996-1084": [{ "text": "const executionSucceeded = rootResult.succeeded &&", "sha": "db9d92ff3359" }],
-      "packages/core/src/elastic-society.ts:241-551": [{ "text": "export async function runElasticSociety(options: ElasticSocietyOptions): Promise<ElasticSocietyResult> {", "sha": "9269c5c35b7f" }],
+      "packages/core/src/elastic-society.ts:241-551": [{ "text": "export async function runElasticSociety(options: ElasticSocietyOptions): Promise<ElasticSocietyResult> {", "sha": "21c2753e7437" }],
       "packages/core/src/memory-layers.ts:102-118": [{ "text": "export interface LayeredMemoryPolicy {", "sha": "3f59d7965d4b" }],
       "packages/core/src/runtime-society.ts:63-310": [{ "text": "/** Minimum members for a collaborative round (below this it is not a society). */", "sha": "c6fbaa2e7b76" }],
       "packages/core/src/skill-library.ts:106-178": [{ "text": "/**", "sha": "6024f81d2ee2" }],

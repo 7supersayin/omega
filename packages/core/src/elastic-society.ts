@@ -392,7 +392,7 @@ export async function runElasticSociety(options: ElasticSocietyOptions): Promise
           return undefined;
         }
         const attempt = replicate ? { attempt: run.attempt } : {};
-        let memberPromise: Promise<string>; let refused = true; // until it starts: a member canceled while it waits, or whose turn came after the run stopped admitting members, never ran
+        let memberPromise: Promise<string>; let finished: string | undefined; let refused = true; // until it starts: a member canceled while it waits, or whose turn came after the run stopped admitting members, never ran
         try {
           memberPromise = runLimiter.run(() => {
             if (options.blockReason?.() !== undefined) return Promise.resolve("");
@@ -445,7 +445,7 @@ export async function runElasticSociety(options: ElasticSocietyOptions): Promise
               }
               inner.then(
                 (v) => {
-                  memberSignal.removeEventListener("abort", onMemberAbort);
+                  memberSignal.removeEventListener("abort", onMemberAbort); if (!memberController.signal.aborted) finished = v; // also when the run was canceled in the same step
                   if (!done) { done = true; resolve(v); }
                 },
                 (err) => {
@@ -460,8 +460,8 @@ export async function runElasticSociety(options: ElasticSocietyOptions): Promise
           return { unit: run.unit, output: "", error: e instanceof Error ? e.message : String(e), ...attempt };
         }
         const outcome = await raceWithRoundSignal(memberPromise); if (refused) return undefined;
-        if (outcome.ok) {
-          return { unit: run.unit, output: outcome.value, ...attempt };
+        if (outcome.ok || finished !== undefined) { // an answer that was given counts, whatever ended the round meanwhile
+          return { unit: run.unit, output: outcome.ok ? outcome.value : finished!, ...attempt };
         }
         if (outcome.aborted) {
           return { unit: run.unit, output: "", error: outcome.reason, ...attempt };
