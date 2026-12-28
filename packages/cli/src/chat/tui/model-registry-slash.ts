@@ -137,6 +137,7 @@ export function wizardFor(argv: readonly string[]): Wizard | undefined {
   if (
     family === "models" &&
     sub === "add" &&
+    !firstPositional(argv, 2)?.includes("/") &&
     (!hasPositional(argv, 2) ||
       !rest.some((arg) => arg === "--provider" || arg.startsWith("--provider=")))
   ) {
@@ -318,7 +319,7 @@ export function wizardFor(argv: readonly string[]): Wizard | undefined {
   }
   const needsId =
     (family === "models" &&
-      ["edit", "remove", "rm", "show", "hide", "unhide"].includes(sub ?? "")) ||
+      ["edit", "remove", "rm", "show", "hide", "unhide", "pin", "unpin", "default"].includes(sub ?? "")) ||
     (family === "providers" && ["discover", "edit", "remove", "rm"].includes(sub ?? ""));
   if (needsId && !hasPositional(argv, 2)) {
     return {

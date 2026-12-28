@@ -7,6 +7,7 @@ import {
   type ModelProvider,
 } from "@omega/core";
 import { noteConnectedAddress } from "./connected-address.js"; import { noteAddedProviderAddress } from "../managed-settings.js";
+import { loadModelRegistry } from "../../connect/model-registry-overlay.js";
 import { loadCustomProviders } from "./with-overlay.js";
 import { liveOverlayModelLimits, nameUnlistedModels, overlayBackendUnavailable, overlayModelRoute, overlayProviderHeaders, overlayProviderKey } from "../../connect/model-registry-providers.js";
 import type { CustomProviderDef } from "./types.js";
@@ -61,7 +62,7 @@ export async function resolveCustomProviderBackend(
   const defaultHeaders = overlayProviderHeaders(definition, env);
   // The overlay entry for this model: its window and output limit become the route's limits (so budgets and
   // /compact size against them), and its default effort is sent when a request names none.
-  const route = definition.source === "models.json" ? overlayModelRoute(definition.id, options.model ?? definition.defaultModel) : undefined;
+  const route = definition.source === "models.json" ? overlayModelRoute(definition.id, options.model ?? definition.defaultModel, loadModelRegistry({ env })) : undefined;
   const model = options.model ?? definition.defaultModel;
   const capabilities = { ...definition.capabilities, ...route?.capabilities };
   const apiMode = resolveOpenAIApiMode(env);

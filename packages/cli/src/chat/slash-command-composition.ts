@@ -170,7 +170,7 @@ import { createDirectoryTrustLineCommand } from "./directory-trust-line-command.
 import { hardBudgetSpentUsd, type ChatHardBudgetController } from "./hard-budget.js"; import { CHAT_VERIFY_TREE_ENV } from "./verify-tree.js"; import { createCdSlashCommand, type CdSlashCommandInput } from "./cd-surface.js"; import { createRestartSlashCommand } from "./restart-surface.js";
 import { createShareSlashCommand } from "./share-surface.js";
 import { confirmAddressed, withControlPrompt } from "./terminal-io.js";
-import { chatEffortRouteFor, hasEffortLevels, isEchoEffortRoute, type ChatEffortRoute } from "./model-effort-profile.js";
+import { chatEffortRouteFor, chatModelEffortProfile, resolveChatEffort, isEchoEffortRoute, type ChatEffortRoute } from "./model-effort-profile.js";
 
 export type ChatSlashContext = ChatSlashRuntimeContext;
 
@@ -2266,6 +2266,8 @@ export function createChatSlashComposition(
         const lmTelemetry = input.livingMemory?.telemetry();
         const monthlyQuota = input.getGatewayMonthlyQuota?.();
         const smartRouting = input.getMcpSmartRouting?.();
+        const route = readsPlainly(input) ? liveEffortRoute() : undefined;
+        const effort = route && resolveChatEffort(input.operatorState, chatModelEffortProfile(route));
         return {
           sessionId: liveSessionId(),
           agentId: input.getAgent().spec.id,
@@ -2281,7 +2283,9 @@ export function createChatSlashComposition(
           ...(readsPlainly(input) ? { forPerson: {
             version: cliVersion(), branch: currentGitBranch(input.workspaceRoot), context: input.contextWords?.(),
             isTrusted: directoryTrustAllowsRelaxations({ workspaceRoot: input.workspaceRoot, env: io.env ?? process.env }),
-            backgroundTasks: input.backgroundTasks.filter(({ status }) => status === "running").length, hasEffort: hasEffortLevels(liveEffortRoute()), account: liveEffortRoute(), hasTeam: (input.getSocietyLanes?.()?.running ?? 0) > 0,
+            backgroundTasks: input.backgroundTasks.filter(({ status }) => status === "running").length, hasEffort: effort === undefined || effort.profile.levels.length > 0,
+            effortLabel: effort?.modelDecides ? "automatic" : effort?.level ?? effort?.requested,
+            account: route && { vendor: route.vendor, authMode: route.authMode }, hasTeam: (input.getSocietyLanes?.()?.running ?? 0) > 0,
           } } : {}),
           ...(input.inputLayer === "ink" || speaksToPerson(input.io) ? { personRows: personStatusRows({
             plain: readsPlainly(input), workspaceRoot: input.workspaceRoot, env: io.env ?? process.env, mode: input.operatorState.permissionMode, platformNotes: input.platformNotes,

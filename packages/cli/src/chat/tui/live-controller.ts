@@ -5461,7 +5461,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           writeEffortPosture(operatorState, applyExplicitEffortPosture(launchEffort));
           operatorState.effortChosen = true;
         } else if (rt.config.thinking !== undefined && !options.args.includes("--effort")) {
-          writeEffortPosture(operatorState, applyExplicitEffortPosture(rt.config.thinking));
+          writeEffortPosture(operatorState, applyExplicitEffortPosture(rt.config.thinking)); operatorState.effortChosen = true; operatorState.effortByModel ??= {};
         }
         if (
           rt.config.societyAuto !== undefined &&
@@ -5564,7 +5564,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             return {
               effort: activeAutomaticTurnEffort ?? resolved.level ?? resolved.requested,
               effortLevels: [...profile.levels],
-              effortOff: true,
+              effortOff: true, effortSendsNone: profile.sendsNone === true,
               effortModelDecides: activeAutomaticTurnEffort === undefined && resolved.modelDecides,
               fast: profile.fast !== undefined
                 ? { label: profile.fast.label, on: chatFastTierOn(operatorState, profile), tradeoff: profile.fast.tradeoff }

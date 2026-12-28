@@ -66,6 +66,31 @@ describe("the list of models", () => {
     expect(frame()).not.toMatch(/[●○]/u);
   });
 
+  it.each([[80, 24], [221, 61]])("groups proxy models with pins and fuzzy search at %ix%i", async (columns, terminalRows) => {
+    const home = mkdtempSync(path.join(tmpdir(), "omega-pinned-models-"));
+    try {
+      const models = ["alpha", "beta", "quartz-vision-42"].map(id => ({ id, provider: "shop", pinned: id === "quartz-vision-42" }));
+      writeFileSync(path.join(home, "models.json"), JSON.stringify({
+        providers: { shop: { baseUrl: "http://127.0.0.1:8317/v1" } }, models,
+      }));
+      const { frame, stdin, sees, onSelectModel } = picker({
+        columns, terminalRows, env: { OMEGA_HOME: home }, options: [own("shop", "alpha"), openai],
+        currentModel: "alpha", currentVendor: "shop",
+      });
+      expect(marked(frame())).toMatch(/alpha.*shop.*proxy.*now/u);
+      expect(at(frame(), "pinned")).toBe(at(frame(), "alpha") + 1);
+      expect(frame().split("\n").length).toBeLessThanOrEqual(terminalRows - 6);
+      for (const line of lines(frame())) expect(line.length).toBeLessThanOrEqual(columns);
+      stdin.write("qzv42");
+      await sees("Search: qzv42");
+      expect(marked(frame())).toContain("quartz-vision-42");
+      stdin.write("\r");
+      await vi.waitFor(() => expect(onSelectModel).toHaveBeenCalledWith("shop", "quartz-vision-42"));
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("the one in use stands first, marked and named; Enter on it changes nothing", async () => {
     const { frame, stdin, onKeep, onSelectModel } = picker({ currentVendor: "openai", currentModel: "gpt-4o" });
     expect(marked(frame())).toMatch(/^gpt-4o .* now$/u);

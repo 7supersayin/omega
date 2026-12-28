@@ -10,6 +10,10 @@ export async function modelsRefreshCommand(
   } = {},
 ): Promise<number> {
   const unknown = args.filter((arg) => arg !== "--json");
+  if (unknown[0] && !unknown[0].startsWith("-")) {
+    const { modelsRegistryCommand } = await import("./models-registry-command.js");
+    return modelsRegistryCommand(["refresh", ...args], io);
+  }
   if (unknown.length > 0) {
     (io.stderr ?? process.stderr).write(
       `omega models refresh: unknown argument ${unknown[0]}. Usage: omega models refresh [--json]\n`,

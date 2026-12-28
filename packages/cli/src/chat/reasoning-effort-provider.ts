@@ -73,11 +73,15 @@ export function createChatReasoningEffortProvider(
   const withEffort = (request: ModelRequest): ModelRequest => {
     const current = route();
     const sped = withSpeed(request, current);
-    if (sped.reasoningEffort !== undefined && options.overrideExplicitRequestEffort !== true) {
-      return sped;
-    }
-    const effort = resolveRouteReasoningEffort(options.getEffort(), current, options.getEffortChosen?.() === true)
-      ?? options.getExplicitWireEffort?.();
+    const explicit = options.overrideExplicitRequestEffort === true ? undefined : sped.reasoningEffort;
+    if (explicit !== undefined && !current.overlay) return sped;
+    const profile = chatModelEffortProfile(current);
+    const requested = explicit === "" ? "off" : explicit ?? options.getEffort();
+    const chosen = explicit !== undefined || options.getEffortChosen?.() === true;
+    const fitted = resolveRouteReasoningEffort(requested, current, chosen);
+    // An explicit launch setting must not bypass the model's declared limits, even on internal calls.
+    const effort = fitted === "" && profile.sendsNone ? "none"
+      : fitted ?? (current.overlay ? (profile.levels.length ? undefined : "") : options.getExplicitWireEffort?.());
     return effort === undefined ? sped : { ...sped, reasoningEffort: effort };
   };
   const spendBinding = inner[OMEGA_MODEL_PROVIDER_SPEND_BINDING];

@@ -83,7 +83,7 @@ describe("the full-screen controller names the resolved model with the name type
       const ready = c.merged();
       expect(ready.model).toBe("claude-fable-5-1");
       expect(ready.requestedModel).toEqual({ name: "fable", model: "claude-fable-5-1" });
-      await slash(c, controller, "/status", "model: claude-fable-5-1 (from fable)");
+      await slash(c, controller, "/status", "Model           claude-fable-5-1 (from fable), medium effort\n  Account         Anthropic");
       await slash(c, controller, "/model", "current   : claude-fable-5-1 (from fable)");
       expect(c.messages.map((message) => message.text).join("\n")).not.toContain(FIXTURE_KEY);
       expect(urls).toEqual([]);
@@ -99,12 +99,12 @@ describe("the full-screen controller names the resolved model with the name type
       // The App's `/model fable` (model-query.ts resolves the shorthand, then passes the name typed).
       await expect(controller.switchModel?.("anthropic", "claude-fable-5-1", "fable")).resolves.toMatchObject({ ok: true, model: "claude-fable-5-1" });
       expect(c.merged()).toMatchObject({ model: "claude-fable-5-1", requestedModel: { name: "fable", model: "claude-fable-5-1" } });
-      await slash(c, controller, "/status", "model: claude-fable-5-1 (from fable)");
+      await slash(c, controller, "/status", "Model           claude-fable-5-1 (from fable), medium effort\n  Account         Anthropic");
       // The picker (or a full id typed) passes the id alone.
       await expect(controller.switchModel?.("anthropic", "claude-opus-4-8")).resolves.toMatchObject({ ok: true, model: "claude-opus-4-8" });
       expect(c.merged().model).toBe("claude-opus-4-8");
       expect(c.merged().requestedModel).toBeUndefined();
-      const status = await slash(c, controller, "/status", "model: claude-opus-4-8 from anthropic");
+      const status = await slash(c, controller, "/status", "Model           Opus 4.8, medium effort\n  Account         Anthropic");
       expect(status).not.toContain("(from ");
       // `/model anthropic fable` passes the shorthand as the id: the id given is also the name typed.
       await expect(controller.switchModel?.("anthropic", "fable")).resolves.toMatchObject({ ok: true, model: "claude-fable-5-1" });
@@ -120,7 +120,7 @@ describe("the full-screen controller names the resolved model with the name type
     try {
       expect(c.merged().model).toBe("claude-fable-5-1");
       expect(c.merged().requestedModel).toBeUndefined();
-      const status = await slash(c, controller, "/status", "model: claude-fable-5-1 from anthropic");
+      const status = await slash(c, controller, "/status", "Model           Fable 5.1, medium effort\n  Account         Anthropic");
       expect(status).not.toContain("(from ");
     } finally {
       controller.stop();

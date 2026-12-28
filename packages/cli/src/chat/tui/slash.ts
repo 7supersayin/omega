@@ -1911,7 +1911,7 @@ function isLineModeImportArgument(words: readonly string[]): boolean {
 }
 
 /** `/model …` and `/models …` verbs that edit the model registry overlay instead of opening the picker. */
-export const TUI_MODEL_REGISTRY_VERBS = ["add", "edit", "remove", "rm", "import", "hide", "unhide", "show", "validate", "compaction"] as const;
+export const TUI_MODEL_REGISTRY_VERBS = ["add", "edit", "remove", "rm", "import", "hide", "unhide", "show", "validate", "compaction", "pin", "unpin", "default"] as const;
 /** `/provider …` verbs (bare `/provider` lists). */
 export const TUI_PROVIDER_REGISTRY_VERBS = ["add", "list", "discover", "edit", "rotate", "default", "remove", "rm"] as const;
 
@@ -1927,6 +1927,8 @@ export function modelRegistrySlashAction(token: string, words: readonly string[]
     const [near] = closestProviderNames(verb, TUI_PROVIDER_REGISTRY_VERBS.map((name) => ({ name })), 1);
     return { kind: "usage", command: "/provider", text: `${near === undefined ? "" : `did you mean /provider ${near}? `}/provider add [--openai-compatible <base-url>] | /provider list | /provider edit <id> | /provider rotate <id> | /provider default <provider> <accountId> | /provider discover <id> | /provider remove <id>` };
   }
+  if ((token === "/model" || token === "/models") && verb === "refresh" && words.length > 1)
+    return { kind: "modelRegistry", argv: ["models", verb, ...words.slice(1)] };
   if ((token === "/model" || token === "/models") && verb !== undefined && (TUI_MODEL_REGISTRY_VERBS as readonly string[]).includes(verb)) {
     return { kind: "modelRegistry", argv: ["models", verb, ...words.slice(1)] };
   }

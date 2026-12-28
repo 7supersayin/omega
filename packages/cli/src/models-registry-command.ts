@@ -49,6 +49,8 @@ import {
   withoutTrailingSlashes,
   effectiveCompactionSettings,
   findOverlayModel,
+  isModelHidden,
+  validateModelRegistryOverlay,
   formatTokenCount,
   isLoopbackHost,
   isReservedBackendName,
@@ -133,6 +135,9 @@ export const MODELS_REGISTRY_SUBCOMMANDS = [
   "show",
   "validate",
   "compaction",
+  "pin",
+  "unpin",
+  "default",
 ] as const;
 
 export function isModelsRegistrySubcommand(sub: unknown): boolean {
@@ -142,7 +147,7 @@ export function isModelsRegistrySubcommand(sub: unknown): boolean {
 }
 
 export const MODELS_REGISTRY_USAGE = [
-  "omega models <add|edit|remove|import|hide|unhide|show|validate|compaction> (the model registry overlay)",
+  "omega models <add|edit|remove|pin|unpin|default|refresh|import|hide|unhide|show|validate|compaction> (the model registry overlay)",
   "",
   "  add <id> --provider <id> [--context 200k] [--max-output 32k] [--input-price <usd/1M> --output-price <usd/1M>]",
   "      [--name <text>] [--tools|--no-tools] [--vision|--no-vision] [--reasoning low,high,max|on|off]",
@@ -152,6 +157,8 @@ export const MODELS_REGISTRY_USAGE = [
   "  remove <id> [--provider <id>]        removes an overlay entry; a catalog model is hidden instead",
   "  import <url|file> [--format openai|openrouter|models-dev|litellm] [--provider <id>] [--source-provider <id>]",
   "      [--only <glob,...>] [--dry-run]",
+  "  pin|unpin <provider/model> · default <provider/model> [--project] · refresh [provider]",
+  "  --reasoning-field reasoning_effort|reasoning|none · --default-effort off|none|minimal|low|medium|high|xhigh|max|reset",
   "  hide <provider/model|glob> · unhide <provider/model|glob>",
   "  show <id> [--provider <id>] · validate · compaction [--auto-compact <pct>] [--forecast <pct>] [--strategy <s>] [--keep-recent <n>] [--reset]",
   "",
@@ -203,6 +210,7 @@ const VALUE_FLAGS = new Set([
   "--input-price",
   "--output-price",
   "--reasoning",
+  "--reasoning-field",
   "--fast-variant",
   "--fast-tier",
   "--default-effort",
@@ -536,6 +544,12 @@ function applyModelFlags(base: OverlayModel, args: readonly string[]): OverlayMo
       caps.reasoning = levels as ReasoningEffort[];
     }
   }
+  const field = flagValue(args, "--reasoning-field");
+  if (field !== undefined) {
+    if (field !== "reasoning_effort" && field !== "reasoning" && field !== "none")
+      throw new UsageError("--reasoning-field takes reasoning_effort, reasoning or none.");
+    caps.reasoningField = field;
+  }
   const fastVariant = flagValue(args, "--fast-variant");
   const fastTier = flagValue(args, "--fast-tier");
   if (fastVariant !== undefined || fastTier !== undefined) {
@@ -547,8 +561,16 @@ function applyModelFlags(base: OverlayModel, args: readonly string[]): OverlayMo
     };
   }
   if (Object.keys(caps).length > 0) next.capabilities = caps;
-  const effort = flagValue(args, "--default-effort");
-  if (effort !== undefined) {
+  const value = flagValue(args, "--default-effort");
+  const effort = value === "off" ? "none" : value;
+  if (effort === undefined && base.defaultEffort && base.defaultEffort !== "none" &&
+      (caps.reasoning === false || caps.reasoningField === "none" ||
+       (Array.isArray(caps.reasoning) && !caps.reasoning.includes(base.defaultEffort)))) delete next.defaultEffort;
+  if (effort === "reset") delete next.defaultEffort;
+  else if (effort !== undefined) {
+    if (effort !== "none" && (caps.reasoning === false || caps.reasoningField === "none" ||
+      (Array.isArray(caps.reasoning) && !caps.reasoning.includes(effort))))
+      throw new UsageError("--default-effort must be one of this model's --reasoning levels, off or reset.");
     if (!(REASONING_EFFORTS as readonly string[]).includes(effort))
       throw new UsageError(`--default-effort takes one of ${REASONING_EFFORTS.join(", ")}.`);
     next.defaultEffort = effort as ReasoningEffort;
@@ -659,6 +681,7 @@ export function describeOverlayModel(model: OverlayModel): string {
       `compact ${[c.autoCompactPercent !== undefined ? `at ${c.autoCompactPercent}%` : "", c.strategy ?? "", c.keepRecentTurns !== undefined ? `keep ${c.keepRecentTurns}` : ""].filter(Boolean).join(" ")}`,
     );
   }
+  if (model.pinned === true) parts.push("pinned");
   if (model.hidden === true) parts.push("hidden");
   return parts.join(" · ");
 }
@@ -679,6 +702,12 @@ export async function modelsRegistryCommand(
   }
   try {
     switch (sub) {
+      case "default":
+        return await defaultModel(args, io, out);
+      case "refresh":
+        return await refreshProviderCommand(args, io, out);
+      case "pin":
+      case "unpin":
       case "add":
       case "edit":
         return await addOrEdit(sub, args, io, out);
@@ -709,8 +738,38 @@ export async function modelsRegistryCommand(
   }
 }
 
+async function defaultModel(args: readonly string[], io: ModelRegistryCommandIo, out: Out): Promise<number> {
+  const [raw, extra] = positionals(args);
+  if (!raw || extra) throw new UsageError("Usage: omega models default <provider/model> [--project]");
+  const env = io.env ?? process.env;
+  const registry = loadModelRegistry(locationOf(io));
+  const { provider, id } = resolveProviderFor(raw, args, registry, env, io.sessionProvider);
+  const valid = validateModelRegistryOverlay({ models: [{ provider, id }] });
+  if (!valid.ok || !knownProviderIds(registry, env).has(provider) || isModelHidden(provider, id, registry))
+    throw new UsageError("Choose a visible provider/model from omega models list.");
+  const custom = registry.providers.find(entry => entry.id === provider);
+  if (!findOverlayModel(id, provider, registry) && custom?.defaultModel !== id &&
+      (!isConnectVendor(provider) || !catalogModelsForVendor(provider, undefined, env).includes(id)))
+    throw new UsageError("Unknown model. Run omega models refresh <provider> or omega models add first.");
+  const layer = layerOf(args);
+  if (custom && (overlayProviderRefusal(custom, registry, env) || (custom.layer === "project" && layer !== "project")))
+    throw new UsageError("Choose a trusted provider in the same scope, or use --project for this project's provider.");
+  const config = await import("./chat/config.js");
+  try {
+    if (layer === "project") config.setProjectChatModelChoice(registry.projectRoot, provider, id);
+    else if (!config.persistDefaultUserChatBackend(path.dirname(config.userChatConfigPath(env)), provider, id, { isChosen: true }))
+      throw new Error();
+  } catch {
+    out.warn("Could not save the default. Check config.json syntax and permissions.");
+    return 1;
+  }
+  out.line(out.json ? JSON.stringify({ modelRegistry: { action: "default", provider, id, layer } })
+    : `Default for ${layer === "project" ? "this project" : "new chats without a project override"}: ${provider}/${id}`);
+  return 0;
+}
+
 async function addOrEdit(
-  sub: "add" | "edit",
+  sub: "add" | "edit" | "pin" | "unpin",
   args: readonly string[],
   io: ModelRegistryCommandIo,
   out: Out,
@@ -739,7 +798,7 @@ async function addOrEdit(
         `${provider}/${id} is already in ${overlay.path}; change it with omega models edit ${wordToCopy(id, "MODEL")} --provider ${wordToCopy(provider, "PROVIDER")}.`,
       );
     const base: OverlayModel = index >= 0 ? models[index]! : { id, provider };
-    const next = applyModelFlags(base, args);
+    const next = sub === "pin" || sub === "unpin" ? { ...base, pinned: sub === "pin" } : applyModelFlags(base, args);
     if (index >= 0) models[index] = next;
     else models.push(next);
     overlay.doc = { ...overlay.doc, models };
@@ -752,7 +811,7 @@ async function addOrEdit(
       JSON.stringify({ modelRegistry: { action: sub, layer, path: saved.path, model: next } }),
     );
   else {
-    const verb = index >= 0 ? "Updated" : sub === "edit" ? "Saved an override for" : "Added";
+    const verb = sub === "pin" ? "Pinned" : sub === "unpin" ? "Unpinned" : index >= 0 ? "Updated" : sub === "edit" ? "Saved an override for" : "Added";
     out.line(`${verb} ${provider}/${id} in ${saved.path}`);
     out.line(`  ${describeOverlayModel(next)}`);
     if (sub === "add" && !isConnectVendor(provider))
@@ -784,8 +843,14 @@ async function removeModel(
       (model) => modelKey(model.provider, model.id) !== modelKey(provider, id),
     );
     const removed = kept.length < models.length;
+    const providers = overlay.doc.providers;
+    const own = providers && Object.hasOwn(providers, provider) ? providers[provider] : undefined;
     if (removed) overlay.doc = { ...overlay.doc, models: kept };
-    else {
+    if (own?.defaultModel === id) {
+      const { defaultModel: _removed, ...rest } = own;
+      overlay.doc = { ...overlay.doc, providers: { ...providers, [provider]: rest } };
+    }
+    if (!removed) {
       // Not an overlay entry here: a catalog model is hidden instead (it cannot be deleted from the catalog).
       const pattern = `${provider}/${id}`;
       const hide = overlay.doc.hide ?? [];
@@ -795,6 +860,16 @@ async function removeModel(
   });
   if (saved === undefined) return 1;
   const { provider, id } = saved;
+  const config = await import("./chat/config.js");
+  const registry = loadModelRegistry(locationOf(io));
+  try {
+    if (layer === "global") config.forgetChatModelChoice(config.userChatConfigPath(io.env), provider, id);
+    if (layer === "project" || !findOverlayModel(id, provider, registry))
+      config.forgetChatModelChoice(config.projectChatConfigPath(registry.projectRoot), provider, id);
+  } catch {
+    out.warn("Model list updated, but could not clear the saved choice. Check config.json syntax and permissions.");
+    return 1;
+  }
   if (saved.removed) {
     if (out.json)
       out.line(
@@ -1745,6 +1820,46 @@ function confirmProvider(args: readonly string[], io: ModelRegistryCommandIo, ou
   else out.line(`Confirmed: ${projectProviderLine(entry)}`);
   noteUntrustedProject("project", io, out);
   return 0;
+}
+
+interface ProviderRefresh {
+  readonly id: string;
+  readonly loaded?: number;
+  readonly error?: string;
+}
+
+/** Explicit refresh can target a trusted project service. A general refresh only writes the user's own file. */
+export async function refreshCustomModelProviders(io: ModelRegistryCommandIo, target?: string): Promise<ProviderRefresh[]> {
+  const ids = target ? [target] : loadModelRegistry(locationOf(io)).providers
+    .filter(provider => provider.layer === "global").map(provider => provider.id);
+  return Promise.all(ids.map(async (id) => {
+    let error = "";
+    const silent: Out = { json: true, line: () => undefined, warn: (text) => { error = text; } };
+    try {
+      const result = await discover(id, io, silent);
+      if (result) return { id, loaded: result.models };
+    } catch {
+      // Never print an exception that may contain request headers.
+    }
+    return { id, error: error || `Could not refresh ${id}. Check its URL, credentials and models.json permissions.` };
+  }));
+}
+
+async function refreshProviderCommand(args: readonly string[], io: ModelRegistryCommandIo, out: Out): Promise<number> {
+  const [id, extra] = positionals(args);
+  if (!id || extra || args.slice(1).some(arg => arg.startsWith("-") && arg !== "--json"))
+    throw new UsageError("Usage: omega models refresh <provider> [--json]");
+  const { modelListOffline } = await import("./connect/model-list-refresh.js");
+  if (modelListOffline(io.env ?? process.env)) {
+    out.warn("Offline mode: unset OMEGA_OFFLINE and OMEGA_MODELS_DEV_REFRESH to refresh.");
+    return 1;
+  }
+  const [result] = await refreshCustomModelProviders(io, id);
+  if (!result) return 1;
+  if (out.json) out.line(JSON.stringify({ modelRegistry: { action: "refresh", ...result } }));
+  else if (result.error) out.warn(result.error);
+  else out.line(`Loaded ${result.loaded} models from ${result.id}`);
+  return result.error ? 1 : 0;
 }
 
 interface DiscoverResult {

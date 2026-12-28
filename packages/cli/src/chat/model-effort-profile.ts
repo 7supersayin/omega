@@ -34,8 +34,12 @@ import {
   type ChatNativeReasoningEffort,
 } from "./operator-effort.js";
 
-/** The route a model is served on — enough to decide which effort levels and speed tiers reach the vendor. */
+import { findOverlayModel, loadModelRegistry, modelKey, type OverlayModel } from "../connect/model-registry-overlay.js";
+
+/** The route a model is served on, including its explicit capability override. */
 export interface ChatEffortRoute {
+  readonly overlay?: OverlayModel;
+  readonly customProvider?: boolean;
   readonly model: string;
   /** The provider id the request is routed by (often the model id itself). */
   readonly providerId?: string;
@@ -60,6 +64,12 @@ export function chatEffortRouteFor(input: {
 }): ChatEffortRoute {
   const env = input.env ?? process.env;
   const vendor = input.vendor?.trim().toLowerCase();
+  const registry = vendor ? loadModelRegistry({ env: env as NodeJS.ProcessEnv }) : undefined;
+  const custom = registry?.providers.find((entry) => entry.id === vendor);
+  const model = registry && findOverlayModel(input.model, vendor, registry);
+  const overlay = custom?.capabilities
+    ? { provider: custom.id, id: input.model, ...model, capabilities: { ...custom.capabilities, ...model?.capabilities } }
+    : model;
   const customBaseUrl =
     vendor === "anthropic"
       ? anthropicBaseUrlFromEnv(env) !== undefined
@@ -68,6 +78,8 @@ export function chatEffortRouteFor(input: {
         : false;
   return {
     model: input.model,
+    ...(custom ? { customProvider: true } : {}),
+    ...(overlay ? { overlay } : {}),
     ...(input.providerId !== undefined ? { providerId: input.providerId } : {}),
     ...(vendor !== undefined && vendor.length > 0 ? { vendor } : {}),
     ...(input.authMode !== undefined ? { authMode: input.authMode } : {}),
@@ -128,7 +140,10 @@ export interface ChatModelEffortProfile {
   readonly sendsWhenUnset: boolean;
   /** A short family name for receipts (`Claude 4.6`, `GPT-5.5`, `Gemini 3`). */
   readonly family: string;
-  readonly source: "codex-catalog" | "builtin";
+  readonly source: "codex-catalog" | "builtin" | "registry";
+  readonly configuredDefault?: ChatNativeReasoningEffort | "off";
+  readonly memoryKey?: string;
+  readonly sendsNone?: boolean;
   /** The fast tier this route offers, when it offers one. */
   readonly fast?: ChatFastTier;
   /** Why there are no levels, in words an operator can act on. Set exactly when `levels` is empty. */
@@ -138,7 +153,7 @@ export interface ChatModelEffortProfile {
 /** After the name of a model that cannot be told how much to think. */
 export const NO_LEVELS = "has no effort levels";
 
-const LADDER = CHAT_NATIVE_REASONING_EFFORTS;
+const LADDER: readonly ChatNativeReasoningEffort[] = ["minimal", ...CHAT_NATIVE_REASONING_EFFORTS];
 const BASIC: readonly ChatNativeReasoningEffort[] = ["low", "medium", "high"];
 const WITH_XHIGH: readonly ChatNativeReasoningEffort[] = ["low", "medium", "high", "xhigh"];
 const WITH_MAX_NO_XHIGH: readonly ChatNativeReasoningEffort[] = ["low", "medium", "high", "max"];
@@ -404,13 +419,45 @@ export function chatModelEffortProfile(route: ChatEffortRoute): ChatModelEffortP
       "the echo route answers without a model, so it has no reasoning to set",
     );
   }
-  const profile = levelsProfile(route, label);
+  const profile = registryProfile(route, levelsProfile(route, label));
   if (profile.fast !== undefined) return profile;
   // OpenAI's API takes priority for every model, reasoning or not, so the tier is the route's whether or not the
   // model takes an effort level.
   const fast =
     firstPartyRoute(route, "openai") && route.authMode === "apiKey" ? OPENAI_PRIORITY : undefined;
   return fast === undefined ? profile : { ...profile, fast };
+}
+
+/** A proxy can serve a different model under the same id. Only narrow a native provider's known ladder. */
+function registryProfile(route: ChatEffortRoute, base: ChatModelEffortProfile): ChatModelEffortProfile {
+  const entry = route.overlay;
+  if (!entry) return base;
+  const proxy = route.customProvider || route.customBaseUrl;
+  const memoryKey = modelKey(entry.provider, entry.id);
+  const declared = entry.capabilities?.reasoning;
+  const disabled = declared === false || entry.capabilities?.reasoningField === "none";
+  let levels = base.levels;
+  if (disabled) levels = [];
+  else if (Array.isArray(declared)) {
+    levels = LADDER.filter(level => declared.includes(level) && (proxy || base.levels.includes(level)));
+  } else if (proxy && !levels.length) {
+    if (declared === true) levels = BASIC;
+    else if (entry.defaultEffort && entry.defaultEffort !== "none") levels = [entry.defaultEffort];
+  }
+  const sendsNone = !disabled && !!proxy && Array.isArray(declared) && declared.includes("none");
+  const configuredDefault = disabled || entry.defaultEffort === "none" ? "off" : entry.defaultEffort;
+  if (levels.length === 0) {
+    return { ...noLevels(route.model, base.family, base.noLevelsReason ?? noLevelsOf(route.model)),
+      memoryKey, sendsNone, ...(configuredDefault === "off" ? { configuredDefault } : {}) };
+  }
+  return {
+    model: route.model, family: base.family === "model" ? entry.provider : base.family,
+    source: "registry", memoryKey, sendsNone, levels,
+    sendsWhenUnset: configuredDefault !== undefined || (!Array.isArray(declared) && base.sendsWhenUnset && base.levels.length > 0),
+    ...(base.fast ? { fast: base.fast } : {}),
+    ...(configuredDefault ? { configuredDefault } : {}),
+    ...(base.modelDefault && levels.includes(base.modelDefault) ? { modelDefault: base.modelDefault } : {}),
+  };
 }
 
 /** Built-in effort profile for gateway/hybrid reasoning families; stays unset until the operator chooses a level. */
@@ -557,14 +604,17 @@ export function resolveChatEffort(
   settings: ChatEffortSettings,
   profile: ChatModelEffortProfile,
 ): ResolvedChatEffort {
-  const remembered = settings.effortByModel?.[effortMemoryKey(profile.model)];
+  const key = profile.memoryKey ?? effortMemoryKey(profile.model);
+  const remembered = settings.effortByModel && Object.hasOwn(settings.effortByModel, key) ? settings.effortByModel[key] : undefined;
+  // A launch flag overrides defaults until the first in-chat selection, which starts per-model memory.
+  const preferred = settings.effortChosen && !settings.effortByModel ? undefined : profile.configuredDefault;
   // Low-effort steering wins over every model's memory; the legacy `fastMode` flag (also set by `/effort low`) only
   // where this model remembers nothing of its own.
   const steering =
-    settings.fastSteering === true || (settings.fastMode && remembered === undefined);
+    settings.fastSteering === true || (settings.fastMode && remembered === undefined && preferred === undefined);
   const requested: ChatNativeReasoningEffort | "off" = steering
     ? "low"
-    : (remembered ?? canonicalChatEffortSetting(settings.effort));
+    : (remembered ?? preferred ?? canonicalChatEffortSetting(settings.effort));
   const base = { profile, requested, remembered: remembered !== undefined && !steering };
   if (requested === "off" || profile.levels.length === 0)
     return { ...base, level: undefined, fellBack: false, modelDecides: false };
@@ -675,6 +725,7 @@ export function chatEffortProviderBindings(
 
 /** Plain words for each level, shown beside it in the `/effort` menu. */
 const LEVEL_GLOSS: Readonly<Record<ChatNativeReasoningEffort, string>> = {
+  minimal: "the smallest thinking budget",
   low: "quickest answers, least thinking",
   medium: "balanced thinking",
   high: "deeper thinking for harder work",
@@ -702,8 +753,8 @@ export function chatEffortMenuChoices(
 ): readonly ChatEffortMenuChoice[] {
   const resolved = resolveChatEffort(settings, profile);
   return [{
-    value: "off",
-    summary: `${resolved.requested === "off" ? "in use · " : ""}no reasoning; send no effort setting`,
+    value: profile.sendsNone ? "none" : "off",
+    summary: `${resolved.requested === "off" ? "in use · " : ""}${profile.sendsNone ? "disable reasoning" : "no reasoning; send no effort setting"}`,
   }, ...profile.levels.map((level) => {
     const marks = [
       ...(level === resolved.level ? ["in use"] : []),
@@ -768,7 +819,7 @@ export const noLevelsOf = (model: string): string => `${model} ${NO_LEVELS}, so 
 /** One line on what is sent: the level, why (remembered, fallback), or that the model decides. */
 export function describeResolvedEffort(resolved: ResolvedChatEffort, kept: string): string {
   if (resolved.requested === "off") {
-    return `reasoning off: no effort is sent to ${resolved.profile.model}`;
+    return resolved.profile.sendsNone ? `reasoning off: sending none to ${resolved.profile.model}` : `reasoning off: no effort is sent to ${resolved.profile.model}`;
   }
   if (resolved.level === undefined) {
     if (resolved.modelDecides) {

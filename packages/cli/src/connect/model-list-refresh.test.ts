@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -111,6 +111,36 @@ afterEach(() => {
 });
 
 describe("refreshModelList: merge", () => {
+  it("refreshes a saved proxy only on manual requests and keeps edits to rediscovered models", async () => {
+    const dir = home();
+    try {
+      const baseUrl = "http://127.0.0.1:8317/v1";
+      const file = path.join(dir, "models.json");
+      const model = { id: "alpha", provider: "localproxy", defaultEffort: "low", pinned: true };
+      writeFileSync(file, JSON.stringify({
+        providers: { localproxy: { baseUrl, auth: { env: "LOCAL_PROXY_KEY" } } }, models: [model],
+      }));
+      const net = fakeNetwork({});
+      const env = { OMEGA_HOME: dir, LOCAL_PROXY_KEY: "fixture-proxy-key" };
+      let reads = 0;
+      const fetch: typeof globalThis.fetch = async (url, init) => {
+        if (String(url) !== baseUrl + "/models") return net.fetch(url, init);
+        reads++;
+        expect(new Headers(init?.headers).get("authorization")).toBe("Bearer fixture-proxy-key");
+        return Response.json({ data: [{ id: "alpha" }, { id: "beta" }] });
+      };
+      await refreshModelList({ env, fetch, trigger: "startup" });
+      expect(reads).toBe(0);
+      const result = await refreshModelList({ env, fetch, trigger: "manual" });
+      expect(reads).toBe(1);
+      expect(formatModelListRefresh(result)).toContain("Loaded 2 models from localproxy");
+      expect(JSON.parse(readFileSync(file, "utf8")).models).toEqual([model, { provider: "localproxy", id: "beta" }]);
+      expect(JSON.stringify(net.calls)).not.toContain(env.LOCAL_PROXY_KEY);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("keeps provider-reported context limits with the model-list cache", async () => {
     const dir = home();
     const net = fakeNetwork({

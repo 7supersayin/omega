@@ -3,7 +3,7 @@
  * takes come from its effort profile (`model-effort-profile.ts`), and a level it lacks falls back to its
  * closest lower rung.
  */
-export type ChatNativeReasoningEffort = "low" | "medium" | "high" | "xhigh" | "max";
+export type ChatNativeReasoningEffort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 export type ChatEffortAlias = "fast" | "balanced" | "deep" | "auto" | "ultracode";
 /** Explicitly disable provider reasoning. The request wrapper maps this to an empty effort field. */
 export type ChatEffortMode = ChatNativeReasoningEffort | ChatEffortAlias | "off";
@@ -15,6 +15,8 @@ export function normalizeChatEffortMode(value: string): ChatNativeReasoningEffor
     case "off":
     case "none":
       return "off";
+    case "minimal":
+      return "minimal";
     case "low":
     case "fast":
       return "low";
@@ -59,9 +61,9 @@ export function effectiveChatEffort(input: {
 }
 
 export const CHAT_EFFORT_ARGUMENT_SPEC = {
-  valid: ["off", "none", "low", "medium", "high", "xhigh", "max", "fast", "balanced", "deep", "--json"] as const,
+  valid: ["off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "fast", "balanced", "deep", "--json"] as const,
   examples: ["/effort", "/effort off", "/effort high", "/effort max", "/effort xhigh --json"] as const,
-  expected: "expected off|low|medium|high|xhigh|max"
+  expected: "expected off|none|minimal|low|medium|high|xhigh|max"
 };
 
 // ── W2-18: HUD effort chip · alt+, / alt+. stepping · budget amber ────────────────────────────────
@@ -79,6 +81,7 @@ export const CHAT_EFFORT_ARGUMENT_SPEC = {
  * projected turn ⇒ amber sooner), which is exactly the signal the operator needs.
  */
 export const EFFORT_COST_WEIGHT: Readonly<Record<ChatNativeReasoningEffort, number>> = {
+  minimal: 0.25,
   low: 0.5,
   medium: 1,
   high: 2,

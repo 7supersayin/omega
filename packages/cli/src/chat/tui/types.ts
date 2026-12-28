@@ -261,6 +261,7 @@ export interface TuiStatus {
   readonly effortLevels?: readonly string[] | undefined;
   /** True when `/effort off` is available; it suppresses provider reasoning even on models with no native ladder. */
   readonly effortOff?: boolean | undefined;
+  readonly effortSendsNone?: boolean | undefined;
   /** True when no level is sent and the model runs on its own default until one is picked. */
   readonly effortModelDecides?: boolean | undefined;
   /**

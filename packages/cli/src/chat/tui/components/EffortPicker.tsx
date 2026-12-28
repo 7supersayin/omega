@@ -51,7 +51,7 @@ export function EffortPicker({
           words: WORDS[value] ?? `${value.slice(0, 1).toUpperCase()}${value.slice(1)}`,
           more:
             value === "off" ? "answers without thinking first" : summary.replace("in use · ", ""),
-          isNow: value === current,
+          isNow: value === current || (value === "none" && current === "off"),
         })),
       ]}
       marked={current ?? MODEL_DECIDES}

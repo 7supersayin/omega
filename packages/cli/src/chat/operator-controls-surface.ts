@@ -94,7 +94,7 @@ export function createOperatorControlSlashCommands<Ctx>(
     },
     {
       name: "/effort",
-      summary: "show or set reasoning effort for this model - /effort [low|medium|high|xhigh|max]",
+      summary: "show or set reasoning effort for this model - /effort [off|none|minimal|low|medium|high|xhigh|max]",
       acceptsArgs: true,
       source: "builtin",
       run: (line) => runEffortCommand(input, line)

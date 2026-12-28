@@ -40,6 +40,7 @@ import {
 export function statusEffortTag(status: Pick<TuiStatus, "effort" | "effortLevels" | "effortModelDecides">): string | undefined {
   if (status.effortLevels === undefined || status.effortLevels.length === 0 || status.effortModelDecides === true) return undefined;
   const effort = (status.effort ?? "").trim().toLowerCase();
+  if (effort === "off") return "off";
   return effort.length === 0 || !status.effortLevels.includes(effort) ? undefined : effort;
 }
 

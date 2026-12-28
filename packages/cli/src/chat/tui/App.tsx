@@ -1218,7 +1218,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const [signInAgain, setSignInAgain] = useState<string | undefined>(undefined); // the connected tool that wants it
   const [signsInLater, setSignsInLater] = useState(false);
   const [signInSays, setSignInSays] = useState<TuiMessage | undefined>(undefined); // what is said about it, once no card can take the keys that it names
-  const sessionVendorRef = useRef<string | undefined>(undefined); const [providerKeyPrompt, setProviderKeyPrompt] = useState<{ readonly provider: string; readonly prompt: string; readonly optional: boolean } | undefined>(undefined); const [registryAsks, setRegistryAsks] = useState<string | undefined>(undefined); const modelRegistrySlash = useRef(createModelRegistrySlash(() => ({ asks: setRegistryAsks, echo: (text) => dispatch({ type: "localEcho", text }), say: (text) => dispatch({ type: "system", text: safeTuiText(text) }), requestSecret: (prompt, provider, optional = false) => setProviderKeyPrompt({ provider: provider ?? sessionVendorRef.current ?? "provider", prompt, optional }), run: (argv, stdin) => runModelRegistryArgv(argv, { env: env ?? process.env, ...(workspaceRoot !== undefined ? { cwd: workspaceRoot } : {}), ...(sessionVendorRef.current !== undefined ? { sessionProvider: sessionVendorRef.current } : {}), ...(stdin !== undefined ? { stdin } : {}) }) }))).current; // `/model add`, `/models import`, `/provider add`: inline prompts; the next line answers
+  const sessionVendorRef = useRef<string | undefined>(undefined); const [providerKeyPrompt, setProviderKeyPrompt] = useState<{ readonly provider: string; readonly prompt: string; readonly optional: boolean } | undefined>(undefined); const [registryAsks, setRegistryAsks] = useState<string | undefined>(undefined); const modelRegistrySlash = useRef(createModelRegistrySlash(() => ({ asks: setRegistryAsks, echo: (text) => dispatch({ type: "localEcho", text }), say: (text) => dispatch({ type: "system", text: safeTuiText(text) }), requestSecret: (prompt, provider, optional = false) => setProviderKeyPrompt({ provider: provider ?? sessionVendorRef.current ?? "provider", prompt, optional }), run: (argv, stdin) => runModelRegistryArgv(argv, { env: env ?? process.env, ...(workspaceRoot !== undefined ? { cwd: workspaceRoot } : {}), ...(sessionVendorRef.current !== undefined ? { sessionProvider: sessionVendorRef.current } : {}), ...(stdin !== undefined ? { stdin } : {}) }).then((receipt) => { controller.refreshModelOptions?.(); return receipt; }) }))).current; // `/model add`, `/models import`, `/provider add`: inline prompts; the next line answers
   const [commandNames, setCommandNames] = useState<readonly string[]>([]);
   const [commandEntries, setCommandEntries] = useState<readonly TuiSlashCommandInfo[]>([]);
   // OT-FIX-TUI-1-d: the maintainer commands and their aliases, in both settings (the lists offer them only with OMEGA_MAINTAINER=1); Enter runs them as typed.
@@ -5533,7 +5533,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       help: () => { setHelpAsList(true); setQuickHelpOpen(true); },
       trust: (reset) => { dispatch({ type: "localEcho", text: line }); runTrustCommand(reset); },
       modelPicker: (query) => {
-        if (isModelListRefreshQuery(query)) { dispatch({ type: "localEcho", text: line }); void runModelListRefresh(dispatch, () => controller.refreshModelOptions?.()); return; } // `/model refresh`, `/models refresh`
+        if (isModelListRefreshQuery(query)) { dispatch({ type: "localEcho", text: line }); void runModelListRefresh(dispatch, () => controller.refreshModelOptions?.(), env); return; } // `/model refresh`, `/models refresh`
         const autoArg = parseAutoModelArgument(query);
         if (autoArg !== undefined) {
           dispatch({ type: "localEcho", text: line });
@@ -8199,12 +8199,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
             modelListBehindRef.current = true;
             setAuthOverlayOpen(true);
           }}
-          onRefresh={() => runModelListRefresh(dispatch, () => controller.refreshModelOptions?.(), async () => {
-            // The list of an own service is a saved one: here it is asked for the models it got since. A project's file is not written to.
-            const { ownServicesOf, readListsOf } = await import("./ask-own-services.js");
-            const host = { ...(env !== undefined ? { env } : {}), ...(workspaceRoot !== undefined ? { cwd: workspaceRoot } : {}) };
-            await readListsOf(ownServicesOf(controller.modelOptionsNow?.() ?? state.modelOptions, host, { isOwnFile: true }), host);
-          })}
+          onRefresh={() => runModelListRefresh(dispatch, () => controller.refreshModelOptions?.(), env)}
           // F31 / F26 — Enter on the model in use, or Esc, changes nothing: no rebind, no "saved for this project"
           // write. Enter says so in one line, Esc leaves nothing behind. The list of a new account takes the model also when it is in use already, and Esc
           // goes one step back there: to the ways to connect, or to the whole list where the company was picked in it.
@@ -9170,16 +9165,15 @@ function isModelListRefreshQuery(query: string | undefined): boolean {
  * refresh row; never rejects. `afterRefresh` re-reads the picker's provider rows (a local Ollama it found);
  * it runs only after a refresh that reached the network, so OMEGA_OFFLINE=1 sends no request from here either.
  */
-function runModelListRefresh(dispatch: (event: TuiEvent) => void, afterRefresh?: () => void, askOwnServices?: () => Promise<void>): Promise<string> {
+function runModelListRefresh(dispatch: (event: TuiEvent) => void, afterRefresh?: () => void, env?: NodeJS.ProcessEnv): Promise<string> {
   dispatch({ type: "system", text: "refreshing the model list…" });
   return loadModelListRefresh()
     .then(async (m) => {
-      const result = await m.refreshModelList({ trigger: "manual" });
+      const result = await m.refreshModelList({ trigger: "manual", env: env ?? process.env });
       return { text: m.formatModelListRefresh(result), reachedNetwork: result.status === "refreshed" || result.status === "failed" };
     })
     .catch(() => ({ text: "model list refresh failed: kept the previous list.", reachedNetwork: false }))
     .then(async ({ text, reachedNetwork }) => {
-      if (reachedNetwork) await askOwnServices?.().catch(() => undefined);
       dispatch({ type: "system", text });
       if (reachedNetwork) afterRefresh?.();
       return text;

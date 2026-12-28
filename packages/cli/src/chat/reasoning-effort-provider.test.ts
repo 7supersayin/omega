@@ -188,3 +188,21 @@ describe("chat reasoning effort provider", () => {
     }
   });
 });
+
+it("fits explicit internal requests too, and suppresses a launch override when the proxy disables reasoning", async () => {
+  const inner = new CapturingProvider("custom");
+  let enabled = true;
+  const wrapper = createChatReasoningEffortProvider(inner, {
+    getModel: () => "custom",
+    getEffort: () => "max",
+    getExplicitWireEffort: () => "max",
+    getRoute: () => ({
+      customProvider: true,
+      overlay: { provider: "proxy", id: "custom", capabilities: {reasoning: enabled ? ["minimal", "low"] : false} },
+    }),
+  });
+  await wrapper.generate({...baseRequest, reasoningEffort:"xhigh"});
+  enabled = false;
+  await wrapper.generate(baseRequest);
+  expect(inner.requests.map(item => item.reasoningEffort)).toEqual(["low", ""]);
+});

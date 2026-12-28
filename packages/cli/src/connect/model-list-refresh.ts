@@ -119,6 +119,7 @@ export interface ModelListRefreshResult {
   /** Model ids this refresh added, per vendor (only from sources that had answered before). */
   readonly added: Readonly<Partial<Record<ConnectVendor, readonly string[]>>>;
   readonly addedCount: number;
+  readonly custom?: readonly { readonly id: string; readonly loaded?: number; readonly error?: string }[];
   readonly sources: readonly ModelListSourceResult[];
   /** When the lists in use were last checked against the network (ms epoch), if ever. */
   readonly checkedAt?: number;
@@ -241,7 +242,11 @@ async function runRefresh(options: RefreshModelListOptions): Promise<ModelListRe
 
   const plans = await planProviderListings(env, dir, trigger);
   // Every source in parallel; each settles on its own and none can reject (both callees never throw).
-  const [modelsDev, providerResults] = await Promise.all([
+  const [custom, modelsDev, providerResults] = await Promise.all([
+    trigger === "manual"
+      ? import("../models-registry-command.js").then(({ refreshCustomModelProviders }) =>
+          refreshCustomModelProviders({ env, fetch: fetchImpl })).catch(() => [{ id: "custom", error: "Check models.json and try again." }])
+      : [],
     refreshModelsDev(env, dir, fetchImpl),
     Promise.all(
       plans.map(async ({ vendor, plan }) => ({
@@ -313,7 +318,7 @@ async function runRefresh(options: RefreshModelListOptions): Promise<ModelListRe
   }
   setProviderListedModels(providers, nextFirstSeen, limits);
 
-  const anyOk = sources.some((source) => source.status === "ok");
+  const anyOk = custom.some(entry => !entry.error) || sources.some((source) => source.status === "ok");
   await writeModelListCache(dir, {
     version: 1,
     checkedAt: stamp,
@@ -322,7 +327,7 @@ async function runRefresh(options: RefreshModelListOptions): Promise<ModelListRe
     baselined: [...baselined].sort(),
     firstSeen: nextFirstSeen,
   });
-  return { status: anyOk ? "refreshed" : "failed", added, addedCount, sources, checkedAt: stamp };
+  return { status: anyOk ? "refreshed" : "failed", added, addedCount, sources, ...(custom.length ? { custom } : {}), checkedAt: stamp };
 }
 
 /** Load the cached lists into memory without any request (for `omega models` and tests). Never throws. */
@@ -842,6 +847,7 @@ export function formatModelListRefresh(result: ModelListRefreshResult): string {
         : "model list updated: +0 new",
     );
   }
+  for (const item of result.custom ?? []) lines.push(item.error ?? `Loaded ${item.loaded} models from ${item.id}`);
   const parts = result.sources.map((source) => {
     if (source.status === "ok") return `${source.source} ok`;
     if (source.status === "skipped")

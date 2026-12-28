@@ -683,3 +683,39 @@ describe("the wire value matches the previous resolver except where a vendor rej
     },
   );
 });
+
+describe("model registry effort constraints", () => {
+  const proxy = chatModelEffortProfile({
+    model: "shared",
+    vendor: "proxy",
+    customProvider: true,
+    overlay: {
+      id: "shared", provider: "proxy", defaultEffort: "minimal",
+      capabilities: { reasoning: ["none", "minimal", "medium", "xhigh"] },
+    },
+  });
+
+  it("lists the provider's choices in order and restores a saved minimal default", () => {
+    expect(chatEffortMenuChoices(settings(), proxy).map(row => row.value)).toEqual(["none", "minimal", "medium", "xhigh"]);
+    expect(resolveChatEffort(settings(), proxy)).toMatchObject({ level: "minimal", modelDecides: false });
+  });
+
+  it("separates model memories across providers and gives explicit launch effort precedence", () => {
+    const effortByModel = { "other/shared": "xhigh", "proxy/shared": "off" } as const;
+    expect(resolveChatEffort(settings({effortByModel}), proxy)).toMatchObject({requested: "off", level: undefined, remembered: true});
+    expect(resolveChatEffort(settings({effortByModel: {"other/shared":"medium"}}), proxy).level).toBe("minimal");
+    expect(resolveChatEffort(settings({effortChosen:true, effort:"max"}), proxy)).toMatchObject({level:"xhigh", fellBack:true});
+  });
+
+  it.each([["minimal","minimal"],["low","minimal"],["medium","medium"],["high","medium"],["xhigh","xhigh"],["max","xhigh"]] as const)(
+    "fits %s to %s on a sparse proxy ladder", (requested, expected) => {
+      expect(fitEffortToProfile(requested, proxy)?.level).toBe(expected);
+    },
+  );
+
+  it("never expands a native provider's ladder or re-enables an explicitly disabled wire field", () => {
+    const overlay = {id:"claude-opus-4-6", provider:"anthropic", capabilities:{reasoning:["minimal","high","xhigh"] as const}};
+    expect(levels(overlay.id, { vendor:"anthropic", overlay })).toEqual(["high"]);
+    expect(levels(overlay.id, { customProvider:true, overlay:{...overlay, capabilities:{reasoningField:"none",reasoning:true}} })).toEqual([]);
+  });
+});

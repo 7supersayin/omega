@@ -246,6 +246,7 @@ export interface StatusForPerson {
   readonly hasTeam?: boolean;
   /** The model has effort levels. Absent: nobody asked, and the level is named. */
   readonly hasEffort?: boolean;
+  readonly effortLabel?: string | undefined;
   /** Whose account answers, and whether it is a sign-in or a key. */
   readonly account?:
     | {
@@ -311,7 +312,7 @@ function modelRows(status: ChatSessionStatus): readonly string[] {
     return [named("Model", "none connected, a stand-in answers · /login connects one")];
   const typed = formatChatModelLabel(model, requestedModelName(model, status.requestedModel));
   const name = typed === model ? modelSaid(model) : typed;
-  const effort = forPerson?.hasEffort === false ? "" : `, ${effectiveChatEffort(operator)} effort`;
+  const effort = forPerson?.hasEffort === false ? "" : `, ${forPerson?.effortLabel ?? effectiveChatEffort(operator)} effort`;
   return [
     named("Model", `${name}${effort}`),
     named("Account", accountWords(forPerson?.account, provider)),

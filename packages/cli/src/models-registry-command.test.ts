@@ -573,3 +573,46 @@ describe("the existing commands show the overlay", () => {
     expect(out.split("\n")).not.toContain("  gpt-4o");
   });
 });
+
+describe("saved model choices", () => {
+  it("keeps a pin and unrelated settings on edit, then drops only matching defaults on removal", async () => {
+    const file = path.join(home,"config.json");
+    writeFileSync(file, JSON.stringify({chat:{thinking:"minimal"}, theme:"dark"}));
+    expect((await models(["add","openai/alpha","--reasoning","low,high","--default-effort","high"])).code).toBe(0);
+    expect((await models(["pin","openai/alpha"])).code).toBe(0);
+    expect((await models(["edit","openai/alpha","--reasoning","minimal,low"])).code).toBe(0);
+    expect(globalFile().models[0]).toMatchObject({pinned:true,capabilities:{reasoning:["minimal","low"]}});
+    expect(globalFile().models[0]).not.toHaveProperty("defaultEffort");
+    expect((await models(["default","openai/alpha"])).code).toBe(0);
+    expect((await models(["remove","anthropic/alpha"])).code).toBe(0);
+    expect(JSON.parse(readFileSync(file,"utf8")).chat).toMatchObject({backend:"openai", model:"alpha"});
+    expect((await models(["remove","openai/alpha"])).code).toBe(0);
+    expect(JSON.parse(readFileSync(file,"utf8"))).toEqual({chat:{thinking:"minimal"},theme:"dark"});
+    expect(globalFile().models ?? []).toEqual([]);
+  });
+
+  it("rejects invalid defaults without replacing the previous model, and supports unpin and reset", async () => {
+    expect((await models(["add","openai/example","--reasoning","minimal,high","--default-effort","minimal"])).code).toBe(0);
+    expect((await models(["edit","openai/example","--default-effort","max"])).code).toBe(2);
+    expect(globalFile().models[0].defaultEffort).toBe("minimal");
+    expect((await models(["pin","openai/example"])).code).toBe(0);
+    expect((await models(["unpin","openai/example"])).code).toBe(0);
+    expect((await models(["edit","openai/example","--default-effort","reset"])).code).toBe(0);
+    expect(globalFile().models[0].pinned).toBe(false);
+    expect(globalFile().models[0]).not.toHaveProperty("defaultEffort");
+    expect((await models(["default","openai/not-an-existing-model"])).code).toBe(2);
+  });
+
+  it("keeps the last successful list and reports a failed refresh without disclosing the credential", async () => {
+    env.PROXY_KEY = KEY;
+    writeFileSync(path.join(home,"models.json"),JSON.stringify({
+      providers:{proxy:{baseUrl:"http://127.0.0.1:8317/v1",auth:{env:"PROXY_KEY"}}},
+      models:[{provider:"proxy",id:"alpha",pinned:true}],
+    }));
+    const result = await models(["refresh","proxy"], { fetch:async () => new Response(KEY, {status:401}) });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("401");
+    expect(result.err).not.toContain(KEY);
+    expect(globalFile().models).toEqual([{provider:"proxy",id:"alpha",pinned:true}]);
+  });
+});

@@ -1220,7 +1220,10 @@ omega models list --provider my-vllm
 | --- | --- |
 | `omega models add <id> --provider <id>` | Adds a model. `--context` and `--max-output` take tokens (`200000`, `200k`, `1m`); `--input-price` and `--output-price` take USD per 1M tokens, and without them the price shows as unknown. `--tools`, `--vision`, `--reasoning low,high,max`, `--fast-variant <id>`, `--fast-tier <tier>` and `--default-effort <level>` set capabilities. |
 | `omega models edit <id>` | Changes the same fields; on a catalog model it writes an entry that changes only those. `--price-unknown` drops a price; `--compact-at`, `--compact-forecast`, `--compact-strategy` and `--keep-recent` set the model's compaction. |
-| `omega models remove <id>` | Deletes an entry you added. A catalog model cannot be deleted, so it is hidden. `omega models hide` and `unhide` take `provider/model` or a pattern with `*`. |
+| `omega models refresh [provider]` | Refresh the connected catalogs and your saved custom providers, or name one custom provider to request only its `/models` endpoint. The TUI equivalents are `/model refresh` and `/model refresh <provider>`. |
+| `omega models pin <provider/model>`, `unpin <provider/model>` | Put a favorite below the active model and above recent models. Use `/model pin` or `/model unpin` in the TUI. |
+| `omega models default <provider/model>` | Choose the model for new chats. Use `--project` for this folder only. In the TUI, `/model default` saves a choice; `/model` switches the current chat. |
+| `omega models remove <id>` | Deletes an entry you added, its pin and matching saved choices. A catalog model cannot be deleted, so it is hidden. `omega models hide` and `unhide` take `provider/model` or a pattern with `*`. |
 | `omega models import <url\|file>` | Reads an OpenAI-compatible `/v1/models` list (vLLM's `max_model_len` becomes the window), OpenRouter's `/api/v1/models` (per-token prices become per-1M), models.dev's `api.json` or LiteLLM's `model_prices_and_context_window.json` (pick one of their providers with `--source-provider`). `--format`, `--provider`, `--only <glob>` and `--dry-run` are optional. A URL must be `https://`; nothing is sent with it, at most 32 MB is read, and only JSON is parsed. A redirect is followed at most 3 times, never from a remote host to this machine or a private network address. |
 | `omega models show <id>`, `validate`, `compaction` | Print an entry, check both files, show or set the compaction settings. |
 | `omega providers add --openai-compatible <base-url>` | Adds a provider. `--auth-env NAME` records the variable that holds the key; `--key-stdin` stores a piped key in the secret store and records only its account id; `--keyless` sends none (the default for a `localhost` URL). `--header Name=Value` or `Name=env:VAR` adds a header. `--default-model <id>` (or `--model <id>`) names the model to begin with. `--discover` lists its `/models` with its own key; a remote provider's redirect to this machine or a private network address is not followed. `--id` may not be a built-in vendor or `gateway`, `vertex`, `echo`, `injected` or `claude-code`. |
@@ -1228,6 +1231,22 @@ omega models list --provider my-vllm
 | `omega providers discover <id>`, `list`, `remove <id>` | Discover again later (a provider saved without a model, because its server did not run or was slow, is asked again when a chat starts; if it names none, the chat asks you which model it has); list custom providers after your accounts; remove one with its models and the key `--key-stdin` stored (with `--project`, no stored key is deleted). |
 | `/model add`, `/model edit`, `/models import`, `/provider add` (TUI) | Run the same commands. `/provider add` alone asks for an address and a key (never shown), and lists the models of the service. Without their arguments they ask for each value in turn; a slash command or `cancel` stops. `/provider add` asks for the name of the variable that holds the key, never the key. `/model edit`, `show` and `remove` without `--provider` act on the model of the provider the chat runs on; on the gateway, Vertex or `echo` they ask you to name one (`--provider <id>` or `<provider>/<model>`). |
 | `--project`, `--json` | Write the project's `.omega/models.json`, which applies once the folder is trusted (`/trust`) and wins over the global file, except that [it cannot change your own providers or use your keys](../reference/configuration.md#what-a-project-may-set); print a receipt. `--project` does not take `--key-stdin`. |
+
+For a local OpenAI-compatible proxy, use the base URL through `/v1`, without `/models`. If the proxy needs a key, use `--auth-env CLIPROXY_API_KEY` instead of `--keyless`.
+
+```sh
+omega providers add --id myproxy --openai-compatible http://127.0.0.1:8317/v1 --keyless
+omega models refresh myproxy
+omega models edit myproxy/example --reasoning none,minimal,low,high --default-effort low
+```
+
+Replace `example` with an ID the server returns. The editable model entry in `~/.omega/models.json` looks like this:
+
+```json
+{"provider":"myproxy","id":"example","capabilities":{"reasoning":["none","minimal","low","high"]},"defaultEffort":"low"}
+```
+
+Use `/effort` to see the current model's levels. A selection lasts for that model in this chat. On a switch, an unavailable level falls back to the closest lower level, or the lowest available one. `off` and `none` disable reasoning: Omega sends `none` only when the proxy declares it, otherwise it omits the setting. Use `--reasoning-field reasoning` for a nested effort object, `reasoning_effort` for a flat field, or `none` to omit the field. Clear a saved model preference with `--default-effort reset`. Set `"thinking": "medium"` in the chat config for a general default.
 
 <details><summary>Source</summary>
 

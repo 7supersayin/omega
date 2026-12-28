@@ -177,6 +177,7 @@ export interface OverlayModel {
   readonly pricing?: OverlayPricing;
   readonly capabilities?: OverlayCapabilities;
   readonly defaultEffort?: ReasoningEffort;
+  readonly pinned?: boolean;
   readonly hidden?: boolean;
   readonly compaction?: CompactionSettings;
 }
@@ -683,6 +684,7 @@ function validateModel(raw: unknown, at: string, errors: string[]): OverlayModel
       "pricing",
       "capabilities",
       "defaultEffort",
+      "pinned",
       "hidden",
       "compaction",
     ],
@@ -730,6 +732,9 @@ function validateModel(raw: unknown, at: string, errors: string[]): OverlayModel
   ) {
     errors.push(`${at}.defaultEffort: must be one of ${REASONING_EFFORTS.join(", ")}`);
   }
+  const pinned = own(raw, "pinned");
+  if (pinned !== undefined && typeof pinned !== "boolean")
+    errors.push(`${at}.pinned: must be true or false`);
   const hidden = own(raw, "hidden");
   if (hidden !== undefined && typeof hidden !== "boolean")
     errors.push(`${at}.hidden: must be true or false`);
@@ -746,6 +751,7 @@ function validateModel(raw: unknown, at: string, errors: string[]): OverlayModel
     ...(typeof defaultEffort === "string"
       ? { defaultEffort: defaultEffort as ReasoningEffort }
       : {}),
+    ...(typeof pinned === "boolean" ? { pinned } : {}),
     ...(typeof hidden === "boolean" ? { hidden } : {}),
     ...(compaction !== undefined ? { compaction } : {}),
   };
@@ -891,7 +897,7 @@ export function overlayDirectory(
 function statKey(file: string): string {
   try {
     const stat = statSync(file);
-    return `${stat.ino}:${stat.size}:${stat.mtimeMs}`;
+    return `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
   } catch {
     return "-";
   }

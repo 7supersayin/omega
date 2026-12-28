@@ -52,8 +52,9 @@ function isConnectVendor(vendor: string): vendor is ConnectVendor {
 export function catalogModelsForVendor(
   vendor: string,
   authMode?: "oauth" | "apiKey",
+  env: NodeJS.ProcessEnv = process.env,
 ): readonly string[] {
-  const registry = loadModelRegistry();
+  const registry = loadModelRegistry({ env });
   if (vendor === "claude-code") {
     const aliasIds = modelAliasNames("anthropic").map((name) =>
       canonicalizeModelAlias("anthropic", name),
@@ -93,6 +94,7 @@ export function modelsForVendor(
   vendor: string,
   defaultModel: string,
   authMode?: "oauth" | "apiKey",
+  env: NodeJS.ProcessEnv = process.env,
 ): readonly string[] {
   // A local server (Ollama, LM Studio) that a probe found lists the models it really has installed
   // (connect/local-server-probe.ts), not a profile default it may not have.
@@ -109,7 +111,7 @@ export function modelsForVendor(
   const ordered = [
     defaultModel,
     profileDefault,
-    ...catalogModelsForVendor(vendor, authMode),
+    ...catalogModelsForVendor(vendor, authMode, env),
   ].filter((m) => m.length > 0);
   return [...new Set(ordered), CUSTOM_MODEL_ENTRY];
 }
@@ -200,7 +202,7 @@ export function modelRowsForVendor(
     return check.allowed ? undefined : check.reason;
   };
   const listed = providerConfigured ? ofTheAccount.get(vendor) : undefined;
-  const ids = listed !== undefined ? [...listed, CUSTOM_MODEL_ENTRY] : modelsForVendor(vendor, defaultModel, authMode);
+  const ids = listed !== undefined ? [...listed, CUSTOM_MODEL_ENTRY] : modelsForVendor(vendor, defaultModel, authMode, env);
   return ids.map((id) => {
     const policyReason = isCustomModelEntry(id) ? undefined : managedPolicyReason(id);
     if (isCustomModelEntry(id)) {
