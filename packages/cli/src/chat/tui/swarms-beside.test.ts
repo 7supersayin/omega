@@ -2,9 +2,10 @@
  * Swarms that go on beside the full-screen chat. The model is a script, and its agents wait at gates, so a test sees who works
  * at the same time. What such a swarm may do is in `swarms-beside-rights.test.ts`.
  */
-import type { ToolResult } from "@omega/core";
+import type { JsonObject, ToolDefinition, ToolExecutionContext, ToolResult } from "@omega/core";
 import { afterEach, describe, expect, it } from "vitest";
-import { swarmCallSignature } from "../swarm-beside.js";
+import { SwarmsBeside, swarmCallSignature, wiringBeside, type BesideTheChat } from "../swarm-beside.js";
+import type { ChatDelegateSocietyWiring } from "../delegate-society-wiring.js";
 import { openSwarmChat, type SwarmChat, swarmCall, textOf } from "./swarm-chat.test-helper.js";
 import { sumOf } from "./agent-groups.js";
 import { RowsBelow } from "./rows-below.js";
@@ -370,4 +371,125 @@ describe("swarms beside the chat", () => {
     // Both swarms ran: 2 initial agents + 2 distinct follow-up agents = 4 agent calls total.
     expect(chat.model.agents).toHaveLength(4);
   }, 60_000);
+
+  it("does not replay a cached writing swarm when newFolder or assigned file paths differ", async () => {
+    const alphaCall: JsonObject = {
+      task: "scaffold starter app",
+      newFolder: "alpha",
+      children: [{ goal: "create entry", role: "implement", files: ["index.html"] }],
+    };
+    const betaCall: JsonObject = {
+      task: "scaffold starter app",
+      newFolder: "beta",
+      children: [{ goal: "create entry", role: "implement", files: ["index.html"] }],
+    };
+
+    // Signature distinguishes newFolder, folder, targetFolder, and resolved allowedFiles.
+    expect(swarmCallSignature(alphaCall)).not.toBe(swarmCallSignature(betaCall));
+    expect(
+      swarmCallSignature(
+        { task: "scaffold starter app", folder: "alpha", children: [{ goal: "create entry", role: "implement", files: ["index.html"] }] },
+      ),
+    ).not.toBe(
+      swarmCallSignature(
+        { task: "scaffold starter app", folder: "beta", children: [{ goal: "create entry", role: "implement", files: ["index.html"] }] },
+      ),
+    );
+    expect(
+      swarmCallSignature(alphaCall, { targetFolder: "/ws/alpha", allowedFiles: ["/ws/alpha/index.html"] }),
+    ).not.toBe(
+      swarmCallSignature(alphaCall, { targetFolder: "/ws/beta", allowedFiles: ["/ws/beta/index.html"] }),
+    );
+
+    // End-to-end SwarmsBeside cache check: completing writing swarm for `alpha` must never replay for `beta`.
+    const beside = new SwarmsBeside();
+    const executions: string[] = [];
+    const lanes: Promise<unknown>[] = [];
+    let swarmsEndedTurn = false;
+    let laneSeq = 0;
+
+    const besideChat: BesideTheChat = {
+      mayBegin: () => true,
+      isSwarmsEndedTurn: () => swarmsEndedTurn,
+      start: async (spec) => {
+        const id = `lane-${(laneSeq += 1)}`;
+        const controller = new AbortController();
+        lanes.push(spec.run({ taskId: id, signal: controller.signal, update: () => {}, checkpoint: async () => {}, notify: () => {} }));
+        return { ok: true, id };
+      },
+      isLimited: () => false,
+      asWorkOf: (_chat, work) => work(),
+      place: () => "/ws",
+      level: () => "full-access",
+      isTrusted: () => true,
+      keepers: () => [],
+      reads: () => ({ hasRead: false }),
+      results: { add: () => {} },
+    };
+
+    const writingWiring = {
+      beside: () => besideChat,
+      memberBinding: () => ({
+        sessionId: "writing-session",
+        tools: [],
+        writing: {
+          copyTools: { workspaceRoot: "/ws" },
+          edits: () => "full-access",
+          places: {
+            open: "/ws",
+            of: (given: JsonObject) => {
+              const name = String(given["newFolder"] ?? "alpha");
+              return { name, folder: `/ws/${name}`, isNew: true, isKnown: true, inside: (file: string) => file };
+            },
+            wasShown: () => true,
+          },
+        },
+      }),
+      taskTreeHooks: () => ({}),
+      teamWatchSink: () => undefined,
+      societyStreamSink: () => undefined,
+    } as unknown as ChatDelegateSocietyWiring;
+
+    const baseTool: ToolDefinition = {
+      name: "delegate_to_society",
+      description: "writing swarm",
+      inputSchema: { type: "object" },
+      execute: async (input) => {
+        const activeWiring = wiringBeside(writingWiring);
+        activeWiring?.societyStreamSink?.()?.({
+          protocol: "omega-society-tree-event/v0",
+          runId: "r-writing",
+          sequence: 1,
+          timestamp: new Date().toISOString(),
+          kind: "agent.task.delegated",
+          nodeId: "n1",
+          metadata: {},
+        } as never);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        const folder = String(input["newFolder"] ?? "");
+        executions.push(folder);
+        return { ok: true, folder };
+      },
+    };
+
+    const wrapped = beside.around(baseTool, writingWiring);
+    const context = { messages: [] } as unknown as ToolExecutionContext;
+
+    const first = await wrapped.execute(alphaCall, context);
+    expect(first).toMatchObject({ ok: true, started: true, writing: true });
+    await Promise.all(lanes.splice(0));
+    expect(executions).toEqual(["alpha"]);
+
+    // During the follow-up turn, the exact same `alpha` writing swarm replays its cached result...
+    swarmsEndedTurn = true;
+    const replayedAlpha = await wrapped.execute(alphaCall, context);
+    expect(replayedAlpha).toEqual({ ok: true, folder: "alpha" });
+    expect(executions).toEqual(["alpha"]);
+
+    // ...while `beta` targets a different newFolder/resolved destination and MUST execute fresh!
+    const second = await wrapped.execute(betaCall, context);
+    expect(second).toMatchObject({ ok: true, started: true, writing: true });
+    await Promise.all(lanes.splice(0));
+    expect(executions).toEqual(["alpha", "beta"]);
+  });
 });

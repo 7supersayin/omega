@@ -4,11 +4,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { SocietyBoardEvent } from "@omega/studio-protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { TeamWatchEvent } from "../../society/member-watch.js";
+import { PLAN_JOB, type TeamWatchEvent } from "../../society/member-watch.js";
 import type { ChatBackgroundTask } from "../background-tasks.js";
 import {
   agentStateOf,
   groupOf,
+  isSupersededEndedJob,
   type Job,
   jobAt,
   type JobNumbers,
@@ -773,5 +774,42 @@ describe("the numbers of the answer and of the screen", () => {
 
     const equalJobs = jobsNow(sameTs.boards, [], START + 3000).jobs.filter((job) => job.kind === "swarm");
     expect(equalJobs).toHaveLength(2);
+  });
+
+  it("treats PLAN_JOB as board-local so two same-named plans on different boards are both preserved", () => {
+    const firstPlan: Job = {
+      id: "1000/plan",
+      kind: "plan",
+      name: "Ship release",
+      about: "Ship release",
+      tryNumber: 1,
+      open: { board: 1_000, group: PLAN_JOB },
+      startedAt: START,
+      endedAt: START + 1_000,
+      numbers: { all: 2, needsYou: 0, failed: 0, working: 0, stopping: 0, waiting: 0, done: 2, stopped: 0 },
+      agents: () => [],
+    };
+    const secondPlan: Job = {
+      id: "5000/plan",
+      kind: "plan",
+      name: "Ship release",
+      about: "Ship release",
+      tryNumber: 1,
+      open: { board: 5_000, group: PLAN_JOB },
+      startedAt: START + 4_000,
+      numbers: { all: 2, needsYou: 0, failed: 0, working: 2, stopping: 0, waiting: 0, done: 0, stopped: 0 },
+      agents: () => [],
+    };
+    const isSuperseded = isSupersededEndedJob([firstPlan, secondPlan]);
+    expect(isSuperseded(firstPlan)).toBe(false);
+    expect(isSuperseded(secondPlan)).toBe(false);
+
+    // Same-named plan on the SAME board is still superseded by a strictly newer copy:
+    const newerSameBoardPlan: Job = {
+      ...secondPlan,
+      id: "1000/plan-2",
+      open: { board: 1_000, group: PLAN_JOB },
+    };
+    expect(isSupersededEndedJob([firstPlan, newerSameBoardPlan])(firstPlan)).toBe(true);
   });
 });

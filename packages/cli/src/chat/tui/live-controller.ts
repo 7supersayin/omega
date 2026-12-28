@@ -2212,6 +2212,8 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
     };
   };
   const noteUsed = (call: ModelCallRecord, open?: OpenTurnUsage): void => {
+    const ambientGen = activeSpendGeneration.getStore();
+    if (ambientGen !== undefined && ambientGen !== sessionGeneration) return;
     const tokens = (call.usage.inputTokens ?? 0) + (call.usage.outputTokens ?? 0);
     const usd = priceModelCalls([call]).usd;
     if (open !== undefined) {
@@ -4269,10 +4271,16 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
     getContext,
     prepare: (pricing) => tuiHardBudget?.prepare(pricing), beforeCall: (pricing) => tuiHardBudget?.beforeCall(pricing),
     onCall: (call, pricing) => {
+      const ambientGen = activeSpendGeneration.getStore();
+      if (ambientGen !== undefined && ambientGen !== sessionGeneration) return;
       tuiHardBudget?.recordCall(call, pricing);
       try { if (call !== undefined) handlers?.onTeamWatch?.(teamUsage(call)); } catch { /* the screen counts nothing for this call */ }
     },
-    onUnowned: (call) => sessionSpendFn()?.add(call.usage, "side", modelCallChild(call.agentId, call)),
+    onUnowned: (call) => {
+      const ambientGen = activeSpendGeneration.getStore();
+      if (ambientGen !== undefined && ambientGen !== sessionGeneration) return;
+      sessionSpendFn()?.add(call.usage, "side", modelCallChild(call.agentId, call));
+    },
     onLeaf: (leaf) => { gatherPieces(leaf); withChatProviderPace(leaf, isInsideSociety, providerRetryMaxRetries !== 0, options.io.env ?? process.env, { ...societyRetryWait, onLine: tellsInLine((event) => handlers?.onTeamWatch?.(event)) }); fitOutputLimit(leaf, options.args, options.io.env ?? process.env, (line) => handlers?.onMessage({ id: `output-limit-${createIdentifierSuffix()}`, role: "system", text: line })); hearToolWriting(leaf, {
       listens: (request) => options.headless !== true && typeof request.agent?.id === "string" && isForegroundRequest(request),
       writes: (writing) => handlers?.onToolWriting?.(writing),
@@ -5292,7 +5300,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           mayBegin: isPersonsTurn, isSwarmsEndedTurn: () => activeTurnInput === SWARMS_HAVE_ENDED, isLimited: () => tuiHardBudget?.budgetUsd !== undefined,
           asWorkOf: (chat, work) => { const gen = activeSpendGeneration.getStore() ?? sessionGeneration; return activeSpendGeneration.run(gen, () => callsOfChat(chat, () => besideTheTurns(memory, () => wordsOfChats.atOnePlace(work)))); },
           place: wordsOfChats.goesTo,
-          start: async (spec) => { if (backgroundRuntime === undefined) return { ok: false, reason: "starting" }; const launchGen = sessionGeneration; const started = await backgroundRuntime.startExternalLane({ ...spec, run: (ctx) => activeSpendGeneration.run(launchGen, () => spec.run(ctx)) }); if (started.ok) besideLaunchedEpoch = turnEpoch; return started; }, results: swarmResults,
+          start: async (spec) => { if (backgroundRuntime === undefined) return { ok: false, reason: "starting" }; const launchGen = activeSpendGeneration.getStore() ?? sessionGeneration; const started = await backgroundRuntime.startExternalLane({ ...spec, run: (ctx) => activeSpendGeneration.run(launchGen, () => spec.run(ctx)) }); if (started.ok) besideLaunchedEpoch = turnEpoch; return started; }, results: swarmResults,
           level: () => refusedTeamChanges.permissionMode(operatorState.permissionMode), isTrusted: refusedTeamChanges.trust(directoryTrustAutoApprovalGate({ workspaceRoot: options.workspaceRoot, env: options.io.env ?? process.env })),
           keepers: () => [operatorState.approvedToolCalls, ...(readsOfTurn === undefined ? [] : [readsOfTurn.keeper])], reads: () => { const secrets = readsOfTurn?.turnReadEvidence().sensitiveSource; return { hasRead: operatorState.approvedToolCalls.facts.hasRead, ...(secrets === undefined ? {} : { secrets }) }; },
         });
@@ -6894,6 +6902,8 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         // priced:false, and /cost reports its tokens with "(price unknown for this model)". The rates
         // themselves live in `@omega/core`'s OMEGA_MODEL_LIST_PRICES, each with its vendor page and date.
         const refreshSessionCost = (usage?: TurnUsageTokens, cost?: ModelCallsCost): void => {
+          const ambientGen = activeSpendGeneration.getStore();
+          if (ambientGen !== undefined && ambientGen !== sessionGeneration) return;
           sessionCost.inputTokens = sessionInputTokens;
           sessionCost.outputTokens = sessionOutputTokens;
           // MA-N6-b: priced by how the route is billed (a subscription login unpriced, `--backend gateway` at the cost
@@ -7134,6 +7144,8 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         };
         currentUsageAccountingFn = readCurrentUsageAccounting;
         checkpointUsageFn = () => {
+          const ambientGen = activeSpendGeneration.getStore();
+          if (ambientGen !== undefined && ambientGen !== sessionGeneration) return;
           if (sessionStore === undefined || sessionRecordId === undefined) return;
           const checkpointStore = sessionStore;
           const checkpointRecordId = resolveLiveChatSessionRecordId(sessionStore, sessionRecordId);
@@ -7151,6 +7163,8 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         // ("on track · 0 tok · $0.00") for the whole session. Prices the turn with the SAME rate table
         // `refreshSessionCost` above uses, so the cap engages against the number `/cost` shows.
         observeSentinelTurnFn = ({ turn: settledTurn, usage: runUsage, cost, actionSignature, progressed }) => {
+          const ambientGen = activeSpendGeneration.getStore();
+          if (ambientGen !== undefined && ambientGen !== sessionGeneration) return undefined;
           // SOC-S2 — the turn's reading also carries the lanes that finished since the last one.
           let sidePrice: { readonly usd?: number; readonly unpricedReason?: string } = {};
           const lanes = liveSessionSpend.takePending((price) => { sidePrice = price; });
@@ -9375,7 +9389,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       turnEpoch += 1;
       const epoch = turnEpoch;
       const turnSessionGeneration = sessionGeneration;
-      const turnSessionSpend = sessionSpendFn();
+      const turnSessionSpend = activeSpendGeneration.run(turnSessionGeneration, () => sessionSpendFn());
       turnOrchestrationConsent = { epoch, requested: orchestrationRequested || (operatorTurn && !pastedMessages.has(text) && helpersRequested(text)), text: routeText };
       swarm.messageBegan(operatorTurn ? text : "", currentSessionId());
       const ownsTurn = (): boolean => epoch === turnEpoch;
@@ -9522,7 +9536,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       // W2-17 — how many society agents this turn ran (0 = plain single-agent turn); the settle-site
       // worked-for separator cites it. Set from the folded tree when a society run completes below.
       let turnAgentCount = 0;
-      void turnCalls.run(async () => {
+      void activeSpendGeneration.run(turnSessionGeneration, () => turnCalls.run(async () => {
         try {
           if (autoModelMode && !signal.aborted && ownsTurn()) {
             // User correction is feedback about the preceding route; consume it before selecting
@@ -10426,10 +10440,10 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
               }
             }
             // Phase Z: move the HUD cost/tokens for a society turn too (summed across all member + synthesis calls).
-            if (society.usage.inputTokens > 0 || society.usage.outputTokens > 0 || societySpendStopped) {
+            if (sessionGeneration === turnSessionGeneration && (society.usage.inputTokens > 0 || society.usage.outputTokens > 0 || societySpendStopped)) {
               // Live society spend has already been attributed to its planner/member/synthesizer lanes.
               // Feed only the pending lane usage to the sentinel; passing society.usage again would double-count it.
-              const societyUsage = sessionSpendFn() === undefined ? society.usage : undefined;
+              const societyUsage = turnSessionSpend === undefined ? society.usage : undefined;
               // GATE-CMP-008 — a DELIVERED society turn settles via the finally and never reaches the
               // direct lane's sentinel observe below, so its (usually much larger) member+synthesis
               // spend has to count against the launch cap here or the cap would under-count the
@@ -13337,7 +13351,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             if (foldTicket !== undefined && postTurnFold.end(foldTicket) !== undefined) { emitOwnerFinished(h); }
           }
         }
-      });
+      }));
     },
 
     rewindPoints(): readonly RewindPoint[] | undefined {

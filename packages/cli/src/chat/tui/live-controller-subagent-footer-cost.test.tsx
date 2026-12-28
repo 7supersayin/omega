@@ -2,13 +2,19 @@
  * Real-time subagent cost rollup in the bottom-right footer (`StatusBar` reading `status.usedUsd`),
  * and exact total cost after swarm completion + session reload with zero double-counting.
  */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
+import { InMemoryMemoryStore, type ModelProvider, type ModelRequest, type ModelResponse, type ModelStreamEvent } from "@omega/core";
 import { render } from "ink-testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { recordDirectoryTrustDecision } from "../directory-trust.js";
 import { StatusBar } from "./components/StatusBar.js";
+import { createLiveTuiController } from "./live-controller.js";
 import { openSwarmChat, type SwarmChat, swarmCall } from "./swarm-chat.test-helper.js";
 import { defaultTuiTheme } from "./theme.js";
-import type { TuiStatus } from "./types.js";
+import type { TuiMessage, TuiStatus } from "./types.js";
 
 const FIRST = ["read cart.js", "read tax.js"] as const;
 const CHECKOUT = swarmCall("call-1", "make the checkout fast", [...FIRST]);
@@ -228,5 +234,137 @@ describe("real-time subagent cost rollup in the TUI footer", () => {
     expect(costAfterFreshTurn.inputTokens + costAfterFreshTurn.outputTokens).toBe(110);
     expect(chat.status.usedTokens).toBe(110);
     expect(chat.status.usedUsd).toBeCloseTo(chat.status.costUsd!, 8);
+  }, 60_000);
+
+  it("drops late foreground turn usage after /new so stale foreground calls never leak into a fresh session", async () => {
+    const workspace = mkdtempSync(path.join(tmpdir(), "omega-fg-gen-"));
+    const home = `${workspace}-home`;
+    mkdirSync(home, { recursive: true });
+    writeFileSync(path.join(workspace, "a.txt"), "hello\n", "utf8");
+    vi.stubEnv("OMEGA_HOME", home);
+    vi.stubEnv("OMEGA_BRAIN_DIR", path.join(home, "brain"));
+    vi.stubEnv("OMEGA_CHAT_ORGANISM_AUTO", undefined);
+    vi.stubEnv("OMEGA_CHAT_TOOL_SURFACE", undefined);
+    recordDirectoryTrustDecision({
+      workspaceRoot: workspace,
+      decision: "trusted",
+      sessionId: "fg-gen-trusted",
+      env: process.env,
+    });
+
+    let releaseLateCall: (() => void) | undefined;
+    let firstCallStarted = false;
+    let calls = 0;
+    const provider: ModelProvider = {
+      id: "fixture",
+      supports: ["text"],
+      async generate(request: ModelRequest): Promise<ModelResponse> {
+        calls += 1;
+        if (calls === 1) {
+          firstCallStarted = true;
+          // Hold this foreground model call past interrupt() + /new, ignoring abort so it settles late.
+          await new Promise<void>((resolve) => {
+            releaseLateCall = resolve;
+          });
+          return {
+            content: "Stale pre-/new foreground reply.",
+            usage: { inputTokens: 12_000, outputTokens: 340 },
+          };
+        }
+        return {
+          content: `Fresh reply to ${request.messages.at(-1)?.content ?? ""}`,
+          usage: { inputTokens: 100, outputTokens: 10 },
+        };
+      },
+      async *stream(request: ModelRequest): AsyncIterable<ModelStreamEvent> {
+        const res = await this.generate(request);
+        if (typeof res.content === "string" && res.content.length > 0) {
+          yield { kind: "model.stream.delta", content: res.content };
+        }
+        yield { kind: "model.stream.completed", response: res };
+      },
+    };
+
+    const messages: TuiMessage[] = [];
+    const status: Partial<TuiStatus> = {};
+    const controller = createLiveTuiController({
+      io: { provider, memory: new InMemoryMemoryStore(), workspace },
+      args: ["--model", "gpt-4o-mini", "--max-budget-usd", "50", "--session", "fg-gen-test"],
+      workspaceRoot: workspace,
+    });
+
+    try {
+      await controller.start({
+        onMessage: (m) => messages.push(m),
+        onStreamDelta: () => {},
+        onStreamEnd: () => {},
+        onTool: () => {},
+        onThinking: () => {},
+        onStatus: (next) => Object.assign(status, next),
+        onModelOptions: () => {},
+        onExit: () => {},
+        onApproval: () => {},
+        onApprovalResolved: () => {},
+      });
+
+      // Start a foreground turn whose model call hangs in-flight.
+      controller.submit("run slow foreground analysis");
+      await vi.waitFor(() => expect(firstCallStarted).toBe(true), { timeout: 10_000 });
+
+      // Interrupt the foreground turn and immediately switch to a fresh /new session while the old call is still in-flight.
+      controller.interrupt();
+      await vi.waitFor(() => expect(status.busy).toBe(false), { timeout: 10_000 });
+
+      const floor = messages.length;
+      controller.dispatchSlash!("/new");
+      await vi.waitFor(
+        () => {
+          expect(messages.length).toBeGreaterThan(floor);
+          expect(status.usedTokens).toBe(0);
+          expect(status.costUsd).toBe(0);
+          expect(status.usedUsd).toBeUndefined();
+        },
+        { timeout: 15_000 },
+      );
+
+      // Now let the stale pre-/new foreground call resolve with 12,340 tokens ($0.002004 on gpt-4o-mini).
+      releaseLateCall?.();
+      await new Promise((resolve) => setTimeout(resolve, 400));
+
+      // Fresh session must remain at exact zero — zero leaked foreground tokens or dollars.
+      expect(status.usedTokens).toBe(0);
+      expect(status.usedUsd).toBeUndefined();
+      expect(status.costUsd).toBe(0);
+
+      const costFloor = messages.length;
+      controller.dispatchSlash!("/cost --json");
+      await vi.waitFor(
+        () => expect(messages.slice(costFloor).some((m) => m.text.includes("omega-chat-cost/v0"))).toBe(true),
+        { timeout: 15_000 },
+      );
+      const costLine = messages
+        .slice(costFloor)
+        .flatMap((m) => m.text.split("\n"))
+        .find((l) => l.includes("omega-chat-cost/v0"))!;
+      const costAfterLateFg = (JSON.parse(costLine) as { readonly cost: { readonly inputTokens: number; readonly outputTokens: number; readonly usd?: number; readonly priced: boolean } }).cost;
+      expect(costAfterLateFg.inputTokens).toBe(0);
+      expect(costAfterLateFg.outputTokens).toBe(0);
+      expect(costAfterLateFg.usd ?? 0).toBe(0);
+      expect(costAfterLateFg.priced).toBe(false);
+
+      // Next fresh foreground turn counts ONLY its own 110 tokens.
+      controller.submit("fresh question");
+      await vi.waitFor(
+        () => expect(messages.some((m) => m.text.includes("Fresh reply to")) && status.busy === false).toBe(true),
+        { timeout: 15_000 },
+      );
+      expect(status.usedTokens).toBe(110);
+      expect(status.usedUsd).toBeCloseTo(status.costUsd!, 8);
+    } finally {
+      await (controller.shutdown?.() ?? controller.stop());
+      vi.unstubAllEnvs();
+      rmSync(workspace, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+    }
   }, 60_000);
 });

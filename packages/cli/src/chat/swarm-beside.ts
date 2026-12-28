@@ -108,9 +108,20 @@ function normalizePathList(raw: unknown): string[] {
     .sort();
 }
 
-export function swarmCallSignature(input: JsonObject): string {
+export interface SwarmCallSignatureOptions {
+  /** Resolved destination folder (for example from `places.of(input)` or `workspaceRoot`). */
+  readonly targetFolder?: string;
+  /** Resolved assigned file paths for a writing swarm (from `writingFilesOfCall`). */
+  readonly allowedFiles?: readonly string[];
+}
+
+export function swarmCallSignature(input: JsonObject, options?: SwarmCallSignatureOptions): string {
   const lp = (s: string): string => `${s.length}:${s}`;
   const task = normalizeKeyPart(String(ownField(input, "task") ?? ""));
+  const folder = normalizePathEntry(String(ownField(input, "folder") ?? ""));
+  const newFolder = normalizePathEntry(String(ownField(input, "newFolder") ?? ""));
+  const targetFolder = options?.targetFolder !== undefined ? normalizePathEntry(options.targetFolder) : "";
+  const allowedFiles = normalizePathList(options?.allowedFiles);
   const topScope = normalizePathList(ownField(input, "scope"));
   const rawChildren = ownField(input, "children");
   const parts: string[] = [];
@@ -127,7 +138,28 @@ export function swarmCallSignature(input: JsonObject): string {
     }
   }
   parts.sort();
-  return `${lp(task)}|${topScope.length}:${topScope.map(lp).join(",")}${"|"}${parts.length}|${parts.join("|")}`;
+  return `${lp(task)}|${lp(folder)}|${lp(newFolder)}|${lp(targetFolder)}|${allowedFiles.length}:${allowedFiles.map(lp).join(",")}|${topScope.length}:${topScope.map(lp).join(",")}|${parts.length}|${parts.join("|")}`;
+}
+
+function resolveSwarmSignatureOptions(
+  input: JsonObject,
+  binding: NonNullable<ReturnType<ChatDelegateSocietyWiring["memberBinding"]>>,
+  isWriting: boolean,
+  workspaceRoot: string,
+): SwarmCallSignatureOptions {
+  if (!isWriting || binding.writing === undefined) {
+    return { targetFolder: workspaceRoot };
+  }
+  const wsRoot = binding.writing.copyTools.workspaceRoot;
+  const places = binding.writing.places;
+  if (places !== undefined) places.open = wsRoot;
+  const resolvedPlace = places?.of(input);
+  const validPlace = resolvedPlace !== undefined && !("why" in resolvedPlace) ? resolvedPlace : undefined;
+  const targetFolder = validPlace?.folder ?? wsRoot;
+  return {
+    targetFolder,
+    allowedFiles: writingFilesOfCall(input, targetFolder, validPlace),
+  };
 }
 
 export class SwarmsBeside {
@@ -182,7 +214,11 @@ export class SwarmsBeside {
           !insideBackgroundLane() &&
           chat.isSwarmsEndedTurn?.() === true
         ) {
-          const prior = this.completed.get(binding.sessionId)?.get(swarmCallSignature(input));
+          const signature = swarmCallSignature(
+            input,
+            resolveSwarmSignatureOptions(input, binding, teamKind === "writing", workspaceRoot),
+          );
+          const prior = this.completed.get(binding.sessionId)?.get(signature);
           if (prior !== undefined) return prior;
         }
         if (
@@ -369,7 +405,16 @@ export class SwarmsBeside {
           );
           end(result);
           if (isBegun && !signal.aborted) {
-            this.rememberCompleted(binding.sessionId, swarmCallSignature(input), result);
+            const completionSignature = swarmCallSignature(
+              input,
+              frozenWritingBase !== undefined
+                ? {
+                    targetFolder: frozenWritingBase.folder ?? frozenWritingBase.workspaceRoot,
+                    allowedFiles: frozenWritingBase.allowedFiles,
+                  }
+                : { targetFolder: binding.writing?.copyTools.workspaceRoot ?? process.cwd() },
+            );
+            this.rememberCompleted(binding.sessionId, completionSignature, result);
           }
           const text = typeof result === "string" ? result : JSON.stringify(result);
           reports(taskId, text, signal.aborted, reads);

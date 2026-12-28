@@ -296,8 +296,9 @@ export interface SyncTodoModelWithJobsOptions {
   readonly activeBoardStartedAt?: number | undefined;
 }
 
+/** Case-folded whitespace-normalized step key that preserves distinct symbols (for example `C++` vs `C#`). */
 function normalizedStepKey(text: string): string {
-  return text.toLowerCase().replace(/[^a-z0-9]+/gu, " ").trim();
+  return text.trim().replace(/\s+/gu, " ").toLowerCase();
 }
 
 function todoStateRank(state: TodoStepState): number {
@@ -369,12 +370,42 @@ export function syncTodoModelWithJobs(
   if (eligible.length === 0) return model;
 
   const modelRootKey = model.rootTitle === undefined ? "" : normalizedStepKey(model.rootTitle);
+  const modelTitleCounts = new Map<string, number>();
+  for (const step of model.steps) {
+    const key = normalizedStepKey(step.title);
+    if (key !== "") modelTitleCounts.set(key, (modelTitleCounts.get(key) ?? 0) + 1);
+  }
+  const ambiguousModelTitles = new Set<string>();
+  for (const [key, count] of modelTitleCounts) {
+    if (count > 1) ambiguousModelTitles.add(key);
+  }
+
   const stepStateById = new Map<string, TodoStepState>();
   const stepStateByTitle = new Map<string, TodoStepState>();
+  const ambiguousJobTitles = new Set<string>();
   const recordCandidate = (map: Map<string, TodoStepState>, key: string, next: TodoStepState): void => {
     if (key === "") return;
     const current = map.get(key);
     if (current === undefined || todoStateRank(next) > todoStateRank(current)) map.set(key, next);
+  };
+  const recordTitleCandidate = (
+    map: Map<string, TodoStepState>,
+    owners: Map<string, string>,
+    ambiguous: Set<string>,
+    key: string,
+    ownerId: string,
+    next: TodoStepState,
+  ): void => {
+    if (key === "" || ambiguous.has(key)) return;
+    const prevOwner = owners.get(key);
+    const prevState = map.get(key);
+    if (prevOwner !== undefined && prevOwner !== ownerId && prevState !== undefined && prevState !== next) {
+      ambiguous.add(key);
+      map.delete(key);
+      return;
+    }
+    owners.set(key, ownerId);
+    recordCandidate(map, key, next);
   };
 
   let matchedDoneFloor = 0;
@@ -389,20 +420,23 @@ export function syncTodoModelWithJobs(
 
     const jobStepById = new Map<string, TodoStepState>();
     const jobStepByTitle = new Map<string, TodoStepState>();
+    const jobTitleOwners = new Map<string, string>();
+    const jobAmbiguousTitles = new Set<string>();
     if (job.steps !== undefined) {
       for (const step of job.steps) {
         const mapped = teamStepToTodoState(step.state);
         recordCandidate(jobStepById, step.id, mapped);
-        recordCandidate(jobStepByTitle, normalizedStepKey(step.name), mapped);
+        recordTitleCandidate(jobStepByTitle, jobTitleOwners, jobAmbiguousTitles, normalizedStepKey(step.name), step.id, mapped);
       }
     }
     if (job.agents !== undefined) {
       for (const agent of job.agents()) {
         const mapped = teamAgentToTodoState(agent);
+        const ownerId = agent.partId ?? agent.id;
         if (agent.partId !== undefined) recordCandidate(jobStepById, agent.partId, mapped);
         recordCandidate(jobStepById, agent.id, mapped);
-        recordCandidate(jobStepByTitle, normalizedStepKey(agent.name), mapped);
-        recordCandidate(jobStepByTitle, normalizedStepKey(agent.task), mapped);
+        recordTitleCandidate(jobStepByTitle, jobTitleOwners, jobAmbiguousTitles, normalizedStepKey(agent.name), ownerId, mapped);
+        recordTitleCandidate(jobStepByTitle, jobTitleOwners, jobAmbiguousTitles, normalizedStepKey(agent.task), ownerId, mapped);
       }
     }
 
@@ -416,7 +450,24 @@ export function syncTodoModelWithJobs(
     if (!titleMatches && matchedSteps === 0) continue;
 
     for (const [id, state] of jobStepById) recordCandidate(stepStateById, id, state);
-    for (const [title, state] of jobStepByTitle) recordCandidate(stepStateByTitle, title, state);
+    for (const title of jobAmbiguousTitles) {
+      ambiguousJobTitles.add(title);
+      stepStateByTitle.delete(title);
+    }
+    for (const [title, state] of jobStepByTitle) {
+      if (ambiguousJobTitles.has(title)) continue;
+      const prev = stepStateByTitle.get(title);
+      if (
+        prev !== undefined &&
+        prev !== state &&
+        ((prev === "failed" || prev === "cancelled") !== (state === "failed" || state === "cancelled"))
+      ) {
+        ambiguousJobTitles.add(title);
+        stepStateByTitle.delete(title);
+        continue;
+      }
+      recordCandidate(stepStateByTitle, title, state);
+    }
 
     if (job.steps !== undefined && job.steps.length === model.totalCount) {
       matchedDoneFloor = Math.max(matchedDoneFloor, job.steps.filter((s) => s.state === "done").length);
@@ -429,12 +480,17 @@ export function syncTodoModelWithJobs(
   let changed = false;
   const steps = model.steps.map((step): TodoStep => {
     const fromId = stepStateById.get(step.id);
-    const fromTitle = stepStateByTitle.get(normalizedStepKey(step.title));
-    const candidate =
-      fromId !== undefined && fromTitle !== undefined
-        ? (todoStateRank(fromId) >= todoStateRank(fromTitle) ? fromId : fromTitle)
-        : (fromId ?? fromTitle);
+    const titleKey = normalizedStepKey(step.title);
+    const fromTitle =
+      ambiguousModelTitles.has(titleKey) || ambiguousJobTitles.has(titleKey)
+        ? undefined
+        : stepStateByTitle.get(titleKey);
+    // Exact step id always takes precedence over title matching so another step's success never shadows a failure.
+    const candidate = fromId ?? fromTitle;
     if (candidate !== undefined && todoStateRank(candidate) > todoStateRank(step.state)) {
+      if (fromId === undefined && (step.state === "failed" || step.state === "cancelled")) {
+        return step;
+      }
       changed = true;
       return { ...step, state: candidate };
     }

@@ -916,9 +916,9 @@ function jobSupersedeScopeKey(
  * either the same board or the same group identity. Unrelated boards/groups and equal-timestamp
  * distinct jobs are never dropped.
  */
-/** Per-board positional group ids (`t1`, `t2`, ...) reset on every board and never identify the same group across unrelated boards. */
+/** Per-board group ids (`plan`, `t1`, `t2`, ...) reset on every board and never identify the same group across unrelated boards. */
 const isBoardLocalGroupId = (group: string | undefined): boolean =>
-  group === undefined || /^t\d+$/u.test(group);
+  group === undefined || group === PLAN_JOB || /^t\d+$/u.test(group);
 
 export function isSupersededEndedJob(candidates: readonly Job[]): (job: Job) => boolean {
   const latestStartedAt = new Map<string, number>();

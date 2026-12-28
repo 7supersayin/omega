@@ -361,5 +361,30 @@ describe("deduplicating superseded ended swarms", () => {
     wait(1500);
     expect(below.current().jobs.map(({ id }) => id)).toContain("10/shared");
     expect(below.current().jobs.map(({ id }) => id)).toContain("11/shared");
+
+    // Same-named PLAN_JOB ("plan") plans on different boards are board-local and must BOTH be preserved.
+    const planBoard1: Job = {
+      ...CHECKOUT,
+      id: "20/plan",
+      kind: "plan",
+      name: "Ship release",
+      open: { board: 20, group: "plan" },
+      startedAt: START + 10_000,
+      endedAt: START + 11_000,
+    };
+    const planBoard2: Job = {
+      ...CHECKOUT,
+      id: "21/plan",
+      kind: "plan",
+      name: "Ship release",
+      open: { board: 21, group: "plan" },
+      startedAt: START + 15_000,
+    };
+    set([planBoard1]);
+    wait(1500);
+    set([planBoard2]);
+    wait(1500);
+    expect(below.current().jobs.map(({ id }) => id)).toContain("20/plan");
+    expect(below.current().jobs.map(({ id }) => id)).toContain("21/plan");
   });
 });

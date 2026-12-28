@@ -506,4 +506,45 @@ describe("syncTodoModelWithJobs — live right-rail progress parity", () => {
     };
     expect(syncTodoModelWithJobs(bgPlan, [matchingNameSwarm], { activeBoardStartedAt: 5_000 })).toBe(bgPlan);
   });
+
+  it("distinguishes symbol-bearing step titles like 'Test C++' and 'Test C#' and never lets success shadow failure", () => {
+    const plan: TodoModel = {
+      source: "live",
+      doneCount: 0,
+      totalCount: 2,
+      steps: [
+        { id: "step-cpp", title: "Test C++", state: "running" },
+        { id: "step-cs", title: "Test C#", state: "running" },
+      ],
+    };
+    // Pure title matching (different agent/part ids): `C++` and `C#` must never normalize to the same key.
+    const titleOnlyJob: LiveTeamJobLike = {
+      kind: "swarm",
+      numbers: { all: 2, done: 1, failed: 1, working: 0, waiting: 0, stopped: 0 },
+      agents: () => [
+        { id: "agent-1", name: "Test C++", task: "Test C++", end: "done" },
+        { id: "agent-2", name: "Test C#", task: "Test C#", end: "could not" },
+      ],
+    };
+    const syncedTitleOnly = syncTodoModelWithJobs(plan, [titleOnlyJob])!;
+    expect(syncedTitleOnly.steps[0]!.state).toBe("done");
+    expect(syncedTitleOnly.steps[1]!.state).toBe("failed");
+    expect(syncedTitleOnly.doneCount).toBe(1);
+    expect(todoHeadLabel(syncedTitleOnly)).toBe("▾ plan 1/2");
+
+    // Exact step id match must take precedence over title match even when agents share a colliding generic name:
+    const collidingNameJob: LiveTeamJobLike = {
+      kind: "swarm",
+      numbers: { all: 2, done: 1, failed: 1, working: 0, waiting: 0, stopped: 0 },
+      agents: () => [
+        { id: "agent-1", partId: "step-cpp", name: "worker", task: "Test C++", end: "done" },
+        { id: "agent-2", partId: "step-cs", name: "worker", task: "Test C#", end: "could not" },
+      ],
+    };
+    const syncedById = syncTodoModelWithJobs(plan, [collidingNameJob])!;
+    expect(syncedById.steps[0]!.state).toBe("done");
+    expect(syncedById.steps[1]!.state).toBe("failed");
+    expect(syncedById.doneCount).toBe(1);
+    expect(todoHeadLabel(syncedById)).toBe("▾ plan 1/2");
+  });
 });
