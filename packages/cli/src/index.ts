@@ -247,13 +247,16 @@ if (!SKIP_CLI_MAIN && IS_MAIN) {
 // do; Node printed an unhandled `write EPIPE` stack trace. Registered in the tick that calls `runMain()`, before
 // any of its writes can fail (a stream reports a write error on a later tick). Terminals report the same disconnect
 // as EIO.
+const TUI_TERMINAL_GUARD = Symbol.for("omega.tui.terminalGuardActive");
+const tuiTerminalGuardActive = (stream: object): boolean => (stream as { readonly [key: symbol]: unknown })[TUI_TERMINAL_GUARD] === true;
+
 if (IS_MAIN) {
   installBrokenPipeHandlers([process.stdout]);
   // stderr carries diagnostics, not the command's result. When its reader is gone (a parent that closed the pipe),
   // the command still finishes and exits with its own code; Node crashed on the unhandled `write EPIPE` instead and
   // exited 1. Later writes to the closed stream report nothing. Any other stream error still throws.
   process.stderr.on("error", (error: NodeJS.ErrnoException) => {
-    if (!isReaderGone(error)) {
+    if (!isReaderGone(error) && !(tuiTerminalGuardActive(process.stderr) && (error.code === "EIO" || error.code === "EBADF"))) {
       throw error;
     }
   });

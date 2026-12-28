@@ -508,9 +508,10 @@ export function installTuiLifecycleCleanup(options: TuiLifecycleCleanupOptions):
   // runs there, which is exactly what the terminal restore is.
   processRef.once("exit", onProcessExit); const hangUp = (): void => terminate(129), stopWatchingInput = whenTerminalIsGone(options.input, hangUp), stopWatchingOutput = onReaderGoneShutDown(hangUp);
   const outputGone = (error: NodeJS.ErrnoException): void => { if (isTuiReaderGone(error)) hangUp(); else throw error; };
+  for (const stream of [options.output, process.stderr]) { try { Object.defineProperty(stream, Symbol.for("omega.tui.terminalGuardActive"), { configurable: true, value: true }); } catch {} }
   options.output.on?.("error", outputGone);
   process.stderr.on("error", outputGone);
-  const removeOutputGone = (): void => { options.output.removeListener?.("error", outputGone); process.stderr.removeListener("error", outputGone); };
+  const removeOutputGone = (): void => { options.output.removeListener?.("error", outputGone); process.stderr.removeListener("error", outputGone); for (const stream of [options.output, process.stderr]) { try { Object.defineProperty(stream, Symbol.for("omega.tui.terminalGuardActive"), { configurable: true, value: false }); } catch {} } };
   const oldDispose = dispose;
   // dispose is declared above and closes every listener; remove the output guards alongside it.
   const guardedDispose = (): void => { removeOutputGone(); oldDispose(); };
