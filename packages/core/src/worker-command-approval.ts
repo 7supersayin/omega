@@ -38,6 +38,8 @@ interface RiskRule {
   readonly factor: string;
   /** A line that a policy denies by default stays denied although this rule matches it: it is no reason to ask instead ({@link spellsRiskAbove}). */
   readonly keepsDenied?: true;
+  /** A line that the pattern matches although it does nothing of the kind. */
+  readonly unless?: (command: string) => boolean;
 }
 
 /**
@@ -56,9 +58,9 @@ const BUILTIN_RISK_RULES: readonly RiskRule[] = [
   { pattern: /\brm\s+((?!-rm\s)-[a-z]*\s+)*-[a-qs-z]*r[a-eg-z]*f/i, level: "high", factor: "recursive_force_remove" },
   { pattern: /(?<!git\s)\brm\s+(?:(?!-rm\s)-[a-z]+\s+)*-[a-qs-z]*r[a-z]*\b/i, level: "high", factor: "recursive_remove" },
   { pattern: /\bfind\b(?:(?!\bfind\b)[^\n|;&])*(?:-delete\b|-exec(?:dir)?\s+(?:\S*\/)?rm\b)/i, level: "high", factor: "find_delete" },
-  { pattern: /(?<![\w.-])shred(?![\w./-])/i, level: "high", factor: "irrecoverable_file_wipe", keepsDenied: true },
-  { pattern: /(?<![\w.-])truncate(?![\w./-])(?:(?!\btruncate\b)[^\n])*(?:-s\s*|--size[=\s]\s*)\+?0(?:\b|$)/i, level: "high", factor: "truncate_file", keepsDenied: true },
-  { pattern: /(?<![\w.-])(?:wipefs|blkdiscard)(?![\w./-])/i, level: "critical", factor: "device_wipe", keepsDenied: true },
+  { pattern: /(?<![\w.-])shred(?![\w./-])/i, level: "high", factor: "unknown_destructive_shape", keepsDenied: true },
+  { pattern: /(?<![\w.-])truncate(?![\w./-])(?:(?!\btruncate\b)[^\n])*(?:-s\s*|--size[=\s]\s*)\+?0(?:\b|$)/i, level: "high", factor: "unknown_destructive_shape", keepsDenied: true },
+  { pattern: /(?<![\w.-])(?:wipefs|blkdiscard)(?![\w./-])/i, level: "critical", factor: "write_to_block_device", keepsDenied: true },
   { pattern: /\bsudo\b/i, level: "high", factor: "privilege_escalation" },
   { pattern: /\bchmod\s+(-R\s+)?[0-7]*7{3}\b/i, level: "high", factor: "world_writable_chmod" },
   { pattern: /\bgit\s+push\b(?:(?!\bgit\s+push\b)[^\n])*(--force\b|--force-with-lease\b|\+)/i, level: "high", factor: "git_force_push" },
@@ -68,7 +70,7 @@ const BUILTIN_RISK_RULES: readonly RiskRule[] = [
   { pattern: /\b(curl|wget)\b/i, level: "moderate", factor: "network_fetch" },
   { pattern: /\b(apt-get|apt|yum|apk|pip3?|npm|pnpm|yarn|brew)\s+(install|add|i)\b/i, level: "moderate", factor: "package_install" },
   { pattern: /\bgit\s+(reset\s+--hard|clean\s+-[a-z]*f)/i, level: "moderate", factor: "git_destructive_local" },
-  { pattern: /\bgit\s+(?:-[cC]\s+(?!\S*\bgit\s)\S+\s+)*clean\b(?:(?!\bgit\s+(?:-[cC]\s|clean\b))[^\n])*-[a-z]*f/i, level: "high", factor: "git_clean_delete", keepsDenied: true }
+  { pattern: /\bgit\s+(?:-[cC]\s+(?!\S*\bgit\s)\S+\s+)*clean\b(?:(?!\bgit\s+(?:-[cC]\s|clean\b))[^\n])*-[a-z]*f/i, level: "high", factor: "git_destructive_local", keepsDenied: true, unless: onlyShowsWhatItCleans }
 ];
 
 // `--yes` is a CLI convenience, not operator consent when an agent proposes the command. Read-only
@@ -801,8 +803,8 @@ function classifyInBothSpellings(rawCommand: string): OmegaCommandRiskAssessment
   const ruleCommand = stripReadOnlySearchLiterals(command);
   const ruleTexts = ruleCommand === command ? texts : [ruleCommand, ...(commandsWrittenOut(ruleCommand, 4) ?? [])];
   for (const rule of BUILTIN_RISK_RULES) {
-    if ((ruleTexts.some((text) => regExpTest(rule.pattern, text)) || removeShapeMatches(rule.factor, command)) && !(rule.factor === "git_clean_delete" && onlyShowsWhatItCleans(command))) {
-      factors.push(rule.factor);
+    if ((ruleTexts.some((text) => regExpTest(rule.pattern, text)) || removeShapeMatches(rule.factor, command)) && rule.unless?.(command) !== true) {
+      if (!factors.includes(rule.factor)) factors.push(rule.factor);
       if (RISK_ORDER[rule.level] > RISK_ORDER[level]) level = rule.level;
     }
   }
@@ -1701,7 +1703,7 @@ function withPlainPrograms(command: string, endings = /\.(?:exe|cmd|bat|com|ps1)
   return command.replace(/(?<=[\w.:~%-])\\+(?=[\w.@-])/g, "/").replace(endings, "");
 }
 
-type FoundRisk = Omit<RiskRule, "pattern" | "keepsDenied">;
+type FoundRisk = Pick<RiskRule, "level" | "factor">;
 
 const CMD_DELETE = /(?<![\w-])(?:del|erase|remove-item)(?![\w-])/i;
 const POWERSHELL_DELETE = /(?<![\w-])(?:remove-item|ri|rm|rd|rmdir|del|erase)(?![\w-])/i;
