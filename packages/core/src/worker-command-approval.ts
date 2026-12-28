@@ -36,6 +36,8 @@ interface RiskRule {
   readonly pattern: RegExp;
   readonly level: OmegaCommandRiskLevel;
   readonly factor: string;
+  /** A line that a policy denies by default stays denied although this rule matches it: it is no reason to ask instead ({@link spellsRiskAbove}). */
+  readonly keepsDenied?: true;
 }
 
 /**
@@ -54,6 +56,9 @@ const BUILTIN_RISK_RULES: readonly RiskRule[] = [
   { pattern: /\brm\s+((?!-rm\s)-[a-z]*\s+)*-[a-qs-z]*r[a-eg-z]*f/i, level: "high", factor: "recursive_force_remove" },
   { pattern: /(?<!git\s)\brm\s+(?:(?!-rm\s)-[a-z]+\s+)*-[a-qs-z]*r[a-z]*\b/i, level: "high", factor: "recursive_remove" },
   { pattern: /\bfind\b(?:(?!\bfind\b)[^\n|;&])*(?:-delete\b|-exec(?:dir)?\s+(?:\S*\/)?rm\b)/i, level: "high", factor: "find_delete" },
+  { pattern: /(?<![\w.-])shred(?![\w./-])/i, level: "high", factor: "irrecoverable_file_wipe", keepsDenied: true },
+  { pattern: /(?<![\w.-])truncate(?![\w./-])(?:(?!\btruncate\b)[^\n])*(?:-s\s*|--size[=\s]\s*)\+?0(?:\b|$)/i, level: "high", factor: "truncate_file", keepsDenied: true },
+  { pattern: /(?<![\w.-])(?:wipefs|blkdiscard)(?![\w./-])/i, level: "critical", factor: "device_wipe", keepsDenied: true },
   { pattern: /\bsudo\b/i, level: "high", factor: "privilege_escalation" },
   { pattern: /\bchmod\s+(-R\s+)?[0-7]*7{3}\b/i, level: "high", factor: "world_writable_chmod" },
   { pattern: /\bgit\s+push\b(?:(?!\bgit\s+push\b)[^\n])*(--force\b|--force-with-lease\b|\+)/i, level: "high", factor: "git_force_push" },
@@ -62,7 +67,8 @@ const BUILTIN_RISK_RULES: readonly RiskRule[] = [
   { pattern: /\bgit\s+(?:-[cC]\s+(?!\S*\bgit\s)\S+\s+)*(?:ls-remote|clone|fetch)\b/i, level: "moderate", factor: "git_network" },
   { pattern: /\b(curl|wget)\b/i, level: "moderate", factor: "network_fetch" },
   { pattern: /\b(apt-get|apt|yum|apk|pip3?|npm|pnpm|yarn|brew)\s+(install|add|i)\b/i, level: "moderate", factor: "package_install" },
-  { pattern: /\bgit\s+(reset\s+--hard|clean\s+-[a-z]*f)/i, level: "moderate", factor: "git_destructive_local" }
+  { pattern: /\bgit\s+(reset\s+--hard|clean\s+-[a-z]*f)/i, level: "moderate", factor: "git_destructive_local" },
+  { pattern: /\bgit\s+(?:-[cC]\s+(?!\S*\bgit\s)\S+\s+)*clean\b(?:(?!\bgit\s+(?:-[cC]\s|clean\b))[^\n])*-[a-z]*f/i, level: "high", factor: "git_clean_delete", keepsDenied: true }
 ];
 
 // `--yes` is a CLI convenience, not operator consent when an agent proposes the command. Read-only
@@ -793,7 +799,7 @@ function classifyInBothSpellings(rawCommand: string): OmegaCommandRiskAssessment
   const ruleCommand = stripReadOnlySearchLiterals(command);
   const ruleTexts = ruleCommand === command ? texts : [ruleCommand, ...(commandsWrittenOut(ruleCommand, 4) ?? [])];
   for (const rule of BUILTIN_RISK_RULES) {
-    if (ruleTexts.some((text) => regExpTest(rule.pattern, text)) || removeShapeMatches(rule.factor, command)) {
+    if ((ruleTexts.some((text) => regExpTest(rule.pattern, text)) || removeShapeMatches(rule.factor, command)) && !(rule.factor === "git_clean_delete" && onlyShowsWhatItCleans(command))) {
       factors.push(rule.factor);
       if (RISK_ORDER[rule.level] > RISK_ORDER[level]) level = rule.level;
     }
@@ -1609,7 +1615,7 @@ function staysDenied(command: string, policy: OmegaWorkerCommandApprovalPolicy, 
  * aside: a part not read, a change of a deployment, the options of an `rm` in any order or in full (`rm --recursive`).
  */
 function spellsRiskAbove(commands: readonly string[], maxRisk: OmegaCommandRiskLevel): boolean {
-  const rules = BUILTIN_RISK_RULES.filter((rule) => RISK_ORDER[rule.level] > RISK_ORDER[maxRisk]);
+  const rules = BUILTIN_RISK_RULES.filter((rule) => rule.keepsDenied !== true && RISK_ORDER[rule.level] > RISK_ORDER[maxRisk]);
   return commands.map(stripQuotedDataHeredocBodies).some((command) => rules.some((rule) => regExpTest(rule.pattern, command)));
 }
 
@@ -1662,3 +1668,20 @@ function isWordOfScript(program: string, text: string, index: number): boolean {
   return ratesCommand() && index > 0 && isShellProgram(program) && regExpTest(SETS_PATH, text);
 }
 import { withOwnSign } from "./own-sign-command-risk.js";
+import { gitCleanDeletes } from "./shell-line-git-writes.js";
+
+/** Whether every `git clean` of a plain line is a dry run (`-n`), which deletes nothing. A word the line does not show, or a text another program may run, could be `--no-dry-run`. */
+function onlyShowsWhatItCleans(command: string): boolean {
+  if (/[$`*?[{<\\]|\bxargs\b/.test(command)) return false;
+  const { commands, tooDeep, notCertain } = readShellLineAtAnyDepth(command);
+  if (tooDeep || notCertain === true) return false;
+  let isDryRun = false;
+  for (const words of commands) {
+    if (words.some((word) => /\s/.test(word) && /\bclean\b/.test(word))) return false;
+    const git = words.findIndex((word) => baseName(word) === "git"), clean = words.indexOf("clean", git + 1);
+    if (git < 0 || clean < 0) continue;
+    if (gitCleanDeletes(words.slice(clean + 1))) return false;
+    isDryRun = true;
+  }
+  return isDryRun;
+}
