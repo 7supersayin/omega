@@ -16,6 +16,21 @@ import { createBackgroundLaneSlashCommands } from "./background-lane-surface.js"
 import { createFeedbackSlashCommand } from "./feedback-surface.js";
 import { createOperatorControlSlashCommands } from "./operator-controls-surface.js";
 import { createPrivacySlashCommand } from "./privacy-surface.js";
+import { createHomeSlashCommand } from "./home-surface.js";
+import { createNowSlashCommand } from "./now-surface.js";
+import { createNotificationsSlashCommand } from "./notifications-surface.js";
+import { createTerminalSetupSlashCommand } from "./terminal-setup-surface.js";
+import { createProfilesSlashCommand } from "./profile-surface.js";
+import { createVerificationSlashCommand } from "./verification-surface.js";
+import { createPrCommentsSlashCommand } from "./pr-comments-surface.js";
+import { createChangelogSlashCommand } from "./changelog-surface.js";
+import { createChannelsSlashCommand } from "./channels-surface.js";
+import { createDogfoodSlashCommand } from "./dogfood-surface.js";
+import { createBuildAgentSlashCommand } from "./build-agent-surface.js";
+import { createPrSlashCommand } from "./pr-surface.js";
+import { createBugSlashCommand } from "./bug-surface.js";
+import { createRemoteManagedSlashCommands } from "./remote-managed-surface.js";
+import { createRetryStartSlashCommand } from "./retry-start-surface.js";
 import {
   capabilityCommandsLater,
   configSafetyCommandsLater,
@@ -39,6 +54,21 @@ import {
   realtimeCommandLater,
   workflowGuideCommandLater,
   workflowsCommandLater,
+  homeCommandLater,
+  nowCommandLater,
+  notificationsCommandLater,
+  terminalSetupCommandLater,
+  profilesCommandLater,
+  verificationCommandLater,
+  prCommentsCommandLater,
+  changelogCommandLater,
+  channelsCommandLater,
+  dogfoodCommandLater,
+  buildAgentCommandLater,
+  prCommandLater,
+  bugCommandLater,
+  remoteManagedCommandsLater,
+  retryStartCommandLater,
 } from "./commands-later.js";
 import { createExternalPlatformSlashCommands } from "./external-platform-surface.js";
 import * as readiness from "./readiness-surface.js";
@@ -120,6 +150,21 @@ it("lists each command as its module does", () => {
   );
   expect(shown(feedbackCommandLater(input))).toEqual(shown(createFeedbackSlashCommand(input)));
   expect(shown(privacyCommandLater(input))).toEqual(shown(createPrivacySlashCommand(input)));
+  expect(shown(homeCommandLater(input))).toEqual(shown(createHomeSlashCommand(input)));
+  expect(shown(nowCommandLater(input))).toEqual(shown(createNowSlashCommand(input)));
+  expect(shown(notificationsCommandLater(input))).toEqual(shown(createNotificationsSlashCommand(input)));
+  expect(shown(terminalSetupCommandLater(input))).toEqual(shown(createTerminalSetupSlashCommand(input)));
+  expect(shown(profilesCommandLater(input))).toEqual(shown(createProfilesSlashCommand(input)));
+  expect(shown(verificationCommandLater(input))).toEqual(shown(createVerificationSlashCommand(input)));
+  expect(shown(prCommentsCommandLater(input))).toEqual(shown(createPrCommentsSlashCommand(input)));
+  expect(shown(changelogCommandLater(input))).toEqual(shown(createChangelogSlashCommand(input)));
+  expect(shown(channelsCommandLater(input))).toEqual(shown(createChannelsSlashCommand(input)));
+  expect(shown(dogfoodCommandLater(input))).toEqual(shown(createDogfoodSlashCommand(input)));
+  expect(shown(buildAgentCommandLater(input))).toEqual(shown(createBuildAgentSlashCommand(input)));
+  expect(shown(prCommandLater(input))).toEqual(shown(createPrSlashCommand(input)));
+  expect(shown(bugCommandLater(input))).toEqual(shown(createBugSlashCommand(input)));
+  expect(shown(remoteManagedCommandsLater(input))).toEqual(shown(createRemoteManagedSlashCommands(input)));
+  expect(shown(retryStartCommandLater(input))).toEqual(shown(createRetryStartSlashCommand(input)));
 });
 
 it("runs the command of the module", async () => {

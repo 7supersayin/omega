@@ -28,6 +28,21 @@ import type { BackgroundLaneSlashCommandsInput, BackgroundLaneSlashContext } fro
 import type { FeedbackSlashCommandInput } from "./feedback-surface.js";
 import type { OperatorControlSlashCommandInput } from "./operator-controls-surface.js";
 import type { PrivacySlashCommandInput } from "./privacy-surface.js";
+import type { HomeSlashCommandInput } from "./home-surface.js";
+import type { NowSlashCommandInput } from "./now-surface.js";
+import type { NotificationsSlashCommandInput } from "./notifications-surface.js";
+import type { TerminalSetupSlashCommandInput } from "./terminal-setup-surface.js";
+import type { ProfilesSlashCommandInput } from "./profile-surface.js";
+import type { VerificationSlashCommandInput } from "./verification-surface.js";
+import type { PrCommentsSlashCommandInput } from "./pr-comments-surface.js";
+import type { ChangelogSlashCommandInput } from "./changelog-surface.js";
+import type { ChannelsSlashCommandInput } from "./channels-surface.js";
+import type { DogfoodSlashCommandInput } from "./dogfood-surface.js";
+import type { BuildAgentSlashCommandInput } from "./build-agent-surface.js";
+import type { PrSlashCommandInput } from "./pr-surface.js";
+import type { BugSlashCommandInput } from "./bug-surface.js";
+import type { RemoteManagedSlashCommandInput } from "./remote-managed-surface.js";
+import type { RetryStartSlashCommandInput } from "./retry-start-surface.js";
 
 type Listed = Omit<ChatSlashCommand<never>, "run">;
 
@@ -1062,7 +1077,7 @@ const OPERATOR_CONTROLS: readonly Listed[] = [
   },
   {
     name: "/effort",
-    summary: "show or set reasoning effort for this model - /effort [low|medium|high|xhigh|max]",
+    summary: "show or set reasoning effort for this model - /effort [off|none|minimal|low|medium|high|xhigh|max]",
     acceptsArgs: true,
     source: "builtin",
   },
@@ -1107,4 +1122,233 @@ const PRIVACY_CMD: Listed = {
     "local-first posture — what is stored, where; toggle opt-in diagnostics (/privacy diagnostics on)",
   acceptsArgs: true,
   source: "builtin",
+};
+
+export const homeCommandLater = <Ctx>(input: HomeSlashCommandInput): ChatSlashCommand<Ctx> =>
+  later<Ctx>(HOME_CMD, async () => [
+    (await import("./home-surface.js")).createHomeSlashCommand<Ctx>(input),
+  ]);
+
+export const nowCommandLater = <Ctx>(input: NowSlashCommandInput): ChatSlashCommand<Ctx> =>
+  later<Ctx>(NOW_CMD, async () => [
+    (await import("./now-surface.js")).createNowSlashCommand<Ctx>(input),
+  ]);
+
+export const notificationsCommandLater = <Ctx>(
+  input: NotificationsSlashCommandInput,
+): ChatSlashCommand<Ctx> =>
+  later<Ctx>(NOTIFICATIONS_CMD, async () => [
+    (await import("./notifications-surface.js")).createNotificationsSlashCommand<Ctx>(input),
+  ]);
+
+export const terminalSetupCommandLater = <Ctx>(
+  input: TerminalSetupSlashCommandInput,
+): ChatSlashCommand<Ctx> =>
+  later<Ctx>(TERMINAL_SETUP_CMD, async () => [
+    (await import("./terminal-setup-surface.js")).createTerminalSetupSlashCommand<Ctx>(input),
+  ]);
+
+export const profilesCommandLater = <Ctx>(
+  input: ProfilesSlashCommandInput,
+): ChatSlashCommand<Ctx> =>
+  later<Ctx>(PROFILES_CMD, async () => [
+    (await import("./profile-surface.js")).createProfilesSlashCommand<Ctx>(input),
+  ]);
+
+export const verificationCommandLater = <Ctx>(
+  input: VerificationSlashCommandInput,
+): ChatSlashCommand<Ctx> =>
+  later<Ctx>(VERIFICATION_CMD, async () => [
+    (await import("./verification-surface.js")).createVerificationSlashCommand<Ctx>(input),
+  ]);
+
+export const prCommentsCommandLater = <Ctx>(
+  input: PrCommentsSlashCommandInput,
+): ChatSlashCommand<Ctx> =>
+  later<Ctx>(PR_COMMENTS_CMD, async () => [
+    (await import("./pr-comments-surface.js")).createPrCommentsSlashCommand<Ctx>(input),
+  ]);
+
+export const changelogCommandLater = <Ctx>(
+  input: ChangelogSlashCommandInput,
+): ChatSlashCommand<Ctx> =>
+  later<Ctx>(CHANGELOG_CMD, async () => [
+    (await import("./changelog-surface.js")).createChangelogSlashCommand<Ctx>(input),
+  ]);
+
+export const channelsCommandLater = <Ctx>(
+  input: ChannelsSlashCommandInput,
+): ChatSlashCommand<Ctx> =>
+  later<Ctx>(CHANNELS_CMD, async () => [
+    (await import("./channels-surface.js")).createChannelsSlashCommand<Ctx>(input),
+  ]);
+
+export const dogfoodCommandLater = <Ctx>(
+  input: DogfoodSlashCommandInput,
+): ChatSlashCommand<Ctx> =>
+  later<Ctx>(DOGFOOD_CMD, async () => [
+    (await import("./dogfood-surface.js")).createDogfoodSlashCommand<Ctx>(input),
+  ]);
+
+export const buildAgentCommandLater = <Ctx>(
+  input: BuildAgentSlashCommandInput,
+): ChatSlashCommand<Ctx> =>
+  later<Ctx>(BUILD_AGENT_CMD, async () => [
+    (await import("./build-agent-surface.js")).createBuildAgentSlashCommand<Ctx>(input),
+  ]);
+
+export const prCommandLater = <Ctx>(input: PrSlashCommandInput): ChatSlashCommand<Ctx> =>
+  later<Ctx>(PR_CMD, async () => [
+    (await import("./pr-surface.js")).createPrSlashCommand<Ctx>(input),
+  ]);
+
+export const bugCommandLater = <Ctx>(input: BugSlashCommandInput): ChatSlashCommand<Ctx> =>
+  later<Ctx>(BUG_CMD, async () => [
+    (await import("./bug-surface.js")).createBugSlashCommand<Ctx>(input),
+  ]);
+
+export function remoteManagedCommandsLater<Ctx>(
+  input: RemoteManagedSlashCommandInput,
+): readonly ChatSlashCommand<Ctx>[] {
+  const load = async (): Promise<readonly ChatSlashCommand<Ctx>[]> =>
+    (await import("./remote-managed-surface.js")).createRemoteManagedSlashCommands<Ctx>(input);
+  return REMOTE_MANAGED.map((listed) => later<Ctx>(listed, load));
+}
+
+export const retryStartCommandLater = <Ctx>(
+  input: RetryStartSlashCommandInput,
+): ChatSlashCommand<Ctx> =>
+  later<Ctx>(RETRY_START_CMD, async () => [
+    (await import("./retry-start-surface.js")).createRetryStartSlashCommand<Ctx>(input),
+  ]);
+
+const HOME_CMD: Listed = {
+  name: "/home",
+  aliases: ["/dashboard", "/menu"],
+  summary: "show the live terminal chat control center",
+  acceptsArgs: true,
+  source: "builtin",
+};
+
+const NOW_CMD: Listed = {
+  name: "/now",
+  aliases: ["/today", "/next-step", "/cockpit"],
+  summary: "the model, the next step and the running work — /now --debug for the full state",
+  acceptsArgs: true,
+  source: "builtin",
+};
+
+const NOTIFICATIONS_CMD: Listed = {
+  name: "/notifications",
+  aliases: ["/notify-status", "/presence"],
+  summary:
+    "show notification status and set per-event delivery: on/off toggles, an argv hook, a Telegram sink",
+  acceptsArgs: true,
+  source: "builtin",
+};
+
+const TERMINAL_SETUP_CMD: Listed = {
+  name: "/terminal-setup",
+  aliases: ["/shell-setup"],
+  summary: "terminal integration status and setup commands",
+  acceptsArgs: true,
+  source: "builtin",
+};
+
+const PROFILES_CMD: Listed = {
+  name: "/profiles",
+  summary:
+    "named tenants — separate credentials, budget, memory (one local user; not a security boundary); /profiles [new|use|budget|connection|export]",
+  acceptsArgs: true,
+  source: "builtin",
+};
+
+const VERIFICATION_CMD: Listed = {
+  name: "/verify",
+  summary:
+    "control automatic verification or build a verification plan - /verify [off|fast|deep|status|target]",
+  acceptsArgs: true,
+  source: "builtin",
+};
+
+const PR_COMMENTS_CMD: Listed = {
+  name: "/pr-comments",
+  aliases: ["/pr_comments", "/review-comments"],
+  summary: "show PR review-comment inspection commands - /pr-comments [pr]",
+  acceptsArgs: true,
+  source: "builtin",
+};
+
+const CHANGELOG_CMD: Listed = {
+  name: "/changelog",
+  aliases: ["/whatsnew"],
+  summary: "what changed in this build - /changelog [all|<version>]",
+  acceptsArgs: true,
+  source: "builtin",
+};
+
+const CHANNELS_CMD: Listed = {
+  name: "/channels",
+  aliases: ["/channel", "/messaging-status", "/remotes"],
+  summary: "show local delivery channel status for terminal, messaging, remote, and handoff",
+  acceptsArgs: true,
+  source: "builtin",
+};
+
+const DOGFOOD_CMD: Listed = {
+  name: "/dogfood",
+  aliases: ["/tty-check", "/dogfood-tty"],
+  summary: "manual real-provider TTY release dogfood checklist",
+  acceptsArgs: true,
+  source: "builtin",
+  match: matchTokens("/dogfood", "/tty-check", "/dogfood-tty"),
+};
+
+const BUILD_AGENT_CMD: Listed = {
+  name: "/build",
+  summary: "draft an agent from a brief, review the files and confirm before writing",
+  acceptsArgs: true,
+  source: "builtin",
+  match: matchTokens("/build"),
+};
+
+const PR_CMD: Listed = {
+  name: "/pr",
+  summary: "push the current branch and open a draft pull request - /pr",
+  acceptsArgs: true,
+  source: "builtin",
+};
+
+const BUG_CMD: Listed = {
+  name: "/bug",
+  aliases: ["/report-bug"],
+  summary: "record a local bug report receipt - /bug <summary>",
+  acceptsArgs: true,
+  source: "builtin",
+};
+
+const REMOTE_MANAGED: readonly Listed[] = [
+  {
+    name: "/connectors",
+    summary: "managed-workspace connectors — available when chat is attached to a workspace",
+    acceptsArgs: true,
+    source: "builtin",
+    match: matchTokens("/connectors"),
+  },
+  {
+    name: "/webhooks",
+    summary: "managed-workspace webhooks — available when chat is attached to a workspace",
+    acceptsArgs: true,
+    source: "builtin",
+    match: matchTokens("/webhooks"),
+  },
+];
+
+const RETRY_START_CMD: Listed = {
+  name: "/retry-start",
+  aliases: ["/restart-chat"],
+  summary: "retry startup resolution — reports that startup already succeeded in this session",
+  acceptsArgs: true,
+  source: "builtin",
+  match: matchTokens("/retry-start", "/restart-chat"),
 };
