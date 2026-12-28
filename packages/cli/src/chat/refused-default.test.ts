@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chatCommand } from "../chat-command.js";
 import { resolveConnectBackend } from "../connect/backend.js";
 import { forgetLocalServerProbes } from "../connect/local-server-probe.js";
-import { modelsForKey } from "../connect/model-list-refresh.js";
+import { modelsForKey } from "../connect/provider-model-list.js";
 import type { ConnectVendor } from "../connect/store.js";
 import { VENDOR_PROFILES } from "../connect/vendor-metadata.js";
 import { insteadOfDefault, rememberInsteadOfDefault } from "./default-model-notice.js";

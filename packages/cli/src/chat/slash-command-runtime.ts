@@ -23,6 +23,7 @@ import { workspaceOmegaStoresTrusted } from "./scheduler-store.js";
 import { liveSkills, loadSkillPacks, skillCommandName } from "./skills-registry.js";
 import { personTypesLines, projectWorkflowRefusal, readOwnSlashCommands } from "./own-slash-commands.js";
 import { BUILTIN_SLASH_PREFIX, type OwnSlashCommands, SLASH_NAMES_AFTER_1_9_0, SLASH_NAMES_FOR_A_SECRET } from "./tui/slash-newer-commands.js";
+import type { ChatSlashRuntimeContext } from "./slash-runtime-context.js";
 import type { ChatCommandIo } from "./types.js";
 import { writeOut } from "./utils.js";
 import { CHAT_COMMAND_PALETTE, isHostedBackendUnavailableToken } from "./command-palette.js";
@@ -37,18 +38,7 @@ import {
   type SavedWorkflowSlashInput
 } from "./saved-workflow-lane.js";
 
-/**
- * The only per-dispatch state the registry cannot close over. Built-ins usually finish inside their
- * handlers; governed extension commands set `pendingTurnInput` so the main loop can run a normal model
- * turn with the extension prompt.
- */
-export interface ChatSlashRuntimeContext {
-  /** Present only on the post-turn monitor's own /compact dispatch. */
-  readonly autoCompactionSignal?: AbortSignal;
-  pendingTurnInput: string | undefined;
-  /** The pending prompt already has its user row in history (used by /retry --replace). */
-  replaceLatestTurn?: boolean | undefined;
-}
+export type { ChatSlashRuntimeContext };
 
 export interface ChatSlashExtensionSpec {
   readonly name: string;

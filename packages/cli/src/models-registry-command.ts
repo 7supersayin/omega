@@ -103,7 +103,7 @@ import {
 } from "./connect/project-provider-boundary.js";
 import { omegaToolCallContext, type ProcessEntry, processAncestry } from "./chat/tool-call-ancestry.js";
 import { insideOmega } from "./connect/inside-omega.js";
-import { MODEL_LIST_FETCH_TIMEOUT_MS } from "./connect/model-list-refresh.js";
+import { MODEL_LIST_FETCH_TIMEOUT_MS } from "./connect/provider-model-list.js";
 import { companyKeyRefusal } from "./model-policy.js";
 
 export interface ModelRegistryCommandIo {
@@ -2015,7 +2015,7 @@ async function refreshProviderCommand(args: readonly string[], io: ModelRegistry
   const [id, extra] = positionals(args);
   if (!id || extra || args.slice(1).some(arg => arg.startsWith("-") && arg !== "--json"))
     throw new UsageError("Usage: omega models refresh <provider> [--json]");
-  const { modelListOffline } = await import("./connect/model-list-refresh.js");
+  const { modelListOffline } = await import("./connect/provider-model-list.js");
   if (modelListOffline(io.env ?? process.env)) {
     out.warn("Offline mode: unset OMEGA_OFFLINE and OMEGA_MODELS_DEV_REFRESH to refresh.");
     return 1;

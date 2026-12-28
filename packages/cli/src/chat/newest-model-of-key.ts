@@ -117,7 +117,7 @@ export async function beginWithNewest({
   if ((env[modelEnv]?.trim() ?? "") !== "" || defaultModel.includes("/")) return undefined;
   let timer: NodeJS.Timeout | undefined;
   const listed = await Promise.race([
-    import("../connect/model-list-refresh.js").then(({ modelsForKey }) => modelsForKey({ vendor, baseUrl, key }, env, fetchImpl)).catch(() => undefined),
+    import("../connect/provider-model-list.js").then(({ modelsForKey }) => modelsForKey({ vendor, baseUrl, key }, env, fetchImpl)).catch(() => undefined),
     new Promise<undefined>((resolve) => {
       timer = setTimeout(() => resolve(undefined), ANSWER_WITHIN_MS);
     }),

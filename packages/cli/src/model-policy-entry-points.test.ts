@@ -97,7 +97,7 @@ const PLACES: Readonly<Record<string, Place>> = {
   "chat/backend-resolution.ts > resolveCanonicalModelSelection": [2, "passes"],
   "chat/backend-resolution.ts > tryCreateOneKeyGatewayProvider": [1, "passes"],
   "chat/claude-code-backend.ts > resolveClaudeCodeChatBackend": [1, "passes"],
-  "chat/custom-providers/resolve.ts > resolveCustomProviderBackend": [5, "passes"], // the last two only ask which kind was built
+  "chat/custom-providers/resolve.ts > resolveCustomProviderBackend": [6, "passes"], // it builds one of three; the last three only ask which kind was built
   "chat/gateway-billed-cost.ts > createGatewayChatProvider": [3, "passes"],
   "chat/previous-default-model.ts > resolveDefaultConnectBackend": [2, "passes"], // the start, and withModelInPlan
   "chat/previous-default-model.ts > withModelInPlan": [1, "passes"], // Omega's own model, when the plan does not have the saved one

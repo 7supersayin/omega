@@ -5,7 +5,7 @@
 import { ownField } from "../own-fields.js";
 import { vendorBaseUrl } from "./backend.js";
 import { createCopilotOAuthFetch } from "./copilot-token-exchange.js";
-import { modelListOffline } from "./model-list-refresh.js";
+import { modelListOffline } from "./provider-model-list.js";
 import type { ConnectCredential } from "./store.js";
 import { VENDOR_PROFILES } from "./vendor-metadata.js";
 

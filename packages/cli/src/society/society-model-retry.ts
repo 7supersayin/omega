@@ -20,7 +20,7 @@ import {
   type ModelRetryOptions,
 } from "@omega/core";
 
-import { wrapCliModelRetry } from "../backend-provider.js";
+import { wrapCliModelRetry } from "../cli-model-retry.js";
 import { exceptUsedUpPlan } from "../chat/retry-policy.js";
 import { sayProviderPause } from "../chat/inner-waits.js";
 

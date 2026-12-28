@@ -130,6 +130,8 @@ export function chatIn(
     },
   });
   const sandbox = new LocalSandbox(chatSandboxPolicy(folder));
+  /** The person has trusted the folder of the test. */
+  const trustAllowsAutoApprovals = (): boolean => true;
   const levelNow = (): ChatPermissionMode =>
     levelInTheCopy(typeof level === "function" ? level() : level);
   const profile: PermissionProfile | undefined =
@@ -176,7 +178,7 @@ export function chatIn(
       undefined,
       levelNow,
       () => [],
-      () => true,
+      trustAllowsAutoApprovals,
     ),
   });
   const baseAgent: AgentSpec = {
