@@ -47,6 +47,8 @@ export interface UpdateCheckState {
   readonly takenBack?: string;
   /** The package manager that owns the install (package-manager-update.ts); it shapes the notice's command. */
   readonly installedBy?: "homebrew" | "npm";
+  /** Set when `lastCheck` only stands for a try that got no answer: why, and when a check last got one. */
+  readonly notChecked?: { readonly why: "network"; readonly last?: number };
 }
 
 export const DEFAULT_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -81,6 +83,7 @@ export function readUpdateCheckState(env: NodeJS.ProcessEnv = process.env): Upda
     const record = parsed as Record<string, unknown>;
     return {
       ...(typeof record["lastCheck"] === "number" ? { lastCheck: record["lastCheck"] } : {}),
+      ...notCheckedOf(record["notChecked"]),
       ...(typeof record["behind"] === "number" && record["behind"] >= 0 ? { behind: record["behind"] } : {}),
       ...(typeof record["latestVersion"] === "string" ? { latestVersion: record["latestVersion"] } : {}),
       ...(typeof record["updateAvailable"] === "boolean" ? { updateAvailable: record["updateAvailable"] } : {}),
@@ -102,6 +105,11 @@ export function readUpdateCheckState(env: NodeJS.ProcessEnv = process.env): Upda
     quarantineCorruptCache(file);
     return undefined;
   }
+}
+
+function notCheckedOf(value: unknown): Pick<UpdateCheckState, "notChecked"> {
+  const { why, last } = (value ?? {}) as { readonly why?: unknown; readonly last?: unknown };
+  return why === "network" ? { notChecked: { why, ...(typeof last === "number" ? { last } : {}) } } : {};
 }
 
 function alsoSkippedOf(value: unknown): Pick<UpdateCheckState, "alsoSkipped"> {
