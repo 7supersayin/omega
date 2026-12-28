@@ -504,6 +504,10 @@ function withoutLocalWorkspace(status: TuiStatus): TuiStatus {
   return rest;
 }
 
+/** A card of the turn that runs, its team included, and not of a task beside it. */
+const isOfRunningTurn = ({ origin, askedBy }: TuiApprovalRequest): boolean =>
+  (origin === undefined || origin === "foreground") && askedBy?.lane === undefined;
+
 /** Resolved once the launch trust card is answered; the controller starts after it (the card blocks repo content). */
 function launchTrustAnswerSignal(): { readonly answered: Promise<void>; readonly answer: () => void } {
   let answer: () => void = () => {};
@@ -547,6 +551,8 @@ const ApprovalOverlayWithDraft = memo(function ApprovalOverlayWithDraft({
 }: Omit<Parameters<typeof ApprovalOverlay>[0], "rows"> & {
   readonly draftStore: { readonly subscribe: (listener: () => void) => () => void; readonly hasNonWhitespace: () => boolean; readonly read: () => string };
   readonly baseRows: number;
+  /** Ctrl+S at the card while a turn runs: {@link ApprovalOverlay} calls it. */
+  readonly onSteer?: () => void;
 }) {
   const hasDraft = useSyncExternalStore(draftStore.subscribe, draftStore.hasNonWhitespace);
   // The list of commands under a "/" has keys of its own, like every other window that a card can come up over.
@@ -3306,6 +3312,84 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     }
   };
 
+  /**
+   * Ctrl+S: the words in the box go into the running turn, which reads them at its next step. At a card (`isAtCard`) that step is the one
+   * that waits, so once the turn has the words, its cards are answered with no. A yes never comes from here, and the card of a background
+   * task stays: the words are not for that task.
+   */
+  const steerNow = (steering: TuiSteerController, isAtCard = false): void => {
+    // OMEGA-QA-003 — EVERY path out of this handler now writes something to the transcript. It used
+    // to dispatch only `if (ack.registered)`, so a Ctrl-S pressed while a shell or slash command
+    // held the HUD (busy, but no model turn to steer) silently dropped the user's text while the
+    // footer was promising `⌃S steer now`. The disposition is the shared policy the footer reads.
+    const draft = liveInput();
+    const poppedRecord = draft.trim().length === 0
+      ? (turnQueue.popLastRecord !== undefined
+          ? turnQueue.popLastRecord({ messagesOnly: true })
+          : (() => {
+              const text = turnQueue.popLast({ messagesOnly: true });
+              return text === undefined ? undefined : { id: -1, input: text, display: text, echoId: undefined as string | undefined };
+            })())
+      : undefined;
+    const promotedEchoId = poppedRecord === undefined
+      ? undefined
+      : poppedRecord.echoId ?? queueEchoIdsRef.current.get(poppedRecord.id)?.echoId;
+    if (poppedRecord !== undefined && poppedRecord.id >= 0) queueEchoIdsRef.current.delete(poppedRecord.id);
+    const display = draft.trim().length > 0 ? draft : poppedRecord?.display;
+    if (display === undefined || display.trim().length === 0) {
+      dispatch({ type: "system", text: formatSteerEmptyNotice() });
+      return;
+    }
+    const payload = draft.trim().length > 0
+      ? expandPastePlaceholders(draft, composerDraft.pastes()).text
+      : poppedRecord!.input;
+    if (draft.trim().length > 0 && keyQuestion.asks(draft, () => { if (isAtCard) steerNowRef.current(steering, true); else submitRef.current(`/steer ${draft}`); })) return;
+    fsTranscript.toLatest();
+    const echoId = promotedEchoId ?? nextEchoId();
+    const disposition = resolveSteerDisposition({
+      busy: state.status.busy,
+      modelTurnSteerable: steering.canSteerNow?.() ?? true,
+    });
+    if (disposition === "steer") {
+      const ack = steering.steer(payload, display, echoId);
+      if (ack.registered) {
+        pendingSteerEchoIdsRef.current.push({ echoId, text: payload.trim() });
+        if (promotedEchoId !== undefined) {
+          dispatch({ type: "updateLocalEcho", echoId, delivery: "steering", steered: true });
+        } else {
+          dispatch({ type: "localEcho", text: display, echoId, delivery: "steering", steered: true });
+        }
+        dispatch({ type: "system", text: ack.receipt, steerEchoId: echoId });
+        const denied = !isAtCard ? [] : state.approvals.filter((card) =>
+          isOfRunningTurn(card) && !approvalSubmission.inFlight(card.id) && (card.allowedDecisions === undefined || card.allowedDecisions.includes("deny")));
+        for (const card of denied) decideApproval(card, "deny");
+        if (denied.length > 0) dispatch({ type: "system", text: `⏹ approval denied (ctrl-s)${denied.length > 1 ? `, ${denied.length} questions` : ""} — Omega reads your message next.` });
+        composerDraft.setPastes([]);
+        queueMicrotask(composerDraft.clear);
+        return;
+      }
+      // The controller declined after all (the turn settled between the read and the call). Fall
+      // through to the queue path rather than exiting silently, which is the defect itself.
+    }
+    // Not steerable: keep the text as the next turn instead of dropping it, and say so.
+    const added = turnQueue.add(payload, display, { echoOnDrain: false, echoId });
+    if (added.accepted) {
+      queueEchoIdsRef.current.set(added.item.id, { echoId, input: added.item.input });
+    }
+    if (promotedEchoId !== undefined) {
+      dispatch({ type: "updateLocalEcho", echoId, delivery: added.accepted ? "waiting" : "refused" });
+    } else {
+      dispatch({ type: "localEcho", text: display, echoId, delivery: added.accepted ? "waiting" : "refused" });
+    }
+    dispatch({ type: "system", text: added.accepted
+      ? formatSteerQueuedInsteadReceipt(liveStreamStore.getSnapshot().statusLabel ?? state.status.statusLabel)
+      : formatTuiTurnQueueAddRefusal(added), ...(added.accepted ? { steerEchoId: echoId } : {}) });
+    composerDraft.setPastes([]);
+    queueMicrotask(composerDraft.clear);
+  };
+  const steerNowRef = useRef(steerNow);
+  steerNowRef.current = steerNow;
+
   // Every overlay that owns the keyboard, other than an approval card. A card that takes over from any
   // of them opens behind the arrival barrier below, so this one list keeps the two in step.
   const coversChat = editorAsked || keyQuestion.question !== undefined || asksToDelete || memoryShown !== undefined || things !== undefined || forgetAsked !== undefined || oldRulesShown || rewindPoints !== undefined || diffShown !== undefined || (guideShown && slashQuestion === undefined) || state.showModelPicker || state.showCommandPalette || sessionPickerOpen || permissionsOpen || speedOpen || scrollSpeedOpen || effortOpen || resourceManagerOpen || processPanelOpen || authOverlayOpen || signInCard.view !== undefined || ownService !== undefined || pendingLogoutConfirm !== undefined || undoQuestion !== undefined || termsCard !== undefined || accessCardOpen || apiKeyOverlayOpen || providerKeyPrompt !== undefined || mcpSecretEnvVar !== undefined || mcpToolsChecklist !== undefined || elicitation !== undefined || pagerOpen || stepsRequested !== undefined || quickHelpOpen || team.open || (trustCeremonyOpen && trustCeremony !== undefined) || configurator !== undefined || creditsOverlay !== undefined || gatewayModelPicker !== undefined || toolsExplorer !== undefined || insufficientCredits !== undefined || migrateOverlay !== undefined || subscribeOverlay !== undefined || accountsOpen;
@@ -4595,70 +4679,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     // Kimi/Codex-style explicit immediate injection. Normal Enter while busy queues; Ctrl+S is the
     // unambiguous "steer now" action. With an empty composer it promotes the newest pinned queue item.
     if (key.ctrl && _input === "s" && state.status.busy && steerController !== undefined) {
-      // OMEGA-QA-003 — EVERY path out of this handler now writes something to the transcript. It used
-      // to dispatch only `if (ack.registered)`, so a Ctrl-S pressed while a shell or slash command
-      // held the HUD (busy, but no model turn to steer) silently dropped the user's text while the
-      // footer was promising `⌃S steer now`. The disposition is the shared policy the footer reads.
-      const draft = liveInput();
-      const poppedRecord = draft.trim().length === 0
-        ? (turnQueue.popLastRecord !== undefined
-            ? turnQueue.popLastRecord({ messagesOnly: true })
-            : (() => {
-                const text = turnQueue.popLast({ messagesOnly: true });
-                return text === undefined ? undefined : { id: -1, input: text, display: text, echoId: undefined as string | undefined };
-              })())
-        : undefined;
-      const promotedEchoId = poppedRecord === undefined
-        ? undefined
-        : poppedRecord.echoId ?? queueEchoIdsRef.current.get(poppedRecord.id)?.echoId;
-      if (poppedRecord !== undefined && poppedRecord.id >= 0) queueEchoIdsRef.current.delete(poppedRecord.id);
-      const display = draft.trim().length > 0 ? draft : poppedRecord?.display;
-      if (display === undefined || display.trim().length === 0) {
-        dispatch({ type: "system", text: formatSteerEmptyNotice() });
-        return;
-      }
-      const payload = draft.trim().length > 0
-        ? expandPastePlaceholders(draft, composerDraft.pastes()).text
-        : poppedRecord!.input;
-      if (draft.trim().length > 0 && keyQuestion.asks(draft, () => submitRef.current(`/steer ${draft}`))) return;
-      fsTranscript.toLatest();
-      const echoId = promotedEchoId ?? nextEchoId();
-      const disposition = resolveSteerDisposition({
-        busy: state.status.busy,
-        modelTurnSteerable: steerController.canSteerNow?.() ?? true,
-      });
-      if (disposition === "steer") {
-        const ack = steerController.steer(payload, display, echoId);
-        if (ack.registered) {
-          pendingSteerEchoIdsRef.current.push({ echoId, text: payload.trim() });
-          if (promotedEchoId !== undefined) {
-            dispatch({ type: "updateLocalEcho", echoId, delivery: "steering", steered: true });
-          } else {
-            dispatch({ type: "localEcho", text: display, echoId, delivery: "steering", steered: true });
-          }
-          dispatch({ type: "system", text: ack.receipt, steerEchoId: echoId });
-          composerDraft.setPastes([]);
-          queueMicrotask(composerDraft.clear);
-          return;
-        }
-        // The controller declined after all (the turn settled between the read and the call). Fall
-        // through to the queue path rather than exiting silently, which is the defect itself.
-      }
-      // Not steerable: keep the text as the next turn instead of dropping it, and say so.
-      const added = turnQueue.add(payload, display, { echoOnDrain: false, echoId });
-      if (added.accepted) {
-        queueEchoIdsRef.current.set(added.item.id, { echoId, input: added.item.input });
-      }
-      if (promotedEchoId !== undefined) {
-        dispatch({ type: "updateLocalEcho", echoId, delivery: added.accepted ? "waiting" : "refused" });
-      } else {
-        dispatch({ type: "localEcho", text: display, echoId, delivery: added.accepted ? "waiting" : "refused" });
-      }
-      dispatch({ type: "system", text: added.accepted
-        ? formatSteerQueuedInsteadReceipt(liveStreamStore.getSnapshot().statusLabel ?? state.status.statusLabel)
-        : formatTuiTurnQueueAddRefusal(added), ...(added.accepted ? { steerEchoId: echoId } : {}) });
-      composerDraft.setPastes([]);
-      queueMicrotask(composerDraft.clear);
+      steerNow(steerController);
       return;
     }
     // Phase W — Shift+Tab cycles the permission posture (default→auto-edit→plan) in-place; the HUD tag updates
@@ -7879,6 +7900,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           {...(approvalTimeoutMs !== undefined ? { timeoutMs: approvalTimeoutMs } : {})}
           onDecide={(decision, cause, words) => decideApproval(activeApproval, decision, cause, words)}
           onInterrupt={() => interruptFromApproval(activeApproval)}
+          {...(state.status.busy && steerController !== undefined ? { onSteer: () => steerNow(steerController, true) } : {})}
           onAbandonSubmit={() => {
             const decision = activeApprovalSubmission?.decision ?? "deny";
             approvalSubmission.release(activeApproval.id, approvalReleaseReason(decision, "user", 0));
