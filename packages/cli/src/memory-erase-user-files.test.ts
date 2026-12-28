@@ -24,6 +24,12 @@ import {
 } from "./chat/plan-file.js";
 import { persistTranscript, resolveSessionRecord } from "./chat/session-controls.js";
 import { ChatSessionStoreV2 } from "./chat/session-store-v2.js";
+import {
+  FileScheduledTaskStore,
+  resolveScheduledTaskStorePath,
+  userScheduledTaskStore,
+} from "./chat/scheduler-store.js";
+import { type ScheduledTask, SchedulerService } from "./chat/scheduler.js";
 import { memoryCommand } from "./memory-command.js";
 
 const AGENT: AgentSpec = {
@@ -356,4 +362,122 @@ it("keeps a line nobody can name from every chat also after the last user is era
   for (const who of ["dana", undefined]) expect(await read(who)).not.toContain("Swift");
   const [left] = await new FileMemoryStore(memoryFile()).list();
   expect(left).toMatchObject({ id: lost.line, metadata: { learned: true, saidBy: "?" } });
+});
+
+describe("the scheduled tasks of a user", () => {
+  const NOW = 1_000;
+  const file = (): string => resolveScheduledTaskStorePath(ws);
+  /** What a chat of `user` that has just started works with. */
+  const open = (user: Person, run: (task: ScheduledTask) => void = () => undefined, now = NOW) =>
+    new SchedulerService({
+      ...{ now: () => now, run },
+      store: userScheduledTaskStore(new FileScheduledTaskStore(file()), user),
+    });
+  const later = (prompt: string) =>
+    ({ prompt, trigger: { kind: "once", at: NOW + 60_000 } }) as const;
+  const stored = (): string[] =>
+    (JSON.parse(readFileSync(file(), "utf8")) as ScheduledTask[]).map(({ prompt }) => prompt);
+  const seed = (): void => {
+    open("dana").add(later("feed my dog Biscuit"));
+    open("lee").add(later("water the Pepper plant"));
+    open(undefined).add(later("calibrate the Compass"));
+  };
+  const OTHERS = ["water the Pepper plant", "calibrate the Compass"];
+  const eraseChats = (...args: string[]) =>
+    erase("--user", "dana", "--transcripts", "--session-store", sessions(), ...args);
+
+  it("go with the user's chats, those of others and of nobody stay, and no text of one is shown", async () => {
+    await keptEarlier("my boat is called Swift", "run-1", "dana");
+    seed();
+    const { code, text } = await eraseChats("--blocks");
+    expect(code).toBe(0);
+    expect(text).toContain("  1 scheduled task erased\n");
+    expect(text).not.toContain("Biscuit");
+    expect(stored()).toEqual(OTHERS);
+  });
+
+  it("go also when nothing else of the user is there, and are counted with --json", async () => {
+    seed();
+    const { code, text } = await eraseChats("--json");
+    expect([code, JSON.parse(text)]).toEqual([
+      0,
+      expect.objectContaining({ scheduledTasksMatched: 1, scheduledTasksErased: 1 }),
+    ]);
+    expect(stored()).toEqual(OTHERS);
+    expect((await eraseChats()).code).toBe(1);
+  });
+
+  it("are only counted by a dry run, and stay without --transcripts, which says so", async () => {
+    await keptEarlier("my boat is called Swift", "run-1", "dana");
+    seed();
+    const before = readFileSync(file(), "utf8");
+    expect((await eraseChats("--dry-run")).text).toContain("  1 scheduled task\n");
+    expect(JSON.parse((await eraseChats("--dry-run", "--json")).text)).toMatchObject({
+      scheduledTasksMatched: 1,
+      scheduledTasksErased: 0,
+    });
+    expect((await erase("--user", "dana")).text).toContain(
+      "still stored: 1 scheduled task of this user (add --transcripts to erase it)",
+    );
+    expect(readFileSync(file(), "utf8")).toBe(before);
+  });
+
+  it("are not written back, listed or run by a chat that was open, which keeps what it adds afterwards", async () => {
+    seed();
+    const ran: string[] = [];
+    const danas = open("dana", ({ prompt }) => void ran.push(prompt), NOW + 60_000);
+    const cancels = open("dana");
+    await eraseChats();
+    danas.tick();
+    expect(ran).toEqual(["calibrate the Compass"]);
+    danas.add(later("a new one"));
+    cancels.cancel(cancels.list().find(({ prompt }) => prompt.includes("Compass"))!.id);
+    expect(stored().sort()).toEqual([...OTHERS, "a new one"].sort());
+    for (const chat of [danas, cancels])
+      expect(chat.list().map(({ prompt }) => prompt)).not.toContain("feed my dog Biscuit");
+  });
+
+  it("go also when Omega cannot use one, and an entry that says nothing of a user stays", async () => {
+    mkdirSync(path.dirname(file()), { recursive: true });
+    const far = { id: "far", prompt: "far", trigger: { kind: "once", at: 9e15 } };
+    writeFileSync(file(), JSON.stringify([{ ...far, userId: "dana" }, far, null]));
+    expect((await eraseChats()).text).toContain("  1 scheduled task erased\n");
+    expect(JSON.parse(readFileSync(file(), "utf8"))).toEqual([far, null]);
+  });
+
+  it("make the erase end with 3 when their file cannot be read or changed, and it is named", async () => {
+    await keptEarlier("my boat is called Swift", "run-1", "dana");
+    mkdirSync(path.dirname(file()), { recursive: true });
+    writeFileSync(file(), '[{"userId":"dana"');
+    const broken = await eraseChats();
+    expect(broken.code).toBe(3);
+    expect(broken.text).toContain(
+      `the scheduled tasks in ${path.relative(ws, file())} could not be erased (not valid JSON)`,
+    );
+    expect(readFileSync(file(), "utf8")).toBe('[{"userId":"dana"');
+    rmSync(file());
+    seed();
+    mkdirSync(`${file()}.lock`); // as a chat has it that writes and does not end
+    const { code, text } = await eraseChats("--json");
+    expect([code, JSON.parse(text)]).toEqual([
+      3,
+      expect.objectContaining({
+        scheduledTasksMatched: 1,
+        scheduledTasksErased: 0,
+        scheduledTasksFailed: [{ file: path.relative(ws, file()), code: expect.any(String) }],
+      }),
+    ]);
+    expect(stored()).toHaveLength(3);
+  }, 30_000);
+
+  it("are written again by an open chat when the whole file is gone, as before", () => {
+    const danas = open("dana");
+    danas.add(later("one"));
+    rmSync(file());
+    danas.add(later("two"));
+    expect(stored()).toEqual(["one", "two"]);
+    writeFileSync(file(), "{ broken");
+    danas.add(later("three"));
+    expect(stored()).toEqual(["one", "two", "three"]);
+  });
 });

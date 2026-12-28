@@ -90,7 +90,7 @@ export interface ScheduledTask {
 export type ScheduledTaskNotRun = "other-tree" | "permissions";
 
 const NOT_RUN_TEXT: ReadonlyMap<unknown, string> = new Map<ScheduledTaskNotRun, string>([
-  ["other-tree", "the task tree is not the one it was scheduled for"],
+  ["other-tree", "the plan is not the one it was scheduled for"],
   ["permissions", "the permission settings changed after it was scheduled"]
 ]);
 
@@ -188,8 +188,8 @@ export function isUsableScheduledTask(value: unknown): value is ScheduledTask {
 
 function isUsableCheck(value: unknown): boolean {
   if (typeof value !== "object" || value === null) return false;
-  const check = value as Readonly<Record<string, unknown>>;
-  return typeof (check.kind === "file-exists" ? check.path : check.kind === "command" ? check.command : check.kind === "url" ? check.url : undefined) === "string";
+  const kind = ownField(value, "kind");
+  return typeof (kind === "file-exists" ? ownField(value, "path") : kind === "command" ? ownField(value, "command") : kind === "url" ? ownField(value, "url") : undefined) === "string";
 }
 
 /** Parse a duration like `30s` `5m` `2h` `1d` → milliseconds, or undefined if malformed. */

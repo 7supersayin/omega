@@ -13,7 +13,7 @@ import { COMPACT_SUMMARY_HEADER } from "./auto-compaction.js";
 import { isChatPlanContextMessage } from "./plan-file.js";
 import { ownField } from "../own-fields.js";
 import { typedWords } from "./steer-delivery.js";
-import { isPaintedMessage, isRuntimeSteeringText, resumedConversationMessages, isEndOfTurnRow } from "./tui/resumed-transcript.js"; import { isWithoutAnswer } from "./turn-work-done.js";
+import { isPaintedMessage, isRuntimeSteeringText, resumedConversationMessages, isEndOfTurnRow, wasTakenForSteering } from "./tui/resumed-transcript.js"; import { isWithoutAnswer } from "./turn-work-done.js";
 import { chatFailedTurnOf } from "./session-controls.js";
 import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js";
 import type { ChatFailedTurnRecord } from "./turn-checkpoint.js";
@@ -61,9 +61,10 @@ export function goalPromptKind(
   return undefined;
 }
 
-/** The tag a user row was stored with, when it has one. */
+/** The tag a user row was stored with, when it has one. A message of the person that an earlier version tagged as a note has none. */
 export function syntheticTurnTag(message: Message): string | undefined {
   const tag = message.metadata === undefined ? undefined : ownField(message.metadata, SYNTHETIC_TURN_METADATA_KEY);
+  if (tag === "steering" && typeof message.content === "string" && wasTakenForSteering(message.content)) return undefined;
   return typeof tag === "string" ? tag : undefined;
 }
 
@@ -150,6 +151,19 @@ export function isRuntimeGeneratedUserMessage(message: Message): boolean {
     }
   }
   return typeof message.content === "string" && isRuntimeSteeringText(message.content);
+}
+
+/**
+ * True for a `role: "user"` row that Omega wrote: a note to the model, or the question of a turn that Omega began itself (a round
+ * of a goal, a step of a plan, a message between agents). The text of a schedule is the person's. A `/compact` summary has a label
+ * of its own.
+ */
+export function isNoteFromOmega(message: Message): boolean {
+  if (message.role !== "user" || isCompactionSummaryMessage(message)) return false;
+  if (isRuntimeGeneratedUserMessage(message)) return true;
+  if (typeof message.content !== "string") return false;
+  const tag = syntheticTurnTag(message) ?? WRITTEN_BY_THE_CHAT.find(([, opening]) => opening.test(message.content as string))?.[0];
+  return (tag !== undefined && tag !== "scheduled") || goalPromptKind(message.content) !== undefined;
 }
 
 export function opensTranscriptTurn(message: Message): boolean {

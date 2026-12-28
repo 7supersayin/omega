@@ -2,6 +2,7 @@ import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "n
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { deletedTurnIds, erasedTurnIds, noteErasedTurns } from "./deleted-chat-turns.js";
 import {
   createTrajectDbBridge,
   defaultTrajectDbStorePath,
@@ -171,5 +172,23 @@ describe("the past turns of a deleted chat", () => {
     appendFileSync(file, '{"id":"trj-half');
     one.markChatDeleted!(ONE);
     expect(await recalled(one)).toEqual(["Tulip"]);
+  });
+});
+
+describe("the note of erased turns", () => {
+  it("has their ids only, is no record, and marks nothing in the file", async () => {
+    const standard = defaultTrajectDbStorePath(environment());
+    noteErasedTurns(standard, []);
+    expect(existsSync(standard)).toBe(false);
+    noteErasedTurns(standard, ["trj-1", "trj-2", "trj-1"]);
+    const one = chat({ storePath: standard });
+    await turn(one, ONE, "Marigold");
+    appendFileSync(standard, '{"erasedTurns":{"ids":["trj-half"');
+    noteErasedTurns(standard, ["trj-3"]);
+    expect(erasedTurnIds(standard)).toEqual(["trj-1", "trj-2", "trj-3"]);
+    expect(readLocalTrajectories(standard)).toHaveLength(1);
+    expect(deletedTurnIds(standard).size).toBe(0);
+    expect(await recalled(one)).toEqual(["Marigold"]);
+    expect(erasedTurnIds(root)).toEqual([]);
   });
 });
