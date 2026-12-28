@@ -23,6 +23,62 @@ import {
 import type { TeamMessage } from "./team-feed.js";
 import { AGENT, countOf, plainNumber, teamClock, tokenCount } from "./team-words.js";
 
+/** File stems that say nothing of what an agent is for. */
+const GENERIC_FILE_STEMS: ReadonlySet<string> = new Set([
+  "app",
+  "config",
+  "constants",
+  "helper",
+  "helpers",
+  "index",
+  "init",
+  "lib",
+  "main",
+  "mod",
+  "page",
+  "readme",
+  "route",
+  "style",
+  "styles",
+  "test",
+  "type",
+  "types",
+  "util",
+  "utils",
+]);
+
+/** Human role name for an agent: turns bare filenames like `physics.js` into `Physics`, matching the right-side panel. */
+export function displayAgentName(name: string): string {
+  const trimmed = name.trim();
+  if (
+    !/^(?:.*[\\/])?([\p{L}\p{N}_-]+)(?:\.(?:test|spec|d))?\.(?:[jt]sx?|mjs|cjs|py|rs|go|rb|css|scss|html|json|yaml|yml|md|sh|sql|java|cpp|c|h|swift|kt)$/iu.test(
+      trimmed,
+    )
+  )
+    return name;
+  const parts = trimmed
+    .split(/[\\/]/u)
+    .filter((part) => part !== "" && part !== "." && part !== "..");
+  if (parts.length === 0) return name;
+  const raw = parts.at(-1)!.replace(/(?:\.(?:test|spec|d))?\.[a-z][a-z0-9]{0,7}$/iu, "");
+  const tidy = (value: string): string =>
+    value
+      .replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2")
+      .replace(/[-_.]+/gu, " ")
+      .trim();
+  let words = tidy(raw);
+  if (
+    (!/\p{L}{2}/u.test(words) || GENERIC_FILE_STEMS.has(words.toLowerCase())) &&
+    parts.length > 1
+  ) {
+    words = tidy(parts.at(-2)!);
+  }
+  if (!/\p{L}{2}/u.test(words) || GENERIC_FILE_STEMS.has(words.toLowerCase())) return name;
+  if (/^[A-Z0-9]{2,6}$/u.test(words)) return words;
+  const lower = words.toLowerCase();
+  return `${lower.charAt(0).toUpperCase()}${lower.slice(1)}`;
+}
+
 export const capital = (text: string): string => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 const small = (text: string): string => `${text.charAt(0).toLowerCase()}${text.slice(1)}`;
 
@@ -153,7 +209,7 @@ function waitForms(agent: TeamHelper, { board, now }: Around): readonly string[]
   if (agent.queued === true) return ["Begins when it is its turn", ""];
   const [question] = agent.asking.values();
   if (question !== undefined) {
-    const who = board?.nameOf(question.to) ?? "another agent";
+    const who = board === undefined ? "another agent" : displayAgentName(board.nameOf(question.to));
     return [
       `Waits for an answer of ${who}, ${teamClock(now - question.at)}`,
       `Waits for an answer of ${who}`,
@@ -180,6 +236,7 @@ function workForms(agent: TeamHelper, around: Around): readonly string[] {
   if (step === undefined && wait !== undefined) {
     if (last === undefined)
       return [`${wait}${tail}`, wait, agent.task === "" ? wait : `Begins: ${taskApart(agent)}`];
+    if (last.ok === false) return [`${wait}${tail}`, wait];
     const did = capital(`${last.words.did} ${last.words.subject}`.trim());
     return [`${did} · ${small(wait)}${tail}`, `${withoutFolders(did)} · ${small(wait)}`, wait, did];
   }
@@ -207,7 +264,7 @@ function workForms(agent: TeamHelper, around: Around): readonly string[] {
   const also =
     others.length === 0
       ? ""
-      : `, also changed by ${others.length === 1 ? others[0]!.name : countOf(others.length, "other")}`;
+      : `, also changed by ${others.length === 1 ? displayAgentName(others[0]!.name) : countOf(others.length, "other")}`;
   return [
     `${said}${also}${age}${tail}`,
     `${said}${also}${age}`,
@@ -378,7 +435,7 @@ export function reasonForms(reasons: readonly Reason[]): readonly string[] {
 
 /** `Too much for this model to read · Police and Weather`, falling back cleanly to the reason when narrow. */
 export function groupReasonForms(says: string, agents: readonly TeamHelper[]): readonly string[] {
-  const names = agents.map(({ name }) => name).filter((name) => name !== "");
+  const names = agents.map(({ name }) => displayAgentName(name)).filter((name) => name !== "");
   if (names.length === 0) return [says];
   return [`${says} · ${namesOf(names, 3)}`, says];
 }

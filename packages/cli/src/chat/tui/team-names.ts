@@ -156,8 +156,8 @@ function titleIn(task: string): string | undefined {
 
 const PATHS = /(?:[\p{L}\p{N}_@.-]+\/)+[\p{L}\p{N}_@.-]+|[\p{L}\p{N}_-]+\.[a-z][a-z0-9]{0,7}\b/gu;
 
-/** `HUD/UI`, `A/B`, `and/or`: two words with a stroke between them and no file. */
-const WORD_PAIR = /^(?:\p{Lu}+(?:\/\p{Lu}+)+|and\/or)$/u;
+/** `HUD/UI`, `A/B`, `and/or`, `HTTP/1.1`, `TLS/1.3`: slash words or protocol versions, never file paths. */
+const WORD_PAIR = /^(?:\p{Lu}+(?:\/\p{Lu}+)+|and\/or|[\p{L}\p{N}_-]+\/\d+(?:\.\d+)*)$/u;
 
 /** The first path or file in a task. */
 function pathIn(task: string): readonly string[] | undefined {

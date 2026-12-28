@@ -25,6 +25,7 @@ import {
   byReason,
   capital,
   countPieces,
+  displayAgentName,
   fitted,
   groupReasonForms,
   jobNamed,
@@ -223,7 +224,7 @@ export function pageName(view: JobView, screen: Pick<PageScreen, "jobs">): strin
     case "job":
       return job === undefined ? "gone" : jobName(job);
     case "agent":
-      return agent?.name ?? "gone";
+      return agent === undefined ? "gone" : displayAgentName(agent.name);
     case "step":
       return job?.steps?.find(({ id }) => id === at.id)?.name ?? "gone";
     case "some": {
@@ -333,7 +334,7 @@ function agentRow(agent: TeamHelper, around: Around, columns: Columns, inset = 0
   const end = timeEnds - Math.max(cells(time), TIME_CELLS) - 1;
   return lay(
     [
-      { at: inset, text: nameIn(agent.name, state - inset - 1), bold: true },
+      { at: inset, text: nameIn(displayAgentName(agent.name), state - inset - 1), bold: true },
       { at: state, text: is, tone: STATE_TONES[is], bold: is === "needs you" },
       { at: what, text: whatCell(agent, around, end - what) },
       endAt(timeEnds, time),
@@ -359,7 +360,7 @@ function agentChoice(
     key: agent.id,
     agent,
     opens: asks ? "question" : { page: { is: "agent", of: at, id: agent.id } },
-    enter: asks ? "opens its question" : `opens ${agent.name}`,
+    enter: asks ? "opens its question" : `opens ${displayAgentName(agent.name)}`,
     rows: () => [agentRow(agent, around, columns, inset)],
   };
 }
@@ -447,12 +448,21 @@ function bossOf({ team }: TeamHelper): TeamHelper | undefined {
   return group?.of;
 }
 
+interface SearchEntry {
+  readonly agent: TeamHelper;
+  readonly displayLower: string;
+  readonly rawLower: string;
+  readonly taskLower: string;
+}
+
 interface SomeSlice {
   readonly placed: readonly Placed[];
   readonly numbers: JobNumbers;
   readonly unnamed: number;
   readonly hasUsd: boolean;
   readonly hasTokens: boolean;
+  readonly widestName: string;
+  searchEntries?: readonly SearchEntry[];
 }
 
 interface JobIndex {
@@ -462,7 +472,18 @@ interface JobIndex {
   readonly byId: ReadonlyMap<string, TeamHelper>;
   readonly hasUsd: boolean;
   readonly hasTokens: boolean;
+  readonly widestName: string;
+  searchEntries?: readonly SearchEntry[];
   readonly some: Map<string, SomeSlice>;
+}
+
+function searchEntriesOf(placed: readonly Placed[]): readonly SearchEntry[] {
+  return placed.map(({ agent }) => ({
+    agent,
+    displayLower: displayAgentName(agent.name).toLowerCase(),
+    rawLower: agent.name.toLowerCase(),
+    taskLower: agent.task.toLowerCase(),
+  }));
 }
 
 const jobIndexes = new WeakMap<Job, JobIndex>();
@@ -477,6 +498,8 @@ function indexOf(job: Job): JobIndex {
   const byId = new Map<string, TeamHelper>();
   let hasUsd = false;
   let hasTokens = false;
+  let widestName = "";
+  let widestCells = 0;
   for (const { agent } of placed) {
     const state = agentStateOf(agent);
     states.set(agent, state);
@@ -486,6 +509,14 @@ function indexOf(job: Job): JobIndex {
     else bucket.push(agent);
     if (!hasUsd && usdOf(agent) !== undefined) hasUsd = true;
     if (!hasTokens && agentTokens(agent) !== undefined) hasTokens = true;
+    if (widestCells < 28) {
+      const shown = displayAgentName(agent.name);
+      const width = cells(shown);
+      if (width > widestCells) {
+        widestCells = width;
+        widestName = shown;
+      }
+    }
   }
   const asking = byState.get("needs you");
   if (asking !== undefined && asking.length > 1)
@@ -497,6 +528,7 @@ function indexOf(job: Job): JobIndex {
     byId,
     hasUsd,
     hasTokens,
+    widestName,
     some: new Map(),
   };
   jobIndexes.set(job, built);
@@ -657,36 +689,13 @@ const heads = ({ room, state, what, timeEnds, tokensEnds, costEnds }: Columns): 
   ),
 });
 
-function* namesIn(placed: readonly Placed[]): Generator<string> {
-  for (const { agent } of placed) yield agent.name;
-}
-
-const lowerSearchCache = new WeakMap<
-  TeamHelper,
-  { readonly name: string; readonly task: string; readonly nameLower: string; readonly taskLower: string }
->();
-
-function lowerSearchOf(agent: TeamHelper): { readonly nameLower: string; readonly taskLower: string } {
-  const cached = lowerSearchCache.get(agent);
-  if (cached !== undefined && cached.name === agent.name && cached.task === agent.task) return cached;
-  const entry = {
-    name: agent.name,
-    task: agent.task,
-    nameLower: agent.name.toLowerCase(),
-    taskLower: agent.task.toLowerCase(),
-  };
-  lowerSearchCache.set(agent, entry);
-  return entry;
-}
-
-/** Agents whose name, or job, has `search` in it (single-pass with cached lowercase keys). */
-function foundIn(placed: readonly Placed[], search: string): readonly Placed[] {
+/** Agents whose name, or job, has `search` in it (single pass over pre-lowercased entries). */
+function foundIn(entries: readonly SearchEntry[], search: string): readonly Placed[] {
   const wanted = search.trim().toLowerCase();
   const named: Placed[] = [];
   const others: Placed[] = [];
-  for (const { agent } of placed) {
-    const { nameLower, taskLower } = lowerSearchOf(agent);
-    if (nameLower.includes(wanted)) named.push({ agent, inset: 0 });
+  for (const { agent, displayLower, rawLower, taskLower } of entries) {
+    if (displayLower.includes(wanted) || rawLower.includes(wanted)) named.push({ agent, inset: 0 });
     else if (taskLower.includes(wanted)) others.push({ agent, inset: 0 });
   }
   return named.length === 0 ? others : others.length === 0 ? named : [...named, ...others];
@@ -868,7 +877,7 @@ function jobActs(paper: Paper, about: About): readonly Choice[] {
             : `Finish the ${plainNumber(missing.length)} that are missing`,
           [
             `Puts ${namesOf(
-              missing.map(({ name }) => name),
+              missing.map(({ name }) => displayAgentName(name)),
               3,
             )} into your message box`,
             "Puts the missing parts into your message box",
@@ -881,7 +890,7 @@ function jobActs(paper: Paper, about: About): readonly Choice[] {
   if (board !== undefined) {
     const talk = lastTalk(board, index.byId);
     if (talk !== undefined) {
-      const who = `${board.nameOf(talk.from)} to ${board.nameOf(talk.to[0] ?? "")}`;
+      const who = `${displayAgentName(board.nameOf(talk.from))} to ${displayAgentName(board.nameOf(talk.to[0] ?? ""))}`;
       const said = firstSentence(withoutSigns(talk.text));
       acts.push(
         actChoice("messages", "What they told each other", [`${who}: ${said}`], "messages", room),
@@ -940,7 +949,7 @@ function swarmPage(paper: Paper, about: About & { readonly job: Job }): Content 
   if (parts !== undefined) return largePage(paper, about, placed, parts, { right, head, acts });
   const index = indexOf(job);
   const columns = listColumns(
-    namesIn(placed),
+    index.widestName === "" ? [] : [index.widestName],
     room,
     board?.planPays !== true && index.hasUsd,
     index.hasTokens,
@@ -951,7 +960,9 @@ function swarmPage(paper: Paper, about: About & { readonly job: Job }): Content 
   const items =
     search === ""
       ? agentItems(page, placed, unnamed, space, around, columns)
-      : foundIn(placed, search).map(({ agent }) => agentChoice(page, agent, around, columns));
+      : foundIn((index.searchEntries ??= searchEntriesOf(placed)), search).map(({ agent }) =>
+          agentChoice(page, agent, around, columns),
+        );
   return {
     right,
     head: search === "" ? head : [searchLine(search, items.length, placed.length)],
@@ -1133,6 +1144,7 @@ function somePage(
         unnamed: 0,
         hasUsd: false,
         hasTokens: false,
+        widestName: "",
       };
     const index = indexOf(job);
     const cached = index.some.get(at.which);
@@ -1153,11 +1165,21 @@ function somePage(
     const placed = inOrder(of);
     let hasUsd = false;
     let hasTokens = false;
+    let widestName = "";
+    let widestCells = 0;
     const agents: TeamHelper[] = [];
     for (const { agent } of placed) {
       agents.push(agent);
       if (!hasUsd && usdOf(agent) !== undefined) hasUsd = true;
       if (!hasTokens && agentTokens(agent) !== undefined) hasTokens = true;
+      if (widestCells < 28) {
+        const shown = displayAgentName(agent.name);
+        const width = cells(shown);
+        if (width > widestCells) {
+          widestCells = width;
+          widestName = shown;
+        }
+      }
     }
     const own = numbersFor(agents, around);
     const whole = partWhole ?? own.all;
@@ -1168,6 +1190,7 @@ function somePage(
       unnamed,
       hasUsd,
       hasTokens,
+      widestName,
     };
     index.some.set(at.which, built);
     return built;
@@ -1190,14 +1213,15 @@ function somePage(
           },
         ];
   const columns = listColumns(
-    namesIn(placed),
+    slice.widestName === "" ? [] : [slice.widestName],
     room,
     board?.planPays !== true && slice.hasUsd,
     slice.hasTokens,
   );
   const space = paper.space(head.length, 0, true);
   const page = job?.open ?? at.of;
-  const list = search === "" ? placed : foundIn(placed, search);
+  const list =
+    search === "" ? placed : foundIn((slice.searchEntries ??= searchEntriesOf(placed)), search);
   const single = ({ agent, inset }: Placed): Choice =>
     agentChoice(page, agent, around, columns, inset);
   return {
@@ -1472,7 +1496,7 @@ function lifeItems(
     const said = message === undefined ? undefined : SAID[message.kind];
     if (message === undefined || said === undefined || board === undefined) continue;
     const isIts = message.from === agent.id;
-    const other = board.nameOf(isIts ? (message.to[0] ?? "") : message.from);
+    const other = displayAgentName(board.nameOf(isIts ? (message.to[0] ?? "") : message.from));
     const who = message.kind === "question" || message.kind === "answer" ? `${other}: ` : "";
     items.push({
       key: `message ${message.no}`,
@@ -1608,7 +1632,7 @@ function agentPage(
   if (board !== undefined)
     for (const file of changedFiles)
       for (const other of board.writers.get(file) ?? [])
-        if (other !== agent) writers.add(`${other.name} changes ${file} too`);
+        if (other !== agent) writers.add(`${displayAgentName(other.name)} changes ${file} too`);
   const detail = isAiry ? agentUsageDetail(agent, screen.model) : undefined;
   const facts: readonly Item[] = [
     // Beside the chat it is called by its task: what kind of agent it is stands only here.
@@ -1832,13 +1856,13 @@ function everythingPage({ screen, room }: Paper): Content {
         ? whatForms((asks ?? only)!, around).map((form) =>
             asks === undefined || job.kind === "agent" || form === ""
               ? form
-              : `${asks.name}: ${form}`,
+              : `${displayAgentName(asks.name)}: ${form}`,
           )
         : says === undefined
           ? [capital(job.about)]
           : says.who === job.name || says.who === "" || job.kind === "command"
             ? [does]
-            : [`${says.who}: ${does}`, does];
+            : [`${displayAgentName(says.who)}: ${does}`, does];
     const { done, rest, failed } = jobFar(job, screen.now);
     const far = `${done === undefined ? "" : `${done} `}${rest}${failed === undefined ? "" : `, ${failed}`}`;
     const end = room - cells(far);
@@ -2020,7 +2044,7 @@ function peekLines(
     const wait =
       around === undefined ? undefined : (silenceOf(agent, around) ?? modelWaitOf(agent, around));
     const summary = joined([
-      [{ text: agent.name, bold: true }],
+      [{ text: displayAgentName(agent.name), bold: true }],
       [
         {
           text: state,
@@ -2060,7 +2084,7 @@ function peekLines(
         {
           row:
             steps.length > 0 && extra.length === 0
-              ? [{ text: `Newest steps of ${agent.name}`, tone: "soft" }]
+              ? [{ text: `Newest steps of ${displayAgentName(agent.name)}`, tone: "soft" }]
               : summary,
         },
         ...steps.map((step): Laid => ({ row: stepRow(step, now, room) })),
@@ -2092,7 +2116,7 @@ function peekLines(
       lines.push({
         row: lay(
           [
-            { at: 0, text: nameIn(member.name, 20), bold: true },
+            { at: 0, text: nameIn(displayAgentName(member.name), 20), bold: true },
             {
               at: 22,
               text: fit(did, Math.max(1, room - 22 - (time === "" ? 0 : cells(time) + 2))),
@@ -2283,7 +2307,7 @@ export function drawJobPage(screen: PageScreen): PageFrame {
       ...peekLines(marked, content.peekAround, Math.min(left - 2, peekCap), screen.now, room),
     );
   else if (content.stepPreviewAgent !== undefined && !isLong && left >= 6) {
-    const previewCap = Math.max(6, Math.min(14, Math.floor(screen.height * 0.34)));
+    const previewCap = Math.max(6, Math.min(20, Math.floor(screen.height * 0.42)));
     all.push(
       ...agentPeekLines(
         content.stepPreviewAgent,

@@ -1208,6 +1208,60 @@ describe("rich swarm, agent, workflow, and large-scale drill-down pages", () => 
     expect(performance.now() - t0).toBeLessThan(25);
   });
 
+  it("displays human role names matching the right-side panel on Swarm Board, Agent Detail, breadcrumb, and search", () => {
+    const boards = teamOf([
+      { name: "p1", task: "Write neon-district/physics.js" },
+      { name: "p2", task: "Write neon-district/collision.js" },
+      { name: "p3", task: "Write src/vehicle-dynamics.ts" },
+      { name: "p4", task: "Write src/auth/index.ts" },
+      { name: "p5", task: "Write HUD.ts" },
+    ]);
+    const board = boards.boards[0]!;
+    const byId = new Map([...board.current()].map((h) => [h.memberId, h]));
+    byId.get("p1")!.name = "physics.js";
+    byId.get("p2")!.name = "collision.js";
+    byId.get("p3")!.name = "src/vehicle-dynamics.ts";
+    byId.get("p4")!.name = "src/auth/index.ts";
+    byId.get("p5")!.name = "HUD.ts";
+    const collision = byId.get("p2")!;
+    collision.steps.push({
+      id: "s-fail",
+      at: MADE_UP_AT - 8_000,
+      endedAt: MADE_UP_AT - 5_000,
+      ok: false,
+      words: { doing: "writing", did: "wrote", subject: "physics.js" },
+    });
+    collision.asks = { is: "sent", at: MADE_UP_AT - 4_000 };
+    const jobs = pagesOnBoards(boards);
+    const job = jobs.now().jobs[0]!;
+    const swarmScreen = screenOf(jobs, pageFor(pageAt(job.open)), "large", { now: MADE_UP_AT });
+    const swarmText = text(swarmScreen);
+    expect(swarmText).toMatch(/\nPhysics +working/u);
+    expect(swarmText).toMatch(/\nCollision +working +Waiting for Opus 5\.6 · 4s/u);
+    expect(swarmText).not.toContain("Wrote physics.js · waiting for Opus 5.6");
+    expect(swarmText).toMatch(/\nVehicle dynamics +working/u);
+    expect(swarmText).toMatch(/\nAuth +working/u);
+    expect(swarmText).toMatch(/\nHUD +working/u);
+    expect(swarmText).not.toMatch(/\n(?:physics|collision)\.js +/u);
+    expect(swarmText).toContain("Enter opens Physics");
+
+    // Drilling into an agent shows the human name in the breadcrumb too.
+    const detail = after(swarmScreen, ENTER);
+    expect(linesOf(detail)[1]).toMatch(/^Chat › .+ › Physics +working/u);
+
+    // Search matches both the human role name ("Collision") and raw filename ("collision.js").
+    const searchHuman = after(
+      screenOf(jobs, pageFor(pageAt(job.open)), "small", { now: MADE_UP_AT }),
+      "Collision",
+    );
+    expect(text(searchHuman)).toMatch(/\nCollision +working/u);
+    const searchRaw = after(
+      screenOf(jobs, pageFor(pageAt(job.open)), "small", { now: MADE_UP_AT }),
+      "collision.js",
+    );
+    expect(text(searchRaw)).toMatch(/\nCollision +working/u);
+  });
+
   it("keeps 1,000-agent drill-down and Up/Down fast via indexed Job snapshots", () => {
     const boards = teamOf(
       Array.from({ length: 1_000 }, (_, index) => ({

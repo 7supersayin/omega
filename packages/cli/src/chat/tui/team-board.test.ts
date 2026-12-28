@@ -3062,6 +3062,12 @@ describe("the row in the chat", () => {
     expect(subjectOf("src/vehiclePhysics.ts")).toBe("Vehicle physics");
     expect(subjectOf("neon-district/index.html")).toBeUndefined();
     expect(subjectOf("src/utils.ts")).toBeUndefined();
+    expect(helperName({ task: "Implement HTTP/1.1 network fetcher", taken: new Set() })).not.toBe(
+      "1.1",
+    );
+    expect(
+      helperName({ task: "Implement HTTP/1.1 fetcher in src/net/http.ts", taken: new Set() }),
+    ).toBe("http.ts");
   });
 
   it("keeps sanitized live progress activity and clears it when a step starts or the agent finishes", () => {
