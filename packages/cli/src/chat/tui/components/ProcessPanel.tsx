@@ -97,7 +97,7 @@ function ProcessRow({
       <MarkedRow
         theme={theme}
         isMarked={selected}
-        words={[{ text: `${statusGlyph(proc.status)} `, tone: TONES.get(proc.status) ?? "omega" }, { text: `[${kindTag(proc.kind)}] `, tone: "muted" }, partHiddenFirst(inOneLine(proc.label))]}
+        words={[{ text: `${statusGlyph(proc.status)} `, tone: proc.attention?.needsYou === true || proc.attention?.stalled !== undefined ? "waits" : TONES.get(proc.status) ?? "omega" }, { text: `[${kindTag(proc.kind)}] `, tone: "muted" }, partHiddenFirst(inOneLine(proc.label))]}
         {...(proc.detail === undefined ? {} : { more: inOneLine(proc.detail) })}
       />
       {selected && proc.output !== undefined && proc.output.trim().length > 0 ? (

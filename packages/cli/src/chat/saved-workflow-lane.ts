@@ -6,10 +6,10 @@
 // (cli-main.ts workflowApprove, ported here from exported helpers only).
 //
 // Scope (judge's cuts): agent steps run on the chat agent only (another agent id at any nesting level, or an
-// inline `config.agent` spec, is refused with `unknown_agent:<id>`); wait-step replies and relaunching a cancelled or stale waiting lane are given
+// inline `config.agent` spec, is refused with `unknown_agent:<id>`); wait-step replies (the lane waits for them too) and relaunching a cancelled or stale waiting lane are given
 // from the CLI (`omega workflow resume|approve <runId> --run-store <path>`), which these receipts name.
 
-import { createHash } from "node:crypto";
+import { createHash } from "node:crypto"; import { existsSync } from "node:fs";
 import path from "node:path";
 import {
   AgentWorkflowRunner,
@@ -35,7 +35,7 @@ import {
 } from "@omega/core";
 import type { ChatSlashCommand, ChatSlashRegistry } from "../chat-slash-registry.js";
 import { ownField } from "../own-fields.js";
-import { workflowRunStoreFromPath } from "../run-stores.js";
+import { withWorkflowRunStore, workflowRunStoreFromPath } from "../run-stores.js";
 import { workflowApprovalDisplayText } from "../workflow-approval-display.js";
 import { workflowApproverForCli } from "../workflow-approver-identity.js";
 import { claimWaitingWorkflowRunForCli, resumeUnderClaim, workflowWaitStates } from "../workflow-resume-claim.js";
@@ -47,7 +47,8 @@ import type {
   ChatBackgroundRuntime
 } from "./background-runtime.js";
 import { backgroundToolDenialLabel, createBackgroundExecutionRecorder } from "./background-execution-receipt.js";
-import { CHAT_BACKGROUND_WORKFLOW_RUN_PROTOCOL, type ChatBackgroundWorkflowRunRef } from "./background-workflow-ref.js";
+import { CHAT_BACKGROUND_WORKFLOW_RUN_PROTOCOL, type ChatBackgroundWorkflowRunRef, type ChatWorkflowLaneProgress, workflowReplyCommand } from "./background-workflow-ref.js";
+import { endReasonOfWords } from "./child-status.js";
 import { directoryTrustAllowsRelaxations } from "./directory-trust.js";
 import { CHAT_SAVED_WORKFLOW_PROTOCOL, SAVED_WORKFLOW_MAX_BYTES, loadSavedWorkflowFile, savedWorkflowInput, type SavedWorkflowDescriptor } from "./saved-workflows.js";
 import { CHAT_LANE_WITHHELD_TOOL_NAMES } from "./tool-surface.js";
@@ -420,25 +421,22 @@ async function runSavedWorkflowLane(lane: {
   let pending = lane.initial;
   while (record.status === "waiting") {
     const approvals = workflowRunApprovalRequests(record);
-    const resumeKeys = [...new Set(workflowWaitStates(record).flatMap((state) => (typeof state.resumeKey === "string" ? [state.resumeKey] : [])))];
     const { approvals: _approvals, resumeKeys: _resumeKeys, ...rest } = ref;
     publish({
       ...rest,
       runId: record.id,
       phase: "waiting",
-      ...(approvals.length > 0
-        ? { approvals: approvals.map((request) => ({ approvalId: request.approvalId, nodeId: request.nodeId, ...(request.reason ? { reason: request.reason } : {}) })) }
-        : {}),
-      ...(resumeKeys.length > 0 ? { resumeKeys } : {})
+      ...waitsOf(record)
     });
     await ctx.checkpoint();
     if (approvals.length === 0) {
-      // A wait step (or a drained run): replies are given from the CLI in this release.
-      const next = `omega workflow resume ${wordToCopy(record.id, "RUN")} --run-store ${quotedToCopy(ref.storePath) ?? "FILE"} --value <reply>`;
-      execution.settle();
-      publish({ ...ref, executionReceipt: execution.snapshot() });
-      ctx.notify(`${ctx.taskId} ${descriptor.command} is waiting for a reply — ${next}`);
-      return { status: "done", result: `Workflow run ${record.id} is waiting for a reply. Answer it with: ${next}`, workflowRun: ref };
+      // A wait step (or a drained run): replies are given from the CLI in this release. The lane is not over: it stays here
+      // until the run went on, and then has its result, or the next thing that the run waits for.
+      ctx.notify(`${ctx.taskId} ${descriptor.command} is waiting for a reply — ${workflowReplyCommand(ref)}`);
+      record = await answeredRecord(ref, record, ctx.signal);
+      const { resumeKeys: _answered, ...going } = ref;
+      publish({ ...going, phase: "running", ...(ref.progress === undefined ? {} : { progress: progressOfRecord(ref.progress, record) }) });
+      continue;
     }
     ctx.notify(
       ctx.isShown !== true
@@ -488,9 +486,85 @@ async function runSavedWorkflowLane(lane: {
   execution.settle();
   publish({ ...settled, runId: record.id, phase: succeeded ? "succeeded" : "failed", executionReceipt: execution.snapshot() });
   const output = renderWorkflowOutput(record);
-  return succeeded
-    ? { status: "done", result: output, workflowRun: ref }
-    : { status: "failed", error: failedRunError(record) ?? `workflow ${workflow.id} ${record.status}`, ...(output.length > 0 ? { result: output } : {}), workflowRun: ref };
+  return { ...outcomeOf(record, output), workflowRun: ref };
+}
+
+function outcomeOf(record: WorkflowRunRecord, output = renderWorkflowOutput(record)): Omit<ChatBackgroundExternalLaneOutcome, "workflowRun"> {
+  if (record.status === "succeeded") return { status: "done", result: output };
+  const error = failedRunError(record) ?? `workflow ${record.workflow.id} ${record.status}`;
+  const [endReason] = record.run.steps.flatMap((step) => step.status === "failed" ? endReasonOfWords(step.error) ?? [] : []);
+  return { status: "failed", error, ...(endReason !== undefined ? { endReason } : {}), ...(output.length > 0 ? { result: output } : {}) };
+}
+
+/** How often a run is looked at that somebody answers in another program. */
+const LOOK_FOR_ANSWER_MS = 1_000;
+
+const isOver = ({ status }: WorkflowRunRecord): boolean => status !== "waiting";
+/** Whether a run went on since `before`: it is over, or waits at another place. While it is being resumed it stands as it was. */
+const wentOn = (now: WorkflowRunRecord, before: string | undefined): boolean =>
+  isOver(now) || now.run.checkpoints.at(-1)?.id !== before;
+
+/** The stored run after somebody answered it elsewhere. Rejects when `signal` aborts. */
+async function answeredRecord(ref: ChatBackgroundWorkflowRunRef, record: WorkflowRunRecord, signal: AbortSignal): Promise<WorkflowRunRecord> {
+  const before = record.run.checkpoints.at(-1)?.id;
+  for (;;) {
+    throwIfAborted(signal);
+    await new Promise<void>((resolve) => {
+      const done = (): void => { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); };
+      const timer = setTimeout(done, LOOK_FOR_ANSWER_MS);
+      timer.unref();
+      signal.addEventListener("abort", done, { once: true });
+    });
+    throwIfAborted(signal);
+    const now = await storedRun(ref.storePath, record.id);
+    if (now !== undefined && wentOn(now, before)) return now;
+  }
+}
+
+/** Undefined also while the store cannot be read: another program can be writing it. */
+const storedRun = (storePath: string, id: string): Promise<WorkflowRunRecord | undefined> =>
+  withWorkflowRunStore(storePath, async (store) => await store.get(id)).catch(() => undefined);
+
+/** The steps as the stored run has them: what it did in another program sent no events here. */
+function progressOfRecord(progress: ChatWorkflowLaneProgress, record: WorkflowRunRecord): ChatWorkflowLaneProgress {
+  const stored = new Map(record.run.steps.map((step) => [step.nodeId, step] as const));
+  return {
+    ...progress,
+    updatedAt: new Date().toISOString(),
+    steps: progress.steps.map((step) => {
+      const now = stored.get(step.nodeId), status = now?.status, reason = status === "failed" ? endReasonOfWords(now?.error) : undefined;
+      const state = status === "succeeded" ? "done" : status === "failed" || status === "skipped" || status === "waiting" ? status : undefined;
+      const { reason: _before, ...rest } = step;
+      return state === undefined ? step : { ...rest, state, ...(reason === undefined ? {} : { reason }) };
+    })
+  };
+}
+
+/**
+ * A lane of an earlier program whose run waits for a reply: how it ended since, or the run as it waits now. Undefined while
+ * nothing has changed. Only the store is read, so no step runs here.
+ */
+export async function savedWorkflowSince(ref: ChatBackgroundWorkflowRunRef): Promise<ChatBackgroundExternalLaneOutcome | { readonly status: "waiting"; readonly workflowRun: ChatBackgroundWorkflowRunRef } | undefined> {
+  const record = ref.runId === undefined || !existsSync(ref.storePath) ? undefined : await storedRun(ref.storePath, ref.runId);
+  if (record === undefined) return undefined;
+  const { approvals: _approvals, resumeKeys: _resumeKeys, ...rest } = ref;
+  const now = { ...rest, ...(ref.progress === undefined ? {} : { progress: progressOfRecord(ref.progress, record) }) };
+  if (isOver(record)) return { ...outcomeOf(record), workflowRun: { ...now, phase: record.status === "succeeded" ? "succeeded" : "failed" } };
+  const waits = waitsOf(record);
+  const isSame = waits.approvals === undefined && JSON.stringify(waits.resumeKeys ?? []) === JSON.stringify(ref.resumeKeys ?? []);
+  return isSame ? undefined : { status: "waiting", workflowRun: { ...now, ...waits } };
+}
+
+/** What a stored run waits for. */
+function waitsOf(record: WorkflowRunRecord): Pick<ChatBackgroundWorkflowRunRef, "approvals" | "resumeKeys"> {
+  const approvals = workflowRunApprovalRequests(record);
+  const resumeKeys = [...new Set(workflowWaitStates(record).flatMap((state) => (typeof state.resumeKey === "string" ? [state.resumeKey] : [])))];
+  return {
+    ...(approvals.length > 0
+      ? { approvals: approvals.map((request) => ({ approvalId: request.approvalId, nodeId: request.nodeId, ...(request.reason ? { reason: request.reason } : {}) })) }
+      : {}),
+    ...(resumeKeys.length > 0 ? { resumeKeys } : {})
+  };
 }
 
 /**

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { ToolDefinition } from "@omega/core";
 import {
   callTool, createLaneFixture, fail, readFixtureTool, reply, ScriptedProvider, settle,
 } from "./lane-runtime-fixture.test-helper.js";
@@ -7,6 +8,14 @@ const parentHistory = [
   { role: "user" as const, content: "synthetic parent question" },
   { role: "assistant" as const, content: "synthetic parent answer" },
 ];
+
+async function until(check: () => Promise<boolean>): Promise<void> {
+  for (let round = 0; round < 400; round += 1) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error("condition never held");
+}
 
 describe("background lane transcript capture", () => {
   it("a settled lane persists its own transcript (prompt, assistant turns, tool calls, tool results) on the task record", async () => {
@@ -71,5 +80,54 @@ describe("background lane transcript capture", () => {
     expect(messages.some((message) => message.role === "tool" && message.toolCallId === "call-1")).toBe(true);
     const [durable] = await fixture.durableTasks();
     expect(durable?.transcript?.messages).toEqual(messages);
+  });
+
+  it("a lane that is cut off has saved its finished steps, each call with its result", async () => {
+    let stuck: () => void = () => {};
+    const reached = new Promise<void>((resolve) => { stuck = resolve; });
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const provider = new ScriptedProvider([
+      () => ({ content: "", toolCalls: [
+        { id: "call-1", name: "read_fixture", arguments: { part: "a" } }, { id: "call-2", name: "read_fixture", arguments: { part: "b" } },
+      ] }),
+      async () => { stuck(); await held; return { content: "late" }; },
+    ]);
+    const fixture = await createLaneFixture({ provider, tools: [readFixtureTool()], history: parentHistory });
+    await fixture.runtime.startBackgroundTaskFromTool({ agentId: "researcher", task: "inspect the fixture" });
+    await reached;
+    await until(async () => ((await fixture.durableTasks())[0]?.transcript?.messages.length ?? 0) === 4);
+    const [saved] = await fixture.durableTasks();
+    expect(saved?.status).toBe("running");
+    expect(saved?.transcript?.messages.map(({ role, toolCallId }) => toolCallId ?? role)).toEqual(["user", "assistant", "call-1", "call-2"]);
+    expect(JSON.stringify(saved?.transcript)).not.toContain("synthetic parent");
+    release();
+    await settle(fixture.runtime);
+  });
+
+  it("a slow store never ends with an earlier step over a later one, and is not asked for each step", async () => {
+    const steps = 6;
+    let page = 0;
+    const read = { ...readFixtureTool(), execute: async () => ({ ok: true, content: `page ${page += 1} of the fixture` }) } as ToolDefinition;
+    const provider = new ScriptedProvider([
+      ...Array.from({ length: steps }, (_, at) => callTool(`call-${at}`, "read_fixture", { part: String(at) })), reply("lane artifact"),
+    ]);
+    const fixture = await createLaneFixture({ provider, tools: [read] });
+    const { sessionStore } = fixture;
+    const update = sessionStore.update.bind(sessionStore);
+    let writes = 0;
+    // The first writes take longest: without an order they would land last.
+    sessionStore.update = async (...args) => {
+      writes += 1;
+      await new Promise((resolve) => setTimeout(resolve, Math.max(5, 60 - writes * 10)));
+      return update(...args);
+    };
+    await fixture.runtime.startBackgroundTaskFromTool({ agentId: "researcher", task: "inspect the fixture" });
+    await settle(fixture.runtime);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const [saved] = await fixture.durableTasks();
+    expect(saved).toMatchObject({ status: "done", result: "lane artifact" });
+    expect(saved?.transcript?.messages).toHaveLength(steps * 2 + 2);
+    expect(writes).toBeLessThan(steps + 2); // three of them are its begin and its end
   });
 });

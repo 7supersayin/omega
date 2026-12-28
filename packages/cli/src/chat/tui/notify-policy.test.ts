@@ -343,4 +343,14 @@ describe("multi-agent notification truthfulness (#56)", () => {
       bell: true,
     });
   });
+
+  it("calls for a reply with the bell, and tells of a silent lane without it", () => {
+    expect(decideTurnNotification({ kind: "lane-settled", laneId: "bg-4", status: "waiting", task: "/ask" })).toEqual({
+      message: "Omega — background bg-4 needs your reply: /ask", title: "● Omega — action required", bell: true,
+    });
+    expect(decideTurnNotification({ kind: "lane-settled", laneId: "bg-4", status: "stalled", task: "scan" })).toEqual({
+      message: "Omega — background bg-4 is stalled, nothing heard for 5 minutes: scan", bell: false,
+    });
+    expect(decideTurnNotification({ kind: "lane-settled", laneId: "bg-4", status: "stalled", task: "x" }, { "lane-settled": false })).toBeUndefined();
+  });
 });

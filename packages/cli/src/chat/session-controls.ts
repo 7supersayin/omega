@@ -210,6 +210,12 @@ export interface ChatSessionBackgroundBaseBehind {
   readonly overlaps: boolean;
 }
 
+/** A message that waits for the next step of a lane, and who sent it: the chat's model never counts as the person. */
+export interface ChatSessionPendingSteer {
+  readonly text: string;
+  readonly source: "operator" | "chat-agent";
+}
+
 export interface ChatSessionBackgroundTaskRecord {
   readonly id: string;
   readonly target: string;
@@ -222,6 +228,10 @@ export interface ChatSessionBackgroundTaskRecord {
   readonly completedAt?: string;
   readonly result?: string;
   readonly error?: string;
+  /** Why it failed, when that was a time limit or that it never began. */
+  readonly endReason?: ChildEndReason;
+  /** Messages to the lane that it has not been given yet, the oldest first. */
+  readonly pendingSteers?: readonly ChatSessionPendingSteer[];
   readonly executionReceipt?: BackgroundExecutionReceipt;
   readonly artifactId?: string;
   readonly origin?: ChatBackgroundTaskOrigin;
@@ -1633,6 +1643,7 @@ function normalizeBackgroundTaskRecords(
       ...(record.completedAt !== undefined ? { completedAt: record.completedAt } : {}),
       ...(record.result !== undefined ? { result: record.result } : {}),
       ...(record.error !== undefined ? { error: record.error } : {}),
+      ...endReasonField(record), ...pendingSteersField(record),
       ...(executionReceipt !== undefined ? { executionReceipt } : {}),
       ...(record.artifactId !== undefined ? { artifactId: record.artifactId } : {}),
       ...(origin !== undefined ? { origin } : {}),
@@ -1702,6 +1713,7 @@ function parseBackgroundTaskRecord(value: unknown): ChatSessionBackgroundTaskRec
     ...(result !== undefined ? { result } : {}),
     ...(error !== undefined ? { error } : invalidOrigin
       ? { error: "Persisted task origin is invalid; completion and retry cannot be verified." } : {}),
+    ...endReasonField(entry), ...pendingSteersField(entry),
     ...(executionReceipt !== undefined ? { executionReceipt } : {}),
     ...(artifactId !== undefined ? { artifactId } : {}),
     ...(origin !== undefined ? { origin } : {}),
@@ -1717,6 +1729,26 @@ function parseBackgroundTaskRecord(value: unknown): ChatSessionBackgroundTaskRec
     ...(bestOf !== undefined ? { bestOf } : {})
   };
 }
+
+const endReasonField = (record: object): Pick<ChatSessionBackgroundTaskRecord, "endReason"> => {
+  const endReason = childEndReasonOf(ownField(record as { readonly endReason?: unknown }, "endReason"));
+  return endReason === undefined ? {} : { endReason };
+};
+
+/** More never wait for one lane, and a message is no longer than one that a person can type. */
+const MAX_PENDING_STEERS = 32, MAX_PENDING_STEER_CHARS = 32_000;
+
+/** One whose sender is not known is left out: it would be given to the lane as the word of somebody. */
+const pendingSteersField = (record: object): { readonly pendingSteers?: readonly ChatSessionPendingSteer[] } => {
+  const saved = ownField(record as { readonly pendingSteers?: unknown }, "pendingSteers");
+  const steers = (Array.isArray(saved) ? saved as readonly unknown[] : []).slice(0, MAX_PENDING_STEERS).flatMap((one): ChatSessionPendingSteer[] => {
+    if (one === null || typeof one !== "object") return [];
+    const { text, source } = { text: ownField(one as { readonly text?: unknown }, "text"), source: ownField(one as { readonly source?: unknown }, "source") };
+    if (typeof text !== "string" || text === "" || (source !== "operator" && source !== "chat-agent")) return [];
+    return [{ text: text.slice(0, MAX_PENDING_STEER_CHARS), source }];
+  });
+  return steers.length === 0 ? {} : { pendingSteers: steers };
+};
 
 function parseWorkflowReceipt(value: unknown): ChatWorkflowTurnReceipt | undefined {
   const entry = objectRecord(value);
@@ -2952,3 +2984,4 @@ export async function removeTasksOfChat(store: DurableRunStore, record: DurableR
   else await store.update(record.id, rest(record));
 }
 import { beginningWithoutSecrets } from "./shown-secrets.js";
+import { type ChildEndReason, childEndReasonOf } from "./child-status.js";

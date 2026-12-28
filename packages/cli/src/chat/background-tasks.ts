@@ -7,11 +7,11 @@ import { backgroundExecutionAttempts, backgroundToolDenialLabel, type Background
 import type { ChatBackgroundTaskOrigin } from "./background-task-origin.js";
 import type { ChatSubAgentDescriptor } from "./subagents.js";
 import { taskTreeBackgroundRetryEligible } from "./task-tree-background-retry.js";
-import type { ChatBackgroundWorkflowRunRef } from "./background-workflow-ref.js";
+import { type ChatBackgroundWorkflowRunRef, workflowReplyCommand } from "./background-workflow-ref.js";
 import type { ChatBackgroundScriptLaneRef, ScriptLaneRefusalReason } from "./background-script-lane.js";
 import type { ChatBackgroundRecoveryPatch } from "./background-worktrees.js";
 import { escapeOrchestrationScriptText } from "./orchestration-script-escape.js";
-import { laneAttention, type LaneAttention } from "./lane-attention.js"; import { providerWaitText, type ProviderWait } from "./lane-waits.js";
+import { LANE_STALLED_MS, laneAttention, type LaneAttention } from "./lane-attention.js"; import { type ChildEndReason, childStatusOf, childStatusWords, waitsForReply } from "./child-status.js"; import { providerWaitText, type ProviderWait } from "./lane-waits.js";
 import { workflowApprovalDisplayText } from "../workflow-approval-display.js";
 import { workflowLaneApprovalCommand } from "./workflow-lane-approval-label.js";
 import { formatWorkflowLaneProgress } from "./workflow-lane-progress.js";
@@ -194,6 +194,12 @@ export interface ChatBackgroundTask {
   completedAt?: string;
   result?: string;
   error?: string;
+  /** Why it failed, when that was a time limit or that it never began. */
+  endReason?: ChildEndReason;
+  /** Messages to it that it has not been given yet; they are saved, so a resumed lane still gets them. */
+  pendingSteers?: NonNullable<ChatSessionBackgroundTaskRecord["pendingSteers"]>;
+  /** What takes long while it does no step, as the team board says it; in this process only. */
+  silence?: () => LongWait | undefined;
   /** Path/resource claims held while this lane is active. */
   worktreeScope?: {
     readonly writeScope?: readonly string[];
@@ -243,13 +249,16 @@ const providerWaitOf = (task: ChatBackgroundTask): ProviderWait | undefined =>
 /** Derive the shared attention state from the facts held by a background lane. */
 export function backgroundTaskAttention(task: ChatBackgroundTask): LaneAttention {
   const review = backgroundTaskMergeReview(task);
-  const workflowNeedsYou = task.workflowRun?.phase === "waiting" && (task.workflowRun.approvals?.length ?? 0) > 0;
-  return laneAttention({
-    status: task.elsewhere === true ? "running" : task.status,
+  const isWaiting = waitsForReply(task);
+  const workflowNeedsYou = isWaiting || (task.workflowRun?.phase === "waiting" && (task.workflowRun.approvals?.length ?? 0) > 0);
+  const child = childStatusOf(task);
+  const wait = task.status === "running" && child.state === "working" ? task.silence?.() : undefined;
+  return { ...laneAttention({
+    status: task.elsewhere === true || isWaiting ? "running" : task.status,
     ...(task.approvalOrigin !== undefined ? { approvalOrigin: task.approvalOrigin } : {}),
     ...(workflowNeedsYou ? { needsYou: true } : {}),
     ...(review !== undefined ? { mergeRequired: review.mergeRequired, mergeReviewed: review.mergeReviewed } : {}),
-  });
+  }), child, ...(wait !== undefined && wait.is !== "checked" && wait.ms >= LANE_STALLED_MS ? { stalled: { for: wait.ms, words: waitWords(wait) } } : {}) };
 }
 
 export interface ChatBackgroundArtifactProvenanceInput {
@@ -300,7 +309,10 @@ export function parseBackgroundCommand(
     return { ok: false, reason: "missing_task" };
   }
   const [first = "", ...rest] = taskTokens;
-  const explicit = agents.find((agent) => agent.id === first);
+  // `@name` names an agent, so one that is not there is refused. `@src/file.ts` is no name of an agent: it is of the task.
+  const named = AGENT_MENTION.exec(first)?.[1];
+  const explicit = agents.find((agent) => agent.id === (named ?? first));
+  if (named !== undefined && explicit === undefined) return { ok: false, reason: `${UNKNOWN_AGENT}${named}` };
   const fallback = agents.find((agent) => agent.id === "researcher") ?? agents[0];
   const agent = explicit ?? fallback;
   if (agent === undefined) {
@@ -332,6 +344,10 @@ export function parseBackgroundCommand(
   return task.length > 0 ? { ok: true, agent, task, tries, ...(baseRef !== undefined ? { baseRef } : {}) } : { ok: false, reason: "missing_task" };
 }
 
+/** What the id of an agent can be (workspace-subagents.ts). */
+const AGENT_MENTION = /^@([A-Za-z0-9][A-Za-z0-9_-]{0,63})$/u;
+const UNKNOWN_AGENT = "unknown_agent:";
+
 export function formatBackgroundUsage(
   agents: readonly ChatSubAgentDescriptor[],
   json: boolean,
@@ -346,6 +362,8 @@ export function formatBackgroundUsage(
     ? "Best-of-N coding needs a configured project test command; set setup.commands.test first."
     : reason === "best_of_requires_trusted_directory"
     ? "Best-of-N coding runs the project's test command on each attempt's edits; trust this directory first (/trust)."
+    : reason.startsWith(UNKNOWN_AGENT)
+    ? `No agent is called "${reason.slice(UNKNOWN_AGENT.length)}". There are: ${agents.map((agent) => agent.id).join(", ") || "none"}. For a file, write ./${reason.slice(UNKNOWN_AGENT.length)}.`
     : reason.startsWith("tries_") ? "Best-of-N is limited to coder lanes with 1–3 attempts." : "";
   return `\n  ${usage} — start a background lane from the current commit or a chosen git ref. ${detail}${detail.length > 0 ? " " : ""}Then use /tasks to inspect results.\n`;
 }
@@ -510,7 +528,8 @@ export function formatBackgroundTasks(
       tasks: orderedTasks.map((task) => {
         const scriptLane = backgroundObjectField(task, "scriptLane");
         const wait = providerWaitOf(task);
-        return { ...taskSnapshot(task), ...(wait !== undefined ? { providerWait: { reason: wait.reason, until: new Date(wait.until).toISOString() } } : {}), attention: backgroundTaskAttention(task).state, ...(scriptLane !== undefined ? { scriptLane } : {}) };
+        const { state: attention, child, stalled } = backgroundTaskAttention(task);
+        return { ...taskSnapshot(task), childStatus: { ...child! }, ...(stalled !== undefined ? { stalled: { ...stalled } } : {}), ...(wait !== undefined ? { providerWait: { reason: wait.reason, until: new Date(wait.until).toISOString() } } : {}), attention, ...(scriptLane !== undefined ? { scriptLane } : {}) };
       }),
       counts,
       ...(options.commands === undefined ? {} : { commands: options.commands.map(({ words: _onScreen, ...command }) => command) }),
@@ -539,7 +558,8 @@ export function formatBackgroundTasks(
     const attention = backgroundTaskAttention(task);
     const retry = taskTreeRetryInstruction(task);
     const wait = providerWaitOf(task);
-    const tail = task.status === "done"
+    const isWaiting = waitsForReply(task);
+    const tail = isWaiting ? `\n      cancel  : /cancel-task ${task.id}` : task.status === "done"
       ? `\n      result  : ${truncateOneLine(task.result ?? "", 180)}` +
         (task.artifact?.worktree !== undefined ? `\n      branch  : ${task.artifact.worktree.branch}` : "") +
         (task.artifact === undefined && task.workflowRun !== undefined
@@ -569,7 +589,7 @@ export function formatBackgroundTasks(
     const bestOf = task.bestOf?.role === "group"
       ? `\n      best-of : ${task.bestOf.tries} attempts · winner ${task.bestOf.winnerId ?? "pending"} · ${task.bestOf.attempts?.filter((attempt) => attempt.passed).length ?? 0} passed`
       : "";
-    return `    ${task.id.padEnd(6)} ${(wait !== undefined ? "waiting" : task.elsewhere === true ? "running" : task.status).padEnd(7)} ${task.target.padEnd(10)} ${truncateOneLine(task.task, 76)}\n      attention: ${attention.state}${wait === undefined ? "" : `\n      waits   : ${providerWaitText(wait)}`}${tail}${task.status === "running" ? "" : checkoutLine(task, "      checkout: ")}${baseBehind}${bestOf}${source}${receipt}${workflowLaneRows(task)}`;
+    return `    ${task.id.padEnd(6)} ${(isWaiting ? "needs reply" : wait !== undefined ? "waiting" : task.elsewhere === true ? "running" : task.status).padEnd(7)} ${task.target.padEnd(10)} ${truncateOneLine(task.task, 76)}\n      attention: ${attention.state}${stateLine(attention)}${wait === undefined ? "" : `\n      waits   : ${providerWaitText(wait)}`}${tail}${task.status === "running" ? "" : checkoutLine(task, "      checkout: ")}${baseBehind}${bestOf}${source}${receipt}${workflowLaneRows(task)}`;
   }).join("\n");
   const externalRows = externalTasks.map((task) => {
     const id = sanitizeExternalTerminalText(taskSourceItemSnapshot(task).id as string);
@@ -590,6 +610,12 @@ export function formatBackgroundTasks(
     ? `\n  background tasks: ${counts.running} running · ${counts.done} done · ${counts.failed} failed · ${counts.stale} stale · ${counts.cancelled} cancelled\n${workflowLine}${rows}`
     : workflowLine;
   return `${beside === "" ? "" : `\n${beside.trimEnd()}`}${backgroundSection}${externalSection}\n`;
+}
+
+/** Its state with the code of the reason, where the row does not say it already, and that nothing is heard of it. */
+function stateLine({ child, stalled }: LaneAttention): string {
+  const isSaid = child?.reason === undefined || child.reason === "error" || child.reason === "cancelled" || child.reason === "interrupted";
+  return (isSaid ? "" : `\n      state   : ${childStatusWords(child)} [${child.reason}]`) + (stalled === undefined ? "" : `\n      stalled : ${stalled.words}`);
 }
 
 function formatScriptLaneOrigin(ref: ChatBackgroundScriptLaneRef): string {
@@ -640,10 +666,13 @@ function workflowLaneRows(task: ChatBackgroundTask): string {
   const rows = [`\n      workflow: ${workflowLaneProgressChip(ref, workflowApprovalDisplayText).label}`];
   if (ref.phase === "waiting") {
     const approvalCount = ref.approvals?.length ?? 0;
-    if (task.status === "running") {
-      rows.push(approvalCount > 0
-        ? `\n      approve : ${workflowLaneApprovalCommand(task.id, approvalCount)}`
-        : `\n      reply   : omega workflow resume ${ref.runId === undefined ? "<run-id>" : wordToCopy(ref.runId, "RUN")} --run-store ${quotedToCopy(ref.storePath) ?? "FILE"}`);
+    if (waitsForReply(task)) {
+      rows.push(`\n      reply   : ${workflowReplyCommand(ref)}`);
+      if ((ref.resumeKeys?.length ?? 0) > 1) rows.push(`\n      keys    : ${sanitizeExternalTerminalText(ref.resumeKeys!.join(", "))}`);
+    } else if (approvalCount === 0) {
+      // Cancelled here: the stored run is nobody's of this chat any more.
+    } else if (task.status === "running") {
+      rows.push(`\n      approve : ${workflowLaneApprovalCommand(task.id, approvalCount)}`);
     } else if (ref.runId !== undefined) {
       // A parked lane that no longer runs (stale or cancelled) is decided from the CLI run store.
       rows.push(`\n      approve : omega workflow approve ${wordToCopy(ref.runId, "RUN")} --run-store ${quotedToCopy(ref.storePath) ?? "FILE"}${approvalCount > 1 ? " --approval <id>" : ""}`);
@@ -656,14 +685,14 @@ function workflowLaneRows(task: ChatBackgroundTask): string {
 function formatWorkflowLaneTask(task: ChatBackgroundTask, ref: ChatBackgroundWorkflowRunRef, json: boolean): string {
   if (json) {
     return `${JSON.stringify({ task: {
-      protocol: BACKGROUND_LANE_PROTOCOL, ok: task.status === "done", id: task.id, status: task.status, workflowRun: ref,
+      protocol: BACKGROUND_LANE_PROTOCOL, ok: task.status === "done" && !waitsForReply(task), id: task.id, status: task.status, childStatus: childStatusOf(task), workflowRun: ref,
       ...(task.result !== undefined ? { result: task.result } : {}),
       ...(task.error !== undefined ? { error: task.error } : {})
     } })}\n`;
   }
   return [
     "",
-    `  ${task.id} ${task.status} · ${task.task}`,
+    `  ${task.id} ${waitsForReply(task) ? "needs your reply" : task.status} · ${task.task}`,
     formatWorkflowLaneProgress(ref, { indent: "    ", displayApprovalText: workflowApprovalDisplayText }),
     ...executionReceiptDetail(backgroundObjectField(ref, "executionReceipt"), task.status === "running"),
     ...(task.result !== undefined && task.result.length > 0 ? [`    result    : ${truncateOneLine(task.result, 400)}`] : []),
@@ -739,6 +768,7 @@ export function backgroundTaskFromRecord(
     ...(record.completedAt !== undefined ? { completedAt: record.completedAt } : {}),
     ...(record.result !== undefined ? { result: record.result } : {}),
     ...(record.error !== undefined ? { error: record.error } : {}),
+    ...(ownField(record, "endReason") !== undefined ? { endReason: record.endReason } : {}), ...(ownField(record, "pendingSteers") !== undefined ? { pendingSteers: record.pendingSteers } : {}),
     ...(record.executionReceipt !== undefined ? { executionReceipt: record.executionReceipt } : {}),
     ...(record.origin !== undefined ? { origin: record.origin } : artifact?.origin !== undefined ? { origin: artifact.origin } : {}),
     ...(worktree !== undefined ? { worktree } : {}),
@@ -776,7 +806,7 @@ export function backgroundTaskToRecord(task: ChatBackgroundTask): ChatSessionBac
   const transcript = backgroundObjectField(task, "transcript");
   const workflowRun = backgroundObjectField(task, "workflowRun");
   const scriptLane = backgroundObjectField(task, "scriptLane");
-  const briefQuestion = ownField(task, "briefQuestion");
+  const briefQuestion = ownField(task, "briefQuestion"), endReason = ownField(task, "endReason"), pendingSteers = ownField(task, "pendingSteers");
   return {
     id: task.id,
     target: task.target,
@@ -788,6 +818,7 @@ export function backgroundTaskToRecord(task: ChatBackgroundTask): ChatSessionBac
     ...(task.completedAt !== undefined ? { completedAt: task.completedAt } : {}),
     ...(task.result !== undefined ? { result: task.result } : {}),
     ...(task.error !== undefined ? { error: task.error } : {}),
+    ...(endReason !== undefined ? { endReason } : {}), ...(pendingSteers !== undefined ? { pendingSteers } : {}),
     ...(task.executionReceipt !== undefined ? { executionReceipt: task.executionReceipt } : {}),
     ...(artifact !== undefined ? { artifactId: artifact.id } : {}),
     ...(task.origin !== undefined ? { origin: task.origin } : {}),
@@ -876,6 +907,35 @@ export function buildBackgroundArtifactProvenance(
       resumed: input.resumed
     }
   };
+}
+
+/** `/task <id> --transcript`: what the lane was asked, what it did and what it found, as it was saved last. */
+export function formatBackgroundTranscript(task: ChatBackgroundTask | undefined, json: boolean): string {
+  if (task === undefined) return formatBackgroundArtifact(task, json);
+  const transcript = backgroundObjectField(task, "transcript");
+  if (transcript === undefined) {
+    return json
+      ? `${stringifyTerminalSafeJson({ task: { protocol: BACKGROUND_LANE_PROTOCOL, ok: false, id: task.id, status: task.status, reason: "no_transcript" } })}\n`
+      : `\n  ${task.id} has no saved conversation${task.status === "running" ? " yet. It is saved after each step" : ""}.\n`;
+  }
+  if (json) return `${stringifyTerminalSafeJson({ task: { protocol: BACKGROUND_LANE_PROTOCOL, ok: true, id: task.id, status: task.status, task: task.task, transcript } })}\n`;
+  // Results of tools and arguments of calls are text from anywhere. A tab would move the lines, so it goes too.
+  const safe = (text: string): string => sanitizeExternalTerminalText(text).replaceAll("\t", "    ");
+  const { messages, truncated } = transcript;
+  return [
+    "",
+    `  transcript of ${task.id} · ${task.status} · attempt ${transcript.attempts} · saved ${safe(transcript.capturedAt)}`,
+    ...(truncated === undefined ? [] : [`    ${truncated.droppedMessages} earlier messages left out, ${truncated.clippedMessages} shortened`]),
+    ...messages.flatMap((message, at) => {
+      const name = ownField(message, "name");
+      return [
+        `    ${at + 1}. ${message.role}${name === undefined ? "" : ` ${safe(name)}`}`,
+        ...(message.content === "" ? [] : [indentAllLines(safe(message.content), "      ")]),
+        ...(ownField(message, "toolCalls") ?? []).map((call) => `      calls ${safe(call.name)} ${truncateOneLine(safe(JSON.stringify(call.arguments)), 240)}`)
+      ];
+    }),
+    ""
+  ].join("\n");
 }
 
 /** `attempts`: those of a best-of task ({@link bestOfAttempts}), for the text only. */
@@ -1431,7 +1491,7 @@ function backgroundTaskCounts(tasks: readonly ChatBackgroundTask[]): {
     cancelled: 0
   };
   for (const task of tasks) {
-    counts[task.elsewhere === true ? "running" : task.status] += 1;
+    counts[task.elsewhere === true || waitsForReply(task) ? "running" : task.status] += 1;
   }
   return counts;
 }
@@ -1552,3 +1612,4 @@ function attemptWorkLines(attempts: readonly ChatBackgroundTask[], indent: strin
   });
 }
 import type { ProcessName } from "./process-name.js";
+import { type LongWait, waitWords } from "./tui/team-rows.js";

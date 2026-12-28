@@ -91,6 +91,7 @@ export interface ChatStatusBackgroundTask {
   readonly completedAt?: string;
   readonly result?: string;
   readonly error?: string;
+  readonly elsewhere?: boolean; readonly approvalOrigin?: string; readonly endReason?: ChildEndReason; readonly providerWait?: () => unknown;
   readonly recoveryPatch?: { readonly path: string; readonly createdAt: string; readonly files: number; readonly bytes: number };
   readonly executionReceipt?: BackgroundExecutionReceipt;
   readonly origin?: ChatBackgroundTaskOrigin;
@@ -3626,9 +3627,10 @@ export function formatProcessStatus(input: {
   if (tasks.length === 0) {
     return `\n  ps:\n    foreground  idle after ${input.turn} turn(s)\n${workflow}    background  none\n`;
   }
-  const rows = tasks.map((task) => {
-    const cancel = task.status === "running" || task.status === "stale" ? ` · /cancel-task ${String(task.id)}` : "";
-    return `    ${String(task.id).padEnd(6)} ${String(task.status).padEnd(9)} ${String(task.agent)} · ${String(task.task)}${cancel}`;
+  const rows = input.backgroundTasks.map((of) => {
+    const task = taskSnapshot(of), note = childNote(childStatusOf(of)), isWaiting = waitsForReply(of);
+    const cancel = isWaiting || task.status === "running" || task.status === "stale" ? `${note === undefined ? "" : ` · ${note}`} · /cancel-task ${String(task.id)}` : note === undefined ? "" : ` · ${note}`;
+    return `    ${String(task.id).padEnd(6)} ${(isWaiting ? "waiting" : String(task.status)).padEnd(9)} ${String(task.agent)} · ${String(task.task)}${cancel}`;
   }).join("\n");
   return `\n  ps:\n    foreground  idle after ${input.turn} turn(s)\n${workflow}    background  ${backgroundCounts.running} running · ${backgroundCounts.done} done · ${backgroundCounts.failed} failed · ${backgroundCounts.stale} stale · ${backgroundCounts.cancelled} cancelled:\n${rows}\n`;
 }
@@ -3884,6 +3886,8 @@ export function formatIntegrationStatus(kind: "apps" | "plugins", input: {
   readonly mcpServerCount: number;
   readonly mcpToolCount: number;
   readonly notes: readonly string[];
+  /** `/plugins` only: the installed plugins, as receipt rows and as the lines a person reads. */
+  readonly installed?: { readonly rows: readonly object[]; readonly lines: readonly string[] };
   readonly color?: boolean;
   readonly width?: number;
 }): string {
@@ -3894,6 +3898,7 @@ export function formatIntegrationStatus(kind: "apps" | "plugins", input: {
     workspace: input.workspaceRoot,
     mcpServers: input.mcpServerCount,
     mcpTools: input.mcpToolCount,
+    ...(input.installed !== undefined ? { installed: input.installed.rows } : {}),
     posture,
     surfaces,
     notes: input.notes,
@@ -3914,12 +3919,13 @@ export function formatIntegrationStatus(kind: "apps" | "plugins", input: {
   const width = Math.min(input.width ?? 60, 60);
   return [
     "",
-    `  ${sectionRule(`${kind} · ${surfaces.length} surface(s)`, width, s)}`,
+    `  ${sectionRule(`${kind}${input.installed !== undefined ? ` · ${input.installed.rows.length} installed` : ""} · ${surfaces.length} surface(s)`, width, s)}`,
     styledKv(s, "receipt", s.muted(status.protocol), 11),
     styledKv(s, "posture", formatPostureOneLine(posture), 11),
     styledKv(s, "workspace", s.muted(input.workspaceRoot), 11),
     styledKv(s, "mcp", `${input.mcpServerCount} server(s) · ${input.mcpToolCount} bridged tool(s)`, 11),
     "",
+    ...(input.installed !== undefined ? [...input.installed.lines.map((line) => `    ${line}`), ""] : []),
     ...surfaces.map((row) => formatPostureRowStyled(row, s)),
     ...input.notes.map((note) => `    ${s.muted(`• ${note}`)}`),
     "",
@@ -4392,11 +4398,13 @@ export function formatSkillsStatus(input: ChatSkillsStatusInput): string {
 }
 
 export function taskSnapshot(task: ChatStatusBackgroundTask): JsonObject {
+  const childStatus = childStatusOf(task);
   return {
     id: task.id,
     agent: task.target,
     task: task.task,
     status: task.status,
+    ...(childStatus.reason !== undefined ? { childStatus: { ...childStatus } } : {}),
     startedAt: task.startedAt,
     carriedTurns: task.carriedTurns,
     ...(task.completedAt !== undefined ? { completedAt: task.completedAt } : {}),
@@ -4546,3 +4554,4 @@ function lastRequestLine(sent: ChatLastRequestSize, allTools: number): string {
   const counted = sent.inputTokens !== undefined ? `${total} tokens (counted by the provider)` : `~${total} tokens`;
   return `    last answered    : ${counted} · ~${sent.estimatedMessageTokens} instructions, recalled memory and messages · ~${sent.estimatedToolSchemaTokens} schemas of ${sent.tools} of ${allTools} tools`;
 }
+import { type ChildEndReason, childNote, childStatusOf, waitsForReply } from "./child-status.js";

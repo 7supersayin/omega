@@ -8,12 +8,12 @@ import {
   createForkedSession,
   formatSessionList,
   loadSessionTranscript,
-  persistPinnedContexts,
+  persistBackgroundTaskRecords, persistPinnedContexts,
   persistSessionTitle,
   persistTaskTreeReceiptsForOrigin,
   persistTaskTreeReceipts,
   persistWorkflowReceipt,
-  restoreBackgroundArtifacts,
+  restoreBackgroundArtifacts, restoreBackgroundTaskRecords,
   restoreChatUsageAccounting,
   restorePinnedContexts,
   restoreSessionTitle,
@@ -893,5 +893,19 @@ describe("session list cap (QA #18)", () => {
     };
     expect(parsed.sessions).toHaveLength(25);
     expect(parsed.picker.count).toBe(25);
+  });
+
+  it("keeps of a lane only end reasons and waiting messages that it knows", async () => {
+    const store = new InMemoryDurableRunStore();
+    const made = await store.create({ agent: { id: "a", name: "A", instructions: "", model: "m" }, input: { input: "" } });
+    const lane = { target: "researcher", task: "t", status: "failed" as const, startedAt: "2026-11-26T00:00:00.000Z", carriedTurns: 0 };
+    await persistBackgroundTaskRecords(store, made.id, [
+      { ...lane, id: "bg-1", endReason: "timed_out", pendingSteers: [{ text: "also the footer", source: "operator" }] },
+      { ...lane, id: "bg-2", endReason: "something else" as never, pendingSteers: [] },
+    ]);
+    const [first, second] = restoreBackgroundTaskRecords((await store.get(made.id))!);
+    expect(first).toMatchObject({ endReason: "timed_out", pendingSteers: [{ text: "also the footer", source: "operator" }] });
+    expect(second).not.toHaveProperty("endReason");
+    expect(second).not.toHaveProperty("pendingSteers");
   });
 });

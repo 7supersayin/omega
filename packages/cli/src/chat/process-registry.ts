@@ -13,7 +13,7 @@
  */
 
 import { ownField, regExpTest } from "../own-fields.js";
-import type { LaneAttention } from "./lane-attention.js";
+import { type LaneAttention, laneNote } from "./lane-attention.js";
 
 /** The kinds of work surfaced in the process panel. */
 export type ProcessKind = "background-task" | "shell" | "society" | "scheduled" | "mcp";
@@ -257,12 +257,12 @@ export function aggregateProcesses(snapshot: ProcessSnapshot): RunningProcess[] 
   const out: RunningProcess[] = [];
 
   for (const task of snapshot.backgroundTasks ?? []) {
-    const status = normalizeStatus(task.state);
+    // The workflow of a lane that waits for a reply is not over, whatever the lane was saved as.
+    const status = task.attention?.child?.reason === "reply" ? "running" : normalizeStatus(task.state);
     // W2-05 — a stale lane is resumable, and the row says so (the real command: /resume-task <id>).
     const resumeHint = status === "stale" ? `resumable — /resume-task ${task.id}` : undefined;
-    const detail = task.detail !== undefined
-      ? resumeHint !== undefined ? `${task.detail} · ${resumeHint}` : task.detail
-      : resumeHint;
+    const said = [task.detail, laneNote(task.attention), resumeHint].filter((part) => part !== undefined);
+    const detail = said.length > 0 ? said.join(" · ") : undefined;
     out.push({
       id: task.id,
       kind: "background-task",
