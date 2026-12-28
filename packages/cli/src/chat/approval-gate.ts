@@ -1589,7 +1589,7 @@ async function approveTerminalCommand(
   // mechanisms are scoped to the structured, no-shell-evaluation `terminal_exec` tool only.
   // Interpreter stdin payloads and outside-workspace path/symlink reads also withhold remembered grants
   // because prefix/exact-command matching never covers stdin contents or mutated symlinks.
-  /** Exactly this line can be allowed for the chat. */ const allowsThisLine = goesOut !== undefined && commandAnswers !== undefined; if (allowsThisLine && commandAnswers.allowsCommand(answerKey, standing)) { await keepSecretsOut(); return { approved: true, reason: `Session approval matched '${answerLine}' (risk ${level}, ${factor}).`, reviewerId: CHAT_CONFIRM_REVIEWER }; } const remembered = honorRememberedApprovals && !hiddenInput && !stdinEscalated && !untrustedArtifactEscalated && outsidePath === undefined;
+  /** Exactly this line can be allowed for the chat. */ const allowsThisLine = goesOut !== undefined && commandAnswers !== undefined; if (allowsThisLine && commandAnswers.allowsCommand(answerKey, standing)) { await keepSecretsOut(); return { approved: true, reason: `Session approval matched '${answerLine}' (risk ${level}, ${factor}).`, reviewerId: CHAT_CONFIRM_REVIEWER }; } const hasUnrememberablePrivateFile = privateFiles.length > 0 && privateFileCard(privateFiles).again === undefined; const remembered = honorRememberedApprovals && !hiddenInput && !stdinEscalated && !untrustedArtifactEscalated && outsidePath === undefined && !hasUnrememberablePrivateFile;
   if (remembered) {
     const autoApprovalsAllowed = trustAllowsAutoApprovals?.() === true;
     // For a command that acts far away only a rule that was saved for exactly this line counts, below: a permission once given holds.
@@ -1653,17 +1653,21 @@ async function approveTerminalCommand(
     // into the prefixes of `/approve`: a longer line (`git push` and then `git push --force`) is another
     // command than the one on the card. Withheld entirely when `commandAnswers` is undefined (the
     // shell-like path) — nothing this approval decides is for the structured tool.
-    ...(keep === undefined ? {} : { onApprovalScope: laneLocalApprovalGrant(keep) }),
-    ...(goesOut !== undefined ? { yes: { ...withoutAnswers(answer?.card ?? {}), ...(allowsThisLine ? { because: goesOutInWords(goesOut), ...SAME_COMMAND } : { always: goesOutInWords(goesOut) }) } } : far !== undefined ? { yes: { ...withoutReason(answer?.card ?? {}), always: factor === FAR_ACT_FACTOR ? far : answer?.card.always ?? far } } : answer === undefined ? (git === undefined || git.says.length === 0 ? {} : { yes: { always: allSaid(git) } }) : { yes: offersExactLine && answer.keep === undefined ? { ...withoutReason(said ?? answer.card), ...SAME_COMMAND } : said ?? answer.card }),
-    // A confined delete, untrusted artifact execution, or shell-like call (where remembered grants are intentionally never honored)
-    // is once-or-deny: never advertise `2 session` / `3 always` choices that would silently no-op (SC-003). so is a
-    // command on a host that gives chat's shell no mount namespace, where session grants and saved rules are withheld.
-    ...(goesOut !== undefined ? { grants: allowsThisLine ? ["session"] as const : [] } : answer?.keepRules !== undefined && durableApprovalRules !== undefined ? { grants: ["session", "always"] as const, keepRules: answer.keepRules }
-      : answer?.keep !== undefined ? { grants: ["session"] as const }
-      : far !== undefined || confinedDelete !== undefined || unfinished !== undefined || !honorRememberedApprovals || trifectaEgress || untrustedArtifactEscalated || shellUnconfined || directoryTrustAllowsAutoApprovals?.heldBack?.() === true
-        || (!offersExactLine && (answer !== undefined || exactLineInTrust)) ? { grants: [] } : {})
+    ...(factor === NAMES_PRIVATE_FILE
+      ? privateFileOffer(privateFiles, commandAnswers, standing, answer?.card.place)
+      : {
+          ...(keep === undefined ? {} : { onApprovalScope: laneLocalApprovalGrant(keep) }),
+          ...(goesOut !== undefined ? { yes: { ...withoutAnswers(answer?.card ?? {}), ...(allowsThisLine ? { because: goesOutInWords(goesOut), ...SAME_COMMAND } : { always: goesOutInWords(goesOut) }) } } : far !== undefined ? { yes: { ...withoutReason(answer?.card ?? {}), always: factor === FAR_ACT_FACTOR ? far : answer?.card.always ?? far } } : answer === undefined ? (git === undefined || git.says.length === 0 ? {} : { yes: { always: allSaid(git) } }) : { yes: offersExactLine && answer.keep === undefined ? { ...withoutReason(said ?? answer.card), ...SAME_COMMAND } : said ?? answer.card }),
+          // A confined delete, untrusted artifact execution, or shell-like call (where remembered grants are intentionally never honored)
+          // is once-or-deny: never advertise `2 session` / `3 always` choices that would silently no-op (SC-003). so is a
+          // command on a host that gives chat's shell no mount namespace, where session grants and saved rules are withheld.
+          ...(goesOut !== undefined ? { grants: allowsThisLine ? ["session"] as const : [] } : answer?.keepRules !== undefined && durableApprovalRules !== undefined ? { grants: ["session", "always"] as const, keepRules: answer.keepRules }
+            : answer?.keep !== undefined ? { grants: ["session"] as const }
+            : far !== undefined || confinedDelete !== undefined || unfinished !== undefined || !honorRememberedApprovals || trifectaEgress || untrustedArtifactEscalated || shellUnconfined || directoryTrustAllowsAutoApprovals?.heldBack?.() === true
+              || (!offersExactLine && (answer !== undefined || exactLineInTrust)) ? { grants: [] } : {})
+        })
   };
-  const { approved, cause } = await requestChatConfirmationOutcome(ioWithSandboxScope(io, sandbox), isTty, factor === NAMES_PRIVATE_FILE ? { ...confirmRequest, ...privateFileOffer(privateFiles, commandAnswers, standing, answer?.card.place) } : confirmRequest);
+  const { approved, cause } = await requestChatConfirmationOutcome(ioWithSandboxScope(io, sandbox), isTty, confirmRequest);
   // What the person changed while the card was open can be lost too: then they read a new card.
   if (approved && git !== undefined && saysMore(git, readGitWork(await inspectBeforeApproval(sandbox, request), sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), besideTheFolder(request, sandbox, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), command)).git)) return approveTerminalCommand(request, io, isTty, approvedCommandPrefixes, sandbox, commandAnswers, durableApprovalRules, directoryTrustAllowsAutoApprovals, options);
   // Words in place of a yes are a new order: only this line stays refused, not everything of its kind.
@@ -4559,10 +4563,12 @@ import { keptRunIn } from "./files-for-later.js";
 import { NAMES_PRIVATE_FILE, readsPrivateFile, privateFileCard, privateFileKey, privateFilesOfCall, privateFilesOfLine } from "./private-file-read.js";
 /** The card's own words and its answer for the chat: about these files, however they are read. */
 function privateFileOffer(files: readonly string[], answers: SessionToolApprovals | undefined, standing: { readonly trustedFolder: boolean; readonly fenced: boolean }, place?: string): Pick<ChatConfirmRequest, "yes" | "grants" | "onApprovalScope"> {
-  const keeps = answers === undefined ? [] : files.map((file) => answers.commandOnCard(privateFileKey(file), `reading ${file}`, standing));
+  const card = privateFileCard(files);
+  const canRemember = answers !== undefined && card.again !== undefined;
+  const keeps = !canRemember ? [] : files.map((file) => answers.commandOnCard(privateFileKey(file), `reading ${file}`, standing));
   return {
-    yes: { ...privateFileCard(files), ...(place === undefined ? {} : { place }) },
-    ...(answers === undefined ? { grants: [] } : { grants: ["session"], onApprovalScope: laneLocalApprovalGrant(() => { for (const keep of keeps) keep(); }) }),
+    yes: { ...card, ...(place === undefined ? {} : { place }) },
+    ...(!canRemember ? { grants: [] } : { grants: ["session"], onApprovalScope: laneLocalApprovalGrant(() => { for (const keep of keeps) keep(); }) }),
   };
 }
 /** One of Omega's own tools reads a file that can hold secrets by its name. Without a person there it does not. */

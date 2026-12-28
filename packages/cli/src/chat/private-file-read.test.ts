@@ -126,6 +126,11 @@ describe("lines that print one", () => {
     'cat "$TMPDIR/build.txt"',
     "cat $LOG",
     "head -n 5 $HOME/notes.txt",
+    "find . -name '*.ts' | while read f; do cat \"$f\"; done",
+    'find src -type f | while read f; do cat "$f"; done',
+    'while read f; do cat "$f"; done',
+    "find config -name '.env*' | while read f; do echo \"$f\"; done",
+    "ionice -p 1234",
   ])("not %s", (line) => expect(privateFilesOfLine(folder(), line)).toEqual([]));
 });
 
@@ -324,6 +329,34 @@ describe("wrappers, redirections, globs, braces, vars, git forms, extra readers,
     ["echo config/.env.production | xargs cat", ["config/.env.production"]],
     ["printf '%s\\n' .env.local | xargs -I{} head -n 5 {}", [".env.local"]],
     ["find config -name '.env*' | xargs cat", ["config/.env.production"]],
+    // Pipe into while/until read loops
+    ["find config -name '.env*' | while read f; do cat \"$f\"; done", ["config/.env.production"]],
+    [
+      "find config -name '.env*' | while IFS= read -r f; do head -n 5 \"$f\"; done",
+      ["config/.env.production"],
+    ],
+    [
+      "find config -name '.env*' -print0 | while IFS= read -r -d '' f; do cat \"$f\"; done",
+      ["config/.env.production"],
+    ],
+    ["find config -name '.env*' | while read; do cat \"$REPLY\"; done", ["config/.env.production"]],
+    [
+      "find config -name '.env*' | until ! read -r f; do cat \"$f\"; done",
+      ["config/.env.production"],
+    ],
+    [
+      "cd config && find . -name '.env*' | while read f; do cat \"$f\"; done",
+      ["config/.env.production"],
+    ],
+    // Parameter expansions and additional wrapper/git forms
+    ["F=xid_rsa; cat ${F#x}", ["${F#x}"]],
+    ['D=config; F=x.env.production; cat "$D/${F#x}"', ["config/${F#x}"]],
+    ["timeout 5. cat .env.local", [".env.local"]],
+    ["exec -cl cat .env.local", [".env.local"]],
+    ["ionice -c 3 cat .env.local", [".env.local"]],
+    ["ionice -c3 -n7 cat config/.env.production", ["config/.env.production"]],
+    ["git log --cc .env.local", [".env.local"]],
+    ["git log --binary config/.env.production", ["config/.env.production"]],
   ])("asks on %s", (line, files) => {
     expect(privateFilesOfLine(folder(), line)).toEqual(files);
   });
@@ -349,5 +382,41 @@ describe("wrappers, redirections, globs, braces, vars, git forms, extra readers,
     expect(privateFilesOfLine(folder(), overLength)).toEqual([".env.local"]);
     const overLengthSplit = `echo ${"a".repeat(100_050)} & D=config; cat "$D/.env.production"`;
     expect(privateFilesOfLine(folder(), overLengthSplit).length).toBeGreaterThan(0);
+  });
+
+  it("offers only one-time approval for over-limit and unresolved placeholders and never remembers them", {
+    timeout: 30_000,
+  }, async () => {
+    const { ask, cards } = chat("chat");
+    const harmlessLong = `echo hi & ${":;".repeat(5_050)}echo done`;
+    const secretLong = `echo hi & ${":;".repeat(5_050)}D=config; cat "$D/.env.production"`;
+    expect(await ask("shell", { command: harmlessLong })).toBe(true);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.factor).toBe(NAMES_PRIVATE_FILE);
+    expect(cards[0]!.grants).toEqual([]);
+    expect(cards[0]!.onApprovalScope).toBeUndefined();
+    expect(cards[0]!.yes?.again).toBeUndefined();
+    expect(cards[0]!.yes?.always).toContain("files named by this command");
+
+    expect(await ask("shell", { command: secretLong })).toBe(true);
+    expect(cards).toHaveLength(2);
+    expect(cards[1]!.grants).toEqual([]);
+    expect(cards[1]!.onApprovalScope).toBeUndefined();
+
+    const unresolvedFirst = chat("chat");
+    expect(await unresolvedFirst.ask("shell", { command: "F=xid_rsa; cat ${F#x}" })).toBe(true);
+    expect(unresolvedFirst.cards).toHaveLength(1);
+    expect(unresolvedFirst.cards[0]!.grants).toEqual([]);
+    expect(unresolvedFirst.cards[0]!.onApprovalScope).toBeUndefined();
+    expect(unresolvedFirst.cards[0]!.yes?.again).toBeUndefined();
+    expect(await unresolvedFirst.ask("shell", { command: "F=xid_rsa; cat ${F#x}" })).toBe(true);
+    expect(unresolvedFirst.cards).toHaveLength(2);
+
+    const unknownVar = chat("chat");
+    expect(await unknownVar.ask("shell", { command: 'cat "$UNKNOWN/.env.production"' })).toBe(true);
+    expect(unknownVar.cards[0]!.grants).toEqual([]);
+    expect(unknownVar.cards[0]!.onApprovalScope).toBeUndefined();
+    expect(await unknownVar.ask("shell", { command: 'cat "$UNKNOWN/.env.production"' })).toBe(true);
+    expect(unknownVar.cards).toHaveLength(2);
   });
 });

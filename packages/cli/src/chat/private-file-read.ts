@@ -26,6 +26,14 @@ import type { CardYes } from "./types.js";
 /** Why a call comes to the gate, and the factor on its card. */
 export const NAMES_PRIVATE_FILE = "names_private_file";
 
+/** Placeholder returned when a shell line exceeds parser bounds and cannot be fully inspected. */
+export const UNPARSED_PRIVATE_FILES = "files named by this command";
+
+/** Whether a returned entry names a concrete file that a chat-wide yes can safely remember. */
+export function isRememberablePrivateFile(place: string): boolean {
+  return place !== "" && place !== UNPARSED_PRIVATE_FILES && !regExpTest(/[$`*?[\]{}]/u, place);
+}
+
 /** Closed by the sandbox itself, or no file with a secret of the person's: nothing to ask about. */
 const NOT_ASKED =
   /^\.env$|^secrets\/|(?:^|\/)(?:\.git|\.omega|\.ssh)(?:\/|$)|(?:^|\/)\.env\.test(?:\.[^/]*)?$|\.pub$/iu;
@@ -120,6 +128,7 @@ const SKIP_WALK_DIRS: ReadonlySet<string> = new Set([".git", ".omega", "node_mod
 const MAX_WALK_ENTRIES = 2_000;
 const MAX_WALK_DEPTH = 8;
 const MAX_BRACE_EXPANSIONS = 64;
+const MAX_EXPANDED_TOKEN_LEN = 8_192;
 
 interface ParsedWord {
   readonly text: string;
@@ -318,6 +327,7 @@ function dynamicTokenMayBePrivate(word: ParsedWord): boolean {
   const text = word.text;
   if (text.includes("$(") || text.includes("`")) return true;
   const stripped = regExpReplace(text, /\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*)/gu, "");
+  if (stripped.includes("$")) return true;
   const suffix = regExpReplace(stripped, /^\/+/, "");
   if (suffix !== "") {
     if (regExpTest(GLOB_META, suffix)) return true;
@@ -450,7 +460,7 @@ function unwrapWords(
         }
         break;
       }
-      if (i < words.length && regExpTest(/^(?:\d+(?:\.\d+)?|\.\d+)[smhd]?$/u, words[i]!.text)) {
+      if (i < words.length && regExpTest(/^(?:\d+(?:\.\d*)?|\.\d+)[smhd]?$/u, words[i]!.text)) {
         i += 1;
       }
       if (i < words.length) {
@@ -491,11 +501,11 @@ function unwrapWords(
           i += 1;
           break;
         }
-        if (t === "-a") {
+        if (regExpTest(/^-[cl]*a$/u, t)) {
           i += 2;
           continue;
         }
-        if (t === "-c" || t === "-l") {
+        if (regExpTest(/^-[cl]*a.+$/u, t) || regExpTest(/^-[cl]+$/u, t)) {
           i += 1;
           continue;
         }
@@ -553,6 +563,48 @@ function unwrapWords(
         break;
       }
       if (i < words.length) {
+        at = i;
+        continue;
+      }
+      break;
+    }
+    if (prog === "ionice") {
+      let i = at + 1;
+      let targetsPid = false;
+      while (i < words.length) {
+        const t = words[i]!.text;
+        if (t === "--") {
+          i += 1;
+          break;
+        }
+        if (
+          t === "-p" ||
+          t === "--pid" ||
+          t === "-P" ||
+          t === "--pgid" ||
+          t === "-u" ||
+          t === "--uid"
+        ) {
+          targetsPid = true;
+          i += 2;
+          continue;
+        }
+        if (regExpTest(/^(?:-[pPu].+|--(?:pid|pgid|uid)=)/u, t)) {
+          targetsPid = true;
+          i += 1;
+          continue;
+        }
+        if (t === "-c" || t === "--class" || t === "-n" || t === "--classdata") {
+          i += 2;
+          continue;
+        }
+        if (t.startsWith("-")) {
+          i += 1;
+          continue;
+        }
+        break;
+      }
+      if (!targetsPid && i < words.length) {
         at = i;
         continue;
       }
@@ -673,7 +725,7 @@ function parseGitSubcommand(
 }
 
 const GIT_PATCH_OPT =
-  /^(?:-[puW]|-U\d*|--(?:patch|patch-with-stat|patch-with-raw|full-diff|function-context|unified(?:=\d*)?))$/u;
+  /^(?:-[puW]|-U\d*|--(?:patch|patch-with-stat|patch-with-raw|full-diff|function-context|unified(?:=\d*)?|cc|binary))$/u;
 
 function gitHasPatchFlag(args: readonly ParsedWord[]): boolean {
   for (const { text } of args) {
@@ -1379,6 +1431,7 @@ function expandTrackedVars(
   for (const m of matches) {
     const idx = m.index ?? 0;
     const literal = raw.slice(last, idx);
+    if (literal.includes("$")) unresolved = true;
     const name = m[1] ?? m[2]!;
     let vals: readonly string[] | undefined;
     if (name === "PWD") vals = [cwd];
@@ -1392,6 +1445,8 @@ function expandTrackedVars(
     const next: string[] = [];
     for (const prefix of results) {
       for (const v of vals) {
+        if (prefix.length + literal.length + v.length > MAX_EXPANDED_TOKEN_LEN)
+          return { values: [raw], unresolved: true, dynamicAssigned: true };
         next.push(`${prefix}${literal}${v}`);
         if (next.length > MAX_BRACE_EXPANSIONS)
           return { values: [raw], unresolved: true, dynamicAssigned: true };
@@ -1401,6 +1456,9 @@ function expandTrackedVars(
     last = idx + m[0].length;
   }
   const tail = raw.slice(last);
+  if (tail.includes("$")) unresolved = true;
+  if (results.some((r) => r.length + tail.length > MAX_EXPANDED_TOKEN_LEN))
+    return { values: [raw], unresolved: true, dynamicAssigned: true };
   return { values: results.map((r) => `${r}${tail}`), unresolved, dynamicAssigned };
 }
 
@@ -1592,6 +1650,29 @@ function lexFallbackLine(line: string): {
   return { tokens, unclosed, truncated };
 }
 
+function readTargetVars(words: readonly ParsedWord[]): readonly string[] {
+  const names: string[] = [];
+  let afterDash = false;
+  for (let i = 1; i < words.length; i += 1) {
+    const word = words[i]!;
+    const t = word.text;
+    if (!afterDash && t === "--") {
+      afterDash = true;
+      continue;
+    }
+    if (!afterDash && t.startsWith("-") && t.length > 1) {
+      if (!word.quoted && regExpTest(/^-[a-zA-Z]*[adinNptu]$/u, t)) {
+        i += 1;
+      }
+      continue;
+    }
+    if (regExpTest(/^[A-Za-z_]\w*$/u, t)) {
+      names.push(t);
+    }
+  }
+  return names.length > 0 ? names : ["REPLY"];
+}
+
 /** Fallback analyzer for shell lines that `readPlainCommandLine` does not parse (stdin `<`, `{a,b}`, `$VAR`, subshells, escapes). */
 function privateFilesOfUnparsedLine(
   folder: OpenFolder,
@@ -1603,6 +1684,7 @@ function privateFilesOfUnparsedLine(
   const vars = new Map<string, readonly string[]>();
   const dynamicVars = new Set<string>();
   const parsedCommands: ParsedCommand[] = [];
+  const parsedDirs: (string | undefined)[] = [];
   let curWords: ParsedWord[] = [];
   let curInputs: ParsedWord[] = [];
   let curOutput: string | undefined;
@@ -1698,7 +1780,7 @@ function privateFilesOfUnparsedLine(
         let start = 0;
         while (
           start < curWords.length &&
-          regExpTest(/^(?:do|then|else|elif|if|!)$/u, curWords[start]!.text)
+          regExpTest(/^(?:do|then|else|elif|if|while|until|!)$/u, curWords[start]!.text)
         ) {
           start += 1;
         }
@@ -1710,6 +1792,37 @@ function privateFilesOfUnparsedLine(
           start += 1;
         }
         const trimmed = curWords.slice(start);
+        const commandDir = startDir === undefined ? undefined : currentCwd;
+        if (
+          trimmed.length > 0 &&
+          !trimmed[0]!.quoted &&
+          path.posix.basename(trimmed[0]!.text) === "read" &&
+          afterPipe
+        ) {
+          const produced = collectProducerPaths(
+            folder,
+            parsedCommands,
+            parsedDirs,
+            parsedCommands.length,
+            false,
+          );
+          const concrete = produced
+            .filter(isRememberablePrivateFile)
+            .map((one) => path.resolve(folder.root, one));
+          const hasUnresolved = produced.some((one) => !isRememberablePrivateFile(one));
+          for (const varName of readTargetVars(trimmed)) {
+            if (hasUnresolved) {
+              vars.delete(varName);
+              dynamicVars.add(varName);
+            } else if (concrete.length > 0) {
+              dynamicVars.delete(varName);
+              vars.set(varName, concrete);
+            } else {
+              vars.delete(varName);
+              dynamicVars.delete(varName);
+            }
+          }
+        }
         if (trimmed.length > 0 && (trimmed[0]!.text === "cd" || trimmed[0]!.text === "pushd")) {
           const target = trimmed.slice(1).find(({ text }) => !text.startsWith("-"));
           if (target !== undefined && target.dynamic !== true) {
@@ -1717,6 +1830,7 @@ function privateFilesOfUnparsedLine(
           }
         }
         if (trimmed.length > 0) {
+          parsedDirs.push(commandDir);
           parsedCommands.push({
             words: trimmed,
             afterPipe,
@@ -1765,7 +1879,7 @@ function privateFilesOfUnparsedLine(
 
   const mentioned = privateFilesMentionedInLine(folder, line, startDir ?? folder.root);
   if (mentioned.length > 0) return mentioned;
-  return truncated ? ["files named by this command"] : [];
+  return truncated ? [UNPARSED_PRIVATE_FILES] : [];
 }
 
 /** Extract any existing private file of `folder` literally named anywhere in an unparseable shell line. */
@@ -1828,13 +1942,24 @@ export function privateFilesOfLine(folder: OpenFolder, line: string, cwd = "."):
   return privateFilesOfLineAt(folder, line, realPlace(path.resolve(folder.root, cwd)), 0);
 }
 
+let oncePrivateFileKeySeq = 0;
+
 /** What the yes for the chat is kept by: the file, so that another way to read it does not ask again. */
-export const privateFileKey = (place: string): string => `reads private file ${place}`;
+export const privateFileKey = (place: string): string =>
+  isRememberablePrivateFile(place)
+    ? `reads private file ${place}`
+    : `once private file ${++oncePrivateFileKeySeq}:${place}`;
 
 /** What the card says. */
 export function privateFileCard(files: readonly string[]): CardYes {
   const [first] = files;
   const names = files.length === 1 ? first! : `${first!} and ${files.length - 1} more`;
+  if (files.length === 0 || !files.every(isRememberablePrivateFile)) {
+    return {
+      always: `${names} can hold secrets`,
+      note: "What stands in it goes to the model.",
+    };
+  }
   return {
     because: `${names} can hold secrets`,
     again: `don't ask again about ${files.length === 1 ? "this file" : "these files"} ${UNTIL_CLOSED}`,
