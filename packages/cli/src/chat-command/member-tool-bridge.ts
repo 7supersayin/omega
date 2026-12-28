@@ -35,6 +35,7 @@ type SocietyMemberRunnerFactory = (
 ) => ReturnType<typeof createToolCapableSocietyMemberRunner> | undefined;
 
 export interface ChatCommandMemberToolBridgeConfigureInput {
+  readonly nestingDepth?: number;
   readonly runtime: ToolCapableMemberRuntime;
   readonly baseAgent: AgentSpec;
   readonly tools: readonly ToolDefinition[];
@@ -144,6 +145,7 @@ export function createChatCommandMemberToolBridge(): ChatCommandMemberToolBridge
         ...(hooks?.onToolResult !== undefined ? { onToolResult: hooks.onToolResult } : {}), ...(input.memberCopies !== undefined ? { memberCopies: input.memberCopies } : {}),
       });
       delegateSociety.attachMemberBinding({
+        ...(input.nestingDepth !== undefined ? { nestingDepth: input.nestingDepth } : {}),
         runtime: input.runtime,
         baseAgent: input.baseAgent,
         tools: input.tools,

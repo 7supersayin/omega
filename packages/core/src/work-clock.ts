@@ -49,7 +49,10 @@ export class WorkClock {
   private readonly countsEverything: boolean;
   private readonly now: () => number;
   /** The clocks of the work inside this work: a team's members, a member's own team. */
-  private readonly inner = new Set<WorkClock>();
+  // Record transitions, not a scan of all siblings whenever one member waits or resumes.
+  private inner = 0;
+  private paused = 0;
+  private wallPaused = 0;
   private readonly limits = new Set<Limit>();
   private readonly wallLimits = new Set<Limit>();
   private questions = 0;
@@ -69,7 +72,7 @@ export class WorkClock {
     this.countsEverything =
       of === "team" && (outer === EVERYTHING || this.parent?.countsEverything === true);
     this.now = now;
-    this.parent?.inner.add(this);
+    if (this.parent !== undefined) this.parent.inner += 1;
     this.parent?.look();
   }
 
@@ -185,34 +188,25 @@ export class WorkClock {
 
   /** The work is over. */
   stop(): void {
+    if (this.over) return;
     this.over = true;
     for (const limit of this.limits) clearTimeout(limit.timer);
     this.limits.clear();
     for (const limit of this.wallLimits) clearTimeout(limit.timer);
     this.wallLimits.clear();
     this.look();
-    this.parent?.inner.delete(this);
+    if (this.parent !== undefined) this.parent.inner -= 1;
     this.parent?.look();
   }
 
   private stands(): boolean {
     if (this.over || this.countsEverything) return false;
-    let waits = this.questions > 0 || this.modelWaits > 0;
-    for (const clock of this.inner) {
-      if (clock.standsSince === undefined) return false;
-      waits = true;
-    }
-    return waits;
+    return this.paused === this.inner && (this.inner > 0 || this.questions > 0 || this.modelWaits > 0);
   }
 
   private wallStands(): boolean {
     if (this.over || this.countsEverything) return false;
-    let waits = this.questions > 0;
-    for (const clock of this.inner) {
-      if (clock.wallStandsSince === undefined) return false;
-      waits = true;
-    }
-    return waits;
+    return this.wallPaused === this.inner && (this.inner > 0 || this.questions > 0);
   }
 
   private look(): void {
@@ -247,7 +241,11 @@ export class WorkClock {
         for (const limit of this.wallLimits) this.arm(limit, this.wallLimits);
       }
     }
-    this.parent?.look();
+    if (this.parent !== undefined) {
+      if (workChanged) this.parent.paused += stands ? 1 : -1;
+      if (wallChanged) this.parent.wallPaused += wallStands ? 1 : -1;
+      this.parent.look();
+    }
   }
 
   private arm(limit: Limit, pool: Set<Limit>): void {

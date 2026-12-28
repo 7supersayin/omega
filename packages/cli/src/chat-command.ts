@@ -1058,7 +1058,7 @@ async function runChatCommand(
     getContext: () => ({ providerId: activeProviderId, model, route: activeProvider.route, endpoint: endpointInUse() }), prepare: (pricing) => hardBudget.prepare(pricing),
     beforeCall: (pricing) => hardBudget.beforeCall(pricing),
     onCall: (call, pricing) => hardBudget.recordCall(call, pricing),
-    onUnowned: (call) => countUnownedCall?.(call), onLeaf: (leaf) => { fitOutputLimit(leaf, args, io.env ?? process.env, io.oneShot === true ? undefined : (line) => { const goOn = pauseChatActivity(io); process.stderr.write(`omega chat: ${line}\n`); goOn(); }); sendOnceAfterText(leaf); withProviderPace(leaf, () => isInsideSociety() && resolveExplicitMaxRetries(cfgArgs, io.env ?? process.env) !== 0, { onRetry: sayLongPause() }); },
+    onUnowned: (call) => countUnownedCall?.(call), onLeaf: (leaf) => { fitOutputLimit(leaf, args, io.env ?? process.env, io.oneShot === true ? undefined : (line) => { const goOn = pauseChatActivity(io); process.stderr.write(`omega chat: ${line}\n`); goOn(); }); sendOnceAfterText(leaf); withChatProviderPace(leaf, isInsideSociety, resolveExplicitMaxRetries(cfgArgs, io.env ?? process.env) !== 0, io.env ?? process.env, { onRetry: sayLongPause() }); },
   });
   const turnResends = createTurnResends((request) => request.agent.id === agent.spec.id); const saidElsewhere = new Set<string>(); const decorateReasoningProvider = (nextProvider: ModelProvider): ModelProvider => {
     const elsewhere = signInElsewhereLine(nextProvider, io.env ?? process.env);
@@ -1958,7 +1958,9 @@ async function runChatCommand(
     app.registerAgent(agent);
   }
   refreshMemberToolBridge = () => {
+    const nestingDepth = resolveSocietyDepth(cfgArgs);
     memberToolBridge.configure({
+      ...(nestingDepth !== undefined && nestingDepth > DEFAULT_MAX_DEPTH ? { nestingDepth } : {}),
       runtime: trackMemberInstructionFiles(app.runtime, () => liveChatSessionRef(sessionStore)?.sessionId ?? sessionId, instructionFileEvents),
       // Members are sent their own tools, so their prompt is rendered for those tools.
       baseAgent: chatMemberBaseAgentSpec(memberBaseAgentSpec, memberSafeTools(tools), memoryBlockSection),
@@ -4421,7 +4423,7 @@ function withEarlierAttemptUsage(output: RunOutput, earlier: readonly RunOutput[
 }
 import { GO_ON, notFinished } from "./chat/last-answer.js"; import { HostRejectedAnswerError } from "./chat/tui/turn-failure-disposition.js";
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
-import { isInsideSociety, societyCallProvider } from "./society/society-model-retry.js"; import { withProviderPace } from "./society/provider-pace.js"; import { sayLongPause } from "./chat/inner-waits.js"; import { teamIsClosed } from "./chat/why-nobody-starts.js"; import { companyToolRules } from "./chat/tool-rules-in-force.js"; import { isPatientLocalProvider } from "./connect/local-server-patience.js";
+import { isInsideSociety, societyCallProvider } from "./society/society-model-retry.js"; import { resolveSocietyDepth, DEFAULT_MAX_DEPTH } from "./society/run-society.js"; import { withChatProviderPace } from "./society/provider-pace.js"; import { sayLongPause } from "./chat/inner-waits.js"; import { teamIsClosed } from "./chat/why-nobody-starts.js"; import { companyToolRules } from "./chat/tool-rules-in-force.js"; import { isPatientLocalProvider } from "./connect/local-server-patience.js";
 import { createTurnResends, sendOnceAfterText, withLineModelRetry, withResendLimit } from "./chat/chat-model-retry.js";
 import { isAnswerCutError } from "./chat/cut-answer.js";
 

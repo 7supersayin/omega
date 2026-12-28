@@ -4213,7 +4213,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       try { if (call !== undefined) handlers?.onTeamWatch?.(teamUsage(call)); } catch { /* the screen counts nothing for this call */ }
     },
     onUnowned: (call) => sessionSpendFn()?.add(call.usage, "side", modelCallChild(call.agentId, call)),
-    onLeaf: (leaf) => { gatherPieces(leaf); withProviderPace(leaf, () => isInsideSociety() && providerRetryMaxRetries !== 0, { ...societyRetryWait, onLine: tellsInLine((event) => handlers?.onTeamWatch?.(event)) }); fitOutputLimit(leaf, options.args, options.io.env ?? process.env, (line) => handlers?.onMessage({ id: `output-limit-${createIdentifierSuffix()}`, role: "system", text: line })); hearToolWriting(leaf, {
+    onLeaf: (leaf) => { gatherPieces(leaf); withChatProviderPace(leaf, isInsideSociety, providerRetryMaxRetries !== 0, options.io.env ?? process.env, { ...societyRetryWait, onLine: tellsInLine((event) => handlers?.onTeamWatch?.(event)) }); fitOutputLimit(leaf, options.args, options.io.env ?? process.env, (line) => handlers?.onMessage({ id: `output-limit-${createIdentifierSuffix()}`, role: "system", text: line })); hearToolWriting(leaf, {
       listens: (request) => options.headless !== true && typeof request.agent?.id === "string" && isForegroundRequest(request),
       writes: (writing) => handlers?.onToolWriting?.(writing),
       alive: () => handlers?.onStreamHeld?.(0),
@@ -15598,7 +15598,7 @@ import {
 } from "../durable-turn.js";
 import type { McpClient } from "@omega/core";
 import { createSocietyRetryWait } from "./society-retry-wait.js";
-import { isInsideSociety, retrySocietyCalls } from "../../society/society-model-retry.js"; import { withProviderPace } from "../../society/provider-pace.js";
+import { isInsideSociety, retrySocietyCalls } from "../../society/society-model-retry.js"; import { withChatProviderPace } from "../../society/provider-pace.js";
 import { createBedrockModelRow } from "../bedrock-backend.js";
 import { longerCutAnswer, putBackCutAnswer, type WithdrawnCutAnswer } from "../cut-answer.js";
 import { backgroundVerificationCommand } from "../package-scripts.js";

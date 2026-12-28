@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createRetryingModelProvider,
+  createSocietyRunLimiter,
+  runElasticSociety,
   isModelTransportFinal,
   ModelProviderHttpError,
   type ModelProvider,
@@ -13,7 +15,12 @@ import { tellChatOfWaits } from "../chat/inner-waits.js";
 import { modelRetryOption } from "../chat/retry-policy.js";
 import { wrapCliModelRetry } from "../backend-provider.js";
 import { createSocietyRetryWait, type SocietyRetryWait } from "../chat/tui/society-retry-wait.js";
-import { asksForLess, createProviderPace, withProviderPace } from "./provider-pace.js";
+import {
+  withChatProviderPace,
+  asksForLess,
+  createProviderPace,
+  withProviderPace,
+} from "./provider-pace.js";
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
@@ -158,7 +165,12 @@ describe("the pace of a team at its provider", () => {
     const all = Promise.all(Array.from({ length: 200 }, () => chat.generate(ask())));
     const took = await minutes(all, 3);
     const refusalRate = seen.refused / (seen.refused + seen.answered);
-    console.log("provider pace benchmark", { answered: seen.answered, refused: seen.refused, refusalRate, minutes: took });
+    console.log("provider pace benchmark", {
+      answered: seen.answered,
+      refused: seen.refused,
+      refusalRate,
+      minutes: took,
+    });
     expect(seen.answered).toBe(200);
     expect(refusalRate).toBeLessThan(0.05);
     expect(took).toBeLessThan(2);
@@ -614,4 +626,65 @@ describe("the pace of a team at its provider", () => {
     }
     expect(pace.inAMinute()).toBe(10);
   });
+});
+
+it("paces chat helpers from OMEGA_PROVIDER_RPM even without retries and lets the lead through", async () => {
+  const { model, seen } = provider(10, () => undefined);
+  let helper = true;
+  const chat = withChatProviderPace(model, () => helper, false, { OMEGA_PROVIDER_RPM: "2" }, {});
+  const work = Promise.all([chat.generate(ask()), chat.generate(ask()), chat.generate(ask())]);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(seen.sent).toBe(2);
+  helper = false;
+  const lead = chat.generate(ask());
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(seen.answered).toBe(3);
+  await vi.advanceTimersByTimeAsync(61000);
+  await Promise.all([lead, work]);
+  expect(seen.answered).toBe(4);
+});
+
+it("recovers across 16 nested groups after the provider briefly takes only 29 concurrent calls", async () => {
+  const start = Date.now();
+  const { model, seen } = provider(100, ({ asking }) =>
+    Date.now() - start < 100 && asking >= 29 ? 250 : undefined,
+  );
+  const pace = createProviderPace({ first: 32, most: 32, ratePerMinute: 320 });
+  const chat = asTheChat(model, pace);
+  const pool = createSocietyRunLimiter(64);
+  const units = async () =>
+    Array.from({ length: 16 }, (_, i) => ({ id: String(i), subtask: "read" }));
+  const common = {
+    maxMembers: 16,
+    decomposeParallel: units,
+    collaborate: async () => {},
+    verify: async () => ({ passed: true }),
+    circuitBreakerRounds: 1,
+  };
+  const run = runElasticSociety({
+    ...common,
+    runLimiter: pool,
+    solveMember: async () => {
+      const children = await runElasticSociety({
+        ...common,
+        solveMember: async (_, ctx) => {
+          await chat.generate(ask(ctx.signal));
+          return "read";
+        },
+      });
+      if (!children.accepted) throw new Error("Child group failed");
+      return "joined";
+    },
+  });
+  await vi.advanceTimersByTimeAsync(75);
+  expect(pace.places()).toBeLessThan(32);
+  await minutes(run, 2);
+  expect((await run).accepted).toBe(true);
+  expect(seen.answered).toBe(256);
+  expect(seen.refused).toBeGreaterThan(0);
+  expect(seen.refused / seen.sent).toBeLessThan(0.02);
+  expect([pace.places(), pace.asking(), pace.inLine(), pool.active(), pool.waiting()]).toEqual([
+    32, 0, 0, 0, 0,
+  ]);
+  console.info(seen);
 });

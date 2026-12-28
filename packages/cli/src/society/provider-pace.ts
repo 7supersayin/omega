@@ -142,6 +142,7 @@ export function createProviderPace({
   let last: boolean[] = [];
   /** When each call of the last minute went out that was not refused, in that order. */
   let sent: number[] = [];
+  let expired = 0;
   // A configured limit is a rolling token window from the first request. This keeps a known
   // 100-rpm provider from receiving a burst of retries while retaining the 32-way fast path
   // for providers whose limit is not known yet.
@@ -192,13 +193,18 @@ export function createProviderPace({
     goesOnAt = 0;
     restMs = FIRST_REST_MS;
   };
-  const lastMinute = (): number[] => {
+  // Expire on admission even before learning a rate. Advance a cursor instead of copying
+  // the whole window every time one request expires on a long-running chat.
+  const lastMinute = (): number => {
     const from = now() - MINUTE_MS;
-    const first = sent.findIndex((at) => at > from);
-    if (first !== 0) sent = first < 0 ? [] : sent.slice(first);
-    return sent;
+    while (expired < sent.length && sent[expired]! <= from) expired += 1;
+    if (expired > 0 && expired * 2 >= sent.length) {
+      sent = sent.slice(expired);
+      expired = 0;
+    }
+    return sent.length - expired;
   };
-  const isMinuteFull = (): boolean => inAMinute !== undefined && lastMinute().length >= inAMinute;
+  const isMinuteFull = (): boolean => inAMinute !== undefined && lastMinute() >= inAMinute;
   /** When the next one may go out at the earliest, as far as the clock decides. */
   const nextAt = (): number => {
     if (inAMinute === undefined || !isMinuteFull()) return goesOnAt;
@@ -225,6 +231,7 @@ export function createProviderPace({
     if (isTry) isTrying = true;
     asking += 1;
     const isOneMore = wall !== undefined && asking > wall;
+    if (inAMinute === undefined) lastMinute();
     sent.push(began);
     let isOver = false;
     let isAnswered = false;
@@ -239,7 +246,11 @@ export function createProviderPace({
       last = [...last.slice(1 - LOOKS_AT), false];
       if (goesAhead) opens();
       if (isTry) tryWon();
-      else if (configuredRate !== undefined && inAMinute !== undefined && inAMinute < configuredRate) {
+      else if (
+        configuredRate !== undefined &&
+        inAMinute !== undefined &&
+        inAMinute < configuredRate
+      ) {
         rpmSuccessStreak += 1;
         if (rpmSuccessStreak >= RPM_RECOVERY_STREAK) {
           rpmSuccessStreak = 0;
@@ -254,12 +265,14 @@ export function createProviderPace({
       }
     };
     // Whoever thinks for a minute before the first word holds nobody up: a refusal comes at once.
-    const notRefused = setTimeout(() => {
-      if (!goesAhead && !isTry) return;
-      taken();
-      move();
-    }, NO_REFUSAL_AFTER_MS);
-    notRefused.unref?.();
+    const notRefused =
+      goesAhead || isTry
+        ? setTimeout(() => {
+            taken();
+            move();
+          }, NO_REFUSAL_AFTER_MS)
+        : undefined;
+    notRefused?.unref?.();
     const hears = (): void => {
       taken();
       if (began > restSince) grows();
@@ -281,7 +294,7 @@ export function createProviderPace({
         if (error !== undefined && asksForLess(error)) {
           lastError = error;
           const place = sent.lastIndexOf(began);
-          if (place >= 0) sent.splice(place, 1);
+          if (place >= expired) sent.splice(place, 1);
           refused(began, error, {
             wentAhead: goesAhead && !isTaken,
             wasTry: isTry && !isTaken,
@@ -313,7 +326,8 @@ export function createProviderPace({
     answered = 0;
   };
   const armMinuteRecovery = (): void => {
-    if (configuredRate === undefined || inAMinute === undefined || inAMinute >= configuredRate) return;
+    if (configuredRate === undefined || inAMinute === undefined || inAMinute >= configuredRate)
+      return;
     tryWins = 1;
     tryGapMs = FIRST_TRY_MS;
     tryAt = now() + tryGapMs;
@@ -322,7 +336,7 @@ export function createProviderPace({
   const tryWon = (): void => {
     isTrying = false;
     if (inAMinute !== undefined) {
-      const next = Math.max(inAMinute, lastMinute().length) + tryWins - 1;
+      const next = Math.max(inAMinute, lastMinute()) + tryWins - 1;
       inAMinute = configuredRate === undefined ? next : Math.min(configuredRate, next);
     }
     if (configuredRate !== undefined && inAMinute !== undefined && inAMinute >= configuredRate) {
@@ -373,8 +387,8 @@ export function createProviderPace({
       (asked ?? 0) < A_LONG_WAIT_MS
     ) {
       // One now and then: only that call waits, and one fewer asks at the same time.
-      if (inAMinute !== undefined && lastMinute().length >= inAMinute - 1) {
-        inAMinute = Math.max(1, sent.length);
+      if (inAMinute !== undefined && lastMinute() >= inAMinute - 1) {
+        inAMinute = Math.max(1, lastMinute());
         armMinuteRecovery();
       }
       fewer(places - 1);
@@ -403,7 +417,7 @@ export function createProviderPace({
   };
   /** Most providers count by the minute: then no more go out in one than it has taken in the last. */
   const learnsMinute = (): void => {
-    const many = lastMinute().length;
+    const many = lastMinute();
     if (many === 0) return; // it takes nothing at all
     inAMinute = configuredRate === undefined ? many : Math.min(configuredRate, many);
     places = before;
@@ -447,6 +461,7 @@ export function createProviderPace({
       return new Promise((resolve, reject) => {
         const stop = (): void => {
           if (!line.delete(go)) return;
+          if (line.size === 0) move();
           reject(reasonOf(signal!));
         };
         const go = (): void => {
@@ -480,6 +495,7 @@ export function withProviderPace(
     readonly onLine?: (request: ModelRequest, waits: boolean) => void;
   } = {},
   pace = createProviderPace(),
+  retries = true,
 ): ModelProvider {
   const placeFor = async (request: ModelRequest): Promise<Place> => {
     const itAnswers = await afterTheFirstCall(request.signal);
@@ -524,12 +540,18 @@ export function withProviderPace(
         tell.onRetry?.({ attempt: 1, delayMs: goesOnAt - now, error: refusal.error, request });
       }
     };
-    const timer = setTimeout(() => {
-      say();
-      waiting.add(say);
-      everySecond ??= setInterval(() => waiting.forEach((one) => one()), 1_000);
-      everySecond.unref?.();
-    }, 100);
+    const timer =
+      pace.asking() < pace.places() &&
+      pace.inLine() === 0 &&
+      pace.inAMinute() === undefined &&
+      pace.refusal() === undefined
+        ? undefined
+        : setTimeout(() => {
+            say();
+            waiting.add(say);
+            everySecond ??= setInterval(() => waiting.forEach((one) => one()), 1_000);
+            everySecond.unref?.();
+          }, 100);
     try {
       return await standingStill(() => pace.take(request.signal));
     } finally {
@@ -550,7 +572,7 @@ export function withProviderPace(
   const trying = async (request: ModelRequest) => {
     let place = await placeFor(request);
     const again = (error: unknown): Promise<void> | undefined => {
-      if (!asksForLess(error)) return undefined;
+      if (!retries || !asksForLess(error)) return undefined;
       place.over(error);
       return inLineFor(request).then((next) => {
         place = next;
@@ -572,7 +594,7 @@ export function withProviderPace(
         call.over();
         return answer;
       } catch (error) {
-        if (!call.over(error ?? new Error("The call failed."))) throw error;
+        if (!call.over(error ?? new Error("The call failed.")) || !retries) throw error;
       }
     }
   };
@@ -591,7 +613,7 @@ export function withProviderPace(
         call.over();
         return;
       } catch (error) {
-        if (!call.over(error ?? new Error("The call failed.")) || hasBegun) throw error;
+        if (!call.over(error ?? new Error("The call failed.")) || hasBegun || !retries) throw error;
       } finally {
         call.over(new Error("Nobody read on.")); // counts only when nothing above did
       }
@@ -599,4 +621,24 @@ export function withProviderPace(
   };
   provider.stream = (request) => (counts() ? inLine(request) : stream.call(provider, request));
   return provider;
+}
+
+/** One rolling window per chat provider leaf. An explicit rate still applies with retries disabled. */
+export function withChatProviderPace(
+  provider: ModelProvider,
+  inside: () => boolean,
+  retries: boolean,
+  env: Readonly<Record<string, string | undefined>>,
+  tell: Parameters<typeof withProviderPace>[2],
+): ModelProvider {
+  const ratePerMinute = Number(env["OMEGA_PROVIDER_RPM"]);
+  const configured = Number.isSafeInteger(ratePerMinute) && ratePerMinute > 0;
+  if (!configured && !retries) return provider;
+  return withProviderPace(
+    provider,
+    inside,
+    tell,
+    createProviderPace(configured ? { ratePerMinute } : {}),
+    retries,
+  );
 }

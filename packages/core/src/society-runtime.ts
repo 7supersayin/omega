@@ -3628,6 +3628,14 @@ export async function runSociety(
   // Priority: (1) role match in formedPlan.assignments, (2) round-robin fallback.
   const ownerMap = new Map<string, string>(); const stoppedParts = new Map<string, string>(); // parts whose member the person stopped (memberTaskControl), with that member
 
+  const rolesByMember = new Map<string, string[]>();
+  for (const { endpoint, role } of society.members) {
+    const roles = rolesByMember.get(endpoint.id) ?? [];
+    roles.push(role);
+    rolesByMember.set(endpoint.id, roles);
+  }
+  const bestOwnerByRole = new Map<string, string | undefined>();
+
   /**
    * Resolve a subtask to a real society member agent id.
    * Matches subtask.role against formedPlan.assignments[].roleName (case-insensitive prefix).
@@ -3640,14 +3648,20 @@ export async function runSociety(
     // Role-based match, alias-aware: the roster speaks "researcher/implementer/
     // critic" and subtasks speak "explore/implement/review" — the same set once
     // read through subtaskRoleAffinity.
-    let best: { candidateId: string; affinity: number } | undefined;
-    for (const assignment of formedPlan.assignments) {
-      const affinity = subtaskRoleAffinity(subtask.role, assignment.roleName);
-      if (affinity > 0 && (best === undefined || affinity > best.affinity)) {
-        best = { candidateId: assignment.candidateId, affinity };
+    if (!bestOwnerByRole.has(subtask.role)) {
+      let best = 0;
+      let owner: string | undefined;
+      for (const assignment of formedPlan.assignments) {
+        const affinity = subtaskRoleAffinity(subtask.role, assignment.roleName);
+        if (affinity > best) {
+          best = affinity;
+          owner = assignment.candidateId;
+        }
       }
+      bestOwnerByRole.set(subtask.role, owner);
     }
-    if (best !== undefined) return best.candidateId;
+    const owner = bestOwnerByRole.get(subtask.role);
+    if (owner !== undefined) return owner;
 
     // Round-robin fallback
     const member = society.members[idx % society.members.length];
@@ -3658,11 +3672,12 @@ export async function runSociety(
   function plannedOwnerOf(subtask: OrderedSubtask): string | undefined {
     const planned = plannedOwners.get(subtask.id);
     return planned !== undefined && planned.objective === subtask.objective &&
-      society.members.some((member) => member.endpoint.id === planned.owner)
+      rolesByMember.has(planned.owner)
       ? planned.owner
       : undefined;
   }
 
+  const subtaskById = new Map(subtasks.map((part) => [part.id, part]));
   for (let i = 0; i < subtasks.length; i++) {
     const subtask = subtasks[i];
     if (subtask !== undefined) {
@@ -3678,41 +3693,62 @@ export async function runSociety(
   // part of the wave that names a member keeps it and counts as one of its parts; a later part that names it goes to a
   // member with no part, or, once every member has one, stays with it. Contract-net spreads by its own load-aware bids.
   if (maxConcurrentSubtasks > 1 && assignmentPolicy !== "contract-net") {
-    const memberOrder = [...new Set(society.members.map((member) => member.endpoint.id))];
-    const roleFit = (memberId: string, kind: string): number => society.members
-      .filter((member) => member.endpoint.id === memberId)
-      .reduce((best, member) => Math.max(best, subtaskRoleAffinity(kind, member.role)), 0);
     for (const wave of waves) {
-      if (wave.length < 2) continue;
-      const busy = new Map<string, number>(); // each member's parts of this wave so far
-      const toSpread: OrderedSubtask[] = [];
-      for (const subtaskId of wave) {
-        const subtask = subtasks.find((candidate) => candidate.id === subtaskId);
-        if (subtask === undefined) continue;
-        const named = plannedOwnerOf(subtask);
-        if (named === undefined || busy.has(named)) { toSpread.push(subtask); continue; }
-        busy.set(named, 1);
-        ownerMap.set(subtask.id, named);
-      }
-      while (toSpread.length > 0 && memberOrder.length > 0) {
-        // Once every member has a part of this wave, a part that names a member stays with it; only the rest are dealt.
-        if (memberOrder.every((id) => busy.has(id))) {
-          for (const stay of toSpread.filter((candidate) => plannedOwnerOf(candidate) !== undefined)) {
-            ownerMap.set(stay.id, plannedOwnerOf(stay)!);
-            busy.set(plannedOwnerOf(stay)!, (busy.get(plannedOwnerOf(stay)!) ?? 0) + 1);
-          }
-          toSpread.splice(0, toSpread.length, ...toSpread.filter((candidate) => plannedOwnerOf(candidate) === undefined));
-          if (toSpread.length === 0) break;
+      if (wave.length < 2 || rolesByMember.size === 0) continue;
+      const busy = new Map<string, number>();
+      // Only the first pending part of each role can win. Keep plan order for ties across roles.
+      type Pending = { part: OrderedSubtask; index: number };
+      const pending = new Map<string, Pending[]>();
+      for (const [index, id] of wave.entries()) {
+        const part = subtaskById.get(id);
+        if (part === undefined) continue;
+        const named = plannedOwnerOf(part);
+        if (named !== undefined && !busy.has(named)) {
+          busy.set(named, 1); // resolveOwner already assigned this part
+          continue;
         }
-        // The member with the fewest parts of this wave so far; on a tie, the first in society order.
-        const memberId = memberOrder.reduce((least, id) => ((busy.get(id) ?? 0) < (busy.get(least) ?? 0) ? id : least));
-        // The waiting part whose kind fits that member's role best; on a tie, the first in plan order.
-        const pick = toSpread.reduce((best, candidate, index) =>
-          (roleFit(memberId, candidate.role) > roleFit(memberId, toSpread[best]!.role) ? index : best), 0);
-        const part = toSpread.splice(pick, 1)[0];
-        if (part === undefined) break;
-        ownerMap.set(part.id, memberId);
-        busy.set(memberId, (busy.get(memberId) ?? 0) + 1);
+        const queue = pending.get(part.role) ?? [];
+        queue.push({ part, index });
+        pending.set(part.role, queue);
+      }
+      for (const queue of pending.values()) queue.reverse();
+
+      // Visit members in ascending load, then roster order. Each skipped seat corresponds
+      // to an already assigned part. No repeated minimum scan or splice of the entire wave.
+      for (let load = 0; pending.size > 0; load += 1) {
+        if (load === 1) {
+          // Everyone has work now. Keep any remaining named parts with their owners.
+          for (const [role, queue] of pending) {
+            const free = queue.filter(({ part }) => {
+              const named = plannedOwnerOf(part);
+              if (named === undefined) return true;
+              busy.set(named, (busy.get(named) ?? 0) + 1);
+              return false;
+            });
+            if (free.length === 0) pending.delete(role);
+            else pending.set(role, free);
+          }
+        }
+        for (const [memberId, roles] of rolesByMember) {
+          if (pending.size === 0) break;
+          if ((busy.get(memberId) ?? 0) > load) continue;
+          let pick: Pending | undefined;
+          let best = -1;
+          for (const [kind, queue] of pending) {
+            const next = queue[queue.length - 1]!;
+            const fit = roles.reduce((max, role) => Math.max(max, subtaskRoleAffinity(kind, role)), 0);
+            if (fit > best || (fit === best && next.index < pick!.index)) {
+              best = fit;
+              pick = next;
+            }
+          }
+          if (pick === undefined) break;
+          const queue = pending.get(pick.part.role)!;
+          queue.pop();
+          if (queue.length === 0) pending.delete(pick.part.role);
+          ownerMap.set(pick.part.id, memberId);
+          busy.set(memberId, load + 1);
+        }
       }
     }
   }
@@ -3786,11 +3822,17 @@ export async function runSociety(
   const weakTaskByMember = new Map<string, string>();
 
   if (societyLearningEnabled) {
+    const typesByOwner = new Map<string, Set<string>>();
+    for (const part of subtasks) {
+      const owner = ownerMap.get(part.id);
+      if (owner === undefined) continue;
+      const types = typesByOwner.get(owner) ?? new Set<string>();
+      types.add(taskTypeForSubtask(part));
+      typesByOwner.set(owner, types);
+    }
     const workers: EvolvingSocietyMember[] = society.members.map((member) => {
       const memberId = member.endpoint.id;
-      const assignedTaskTypes = subtasks
-        .filter((subtask) => ownerMap.get(subtask.id) === memberId)
-        .map((subtask) => taskTypeForSubtask(subtask));
+      const assignedTaskTypes = typesByOwner.get(memberId) ?? [];
       return {
         id: memberId,
         name: candidateById.get(memberId)?.name ?? memberId,
@@ -4251,7 +4293,7 @@ export async function runSociety(
 
       const memberHandle = memberHandles.get(toId);
       const subtaskObjective = (payloadObj["objective"] as string | undefined) ?? subtaskId;
-      const currentSubtask = subtasks.find((s) => s.id === subtaskId);
+      const currentSubtask = subtaskById.get(subtaskId);
       const subtaskContract: SocietyRuntimeSubtaskContract = currentSubtask !== undefined
         ? {
             id: currentSubtask.id,
@@ -4685,7 +4727,7 @@ export async function runSociety(
         }
       }
 
-      const completedSubtask = subtasks.find((s) => s.id === subtaskId);
+      const completedSubtask = subtaskById.get(subtaskId);
       if (completedSubtask !== undefined && artifactOutcome.ok) {
         // The artifact's author: in a debate, the member whose answer was kept, not the lane's owner.
         await processForgedCapabilitiesAfterDelivery({
@@ -5427,7 +5469,7 @@ export async function runSociety(
   }
 
   function outcomeForSubtask(waveIndex: number, subtaskId: string): MemberRoundOutcome | undefined {
-    const subtask = subtasks.find((s) => s.id === subtaskId);
+    const subtask = subtaskById.get(subtaskId);
     const progress = progressLedger.perSubtask.get(subtaskId);
     if (subtask === undefined || progress === undefined) {
       return undefined;
@@ -5875,7 +5917,7 @@ export async function runSociety(
     if (workDirectory === undefined || memberWorkDirectoryOptions === undefined || maxConcurrentSubtasks <= 1 ||
       options.workerExecutor === undefined) return [];
     const runnable = wave.filter((subtaskId) => {
-      const subtask = subtasks.find((s) => s.id === subtaskId);
+      const subtask = subtaskById.get(subtaskId);
       return subtask !== undefined && progressLedger.perSubtask.get(subtaskId)?.state === "pending" &&
         subtask.dependsOn.every((depId) => subtaskMayFeedDependents(progressLedger.perSubtask.get(depId)?.state));
     });
@@ -6174,7 +6216,7 @@ export async function runSociety(
     if (durablePlane === undefined) {
       return { kind: "refused", reason: `durable dispatch plane unavailable, so ${subtaskId} was not run: ${durableSetupError ?? "not set up"}` };
     }
-    const subtask = subtasks.find((s) => s.id === subtaskId);
+    const subtask = subtaskById.get(subtaskId);
     if (subtask === undefined) return { kind: "refused", reason: `subtask ${subtaskId} is not in the plan` };
     const workItemId = durableWorkItemId(subtaskId);
     try {
@@ -6335,7 +6377,7 @@ export async function runSociety(
       // a single-threaded counter bump, so overlapping lifecycles never race on a shared entry.
       const runWaveSubtask = async (subtaskId: string): Promise<void> => {
         throwIfSocietyAborted(signal);
-        const subtask = subtasks.find((s) => s.id === subtaskId);
+        const subtask = subtaskById.get(subtaskId);
         if (subtask === undefined) return;
 
         const prog = progressLedger.perSubtask.get(subtaskId);
@@ -6468,6 +6510,7 @@ export async function runSociety(
           markExecutionSettled = resolve;
         });
         const elapsedMs = Math.max(0, workedMs()), memberClock = new WorkClock("member", clock);
+        const memberStartedAt = clock();
         const remainingWallMs = Math.max(0, effectiveMaxWallClockMs() - elapsedMs);
         const memberTimeoutMs = Math.min(termination.perSubtaskMs, remainingWallMs);
         const maxAgentWallClockMs = Math.max(termination.perSubtaskMs, MAX_AGENT_WALL_CLOCK_MS);
@@ -6550,8 +6593,8 @@ export async function runSociety(
           let wallCeilingHit = false;
           const executionFinished = await settlesInTime(durableRenewal === undefined
             ? executionSettled : Promise.race([executionSettled, durableRenewal.lost]), [
-              [memberClock, termination.perSubtaskMs, memberPausesForModel() ? "work" : "wall"],
-              ...(memberPausesForModel() ? [[memberClock, maxAgentWallClockMs, "wall", () => { wallCeilingHit = true; }] as const] : []),
+              [memberClock, termination.perSubtaskMs, teamPausesForModel() ? "work" : "wall"],
+              ...(teamPausesForModel() ? [[memberClock, maxAgentWallClockMs, "wall", () => { wallCeilingHit = true; }] as const] : []),
               [teamClock, remainingWallMs, teamPausesForModel() ? "work" : "wall"],
             ]);
           if (executionFinished && !durableLeaseFailures.has(subtaskId)) {
@@ -6668,6 +6711,8 @@ export async function runSociety(
           // Ensure a team continues while at least one agent keeps making progress (not for --max-seconds or tiny explicit bounds).
           if (
             !teamClock.isCountingEverything() && memberPausesForModel() &&
+            // A late result after an event-loop stall cannot buy another full team deadline.
+            clock() - memberStartedAt - memberClock.stoodMs() <= memberTimeoutMs &&
             (wallClockIsDefault || (termination.maxWallClockMs >= termination.perSubtaskMs && termination.maxWallClockMs >= TEAM_MODEL_PAUSE_MIN_MS))
           ) {
             const grantMs = Math.max(termination.perSubtaskMs, Math.min(termination.maxWallClockMs, 30 * 60_000));
@@ -6771,7 +6816,7 @@ export async function runSociety(
             redelegatedSubtaskIds.push(subtaskId);
 
             // Re-post to the new owner
-            const reSubtask = subtasks.find((s) => s.id === subtaskId);
+            const reSubtask = subtaskById.get(subtaskId);
             societySpendIn(spendRun, { part: subtaskId }, () => agentRoom.sendTo("sr-coordinator", [newAssignee], {
               subtaskId,
               objective: reSubtask?.objective ?? subtaskId,
