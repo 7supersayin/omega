@@ -22,6 +22,8 @@ export interface TuiCrashBoundaryProps {
   readonly theme?: TuiTheme;
   /** Where `NO_COLOR` and the preferences file are looked up; `process.env` when omitted, as for the App. */
   readonly env?: NodeJS.ProcessEnv;
+  /** Exact resume command, only when this chat has a durable saved record. */
+  readonly resumeCommand?: string;
 }
 
 interface TuiCrashBoundaryState {
@@ -109,7 +111,7 @@ export class TuiCrashBoundary extends Component<TuiCrashBoundaryProps, TuiCrashB
       // Drawn without the parts of the chat: one of them may be what broke.
       <Box flexDirection="column" marginY={1} paddingX={2}>
         <Text bold><Text color={theme.danger}>{"Stopped"}</Text>{"    Omega broke off"}</Text>
-        <Box paddingLeft={11}><Text>{formatTuiRenderCrash(detail)}</Text></Box>
+        <Box paddingLeft={11}><Text>{formatTuiRenderCrash(detail, this.props.resumeCommand)}</Text></Box>
       </Box>
     );
   }

@@ -996,7 +996,12 @@ export async function runChatTui(args: readonly string[], io: ChatCommandIo = {}
     // Audit fix: the app tree sits behind an error boundary so a component throw renders an error
     // card (and exits non-zero via onCrash) instead of vanishing into a silent exit-0.
     createElement(prepared.CrashBoundaryComponent, {
-      onCrash: prepared.exitOnCrash
+      onCrash: prepared.exitOnCrash,
+      ...(() => {
+        const session = currentLiveChatSessionRef();
+        const saved = prepared.appProps.controller.savedOnExit?.();
+        return session !== undefined && saved?.now === true ? { resumeCommand: `omega chat --session ${session.sessionId}` } : {};
+      })(),
     }, createElement(prepared.ChatAppComponent, prepared.appProps)),
     { exitOnCtrlC: false }
   );
