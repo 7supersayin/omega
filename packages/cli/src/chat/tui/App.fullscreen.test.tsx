@@ -1725,5 +1725,67 @@ describe("--fullscreen settled transcript (F35)", () => {
       await pause(200);
       for (const i of [0, 30, 59]) expect(count(printed(harness), `paragraph ${i} of`), printed(harness)).toBe(1);
     }, 30_000);
+
+    it("shows the centered New message pill on 221x61 when wheeling up before an overflowing answer lands", async () => {
+      const harness = await mountFullscreen(221, 61, []);
+      await ask(harness, "first turn");
+      harness.handlers().onStreamDelta(Array.from({ length: 18 }, (_, i) => `intro line ${i}`).join("\n"));
+      harness.handlers().onStreamEnd();
+      harness.handlers().onStatus({ busy: false, statusLabel: "ready", settledTurn: true });
+      await vi.waitFor(() => expect(screen(harness.terminal).join("\n")).toContain("intro line 17"));
+
+      // Send a second prompt while everything still fits in the 61-row screen.
+      await ask(harness, "summarize what is done so far");
+      await pause(120);
+      // Wheel up 28 notches inside the left transcript region.
+      for (let i = 0; i < 28; i += 1) {
+        harness.stdin.type(`${ESC}[<64;50;20M`);
+        await pause(15);
+      }
+      // Now a long answer lands that overflows the 61-row viewport.
+      const longAnswer = Array.from({ length: 36 }, (_, i) => `summary detail line ${i}`).join("\n");
+      harness.handlers().onStreamDelta(longAnswer);
+      harness.handlers().onStreamEnd();
+      harness.handlers().onStatus({ busy: false, statusLabel: "ready", settledTurn: true });
+
+      await vi.waitFor(
+        () => expect(screen(harness.terminal).join("\n")).toContain("New message"),
+        { timeout: 10_000 },
+      );
+      const lines = screen(harness.terminal);
+      const newsRowIdx = lines.findIndex((line) => line.includes("New message"));
+      const composerIdx = lines.findIndex((line) => line.includes("What should we do?"));
+      expect(newsRowIdx).toBeGreaterThan(0);
+      expect(newsRowIdx).toBeLessThan(composerIdx);
+    }, 30_000);
+
+    it.each([[120, 34], [80, 24]] as const)(
+      "keeps the sticky user prompt row cleanly below the top header on %ix%i while scrolled up",
+      async (columns, rows) => {
+        const harness = await mountFullscreen(columns, rows, []);
+        await ask(harness, "Create realistic physics for Neon District");
+        harness.handlers().onStreamDelta(paragraphs(30));
+        harness.handlers().onStreamEnd();
+        harness.handlers().onStatus({ busy: false, statusLabel: "ready", settledTurn: true });
+        await vi.waitFor(() => expect(screen(harness.terminal).join("\n")).toContain("paragraph 29 of"));
+
+        // Enable /focus so a compact top header bar occupies row 0 above the scrollable viewport.
+        await command(harness, "/focus on");
+        await vi.waitFor(() => expect(screen(harness.terminal)[0]).toContain("focus"));
+
+        // Scroll up partway into the long answer so the user prompt sits above the viewport top edge.
+        for (let i = 0; i < 4; i += 1) {
+          harness.stdin.type(`${ESC}[<64;20;8M`);
+          await pause(25);
+        }
+        await vi.waitFor(() => {
+          const lines = screen(harness.terminal);
+          expect(lines[0]).toContain("focus");
+          expect(lines[1]).toContain("You");
+          expect(lines[1]).toContain("Create realistic physics");
+        }, { timeout: 10_000 });
+      },
+      30_000,
+    );
   });
 });

@@ -119,14 +119,37 @@ const FILE_STEP =
 /** `Reading src/text/de.json` without the folders; a command, a search and an address stay as they are. */
 const withoutFolders = (does: string): string => does.replace(FILE_STEP, "$1");
 
+const lengthPrefixed = (value: string): string => `${value.length}:${value}`;
+const optionalLengthPrefixed = (value: string | undefined): string =>
+  value === undefined ? "-" : `+${lengthPrefixed(value)}`;
+
 function pageKey(page: JobPage | undefined): string {
   if (page === undefined) return "";
-  if ("task" in page) return `t:${page.task}`;
+  if ("task" in page) return `t:${lengthPrefixed(page.task)}`;
   if ("all" in page) return "all";
-  return `b:${page.board}:${page.group}:${page.agent ?? ""}`;
+  return `b:${page.board}:${optionalLengthPrefixed(page.group)}:${optionalLengthPrefixed(page.agent)}`;
 }
-const samePage = (one: JobPage | undefined, other: JobPage | undefined): boolean =>
-  one === other || (one !== undefined && other !== undefined && pageKey(one) === pageKey(other));
+
+function samePage(one: JobPage | undefined, other: JobPage | undefined): boolean {
+  if (one === other) return true;
+  if (one === undefined || other === undefined) return false;
+  if ("task" in one || "task" in other)
+    return "task" in one && "task" in other && one.task === other.task;
+  if ("all" in one || "all" in other) return "all" in one && "all" in other;
+  return one.board === other.board && one.group === other.group && one.agent === other.agent;
+}
+
+function sameStrings(
+  one: readonly string[] | undefined,
+  other: readonly string[] | undefined,
+): boolean {
+  if (one === other) return true;
+  if (one === undefined || other === undefined || one.length !== other.length) return false;
+  for (let i = 0; i < one.length; i += 1) {
+    if (one[i] !== other[i]) return false;
+  }
+  return true;
+}
 
 /** Elapsed time and token usage of one agent, for the right side. */
 function metaOf(
@@ -918,13 +941,16 @@ const secondOf = (at: number | undefined): number => (at === undefined ? -1 : Ma
 
 const isSame = (one: SideNow | undefined, other: SideNow | undefined): boolean =>
   one?.jobs === other?.jobs &&
-  one?.onTop?.join() === other?.onTop?.join() &&
+  sameStrings(one?.onTop, other?.onTop) &&
   secondOf(one?.at) === secondOf(other?.at) &&
   samePage(one?.open, other?.open) &&
   samePage(one?.marked, other?.marked);
 
 interface Painted {
   readonly of: readonly unknown[];
+  readonly onTop: readonly string[] | undefined;
+  readonly open: JobPage | undefined;
+  readonly marked: JobPage | undefined;
   readonly room: SideRoom;
   readonly rows: readonly SideRow[];
   readonly painted: readonly string[];
@@ -1019,7 +1045,6 @@ export class RightSide {
     const { surface, bright, plate } = rolesOf(theme);
     const of = [
       shown.jobs,
-      shown.onTop?.join(),
       secondOf(shown.at),
       pageKey(shown.open),
       pageKey(shown.marked),
@@ -1030,7 +1055,13 @@ export class RightSide {
       bright,
       plate,
     ];
-    if (this.last === undefined || this.last.of.some((part, at) => part !== of[at])) {
+    if (
+      this.last === undefined ||
+      this.last.of.some((part, at) => part !== of[at]) ||
+      !sameStrings(this.last.onTop, shown.onTop) ||
+      !samePage(this.last.open, shown.open) ||
+      !samePage(this.last.marked, shown.marked)
+    ) {
       const { rows, kept } = layOutSide(
         inOrder(shown),
         { columns: room.columns, rows: lines.length },
@@ -1040,7 +1071,15 @@ export class RightSide {
         shown.marked,
       );
       this.kept = kept;
-      this.last = { of, room, rows, painted: paintSide(rows, room, lines.length, theme) };
+      this.last = {
+        of,
+        onTop: shown.onTop === undefined ? undefined : [...shown.onTop],
+        open: shown.open,
+        marked: shown.marked,
+        room,
+        rows,
+        painted: paintSide(rows, room, lines.length, theme),
+      };
     }
     this.onScreen = this.last;
     this.reportDrawn(true);

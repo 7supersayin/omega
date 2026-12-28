@@ -168,6 +168,10 @@ export class ChatScroll {
   private barSums: readonly number[] | undefined;
   /** Messages at the last frame in which the running answer had rows. */
   private messagesWhileRunning = 0;
+  /** Person explicitly scrolled up while the chat still fit in the window: pin the top if incoming text overflows. */
+  private pinnedAtTop = false;
+  /** Viewport overflowed while pinned at the top; keep `New message` until the person scrolls down or the whole answer fits. */
+  private newsNeedsScrollDown = false;
 
   /** `view`: rows of the window, until the first layout says it. */
   constructor(private view: number, private readonly onFinished: (id: string) => void = () => {}) {}
@@ -244,12 +248,22 @@ export class ChatScroll {
     const end = this.messages.length;
     let at: number;
     let cut: number;
+    if (asked < 0) {
+      this.pinnedAtTop = false;
+      this.newsNeedsScrollDown = false;
+    }
     if (this.place === undefined) {
       at = end;
       let shown = this.rowsAt(end);
       while (at > 0 && shown < this.view) shown += this.rowsAt((at -= 1));
       cut = shown - this.view;
-      if (cut < 0) return overEmpty > 0; // the whole chat fits
+      if (cut < 0) {
+        if (asked > 0 && this.messages.length > 0) {
+          this.pinnedAtTop = true;
+          this.leaveEnd();
+        }
+        return overEmpty > 0; // the whole chat fits
+      }
       this.leaveEnd();
     } else {
       at = this.indexOf(this.place.id);
@@ -263,9 +277,16 @@ export class ChatScroll {
       at += 1;
     }
     const before = this.place;
-    this.place = this.isEnd(at, cut)
-      ? undefined
-      : { id: this.messages[at]?.id ?? RUNNING_ANSWER, cut, of: this.rowsAt(at), key: this.key };
+    if (this.isEnd(at, cut)) {
+      this.place = undefined;
+      if (asked > 0 && this.messages.length > 0) {
+        this.pinnedAtTop = true;
+        this.leaveEnd();
+      }
+    } else {
+      this.pinnedAtTop = false;
+      this.place = { id: this.messages[at]?.id ?? RUNNING_ANSWER, cut, of: this.rowsAt(at), key: this.key };
+    }
     return overEmpty > 0 || this.place?.id !== before?.id || this.place?.cut !== before?.cut;
   }
 
@@ -393,6 +414,8 @@ export class ChatScroll {
 
   toEnd(): void {
     this.place = undefined;
+    this.pinnedAtTop = false;
+    this.newsNeedsScrollDown = false;
     if (this.held !== undefined) this.held = { fromEnd: false };
   }
 
@@ -520,7 +543,15 @@ export class ChatScroll {
     if (!this.isFurtherUp || this.held !== undefined) return;
     const id = this.firstNews();
     const item = id === undefined ? undefined : this.shown.drawn.find((one) => one.id === id && one.rows > 0);
-    if (item !== undefined && this.beginOf(item) < this.view) this.leaveEnd();
+    if (item === undefined) return;
+    if (this.newsNeedsScrollDown) {
+      if (item.top + this.shown.top + item.rows <= this.view) {
+        this.newsNeedsScrollDown = false;
+        this.leaveEnd();
+      }
+      return;
+    }
+    if (this.beginOf(item) < this.view) this.leaveEnd();
   }
 
   /** The rows above each message as they count on the scroll bar. */
@@ -600,7 +631,7 @@ export class ChatScroll {
   }
 
   private beginsAnew(): void {
-    [this.start, this.written] = [0, undefined];
+    [this.start, this.written, this.pinnedAtTop, this.newsNeedsScrollDown] = [0, undefined, false, false];
   }
 
   /**
@@ -686,7 +717,13 @@ export class ChatScroll {
     this.startOf = size;
     this.holdAnswer(drawn, columnRows, view, live);
     if (this.rowsAt(this.messages.length) > 0) this.messagesWhileRunning = this.messages.length;
-    const { place } = this;
+    let { place } = this;
+    if (place === undefined && this.pinnedAtTop && !this.isEnd(0, 0)) {
+      place = { id: this.messages[0]?.id ?? RUNNING_ANSWER, cut: 0, of: this.rowsAt(0), key: this.key };
+      this.place = place;
+      this.pinnedAtTop = false;
+      this.newsNeedsScrollDown = true;
+    }
     if (place === undefined) return this.endOf(drawn, columnRows, view);
     let at = drawn.findIndex((item) => item.id === place.id);
     if (at < 0) return this.endOf(drawn, columnRows, view); // the next frame draws it

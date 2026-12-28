@@ -269,3 +269,49 @@ describe("thirty agents that work half a second each", () => {
     expect(Math.min(...stood)).toBeGreaterThanOrEqual(1000);
   });
 });
+
+describe("deduplicating superseded ended swarms", () => {
+  it("does not resurrect an ended swarm when a newer board supersedes it with the same name", () => {
+    const { below, set, wait } = chat();
+    const first: Job = {
+      ...CHECKOUT,
+      id: "1/neon",
+      name: "Make Neon District",
+      open: { board: 1, group: "neon" },
+      startedAt: START,
+      endedAt: START + 1000,
+    };
+    const second: Job = {
+      ...CHECKOUT,
+      id: "2/neon",
+      name: "Make Neon District",
+      open: { board: 2, group: "neon" },
+      startedAt: START + 5000,
+      endedAt: START + 8000,
+    };
+    set([first]);
+    wait(1500);
+    expect(below.current().jobs.map(({ id }) => id)).toEqual(["1/neon"]);
+
+    // Without calling sent(), the newer board replaces the older one with the same swarm name.
+    set([second]);
+    wait(1500);
+    expect(below.current().jobs.map(({ id }) => id)).toEqual(["2/neon"]);
+    expect(below.rows().map(({ name }) => name)).not.toContain("2 swarms");
+
+    // A distinct swarm name from an earlier board is still preserved alongside it.
+    const distinct: Job = {
+      ...LANGUAGES,
+      id: "1/lang",
+      name: "Translate copy",
+      open: { board: 1, group: "lang" },
+      startedAt: START + 500,
+      endedAt: START + 1200,
+    };
+    set([distinct, second]);
+    wait(1500);
+    set([second]);
+    wait(1500);
+    expect(below.current().jobs.map(({ id }) => id).sort()).toEqual(["1/lang", "2/neon"]);
+  });
+});

@@ -2168,17 +2168,56 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   // Cumulative real token usage across the session (B4) — emitted to the status bar after each turn.
   // What the chat has used up to this moment, for the running rows: the totals below move only when a message ends.
   let usedTokens = 0; let usedUsd = 0; let hasUnpriced = false;
+  interface OpenTurnUsage { tokens: number; usd: number; unpriced: boolean }
+  const openTurnAccounts = new Map<ModelCallAccount, OpenTurnUsage>();
   /** One call without a price does not take the rest away: the sum is then the least that it cost. Without any price there is none. */
   const usedMoney = (): Pick<TuiStatus, "usedUsd" | "usedUsdIsPart"> => ({ usedUsd: hasUnpriced && usedUsd === 0 ? undefined : usedUsd, usedUsdIsPart: hasUnpriced });
-  const noteUsed = (call: ModelCallRecord): void => {
-    usedTokens += (call.usage.inputTokens ?? 0) + (call.usage.outputTokens ?? 0);
-    const usd = priceModelCalls([call]).usd; if (usd === undefined) hasUnpriced = true; else usedUsd += usd;
-    handlers?.onStatus({ usedTokens, ...usedMoney() });
+  /** Canonical footer usage: settled/side session totals (`liveSessionCost`, updated live for subagents/lanes) plus any in-flight foreground turn calls. */
+  const usedStatusSnapshot = (): Pick<TuiStatus, "usedTokens" | "usedUsd" | "usedUsdIsPart" | "voiceNotCounted"> => {
+    let tokens = liveSessionCost !== undefined ? liveSessionCost.inputTokens + liveSessionCost.outputTokens : usedTokens;
+    let usd = liveSessionCost !== undefined ? liveSessionCost.usd : usedUsd;
+    let unpriced = liveSessionCost !== undefined ? (liveSessionCost.unpricedTurns ?? 0) > 0 : hasUnpriced;
+    for (const open of openTurnAccounts.values()) {
+      tokens += open.tokens;
+      usd += open.usd;
+      if (open.unpriced) unpriced = true;
+    }
+    usedTokens = tokens;
+    usedUsd = usd;
+    hasUnpriced = unpriced;
+    return {
+      usedTokens,
+      ...usedMoney(),
+      ...(usedTokens === 0 && usedUsd === 0 ? { usedUsd: undefined } : {}),
+      voiceNotCounted: liveSessionCost?.voiceNotCounted === true,
+    };
+  };
+  const noteUsed = (call: ModelCallRecord, open?: OpenTurnUsage): void => {
+    const tokens = (call.usage.inputTokens ?? 0) + (call.usage.outputTokens ?? 0);
+    const usd = priceModelCalls([call]).usd;
+    if (open !== undefined) {
+      open.tokens += tokens;
+      if (usd === undefined) open.unpriced = true;
+      else open.usd += usd;
+    } else {
+      usedTokens += tokens;
+      if (usd === undefined) hasUnpriced = true;
+      else usedUsd += usd;
+    }
+    handlers?.onStatus(usedStatusSnapshot());
   };
   /** A chat that is opened again goes on from its own sum, and a new one begins without any. */
-  const goOnFromUsed = ({ inputTokens, outputTokens, usd, unpricedTurns, voiceNotCounted }: ChatUsageAccounting): void => {
+  const goOnFromUsed = ({ inputTokens, outputTokens, usd, priced, unpricedTurns, voiceNotCounted }: ChatUsageAccounting): void => {
+    openTurnAccounts.clear();
     usedTokens = inputTokens + outputTokens; usedUsd = usd ?? 0; hasUnpriced = unpricedTurns > 0; // as /cost has them
-    handlers?.onStatus({ usedTokens, ...usedMoney(), ...(usedTokens === 0 && usedUsd === 0 ? { usedUsd: undefined } : {}), voiceNotCounted: voiceNotCounted === true });
+    handlers?.onStatus({
+      costUsd: usd ?? 0,
+      costPriced: priced === true,
+      usedTokens,
+      ...usedMoney(),
+      ...(usedTokens === 0 && usedUsd === 0 ? { usedUsd: undefined } : {}),
+      voiceNotCounted: voiceNotCounted === true,
+    });
   };
   let sessionInputTokens = 0;
   let sessionOutputTokens = 0;
@@ -5229,7 +5268,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         // not just detach the UI. Gated on modelTurnActive: `abort` outlives its turn, so an idle or
         // background-lane delegate call must never inherit a stale (possibly already-aborted) signal.
         if (options.headless !== true) delegateSocietyWiring.attachBeside({
-          mayBegin: isPersonsTurn, isLimited: () => tuiHardBudget?.budgetUsd !== undefined, asWorkOf: (chat, work) => callsOfChat(chat, () => besideTheTurns(memory, () => wordsOfChats.atOnePlace(work))), place: wordsOfChats.goesTo,
+          mayBegin: isPersonsTurn, isSwarmsEndedTurn: () => activeTurnInput === SWARMS_HAVE_ENDED, isLimited: () => tuiHardBudget?.budgetUsd !== undefined, asWorkOf: (chat, work) => callsOfChat(chat, () => besideTheTurns(memory, () => wordsOfChats.atOnePlace(work))), place: wordsOfChats.goesTo,
           start: async (spec) => { if (backgroundRuntime === undefined) return { ok: false, reason: "starting" }; const started = await backgroundRuntime.startExternalLane(spec); if (started.ok) besideLaunchedEpoch = turnEpoch; return started; }, results: swarmResults,
           level: () => refusedTeamChanges.permissionMode(operatorState.permissionMode), isTrusted: refusedTeamChanges.trust(directoryTrustAutoApprovalGate({ workspaceRoot: options.workspaceRoot, env: options.io.env ?? process.env })),
           keepers: () => [operatorState.approvedToolCalls, ...(readsOfTurn === undefined ? [] : [readsOfTurn.keeper])], reads: () => { const secrets = readsOfTurn?.turnReadEvidence().sensitiveSource; return { hasRead: operatorState.approvedToolCalls.facts.hasRead, ...(secrets === undefined ? {} : { secrets }) }; },
@@ -6983,6 +7022,9 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             handlers?.onStatus({
               inputTokens: sessionInputTokens,
               outputTokens: sessionOutputTokens,
+              costUsd: sessionCost.usd,
+              costPriced: sessionCost.priced,
+              ...usedStatusSnapshot(),
               ...(cache !== undefined ? {
                 cacheReadInputTokens: cache.cacheReadInputTokens,
                 cacheWriteInputTokens: cache.cacheWriteInputTokens,
@@ -9309,14 +9351,16 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       // verifier's check are all in it, whatever each run's output or error reports again.
       const turnUsage: { readonly requests: ChatTurnRequests; source: "recovery" | "failover" | undefined } = { requests: {}, source: undefined };
       const turnLedgerCalls: ChatLedgerCall[] = [];
+      const openTurn: OpenTurnUsage = { tokens: 0, usd: 0, unpriced: false };
       const turnCalls = new ModelCallAccount(
         (call) => {
           const source = turnUsage.source ?? "lead";
           countTurnRequest(turnUsage.requests, source, call.usage);
-          turnLedgerCalls.push({ call, source }); noteUsed(call);
+          turnLedgerCalls.push({ call, source }); noteUsed(call, openTurn);
         },
-        (call) => { turnLedgerCalls.push({ call }); noteUsed(call); },
+        (call) => { turnLedgerCalls.push({ call }); if (liveSessionCost === undefined) noteUsed(call); },
       );
+      openTurnAccounts.set(turnCalls, openTurn);
       const publishTurnRequests = (): void => {
         if (liveSessionCost !== undefined) liveSessionCost.requests = requestLedgerFromCalls(turnLedgerCalls);
       };
@@ -9326,6 +9370,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         if (turnUsageRecorded || usage === undefined) return undefined;
         turnUsageRecorded = true;
         turnCalls.close();
+        openTurnAccounts.delete(turnCalls);
         const cost = priceModelCalls(turnCalls.calls);
         sessionInputTokens += usage.inputTokens ?? 0;
         sessionOutputTokens += usage.outputTokens ?? 0;
@@ -9336,6 +9381,8 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         h.onStatus({
           inputTokens: sessionInputTokens,
           outputTokens: sessionOutputTokens,
+          ...(liveSessionCost !== undefined ? { costUsd: liveSessionCost.usd, costPriced: liveSessionCost.priced } : {}),
+          ...usedStatusSnapshot(),
           ...(cache !== undefined ? {
             cacheReadInputTokens: cache.cacheReadInputTokens,
             cacheWriteInputTokens: cache.cacheWriteInputTokens,
@@ -12737,8 +12784,12 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           // Calls of a turn that ended before it could settle them (superseded, interrupted, or answered by a society).
           if (!turnUsageRecorded) {
             turnUsageRecorded = true;
+            openTurnAccounts.delete(turnCalls);
             addUnsettledTurn(sessionSpendFn(), turnCalls, turnUsage.source);
             if (turnCalls.calls.length > 0) publishTurnRequests();
+            else handlers?.onStatus(usedStatusSnapshot());
+          } else {
+            openTurnAccounts.delete(turnCalls);
           }
           // Turn ownership (finding 3): a stale finally — the turn was interrupted, or a successor
           // claimed the shared state — must NOT finalize the successor's stream, flip the HUD to
@@ -13991,13 +14042,23 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
 
     addSpeechCost({ model: voiceModel, usage }): void {
       const costUsd = usage?.costUsd ?? spokenCostUsd(voiceModel, usage);
-      if (usage !== undefined) sessionSpendFn()?.add(usage, "side", { id: SPEECH_CHILD, model: voiceModel }, costUsd !== undefined ? { usd: costUsd } : { unpricedReason: CHAT_NO_LIST_PRICE_REASON });
       tuiHardBudget?.addSpend(costUsd);
-      usedTokens += (usage?.inputTokens ?? 0) + (usage?.outputTokens ?? 0);
-      if (costUsd !== undefined && usedUsd !== undefined) usedUsd += costUsd;
       if (costUsd === undefined) hasSpokenUncounted = true;
+      const spend = sessionSpendFn();
+      if (usage !== undefined && spend !== undefined) {
+        spend.add(usage, "side", { id: SPEECH_CHILD, model: voiceModel }, costUsd !== undefined ? { usd: costUsd } : { unpricedReason: CHAT_NO_LIST_PRICE_REASON });
+        return;
+      }
       if (costUsd === undefined && liveSessionCost !== undefined) liveSessionCost.voiceNotCounted = true; // also of a voice that does not tell what it used
-      handlers?.onStatus({ usedTokens, usedUsd, voiceNotCounted: liveSessionCost?.voiceNotCounted === true });
+      if (costUsd !== undefined) {
+        if (liveSessionCost !== undefined) { liveSessionCost.usd += costUsd; liveSessionCost.priced = true; }
+        else usedUsd += costUsd;
+      }
+      if (usage !== undefined) {
+        if (liveSessionCost !== undefined) { liveSessionCost.inputTokens += usage.inputTokens ?? 0; liveSessionCost.outputTokens += usage.outputTokens ?? 0; }
+        else usedTokens += (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0);
+      }
+      handlers?.onStatus(usedStatusSnapshot());
     },
 
     resolveApproval(id: string, decision: TuiApprovalDecision, cause?: TuiApprovalDenyCause, words?: string) {

@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from "node:util";
 import { drawNode, useStdout, type DOMElement } from "ink";
 import { useInsertionEffect, useLayoutEffect, useReducer, useRef, type RefObject } from "react";
 import { ChatFind } from "./chat-find.js";
@@ -321,12 +322,12 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     pictureRows.current = lines.length;
     const { top: from, rows: high } = windowRows();
     const painted = lines.slice(from, from + high);
-    if (message !== undefined) {
+    if (message !== undefined && from >= 0 && from < lines.length) {
       const of = [message, width, colours, ways.hasMouse, ways.hasKeys];
       if (ownRow.current === undefined || ownRow.current.of.some((part, at) => part !== of[at]))
         ownRow.current = { of, row: drawOwnMessage({ text: message.text, columns: width, theme: colours, hasMouse: ways.hasMouse, hasKeys: ways.hasKeys }) };
       lines[from] = ownRow.current.row;
-      if (hasAirBelowOwn(message)) lines[from + 1] = "";
+      if (hasAirBelowOwn(message) && from + 1 < from + high && from + 1 < lines.length) lines[from + 1] = "";
     }
     // A button that is held at the newest line keeps the chat there: that is not further up, and the name stays where it is.
     if (isCutAbove.current && !isHeard) dressTop(lines, painted, from, isFurtherUp && !scroll.isHeldByHand);
@@ -335,7 +336,8 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
       const { top } = windowRows();
       for (let row = top; row < Math.min(top + here.rows, lines.length); row += 1) lines[row] = lighter(lines[row]!, colours, landing.current!.left / LANDING_STEPS);
     }
-    if (newsAt !== undefined && lines[newsAt]?.trim() === "") lines[newsAt] = drawNews(width, colours);
+    if (newsAt !== undefined && newsAt >= 0 && newsAt < lines.length && stripVTControlCharacters(lines[newsAt] ?? "").trim() === "")
+      lines[newsAt] = drawNews(width, colours);
     const place = !isFurtherUp || isHeard || !hasBarColumn(width) ? undefined : scroll.placeInAll();
     const thumb = place === undefined ? undefined : thumbOf(place, high);
     if (thumb !== undefined) {

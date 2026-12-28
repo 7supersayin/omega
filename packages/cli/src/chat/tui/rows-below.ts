@@ -8,6 +8,7 @@
  */
 import { chooseRows, rowsWanted, type AgentRow, type HeldRows, type RowsAsked } from "./agent-rows.js";
 import { type Job, type JobsNow, sumOf } from "./agent-groups.js";
+import { nameKey } from "./team-names.js";
 
 /** Numbers, words and times change together, this often. */
 export const RENEWED_MS = 1_000;
@@ -220,16 +221,32 @@ export class RowsBelow {
     if (from !== this.#from) this.#changedAt = now;
     // Teams that ended leave the list of what runs with the next message; here they stay until somebody knows of them.
     const there = new Set(from.jobs.map(({ id }) => id));
+    const latestByIdentity = new Map<string, number>();
+    const identityOf = (job: Pick<Job, "kind" | "name">): string => `${job.kind.length}:${job.kind}:${nameKey(job.name)}`;
+    for (const job of from.jobs) {
+      if (job.kind === "command") continue;
+      const key = identityOf(job);
+      const prev = latestByIdentity.get(key);
+      if (prev === undefined || job.startedAt > prev) latestByIdentity.set(key, job.startedAt);
+    }
+    const isSuperseded = (job: Job): boolean => {
+      const newerAt = latestByIdentity.get(identityOf(job));
+      return newerAt !== undefined && newerAt >= job.startedAt;
+    };
     for (const job of this.#picture.jobs)
       if (
         job.kind !== "command" &&
         job.endedAt !== undefined &&
         !there.has(job.id) &&
-        !this.#cleared.has(job.id)
+        !this.#cleared.has(job.id) &&
+        !isSuperseded(job)
       )
         this.#ended.set(job.id, job);
     for (const id of there) {
       this.#ended.delete(id);
+    }
+    for (const [id, job] of this.#ended) {
+      if (isSuperseded(job)) this.#ended.delete(id);
     }
     // One that goes on again after its end, with a second try, is news.
     for (const job of from.jobs) if (job.endedAt === undefined) this.#cleared.delete(job.id);

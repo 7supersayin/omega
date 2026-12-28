@@ -686,4 +686,34 @@ describe("the numbers of the answer and of the screen", () => {
       whyFewer: "You asked for 200 agents: up to now the work is split into 24 tasks",
     });
   });
+
+  it("suppresses an ended older board copy when a newer board has a swarm with the same name", () => {
+    const first = chat("Make Neon District");
+    first.boards.messageBegan();
+    first.parts([
+      ["p1", "Physics"],
+      ["p2", "Lights"],
+    ]);
+    first.hand("p1", "Write physics.js", { at: START + 1000 });
+    first.hand("p2", "Write lights.js", { at: START + 1500 });
+    first.ends("p1", "ok", true, { at: START + 2000 });
+    first.ends("p2", "ok", true, { at: START + 2500 });
+    first.boards.messageEnded("ended", "done");
+
+    // Start a second message board with the exact same swarm name at a later timestamp.
+    first.boards.messageBegan();
+    first.parts(
+      [
+        ["p3", "Physics"],
+        ["p4", "Lights"],
+      ],
+      { at: START + 5000, runId: "r2" },
+    );
+    first.hand("p3", "Write physics.js", { runId: "r2", at: START + 6000 });
+    first.hand("p4", "Write lights.js", { runId: "r2", at: START + 6500 });
+    const jobs = jobsNow(first.boards, [], START + 7000).jobs;
+    const neonJobs = jobs.filter((job) => job.kind === "swarm" && job.name === "Make Neon District");
+    expect(neonJobs).toHaveLength(1);
+    expect(neonJobs[0]!.endedAt).toBeUndefined();
+  });
 });

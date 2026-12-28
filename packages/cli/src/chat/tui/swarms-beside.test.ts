@@ -5,6 +5,8 @@
 import type { ToolResult } from "@omega/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { openSwarmChat, type SwarmChat, swarmCall, textOf } from "./swarm-chat.test-helper.js";
+import { sumOf } from "./agent-groups.js";
+import { RowsBelow } from "./rows-below.js";
 import { previewToolResult } from "./tool-output-preview.js";
 
 const CHECKOUT = swarmCall("call-1", "make the checkout fast", ["read cart.js", "read tax.js"]);
@@ -240,5 +242,40 @@ describe("swarms beside the chat", () => {
     await controller.shutdown?.();
     expect(work([...FIRST, ...SECOND])).toBe(false);
     expect(boards.boards[0]!.counts()).toMatchObject({ stopped: 4, working: 0 });
+  }, 60_000);
+
+  it("does not re-run or duplicate a completed swarm when the follow-up turn re-dispatches the identical call", async () => {
+    chat = await openSwarmChat({
+      replies: [
+        { calls: [CHECKOUT] },
+        { text: "Started checkout swarm." },
+        // Model mistakenly re-dispatches the identical swarm during SWARMS_HAVE_ENDED:
+        { calls: [CHECKOUT] },
+        { text: "Checkout swarm is complete." },
+      ],
+    });
+    let tick = Date.now();
+    const below = new RowsBelow({
+      jobs: () => {
+        const jobs = chat!.jobs();
+        return { version: tick, jobs, sum: sumOf(jobs) };
+      },
+      isBoxEmpty: () => true,
+      clock: () => tick,
+    });
+    below.resize({ most: 5, hasRightSide: true, opened: undefined });
+    chat.send(ASK);
+    await chat.until(() => work([...FIRST]) && chat!.status.busy === false);
+    tick += 1_000;
+    below.look();
+    chat.release(...FIRST);
+    await chat.until(() => chat!.answers().includes("Checkout swarm is complete.") && chat!.status.busy === false);
+    tick += 1_500;
+    below.look();
+
+    // Only the original 2 subagent calls ran — never re-dispatched as 4 calls / 2 swarms.
+    expect(chat.model.agents).toHaveLength(2);
+    expect(chat.jobs().filter((job) => job.kind === "swarm")).toHaveLength(1);
+    expect(below.current().jobs.filter((job) => job.kind === "swarm")).toHaveLength(1);
   }, 60_000);
 });

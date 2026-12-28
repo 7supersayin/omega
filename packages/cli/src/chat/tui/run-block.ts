@@ -435,14 +435,15 @@ export function createRunBlock(
     if (plan === undefined || plan.total < 2) return [];
     // A list that nobody works on, beside a team that does something else: Omega has laid it aside.
     if (s.facts.team?.hasPlan === false && (plan.steps ?? []).every(({ state }) => state !== "running")) return [];
-    const head =
-      plan.done >= plan.total
-        ? `Plan, all ${count(plan.total)} tasks done`
-        : `Plan, ${count(plan.done)} of ${count(plan.total)} tasks done`;
     // The list hears of a team's task only when it is over; the team says which one it works on.
     const inHand = new Set(s.facts.team?.inHand);
     const steps = (plan.steps ?? []).map((step) =>
       step.state === "pending" && step.id !== undefined && inHand.has(step.id) ? { ...step, state: "running" as const } : step);
+    const doneTasks = Math.min(plan.total, Math.max(plan.done, steps.filter(({ state }) => state === "done").length));
+    const head =
+      doneTasks >= plan.total
+        ? `Plan, all ${count(plan.total)} tasks done`
+        : `Plan, ${count(doneTasks)} of ${count(plan.total)} tasks done`;
     if (steps.length === 0 || s.window.calm) {
       const words: readonly Word[] = [
         { text: head, bold: true },

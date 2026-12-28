@@ -573,4 +573,66 @@ describe("right-side agent row alignment and metadata polish", () => {
     expect(out).toContain("Build tests");
     expect(out).toContain("Physics");
   });
+
+  it("does not collide cached paints when pageKey delimiters or onTop elements differ", async () => {
+    const [base] = madeUpJobs("two swarms").jobs;
+    const [sample] = [...base!.agents()];
+    const { end: _e, endedAt: _ea, queued: _q, ...running } = sample!;
+    const jobA: Job = {
+      ...base!,
+      id: "a,b",
+      name: "Alpha",
+      open: { board: 1, group: "a:b" },
+      agents: () => [{ ...running, id: "", name: "Physics", task: "Physics" }],
+    };
+    const jobB: Job = {
+      ...base!,
+      id: "a",
+      name: "Beta",
+      open: { board: 1, group: "a" },
+      agents: () => [{ ...running, id: "b", name: "Lights", task: "Lights" }],
+    };
+    const jobs = only([jobA, jobB]);
+    const picture = Array.from({ length: 40 }, () => "chat").join("\n");
+    const at = { columns: 221, theme: defaultTuiTheme, isRead: false };
+    let current: SideNow = {
+      jobs,
+      onTop: ["a,b"],
+      marked: { board: 1, group: "a:b", agent: "" },
+    };
+    const side = new RightSide(() => {}, () => 1_000_000);
+    side.take({ current: () => current, onOpen: () => {} });
+
+    const first = side.paint(picture, at);
+    // Delimiter collision case 1: `{ board: 1, group: "a:b", agent: "" }` vs `{ board: 1, group: "a", agent: "b" }`
+    current = {
+      jobs,
+      onTop: ["a,b"],
+      marked: { board: 1, group: "a", agent: "b" },
+    };
+    const second = side.paint(picture, at);
+    expect(second).not.toBe(first);
+
+    // Delimiter collision case 2: `agent: ""` vs `agent: undefined`
+    current = {
+      jobs,
+      onTop: ["a,b"],
+      marked: { board: 1, group: "a:b" },
+    };
+    const third = side.paint(picture, at);
+    expect(third).not.toBe(first);
+
+    // Delimiter collision case 3: `onTop: ["a,b"]` vs `onTop: ["a", "b"]`
+    const fourthBefore = side.paint(picture, at);
+    current = {
+      jobs,
+      onTop: ["a", "b"],
+      marked: { board: 1, group: "a:b" },
+    };
+    const fourthAfter = side.paint(picture, at);
+    const plainBefore = (await read(fourthBefore.split("\n"), 221)).join("\n");
+    const plainAfter = (await read(fourthAfter.split("\n"), 221)).join("\n");
+    expect(plainBefore.indexOf("Alpha")).toBeLessThan(plainBefore.indexOf("Beta"));
+    expect(plainAfter.indexOf("Beta")).toBeLessThan(plainAfter.indexOf("Alpha"));
+  });
 });

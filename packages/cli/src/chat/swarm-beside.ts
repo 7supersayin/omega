@@ -32,6 +32,8 @@ import { SWARM_TASK, type SwarmResults } from "./swarm-results.js";
 export interface BesideTheChat {
   /** The answer that is written now is to words that the person typed, and they are there to answer a question. */
   readonly mayBegin: () => boolean;
+  /** True during the automatic follow-up turn triggered when beside swarms finish (`SWARMS_HAVE_ENDED`). */
+  readonly isSwarmsEndedTurn?: () => boolean;
   readonly start: ChatBackgroundRuntime["startExternalLane"];
   /** Whether the chat has a limit of money. */
   readonly isLimited: () => boolean;
@@ -76,11 +78,66 @@ const STARTED =
 const STARTED_WRITING =
   "The writing swarm works beside the chat now in an isolated copy of the folder and is not finished yet. Do not wait for it, do not edit its assigned files while it works, do not call continue_background_task on it, do not ask the person to type 'continue', and do not start it again. When you have started everything the person asked for, end your answer with one or two short sentences: what the agents are building, and that the person can keep chatting meanwhile. When they finish, their files will be brought in and you will automatically get a turn of your own with the full result to finish connecting and checking them.";
 
+/** Bounded cache of completed beside-swarm results per chat, so a follow-up turn cannot re-run the exact same swarm. */
+const MAX_COMPLETED_PER_CHAT = 16;
+const MAX_COMPLETED_CHATS = 32;
+
+function normalizeKeyPart(value: string): string {
+  return value.trim().replace(/\s+/gu, " ").toLowerCase();
+}
+
+function swarmCallSignature(input: JsonObject): string {
+  const lp = (s: string): string => `${s.length}:${s}`;
+  const task = normalizeKeyPart(String(ownField(input, "task") ?? ""));
+  const rawChildren = ownField(input, "children");
+  const parts: string[] = [];
+  if (Array.isArray(rawChildren)) {
+    for (const child of rawChildren) {
+      if (child === null || typeof child !== "object" || Array.isArray(child)) continue;
+      const goal = normalizeKeyPart(String(ownField(child, "goal") ?? ownField(child, "task") ?? ""));
+      const rawFiles = ownField(child, "files");
+      const files = Array.isArray(rawFiles)
+        ? rawFiles
+            .filter((entry): entry is string => typeof entry === "string")
+            .map((entry) => normalizeKeyPart(entry))
+            .sort()
+        : [];
+      parts.push(`${lp(goal)}#${files.map(lp).join(",")}`);
+    }
+  }
+  parts.sort();
+  return `${lp(task)}|${parts.length}|${parts.join("|")}`;
+}
+
 export class SwarmsBeside {
   /** The end of each swarm that goes on, in the order they began. */
   private readonly live = new Set<Promise<void>>();
   /** How many agents of each of them may work at once. */
   private readonly widths = new Map<object, number>();
+  /** Completed beside-swarm results keyed by chat session id and normalized call signature. */
+  private readonly completed = new Map<string, Map<string, JsonValue>>();
+
+  private rememberCompleted(chatId: string, signature: string, result: JsonValue): void {
+    let entries = this.completed.get(chatId);
+    if (entries === undefined) {
+      entries = new Map();
+    } else {
+      this.completed.delete(chatId);
+    }
+    this.completed.set(chatId, entries);
+    while (this.completed.size > MAX_COMPLETED_CHATS) {
+      const oldestChat = this.completed.keys().next().value;
+      if (oldestChat === undefined) break;
+      this.completed.delete(oldestChat);
+    }
+    entries.delete(signature);
+    entries.set(signature, result);
+    while (entries.size > MAX_COMPLETED_PER_CHAT) {
+      const oldest = entries.keys().next().value;
+      if (oldest === undefined) break;
+      entries.delete(oldest);
+    }
+  }
 
   /** `tool` with this in front of it: what may not go beside the chat runs in it unchanged. */
   around(tool: ToolDefinition, wiring: ChatDelegateSocietyWiring | undefined): ToolDefinition {
@@ -94,6 +151,18 @@ export class SwarmsBeside {
           binding === undefined
             ? "foreground"
             : classifyBesideTeam(input, workspaceRoot, binding.writing !== undefined, binding.writing?.places);
+        if (
+          wiring !== undefined &&
+          chat !== undefined &&
+          binding !== undefined &&
+          besideNow() === undefined &&
+          currentHelper() === undefined &&
+          !insideBackgroundLane() &&
+          chat.isSwarmsEndedTurn?.() === true
+        ) {
+          const prior = this.completed.get(binding.sessionId)?.get(swarmCallSignature(input));
+          if (prior !== undefined) return prior;
+        }
         if (
           wiring === undefined ||
           chat === undefined ||
@@ -277,6 +346,9 @@ export class SwarmsBeside {
             ),
           );
           end(result);
+          if (isBegun && !signal.aborted) {
+            this.rememberCompleted(binding.sessionId, swarmCallSignature(input), result);
+          }
           const text = typeof result === "string" ? result : JSON.stringify(result);
           reports(taskId, text, signal.aborted, reads);
           return { status: "done", result: text };

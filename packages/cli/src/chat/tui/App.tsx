@@ -92,7 +92,7 @@ import { ProcessPanel, type ProcessPanelKeyAction } from "./components/ProcessPa
 import { workflowReceiptSettledLine } from "./workflow-receipt-chip.js";
 import { useBottomRunning } from "./use-bottom-running.js";
 import { TodoPanel } from "./components/TodoPanel.js";
-import { annotateTodoChanges, formatTodoArchiveLine, loadResumedTodoModel, readLiveTaskTreeTodo, retireLiveTaskTreeTodo, sameTodoModel, todoModelFromSocietyTree, type TodoModel } from "./todo-feed.js";
+import { annotateTodoChanges, formatTodoArchiveLine, liveJobsProgressKey, loadResumedTodoModel, readLiveTaskTreeTodo, retireLiveTaskTreeTodo, sameTodoModel, syncTodoModelWithJobs, todoModelFromSocietyTree, type TodoModel } from "./todo-feed.js";
 import { AUTH_MENU_REUSABLE_LOGINS, AuthOverlay, SubscriptionTermsCard, authMenuOffers, oauthMethodToVendor, reuseMethodToVendor, type AuthMethod } from "./components/AuthOverlay.js";
 import { checkManagedLoginPolicy, loadManagedSettings, type ManagedLoginMethod } from "../managed-settings.js";
 import { CONNECT_OAUTH_PROVIDERS, configuredOAuthProviderLabel } from "../../connect/providers.js";
@@ -3106,8 +3106,9 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   useEffect(() => {
     if (state.turnsSettled === todoArchiveSettleRef.current) { return; } // mount / no new completion
     todoArchiveSettleRef.current = state.turnsSettled;
-    const current = liveTodoModel();
-    if (current === undefined || current.source !== "live") { return; }
+    const rawCurrent = liveTodoModel();
+    if (rawCurrent === undefined || rawCurrent.source !== "live") { return; }
+    const current = syncTodoModelWithJobs(rawCurrent, agentRows.below.current().jobs) ?? rawCurrent;
     if (current.background === true && current.steps.some(step => step.state === "running" || step.state === "pending")) return;
     dispatch({ type: "system", text: formatTodoArchiveLine(current) });
     setTodoModel(undefined);
@@ -7082,7 +7083,14 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const stepsKey = ![...resolvedKeymap.values()].some((binding) => binding.ctrl && !binding.meta && binding.input === "o");
   const findKey = ![...resolvedKeymap.values()].some((binding) => binding.ctrl && !binding.meta && binding.input === "f");
   findIsHereRef.current = findKey;
-  const plan = todoModel?.source === "live" ? todoModel : undefined;
+  const liveTeamProgressKey = useSyncExternalStore(agentRows.below.subscribe, () =>
+    todoModel?.source === "live" ? liveJobsProgressKey(agentRows.below.current().jobs) : "",
+  );
+  const liveTodo = useMemo(
+    () => (todoModel?.source === "live" ? syncTodoModelWithJobs(todoModel, agentRows.below.current().jobs) : todoModel),
+    [todoModel, liveTeamProgressKey, agentRows.below],
+  );
+  const plan = liveTodo?.source === "live" ? liveTodo : undefined;
   const { inRun: teamOfRun } = team;
   // The live row says the numbers of the rows below the box.
   const teamOfRunNow = useMemo(() => (teamOfRun?.headline === undefined ? teamOfRun : { ...teamOfRun, headline: () => agentRows.liveWords() ?? teamOfRun.headline!() }), [teamOfRun, agentRows.liveWords]);
@@ -9042,7 +9050,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           {agentRowsHere}
           {/* W2-04 — the receipt-fed plan checklist, anchored under the prompt: statuses flip only
               on task-tree execution events (live) or persisted receipts (resume), never on prose. */}
-          {todoModel !== undefined && !runRowsShown && !rowsStand ? <TodoPanel theme={theme} model={todoModel} /> : null}
+          {liveTodo !== undefined && !runRowsShown && !rowsStand ? <TodoPanel theme={theme} model={liveTodo} /> : null}
         </>
       )}
 

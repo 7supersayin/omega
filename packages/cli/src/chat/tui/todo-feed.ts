@@ -242,6 +242,146 @@ export function todoModelFromSessionRecord(record: TodoSessionRecordLike | undef
 // Formatting — one grammar for the anchored line and the settled transcript archive.
 // ---------------------------------------------------------------------------
 
+export interface LiveTeamStepLike {
+  readonly id: string;
+  readonly name: string;
+  readonly state: "needs you" | "working" | "waiting" | "done" | "failed" | "stopped" | "stopping";
+}
+
+export interface LiveTeamAgentLike {
+  readonly id: string;
+  readonly partId?: string | undefined;
+  readonly name: string;
+  readonly task: string;
+  readonly end?: string | undefined;
+}
+
+export interface LiveTeamJobLike {
+  readonly kind: "swarm" | "workflow" | "plan" | "agent" | "command";
+  readonly numbers: {
+    readonly all: number;
+    readonly done: number;
+    readonly failed: number;
+    readonly working: number;
+    readonly waiting: number;
+    readonly stopped: number;
+  };
+  readonly steps?: readonly LiveTeamStepLike[] | undefined;
+  readonly agents?: (() => Iterable<LiveTeamAgentLike>) | undefined;
+}
+
+function normalizedStepKey(text: string): string {
+  return text.toLowerCase().replace(/[^a-z0-9]+/gu, " ").trim();
+}
+
+function todoStateRank(state: TodoStepState): number {
+  switch (state) {
+    case "pending": return 0;
+    case "stale": return 1;
+    case "running": return 2;
+    case "cancelled": return 3;
+    case "failed": return 4;
+    case "done": return 5;
+  }
+}
+
+function teamStepToTodoState(state: LiveTeamStepLike["state"]): TodoStepState {
+  switch (state) {
+    case "done": return "done";
+    case "failed": return "failed";
+    case "stopped": return "cancelled";
+    case "working":
+    case "stopping":
+    case "needs you": return "running";
+    case "waiting": return "pending";
+  }
+}
+
+function teamAgentToTodoState(agent: LiveTeamAgentLike): TodoStepState {
+  if (agent.end === "done" || agent.end === "unconfirmed" || agent.end === "could not") return "done";
+  if (agent.end === "failed") return "failed";
+  if (agent.end === "stopped") return "cancelled";
+  if (agent.end === "not begun") return "pending";
+  return "running";
+}
+
+/** Compact fingerprint of live job progress so App re-syncs TodoModel only on real count/state changes, not 1 Hz ticks. */
+export function liveJobsProgressKey(jobs: readonly LiveTeamJobLike[]): string {
+  const parts: string[] = [];
+  for (const job of jobs) {
+    if (job.kind === "command") continue;
+    const stepKey = job.steps?.map((step) => `${step.id}:${step.state}`).join(",") ?? "";
+    parts.push(`${job.kind}:${job.numbers.done}/${job.numbers.all}:${job.numbers.failed}:${job.numbers.working}:${job.numbers.stopped}:${stepKey}`);
+  }
+  return parts.join("|");
+}
+
+/**
+ * Reconcile a live TodoModel with the active team jobs shown in the right rail so inline progress
+ * (`▾ plan X/Y`, `Plan, X of Y tasks done`) never lags at `0/N` beside live `7/N` right-rail counts.
+ */
+export function syncTodoModelWithJobs(
+  model: TodoModel | undefined,
+  jobs: readonly LiveTeamJobLike[],
+): TodoModel | undefined {
+  if (model === undefined || model.source !== "live" || jobs.length === 0) return model;
+  const nonCommand = jobs.filter((job) => job.kind !== "command");
+  if (nonCommand.length === 0) return model;
+
+  const stepStateById = new Map<string, TodoStepState>();
+  const stepStateByTitle = new Map<string, TodoStepState>();
+  const recordCandidate = (map: Map<string, TodoStepState>, key: string, next: TodoStepState): void => {
+    if (key === "") return;
+    const current = map.get(key);
+    if (current === undefined || todoStateRank(next) > todoStateRank(current)) map.set(key, next);
+  };
+
+  let matchedDoneFloor = 0;
+  for (const job of nonCommand) {
+    if (job.steps !== undefined) {
+      for (const step of job.steps) {
+        const mapped = teamStepToTodoState(step.state);
+        recordCandidate(stepStateById, step.id, mapped);
+        recordCandidate(stepStateByTitle, normalizedStepKey(step.name), mapped);
+      }
+      if (job.steps.length === model.totalCount) {
+        matchedDoneFloor = Math.max(matchedDoneFloor, job.steps.filter((s) => s.state === "done").length);
+      }
+    }
+    if (job.agents !== undefined) {
+      for (const agent of job.agents()) {
+        const mapped = teamAgentToTodoState(agent);
+        if (agent.partId !== undefined) recordCandidate(stepStateById, agent.partId, mapped);
+        recordCandidate(stepStateById, agent.id, mapped);
+        recordCandidate(stepStateByTitle, normalizedStepKey(agent.name), mapped);
+        recordCandidate(stepStateByTitle, normalizedStepKey(agent.task), mapped);
+      }
+    }
+    if (job.numbers.all === model.totalCount) {
+      matchedDoneFloor = Math.max(matchedDoneFloor, job.numbers.done);
+    }
+  }
+
+  let changed = false;
+  const steps = model.steps.map((step): TodoStep => {
+    const fromId = stepStateById.get(step.id);
+    const fromTitle = stepStateByTitle.get(normalizedStepKey(step.title));
+    const candidate =
+      fromId !== undefined && fromTitle !== undefined
+        ? (todoStateRank(fromId) >= todoStateRank(fromTitle) ? fromId : fromTitle)
+        : (fromId ?? fromTitle);
+    if (candidate !== undefined && todoStateRank(candidate) > todoStateRank(step.state)) {
+      changed = true;
+      return { ...step, state: candidate };
+    }
+    return step;
+  });
+  const doneFromSteps = steps.filter((step) => step.state === "done").length;
+  const doneCount = Math.min(steps.length, Math.max(doneFromSteps, matchedDoneFloor));
+  if (!changed && doneCount === model.doneCount) return model;
+  return { ...model, steps, doneCount };
+}
+
 export function formatTodoLine(model: TodoModel, marker: "▾" | "▸" = "▾"): string {
   return [todoHeadLabel(model, marker), ...model.steps.map((step) => `${todoStepGlyph(step.state)} ${step.title}`)].join(" · ");
 }

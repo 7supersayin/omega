@@ -1,15 +1,20 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { JsonObject } from "@omega/core";
 import { foldSocietyTree } from "../../society/fold-tree.js";
 import { EMPTY_SOCIETY_TREE, type SocietyEvent } from "../../society/contract.js";
+import { createRunTally } from "./run-status.js";
 import {
   annotateTodoChanges,
   formatTodoArchiveLine,
   formatTodoLine,
+  liveJobsProgressKey,
   loadResumedTodoModel,
   sameTodoModel,
+  syncTodoModelWithJobs,
+  todoHeadLabel,
   todoModelFromSessionRecord,
   todoModelFromSocietyTree,
+  type LiveTeamJobLike,
   type TodoModel,
   type TodoSessionRecordLike,
 } from "./todo-feed.js";
@@ -315,5 +320,89 @@ describe("loadResumedTodoModel — injectable record source, fail-soft", () => {
     );
     expect(sameTodoModel(added, cleared)).toBe(false);
     expect(sameTodoModel(cleared, annotateTodoChanges(cleared, cleared))).toBe(true);
+  });
+});
+
+describe("syncTodoModelWithJobs — live right-rail progress parity", () => {
+  it("reconciles a stale 0/14 live plan against live 7/14 right-rail team jobs", () => {
+    const stale: TodoModel = {
+      source: "live",
+      doneCount: 0,
+      totalCount: 14,
+      steps: Array.from({ length: 14 }, (_, idx) => ({
+        id: `part-${idx + 1}`,
+        title: `Module ${idx + 1}`,
+        state: "pending" as const,
+      })),
+    };
+    const jobAt7: LiveTeamJobLike = {
+      kind: "swarm",
+      numbers: { all: 14, done: 7, failed: 0, working: 7, waiting: 0, stopped: 0 },
+      agents: () =>
+        Array.from({ length: 14 }, (_, idx) => ({
+          id: `a-${idx + 1}`,
+          partId: `part-${idx + 1}`,
+          name: `Module ${idx + 1}`,
+          task: `Build module ${idx + 1}`,
+          ...(idx < 7 ? { end: "done" } : {}),
+        })),
+    };
+
+    expect(todoHeadLabel(stale)).toBe("▾ plan 0/14");
+    const synced = syncTodoModelWithJobs(stale, [jobAt7])!;
+    expect(synced.doneCount).toBe(7);
+    expect(synced.totalCount).toBe(14);
+    expect(todoHeadLabel(synced)).toBe("▾ plan 7/14");
+    expect(synced.steps.filter((step) => step.state === "done")).toHaveLength(7);
+    expect(synced.steps.filter((step) => step.state === "running")).toHaveLength(7);
+
+    // Count-matched fallback when step ids/titles differ from right-rail agent names:
+    const renamedStale: TodoModel = {
+      source: "live",
+      doneCount: 0,
+      totalCount: 14,
+      steps: Array.from({ length: 14 }, (_, idx) => ({
+        id: `plan-${idx + 1}`,
+        title: `Custom step ${idx + 1}`,
+        state: "pending" as const,
+      })),
+    };
+    const countSynced = syncTodoModelWithJobs(renamedStale, [jobAt7])!;
+    expect(countSynced.doneCount).toBe(7);
+    expect(todoHeadLabel(countSynced)).toBe("▾ plan 7/14");
+
+    // Progress fingerprint changes when done count advances and ignores non-team commands.
+    const jobAt8: LiveTeamJobLike = {
+      ...jobAt7,
+      numbers: { all: 14, done: 8, failed: 0, working: 6, waiting: 0, stopped: 0 },
+    };
+    expect(liveJobsProgressKey([jobAt7])).not.toBe(liveJobsProgressKey([jobAt8]));
+    expect(liveJobsProgressKey([jobAt7])).toBe(
+      liveJobsProgressKey([
+        jobAt7,
+        { kind: "command", numbers: { all: 1, done: 0, failed: 0, working: 1, waiting: 0, stopped: 0 } },
+      ]),
+    );
+
+    // Inline RunBlock plan header never under-reports done tasks below completed steps.
+    vi.useFakeTimers();
+    const tally = createRunTally();
+    try {
+      tally.fitTo({ columns: 120, rows: 34, calm: false, key: true });
+      tally.asked("build modules");
+      tally.status({ busy: true, statusLabel: "thinking" });
+      tally.step({ id: "s1", name: "file_edit", state: "running", detail: "src/mod1.ts", call: "src/mod1.ts" });
+      vi.advanceTimersByTime(6_000);
+      tally.step({ id: "s1", name: "file_edit", state: "ok", detail: "src/mod1.ts", elapsedMs: 6_000 });
+      tally.facts({
+        plan: { done: 0, total: 14, steps: synced.steps },
+      });
+      vi.advanceTimersByTime(6_000);
+      const text = tally.getSnapshot().rows.map((row) => row.text).join("\n");
+      expect(text).toContain("Plan, 7 of 14 tasks done");
+    } finally {
+      tally.dispose();
+      vi.useRealTimers();
+    }
   });
 });

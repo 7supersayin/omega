@@ -884,7 +884,22 @@ export function jobsNow(boards: TeamBoards, tray: readonly TrayEntry[], _now: nu
   const before = kept.get(boards);
   if (sameKeptJobs(before, shown, commands)) return before!.now;
   const inOrder = (jobs: Job[]): Job[] => jobs.sort((a, b) => a.startedAt - b.startedAt);
-  const jobs = [...inOrder(shown.flatMap(jobsOf)), ...inOrder(commands.map(commandJob))];
+  const boardJobs = shown.flatMap(jobsOf);
+  const latestBoardJob = new Map<string, Job>();
+  for (const job of boardJobs) {
+    if ("task" in job.open) continue;
+    const key = `${job.kind.length}:${job.kind}:${nameKey(job.name)}`;
+    const prev = latestBoardJob.get(key);
+    if (prev === undefined || job.startedAt > prev.startedAt) {
+      latestBoardJob.set(key, job);
+    }
+  }
+  const dedupedBoardJobs = boardJobs.filter((job) => {
+    if (job.endedAt === undefined || "task" in job.open) return true;
+    const latest = latestBoardJob.get(`${job.kind.length}:${job.kind}:${nameKey(job.name)}`);
+    return latest === undefined || latest === job || latest.startedAt <= job.startedAt;
+  });
+  const jobs = [...inOrder(dedupedBoardJobs), ...inOrder(commands.map(commandJob))];
   const now = { version: (before?.now.version ?? 0) + 1, jobs, sum: sumOf(jobs) };
   kept.set(boards, {
     boards: shown,

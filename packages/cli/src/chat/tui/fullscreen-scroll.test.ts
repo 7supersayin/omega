@@ -791,6 +791,36 @@ describe("when an answer is finished and the live row leaves", () => {
     const chat = new Working(40).turn("a").turn("b");
     expect([chat.top, chat.at("b")]).toEqual([0, 8]);
   });
+
+  it("pins at the top and shows New message when the person wheels up before an overflowing answer lands on a tall viewport", () => {
+    const page = new Page(55)
+      .add("start", 4, "system")
+      .add("u1", 4, "user")
+      .add("a1", 20)
+      .add("u2", 4, "user")
+      .add("a2", 15)
+      .add("u3", 4, "user");
+    page.running = 2; // 53 rows total <= 55 viewport height
+    page.frame();
+    expect(page.scroll.atEnd).toBe(true);
+
+    // Person wheels up 28 times while Omega is still thinking and the chat fits in the tall window.
+    for (let i = 0; i < 28; i += 1) page.scroll.scrollBy(3);
+    page.frame();
+
+    // A 16-row answer now lands (67 rows > 55 viewport height): stays pinned at top with New message!
+    page.running = 0;
+    page.add("a3", 16).frame();
+    expect(page.scroll.isUp).toBe(true);
+    expect(page.scroll.saysNews).toBe(true);
+    expect(page.firstRow()).toBe("start:0");
+
+    // Scrolling down clears New message and reaches the end.
+    page.scroll.scrollBy(-20);
+    page.frame();
+    expect(page.scroll.saysNews).toBe(false);
+    expect(page.scroll.atEnd).toBe(true);
+  });
 });
 
 describe("estimateMessageLines", () => {
