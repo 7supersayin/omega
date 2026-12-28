@@ -1102,17 +1102,19 @@ function makeChatApproveToolBase(
         ? { approved: true, reason: `Approved after policy confirmation (${policyLabel}).` }
         : { approved: false, reason: `Declined policy confirmation (${policyLabel}).`, reviewerId: CHAT_CONFIRM_REVIEWER, ...approvalDeclineMetadata(confirmOutcome.cause) };
     }
+    // What an administrator allowed: only where no rule asks, and never in the place of an own stop of this gate (managed-tool-allowance.ts).
+    const managedAllow = asking !== undefined ? undefined : managedAllowRulesInForce(mode, request, managedSettings.tools, activeProfile?.tools);
     if (builtIn === "terminal_exec" && !terminalExecArgumentsNeedShell(request.arguments)) {
       // `escalateFileWrites` without `escalateCommandSubstitution` = the WRITER COMMANDS only
       // (`tee`, `cp`, `sed -i`, `dd of=`, …), which write through argv. A bare `>` here is a literal
       // argument to a binary the sandbox execs directly — it redirects nothing, and prompting for it
       // would be a false alarm.
       return approveTerminalCommand(request, io, isTty, approvedCommandPrefixes, sandbox, commandAnswers,
-        lane === undefined ? durableApprovalRules : undefined, trustAllowsAutoApprovals, { escalateFileWrites: true, asksFarActs: true, editsRun: mode === "auto-edit", allowedByPerson, ownChat: isChatItself(context, io) });
+        lane === undefined ? durableApprovalRules : undefined, trustAllowsAutoApprovals, { escalateFileWrites: true, asksFarActs: true, editsRun: mode === "auto-edit", allowedByPerson, managedAllow, ownChat: isChatItself(context, io) });
     }
     if (SHELL_LIKE_TOOL_NAMES.has(builtIn)) {
       return approveTerminalCommand(request, io, isTty, approvedCommandPrefixes, sandbox, commandAnswers, lane === undefined ? durableApprovalRules : undefined, trustAllowsAutoApprovals, {
-        honorRememberedApprovals: false, asksFarActs: true, editsRun: mode === "auto-edit", allowedByPerson, ownChat: isChatItself(context, io),
+        honorRememberedApprovals: false, asksFarActs: true, editsRun: mode === "auto-edit", allowedByPerson, managedAllow, ownChat: isChatItself(context, io),
         ...SHELL_LINE_ESCALATIONS
       });
     }
@@ -1122,8 +1124,8 @@ function makeChatApproveToolBase(
     const webOffer = HELD.pages && foregroundIo.sessionToolApprovals !== undefined && lane === undefined && personAnswers(io, isTty) && trustAllowsAutoApprovals?.refused?.() !== true
       ? answerToWeb(toolNameLooksBrowser(builtIn) && asksLikeWebFetch(request, factsForBrowser) && opensWebAddress(request.arguments) ? "web_fetch" : builtIn, request.arguments, chatToolApprovals, { trustedFolder: trustAllowsAutoApprovals?.() === true, fenced: true }, request.callId, toolNameLooksBrowser(builtIn)) : undefined;
     return builtIn === ""
-      ? approveToolNotOmegas(request, io, isTty, sandbox, trustAllowsAutoApprovals, lane === undefined ? sessionApprovedNonShellCommands : undefined, lane === undefined ? durableApprovalRules : undefined, cardSources())
-      : approveNonShellTool(request, io, isTty, sandbox, trustAllowsAutoApprovals, lane === undefined ? sessionAllowedFetchHosts : undefined, onEgressHostRecorded, lane === undefined ? sessionApprovedNonShellCommands : undefined, lane === undefined ? durableApprovalRules : undefined, editOffer, webOffer, cardSources());
+      ? approveToolNotOmegas(request, io, isTty, sandbox, trustAllowsAutoApprovals, lane === undefined ? sessionApprovedNonShellCommands : undefined, lane === undefined ? durableApprovalRules : undefined, cardSources(), managedAllow)
+      : approveNonShellTool(request, io, isTty, sandbox, trustAllowsAutoApprovals, lane === undefined ? sessionAllowedFetchHosts : undefined, onEgressHostRecorded, lane === undefined ? sessionApprovedNonShellCommands : undefined, lane === undefined ? durableApprovalRules : undefined, editOffer, webOffer, cardSources(), managedAllow);
   }
   return async (request: ToolApprovalRequest, context?: OrchestrationApprovalContext): Promise<ToolApprovalDecision> => {
     // Any other line can be the refused change in another dress: it is not even asked about.
@@ -1341,6 +1343,8 @@ interface TerminalCommandApprovalOptions extends TerminalCommandEscalationOption
   readonly asksFarActs?: boolean;
   /** This run read a result that holds orders ({@link flaggedContent}): every command is asked about. */
   readonly isFlagged?: boolean;
+  /** The `tools.allow` rules of the managed settings, where they may count for this call. */
+  readonly managedAllow?: ManagedAllowRules | undefined;
   /** The level is auto-edit: changes to files of the project run without a question. */
   readonly editsRun?: boolean; /** What was allowed in the chat. A helper has no part in it, but it is not asked about a name in such a line either. */ readonly allowedByPerson?: AllowedByPerson; /** True only when the main chat agent (`omega-chat`) itself asks, never a lane or `/delegate` helper. */ readonly ownChat?: boolean;
 }
@@ -1596,6 +1600,21 @@ async function approveTerminalCommand(
     answer.starts?.();
     return { approved: true, reason: `${answer.covered} (risk ${level}${factor !== undefined ? `, ${factor}` : ""}).`, reviewerId: CHAT_CONFIRM_REVIEWER };
   }
+  // An administrator's `tools.allow` skips the card for MODERATE risk only, and only when every command of the line is covered. Each
+  // stop above that is worked out for low-rated lines alone is asked for here too, so a rule never answers for more than it says.
+  if (options.managedAllow !== undefined && options.isFlagged !== true && spawn !== undefined && assessment.level === "moderate" && trustedFolder && trustAllowsAutoApprovals?.() === true && !isUnderRule()
+    && !trifectaEgress && unfinished === undefined && !hiddenInput && (stdin ?? "") === "" && outsidePath === undefined && refusedOutside === undefined && (opens ?? []).length === 0 && unresolved === undefined
+    && confinedDelete === undefined && git === undefined && gitStarts.length === 0 && privateFiles.length === 0 && !untrustedArtifactEscalated
+    && found?.all.some(({ loses, makes }) => loses !== undefined || makes !== undefined) !== true
+    && texts.every((text) => terminalCommandEscalation(text, { ...options, isHeld: isConfined, ...(cwd !== undefined ? { cwd } : {}) }) === undefined)) {
+    const covering = managedAllowRulesForCommand(options.managedAllow, {
+      toolName: String(request.toolName), argv: [spawn.command, ...(spawn.args ?? [])], shellLine: evaluatedByShell, workspace: sandboxScopeFromSandbox(sandbox, true) ?? answersRoot, cwd, env: io.env
+    });
+    // Whether a person is there or not: what acts far away is no business of such a rule.
+    const actsFar = covering === undefined ? undefined : far ?? whomItEnds(farLine) ?? (mayActFar(farLine) ? farAct(farLine, await commandsStartedByCall(request, sandbox, farRoot), isApart) : undefined)
+      ?? farActOfScripts(farLine, farFolder) ?? wordToAskAbout([farLine, behindWsl], farFolder, undefined);
+    if (covering !== undefined && actsFar === undefined) { await keepSecretsOut(); return managedAllowApproval(covering, assessment.level); }
+  }
   // Directory-trust gate: outside a trusted directory (reduced, undecided, an unverified trust log, or no
   // getter handed in) the two REMEMBERED auto-approvals below are withheld — a `/approve <prefix>` session
   // entry and a saved durable rule re-prompt instead of silently matching, so an approval granted in a
@@ -1721,7 +1740,7 @@ async function approveNonShellTool(
   trustAllowsAutoApprovals?: TrustOrRefusal,
   sessionAllowedFetchHosts?: Set<string>,
   onEgressHostRecorded?: (host: string, kind: "session_grant" | "one_time_grant" | "contacted" | "granted") => void, sessionApprovedNonShellCommands?: SessionToolApprovals, durableApprovalRules?: () => readonly ApprovalRule[],
-  editOffer?: EditAnswer, webOffer?: WebAnswer, sources?: CardSources
+  editOffer?: EditAnswer, webOffer?: WebAnswer, sources?: CardSources, managedAllow?: ManagedAllowRules
 ): Promise<ToolApprovalDecision> {
   const reducedNetwork = reducedDirectoryNetworkCall(request, trustAllowsAutoApprovals), trustedFolder = trustAllowsAutoApprovals?.() === true;
   const trifectaEgress = request.reason.includes(TRIFECTA_EGRESS_REASON_PREFIX), ended = webOffer?.ended();
@@ -1757,6 +1776,13 @@ async function approveNonShellTool(
       ? webFetchEgress.factor
       : assessment.factor;
   if (!trifectaEgress && (effectiveLevel === "low" || effectiveLevel === "moderate")) { return { approved: true, reason: `Risk ${effectiveLevel}; within auto-approve limit.` }; }
+  // `tools.allow` skips this card for one shape only: a read-only tool whose hints count and whose declared high risk is the
+  // sole reason to ask. A tool that writes, destroys, reaches the network, asks on every call or has no trusted source still asks.
+  if (effectiveFactor === "tool_risk_high" && webFetchEgress === undefined && webOffer === undefined && editOffer === undefined && !trifectaEgress && trustedFolder && !isUnderRule() && !keepsRule(request)
+    && vouchedReadOnly(request) && !toolReachesNetwork(ownField(request, "annotations")) && !hasHiddenApprovalText([request.toolName, request.arguments])) {
+    const rule = managedAllowRuleForTool(managedAllow?.managed, request);
+    if (rule !== undefined) return managedAllowApproval([rule], effectiveLevel);
+  }
   const webConcern = trifectaEgress ? "read" : webFetchEgress?.highEntropy === true ? "address" : undefined, unasked = webOffer?.unasked(webConcern);
   if (unasked !== undefined) return notAskedAgain(unasked);
   const allowSessionHostGrant = webOffer === undefined && !trifectaEgress && webFetchEgress !== undefined
@@ -1852,6 +1878,11 @@ async function approveNonShellTool(
 
 /** The reviewer id stamped on a confirmation decision's audit (the auditable "who" of the gate). */
 const CHAT_CONFIRM_REVIEWER = "operator";
+/** A call that a managed `tools.allow` rule covered: no person decided it, so the reviewer names the settings. */
+function managedAllowApproval(rules: readonly string[], level: OmegaCommandRiskLevel): ToolApprovalDecision {
+  const named = rules.map((rule) => JSON.stringify(rule)).join(", ");
+  return { approved: true, reason: `Risk ${level}; auto-approved by managed settings (tools.allow ${named}).`, reviewerId: "managed-settings" };
+}
 
 interface NonShellToolApprovalAssessment {
   readonly preview: string;
@@ -3137,7 +3168,7 @@ async function approveToolNotOmegas(
   sandbox: LocalSandbox,
   trustAllowsAutoApprovals?: () => boolean,
   sessionApprovedNonShellCommands?: SessionToolApprovals,
-  durableApprovalRules?: () => readonly ApprovalRule[], sources?: CardSources
+  durableApprovalRules?: () => readonly ApprovalRule[], sources?: CardSources, managedAllow?: ManagedAllowRules
 ): Promise<ToolApprovalDecision> {
   const inspection = await inspectBeforeApproval(sandbox, request), unfinished = unfinishedLine(inspection), refusal = inspection?.refusal ?? unfinishedLineRefusal(inspection, io);
   if (refusal !== undefined) {
@@ -3145,7 +3176,7 @@ async function approveToolNotOmegas(
   }
   return unfinished !== undefined ? askAboutUnfinishedLine(request, io, isTty, unfinished) : approveNonShellTool(
     request, io, isTty, sandbox, trustAllowsAutoApprovals,
-    undefined, undefined, sessionApprovedNonShellCommands, durableApprovalRules, undefined, undefined, sources
+    undefined, undefined, sessionApprovedNonShellCommands, durableApprovalRules, undefined, undefined, sources, managedAllow
   );
 }
 
@@ -4596,6 +4627,7 @@ async function approvePrivateRead(request: ToolApprovalRequest, builtIn: string,
   return { approved: false, reason: approvalDeclineReason(`reading ${files.join(", ")}, which can hold secrets`, cause, `Reading ${files.join(", ")} was not approved: it can hold secrets.`), reviewerId: CHAT_CONFIRM_REVIEWER, ...approvalDeclineMetadata(cause) };
 }
 import { folderForEdits } from "./looking-commands.js";
+import { managedAllowRuleForTool, managedAllowRulesForCommand, managedAllowRulesInForce, type ManagedAllowRules } from "./managed-tool-allowance.js";
 /** The factor on the card of a call that is asked about only for {@link flaggedContent}. */
 const FLAGGED_CONTENT_FACTOR = "something this run read holds orders for Omega";
 /**
