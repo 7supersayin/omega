@@ -149,12 +149,12 @@ export function ratesForVendor(vendor: string): ModelRateTable {
 const ofTheAccount = new Map<string, readonly string[]>();
 
 export function rememberModelsOfAccount(vendor: string, models: readonly string[]): void {
-  ofTheAccount.set(vendor, models);
+  ofTheAccount.set(vendor.toLowerCase(), models);
 }
 
 /** Read models remembered for a vendor during this process (e.g. from /model refresh). */
 export function rememberedModelsOfAccount(vendor: string): readonly string[] | undefined {
-  return ofTheAccount.get(vendor);
+  return ofTheAccount.get(vendor.toLowerCase());
 }
 
 /** Clear process-local remembered account model lists (for isolated tests). */
@@ -215,8 +215,23 @@ export function modelRowsForVendor(
     const check = checkLoadedModelPolicy(managed, id, vendor);
     return check.allowed ? undefined : check.reason;
   };
-  const listed = providerConfigured ? ofTheAccount.get(vendor) : undefined;
-  const ids = listed !== undefined ? [...listed, CUSTOM_MODEL_ENTRY] : modelsForVendor(vendor, defaultModel, authMode, env);
+  const listed = providerConfigured ? ofTheAccount.get(vendor.toLowerCase()) : undefined;
+  let ids: readonly string[];
+  if (listed !== undefined) {
+    const effectiveEnv = env ?? process.env;
+    const registry = loadModelRegistry({ env: effectiveEnv });
+    const additions = isConnectVendor(vendor)
+      ? overlayModelsForVendor(vendor, registry).map((model) => model.id)
+      : [...modelsOfOverlayProvider(vendor, registry), ...customProviderModels(vendor, effectiveEnv)];
+    const merged = [...new Set([...listed, ...additions])].filter((id) => id.length > 0);
+    const visible =
+      registry.hide.length === 0 && !registry.models.some((model) => model.hidden === true)
+        ? merged
+        : merged.filter((id) => !isModelHidden(vendor, id, registry));
+    ids = [...visible, CUSTOM_MODEL_ENTRY];
+  } else {
+    ids = modelsForVendor(vendor, defaultModel, authMode, env);
+  }
   return ids.map((id) => {
     const policyReason = isCustomModelEntry(id) ? undefined : managedPolicyReason(id);
     if (isCustomModelEntry(id)) {

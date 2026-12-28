@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   chatEffortMenuChoices,
+  chatEffortProviderBindings,
   chatEffortRouteFor,
   chatEffortStartNotice,
   chatEffortSwitchNotice,
@@ -772,7 +773,30 @@ describe("model registry effort constraints", () => {
       expect(
         chatModelEffortProfile(chatEffortRouteFor({ model: "gpt-4o", vendor: "local-proxy", env })).levels,
       ).toEqual([]);
-      // Anthropic custom proxy model gets effort levels and respects models.json overlay overrides.
+      // Regression: custom proxy models matching built-in ladders (including claude-proxy-opus,
+      // claude-opus-4-6, gpt-5.2, gemini-2.5-pro) ALWAYS keep sendsWhenUnset: false so effort/adaptive
+      // thinking is never sent until the operator explicitly picks an effort.
+      const claudeProxyBeforeOverlay = chatEffortRouteFor({ model: "claude-proxy-opus", vendor: "anthropic-proxy", env });
+      expect(claudeProxyBeforeOverlay.customProvider).toBe(true);
+      const claudeProxyProfile = chatModelEffortProfile(claudeProxyBeforeOverlay);
+      expect(claudeProxyProfile.levels).toEqual(["low", "medium", "high", "xhigh"]);
+      expect(claudeProxyProfile.sendsWhenUnset).toBe(false);
+      expect(resolveChatEffort(settings(), claudeProxyProfile)).toMatchObject({ level: undefined, modelDecides: true });
+      expect(chatEffortProviderBindings(settings(), () => claudeProxyBeforeOverlay).getEffortChosen()).toBe(false);
+      expect(resolveChatEffort(settings({ effort: "high", effortChosen: true }), claudeProxyProfile)).toMatchObject({
+        level: "high",
+        modelDecides: false,
+      });
+
+      for (const builtInNamed of ["claude-opus-4-6", "gpt-5.2", "gemini-2.5-pro"]) {
+        const proxyProfile = chatModelEffortProfile(chatEffortRouteFor({ model: builtInNamed, vendor: "local-proxy", env }));
+        expect(proxyProfile.levels.length, builtInNamed).toBeGreaterThan(0);
+        expect(proxyProfile.sendsWhenUnset, builtInNamed).toBe(false);
+        expect(resolveChatEffort(settings(), proxyProfile), builtInNamed).toMatchObject({ level: undefined, modelDecides: true });
+      }
+
+      // Anthropic custom proxy model gets effort levels and respects models.json overlay overrides,
+      // still keeping sendsWhenUnset: false when no defaultEffort is configured.
       writeFileSync(
         path.join(dir, "models.json"),
         JSON.stringify({
@@ -787,7 +811,10 @@ describe("model registry effort constraints", () => {
       );
       const anthropicRoute = chatEffortRouteFor({ model: "claude-proxy-opus", vendor: "anthropic-proxy", env });
       expect(anthropicRoute.customProvider).toBe(true);
-      expect(chatModelEffortProfile(anthropicRoute).levels).toEqual(["low", "medium", "high", "max"]);
+      const anthropicProfile = chatModelEffortProfile(anthropicRoute);
+      expect(anthropicProfile.levels).toEqual(["low", "medium", "high", "max"]);
+      expect(anthropicProfile.sendsWhenUnset).toBe(false);
+      expect(resolveChatEffort(settings(), anthropicProfile)).toMatchObject({ level: undefined, modelDecides: true });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -1855,13 +1855,22 @@ interface ProviderRefresh {
 }
 
 /** Explicit refresh can target a trusted project service. A general refresh only writes the user's own file. */
-export async function refreshCustomModelProviders(io: ModelRegistryCommandIo, target?: string): Promise<ProviderRefresh[]> {
+export async function refreshCustomModelProviders(
+  io: ModelRegistryCommandIo,
+  target?: string,
+  excludeIds?: ReadonlySet<string>,
+): Promise<ProviderRefresh[]> {
   const env = io.env ?? process.env;
+  const shadowed =
+    target !== undefined
+      ? undefined
+      : (excludeIds ?? new Set(loadCustomProviders(env).map((def) => def.id.toLowerCase())));
   const ids = target
     ? [target]
     : loadModelRegistry(locationOf(io)).providers
         .filter((provider) => {
           if (provider.layer !== "global") return false;
+          if (shadowed?.has(provider.id.toLowerCase())) return false;
           // Skip unconnected env-key providers on general refresh; explicit `refresh <id>` still reports the missing var.
           if (provider.auth !== undefined && "env" in provider.auth) {
             return Boolean(env[provider.auth.env]?.trim());

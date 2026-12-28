@@ -35,6 +35,13 @@ import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { type ModelLimits, normalizeOpenAIBaseUrl } from "@omega/core";
 import { hasUnfilledPart } from "./configured-endpoint.js";
+import {
+  baseUrlCharacterProblem,
+  baseUrlProblem,
+  isModelHidden,
+  loadModelRegistry,
+  overlayModelsForVendor,
+} from "./model-registry-overlay.js";
 import { readProviderKeyFile } from "./key-file.js";
 import { probeLocalServer } from "./local-server-probe.js";
 import {
@@ -784,20 +791,19 @@ function pruneFirstSeen(
 
 const SOURCES: readonly ModelListSource[] = ["models.dev", ...PROVIDER_LIST_VENDORS];
 
-/** Refresh connected custom providers from both models.json and providers.json (OpenAI-compatible and Anthropic proxies). */
+/** Refresh connected custom providers: authoritative providers.json first, then non-shadowed models.json entries. */
 async function refreshAllCustomProviders(
   env: NodeJS.ProcessEnv,
   fetchImpl: typeof fetch,
   timeoutMs: number,
 ): Promise<readonly { readonly id: string; readonly loaded?: number; readonly added?: number; readonly error?: string }[]> {
-  const overlayResults = await import("../models-registry-command.js")
-    .then(({ refreshCustomModelProviders }) => refreshCustomModelProviders({ env, fetch: fetchImpl, timeoutMs }))
-    .catch(() => [{ id: "custom", error: "Check models.json and try again." }]);
-  const seen = new Set(overlayResults.map((entry) => entry.id.toLowerCase()));
   const { loadCustomProviders: loadCustomProvidersFile } = await import("../chat/custom-providers/load.js");
   const { rememberModelsOfAccount, rememberedModelsOfAccount } = await import("../chat/tui/model-catalog.js");
-  const fileProviders = loadCustomProvidersFile(env).filter(
-    (def) => !seen.has(def.id.toLowerCase()) && def.baseUrl !== undefined && !hasUnfilledPart(def.baseUrl),
+  const allFileProviders = loadCustomProvidersFile(env);
+  // providers.json wins over same-ID entries in models.json (matching custom-providers/with-overlay.ts).
+  const shadowedIds = new Set(allFileProviders.map((def) => def.id.toLowerCase()));
+  const fileProviders = allFileProviders.filter(
+    (def) => def.baseUrl !== undefined && !hasUnfilledPart(def.baseUrl),
   );
   const fileResults = await Promise.all(
     fileProviders.map(async (def) => {
@@ -807,6 +813,9 @@ async function refreshAllCustomProviders(
       if (baseUrl === undefined) return undefined;
       const refusal = companyKeyRefusal(env, def.id, { address: baseUrl, added: true });
       if (refusal !== undefined) return { id: def.id, error: `Not refreshing ${def.id}: ${refusal}` };
+      // Enforce the HTTPS-or-loopback policy before sending credentials to any custom provider endpoint.
+      const urlRefusal = baseUrlCharacterProblem(baseUrl) ?? baseUrlProblem(baseUrl);
+      if (urlRefusal !== undefined) return { id: def.id, error: `Not refreshing ${def.id}: ${urlRefusal}` };
       const trimmed = baseUrl.replace(/\/+$/u, "");
       const url =
         def.kind === "anthropic"
@@ -826,15 +835,32 @@ async function refreshAllCustomProviders(
       if (rows === undefined) {
         return { id: def.id, error: `Could not refresh ${def.id} (unreadable answer); kept its previous list.` };
       }
+      const registry = loadModelRegistry({ env });
+      const overlayIds = overlayModelsForVendor(def.id, registry).map((model) => model.id);
+      const hasHides = registry.hide.length > 0 || registry.models.some((model) => model.hidden === true);
+      const visible = (ids: readonly string[]): readonly string[] =>
+        hasHides ? ids.filter((id) => !isModelHidden(def.id, id, registry)) : ids;
       const discovered = rows.map((row) => row.id);
-      const previous = new Set([def.defaultModel, ...def.models, ...(rememberedModelsOfAccount(def.id) ?? [])]);
-      const added = discovered.filter((id) => !previous.has(id)).length;
-      const merged = [...new Set([...discovered, def.defaultModel, ...def.models])].filter((id) => id.length > 0);
-      if (merged.length > 0) rememberModelsOfAccount(def.id, merged);
+      const previous = new Set([
+        def.defaultModel,
+        ...def.models,
+        ...overlayIds,
+        ...(rememberedModelsOfAccount(def.id) ?? []),
+      ]);
+      const added = visible(discovered).filter((id) => !previous.has(id)).length;
+      const merged = visible(
+        [...new Set([...discovered, def.defaultModel, ...def.models, ...overlayIds])].filter((id) => id.length > 0),
+      );
+      rememberModelsOfAccount(def.id, merged);
       return { id: def.id, loaded: discovered.length, added };
     }),
   );
-  return [...overlayResults, ...fileResults.filter((entry): entry is NonNullable<typeof entry> => entry !== undefined)];
+  const overlayResults = await import("../models-registry-command.js")
+    .then(({ refreshCustomModelProviders }) =>
+      refreshCustomModelProviders({ env, fetch: fetchImpl, timeoutMs }, undefined, shadowedIds),
+    )
+    .catch(() => [{ id: "custom", error: "Check models.json and try again." }]);
+  return [...fileResults.filter((entry): entry is NonNullable<typeof entry> => entry !== undefined), ...overlayResults];
 }
 
 async function readModelListCache(dir: string): Promise<ModelListCache | undefined> {

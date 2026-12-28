@@ -186,9 +186,10 @@ async function servedContextWindow(
   const stated =
     tokens(own(record(own(entry, "meta")), "n_ctx")) ?? tokens(own(entry, "max_model_len"));
   if (stated !== undefined) return { tokens: stated, loaded: true };
-  if (options.customProxy === true || isProxyModelList(rows)) return STOP;
+  if (options.customProxy === true) return STOP;
 
   const running = await ask(`${root}/api/ps`);
+  if (unauthorized) return STOP;
   if (Array.isArray(own(running, "models"))) {
     const loaded = tokens(own(named(own(running, "models"), "name"), "context_length"));
     const undecided =
@@ -224,6 +225,7 @@ async function servedContextWindow(
     own(record(own(await ask(`${root}/props`), "default_generation_settings")), "n_ctx"),
   );
   if (props !== undefined) return { tokens: props, loaded: true };
+  if (unauthorized) return STOP;
   return ready ? undefined : LATER;
 }
 
@@ -235,17 +237,6 @@ function record(value: unknown): Record<string, unknown> | undefined {
 
 function own(value: Record<string, unknown> | undefined, key: string): unknown {
   return value !== undefined && Object.hasOwn(value, key) ? value[key] : undefined;
-}
-
-const LOCAL_ENGINE_OWNERS = new Set(["llamacpp", "llama.cpp", "vllm", "library", "organization_owner", "local", "ollama", "lmstudio"]);
-
-/** True when /v1/models rows identify an upstream/proxy backend rather than a local GGUF engine. */
-function isProxyModelList(rows: unknown): boolean {
-  if (!Array.isArray(rows) || rows.length === 0) return false;
-  return rows.every((item) => {
-    const owner = own(record(item), "owned_by");
-    return typeof owner === "string" && owner.trim().length > 0 && !LOCAL_ENGINE_OWNERS.has(owner.trim().toLowerCase());
-  });
 }
 
 function tokens(value: unknown): number | undefined {

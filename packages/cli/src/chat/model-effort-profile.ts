@@ -447,7 +447,6 @@ function registryProfile(route: ChatEffortRoute, base: ChatModelEffortProfile): 
   const declared = entry?.capabilities?.reasoning;
   const disabled = declared === false || entry?.capabilities?.reasoningField === "none";
   let levels = base.levels;
-  let proxyDefaultOptIn = false;
   if (disabled) levels = [];
   else if (Array.isArray(declared)) {
     levels = LADDER.filter((level) => declared.includes(level) && (proxy || base.levels.includes(level)));
@@ -458,7 +457,6 @@ function registryProfile(route: ChatEffortRoute, base: ChatModelEffortProfile): 
       // User-configured custom proxies can route arbitrary model ids to reasoning backends;
       // offer the standard ladder opt-in (nothing is sent until the operator picks /effort).
       levels = BASIC;
-      proxyDefaultOptIn = true;
     }
   }
   const sendsNone = !disabled && proxy && Array.isArray(declared) && declared.includes("none");
@@ -466,6 +464,7 @@ function registryProfile(route: ChatEffortRoute, base: ChatModelEffortProfile): 
   if (levels.length === 0) {
     return {
       ...noLevels(route.model, base.family, base.noLevelsReason ?? noLevelsOf(route.model)),
+      ...(route.customProvider === true ? { sendsWhenUnset: false } : {}),
       memoryKey,
       sendsNone,
       ...(configuredDefault === "off" ? { configuredDefault } : {}),
@@ -478,9 +477,11 @@ function registryProfile(route: ChatEffortRoute, base: ChatModelEffortProfile): 
     memoryKey,
     sendsNone,
     levels,
+    // Custom proxies never send effort/adaptive thinking before the operator explicitly picks an effort
+    // (or configures a defaultEffort in models.json), even when the model id resembles a built-in family.
     sendsWhenUnset:
-      configuredDefault !== undefined ||
-      (!proxyDefaultOptIn && !Array.isArray(declared) && base.sendsWhenUnset && base.levels.length > 0),
+      (configuredDefault !== undefined && configuredDefault !== "off") ||
+      (route.customProvider !== true && !Array.isArray(declared) && base.sendsWhenUnset && base.levels.length > 0),
     ...(base.fast ? { fast: base.fast } : {}),
     ...(configuredDefault ? { configuredDefault } : {}),
     ...(base.modelDefault && levels.includes(base.modelDefault) ? { modelDefault: base.modelDefault } : {}),
