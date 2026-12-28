@@ -1940,7 +1940,7 @@ describe("applyComposerKey — W4-06 kill reporting (feeds the kill ring)", () =
 });
 
 /** Controlled wrapper; `initial` seeds the buffer (cursor parks at end). Optional paste ledger for W1-13. */
-function EditHarness(props: { initial?: string; onSubmit?: (v: string) => void; withPasteLedger?: boolean; theme?: TuiTheme }) {
+function EditHarness(props: { initial?: string; onSubmit?: (v: string) => void; onBelow?: () => void; withPasteLedger?: boolean; theme?: TuiTheme }) {
   const [value, setValue] = useState(props.initial ?? "");
   const ledger = useRef<import("../paste-collapse.js").CollapsedPaste[]>([]);
   return (
@@ -1950,6 +1950,7 @@ function EditHarness(props: { initial?: string; onSubmit?: (v: string) => void; 
       onChange={setValue}
       onSubmit={props.onSubmit ?? (() => {})}
       placeholder="type here"
+      {...(props.onBelow === undefined ? {} : { onBelow: props.onBelow })}
       {...(props.withPasteLedger ? {
         onPasteCollapsed: (p: import("../paste-collapse.js").CollapsedPaste) => { ledger.current.push(p); },
         pasteLedger: () => ledger.current
@@ -2061,6 +2062,36 @@ describe("Composer — W4-06 paste-collapse token stays atomic under undo/redo/y
     stdin.write("\x0c"); // Ctrl-L
     await vi.waitFor(() => expect(promptLine(lastFrame() ?? "")).toContain("l1"));
     expect(promptLine(lastFrame() ?? "")).not.toContain("8 pasted lines");
+  });
+
+  it("Down on a folded paste opens it, says so before, and only the next Down leaves the box", async () => {
+    const onBelow = vi.fn();
+    const { stdin, lastFrame } = render(<EditHarness withPasteLedger onBelow={onBelow} />);
+    stdin.write(bigPaste);
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("It goes out in full · Down opens it"));
+    stdin.write("\x1b[B");
+    await vi.waitFor(() => expect(promptLine(lastFrame() ?? "")).toContain("l1"));
+    expect(lastFrame() ?? "").toContain("Ctrl+L folds it again");
+    expect(onBelow).not.toHaveBeenCalled();
+    stdin.write("\x1b[B");
+    await vi.waitFor(() => expect(onBelow).toHaveBeenCalledTimes(1));
+  });
+
+  it("Enter on a folded paste sends it, and Down beside one leaves the box", async () => {
+    const onBelow = vi.fn();
+    const submitted: string[] = [];
+    const { stdin, lastFrame } = render(<EditHarness withPasteLedger onBelow={onBelow} onSubmit={(v) => submitted.push(v)} />);
+    stdin.write(bigPaste);
+    await vi.waitFor(() => expect(promptLine(lastFrame() ?? "")).toContain("8 pasted lines"));
+    stdin.write(" and more");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("The pasted text goes out in full"));
+    stdin.write("\x1b[B");
+    await vi.waitFor(() => expect(onBelow).toHaveBeenCalledTimes(1));
+    expect(promptLine(lastFrame() ?? "")).toContain("8 pasted lines");
+    for (let at = 0; at < " and more".length; at += 1) stdin.write("\x7f");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Down opens it"));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(submitted).toEqual([expect.stringMatching(/^\[8 pasted lines[^\]]*\]$/u)]));
   });
 });
 

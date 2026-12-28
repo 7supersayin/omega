@@ -1849,16 +1849,19 @@ export const Composer = memo(function Composer({
     // A collapsed paste is inspectable in place: Ctrl-L expands the token under the cursor, and
     // Ctrl-Shift-L collapses an unchanged payload back to its token. The ledger remains intact, so
     // submit still carries the complete paste after either form.
+    const setPasteEdit = (edit: NonNullable<ReturnType<typeof expandPasteAtCursor>>): void => {
+      if (edit.paste !== undefined) { onPasteCollapsed?.(edit.paste); }
+      emitChange(edit.text);
+      setCursor(edit.cursor);
+      setFooterNotice(edit.paste === undefined ? "Enter sends all of it · Ctrl+L folds it again" : "It goes out in full · Ctrl+L opens it");
+    };
     if (key.ctrl && !key.meta && input.toLowerCase() === "l" && (pasteLedger !== undefined || onDrawAgain !== undefined)) {
       const pastes = pasteLedger?.() ?? [];
       const edit = key.shift
         ? collapsePasteAtCursor(value, curCursor, pastes)
         : expandPasteAtCursor(value, curCursor, pastes) ?? collapsePasteAtCursor(value, curCursor, pastes);
       if (edit !== undefined) {
-        if (edit.paste !== undefined) { onPasteCollapsed?.(edit.paste); }
-        emitChange(edit.text);
-        setCursor(edit.cursor);
-        setFooterNotice(edit.paste === undefined ? "Enter sends all of it · Ctrl+L folds it again" : "It goes out in full · Ctrl+L opens it");
+        setPasteEdit(edit);
       } else if (key.shift) {
         setFooterNotice("There is no pasted text here to fold");
       } else {
@@ -2306,9 +2309,11 @@ export const Composer = memo(function Composer({
       // "passthrough" (insert mode) → the standard composer path below.
     }
 
-    if (onBelow !== undefined && key.downArrow && !key.ctrl && !key.meta && !key.shift && historyIndex <= 0 && cursorOneRowDown(value, curCursor, rowWidthRef.current) === undefined) {
-      onBelow();
-      return;
+    if (key.downArrow && !key.ctrl && !key.meta && !key.shift && !key.super && historyIndex <= 0 && cursorOneRowDown(value, curCursor, rowWidthRef.current) === undefined) {
+      // On a folded paste Down goes into it. Enter does not: right behind a paste it sends the message.
+      const opened = pasteLedger === undefined ? undefined : expandPasteAtCursor(value, curCursor, pasteLedger());
+      if (opened !== undefined) { setPasteEdit(opened); return; }
+      if (onBelow !== undefined) { onBelow(); return; }
     }
     // W5-01 — the parked draft rides in the ref for the same reason the draft itself does: two keys
     // inside one commit window (↑ then ↓ from a fast hand) must see what the first one parked, not
@@ -2662,7 +2667,8 @@ export const Composer = memo(function Composer({
 
   const pasteHere = placeholderSpanBefore(value, curCursor) ?? placeholderSpanAfter(value, curCursor);
   const hasPaste = pasteLedger !== undefined && pastePlaceholderSpans(value).length > 0;
-  const pasteNote = !hasPaste ? undefined : pasteHere === undefined ? "The pasted text goes out in full" : "It goes out in full · Ctrl+L: look into it";
+  const pasteNote = !hasPaste ? undefined : pasteHere === undefined ? "The pasted text goes out in full"
+    : historyIndex <= 0 && cursorOneRowDown(value, curCursor, rowWidthRef.current) === undefined ? "It goes out in full · Down opens it" : "It goes out in full · Ctrl+L opens it";
   const hint = said !== undefined
     ? said
     : historySearch !== undefined
