@@ -82,7 +82,7 @@ function filesOfCall(given: JsonObject): readonly string[] {
   });
 }
 
-/** `~/work/shop/a.js` and `/home/sam/work/shop/a.js` as `work/shop/a.js`; undefined for a path that is written from another place. */
+/** `~/work/shop/a.js` and `/home/alice/work/shop/a.js` as `work/shop/a.js`; undefined for a path that is written from another place. */
 function belowHome(entry: string, home: string): string | undefined {
   const bare = entry.replace(/^["'`]|["'`]$/gu, "").replaceAll("\\", "/");
   if (bare === "~") return "";

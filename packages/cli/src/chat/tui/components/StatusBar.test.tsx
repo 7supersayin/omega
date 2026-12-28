@@ -368,7 +368,7 @@ describe("StatusBar — workspace identity", () => {
       .toEqual({ folder: "fix-auth", branch: "omega/worktree/fix-auth" });
     expect(shortWorkspacePath("/Users/alice/a-very-long-project-name-that-needs-clipping", "/Users/alice")).toBe("…ct-name-that-needs-clipping");
     expect(shortWorkspacePath("/home/alice/projects/app", "/home/alice/")).toBe("~/projects/app");
-    expect(shortWorkspacePath("/home/alice2/projects/app", "/home/alice/")).toBe("/home/alice2/projects/app");
+    expect(shortWorkspacePath("/home/user/projects/app", "/home/u/")).toBe("/home/user/projects/app");
   });
 });
 

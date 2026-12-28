@@ -49,6 +49,6 @@ it("also in a script", () => {
 });
 
 it("a name that only begins like it is another file", () => {
-  for (const line of ["sh ~other/work/shop/rel.sh", "sh work/shop~/rel.sh", "sh $HOMES/rel.sh"])
+  for (const line of ["sh ~another/work/shop/rel.sh", "sh work/shop~/rel.sh", "sh $HOMES/rel.sh"])
     expect(farActOfScripts(line, home), line).toBeUndefined();
 });

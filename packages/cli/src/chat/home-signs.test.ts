@@ -46,9 +46,9 @@ describe("canonical home-path resolution", () => {
     expect(expandHomeToken("${HOME}/work/shop")).toBe(path.join(home, "work", "shop"));
     expect(expandHomeToken(`~${ownUser}`)).toBe(ownPasswdHome);
     expect(expandHomeToken(`~${ownUser}/work/shop`)).toBe(path.join(ownPasswdHome, "work", "shop"));
-    expect(expandHomeToken("~otheruser/work/shop")).toBeUndefined();
+    expect(expandHomeToken("~another/work/shop")).toBeUndefined();
     expect(expandHomeToken("$HOMES/work")).toBeUndefined();
-    expect(expandHomeInPath("~otheruser/work")).toBe("~otheruser/work");
+    expect(expandHomeInPath("~another/work")).toBe("~another/work");
   });
 
   it("expands home signs inside commands while respecting single quotes and word boundaries", () => {
@@ -62,8 +62,8 @@ describe("canonical home-path resolution", () => {
       `sh ${ownPasswdHome}/work/shop/rel.sh`,
     );
     expect(expandHomeInCommand("echo '$HOME/work' '~/work'")).toBe("echo '$HOME/work' '~/work'");
-    expect(expandHomeInCommand("sh ~other/rel.sh && sh work~/rel.sh && sh $HOMES/rel.sh")).toBe(
-      "sh ~other/rel.sh && sh work~/rel.sh && sh $HOMES/rel.sh",
+    expect(expandHomeInCommand("sh ~another/rel.sh && sh work~/rel.sh && sh $HOMES/rel.sh")).toBe(
+      "sh ~another/rel.sh && sh work~/rel.sh && sh $HOMES/rel.sh",
     );
   });
 
@@ -71,19 +71,19 @@ describe("canonical home-path resolution", () => {
     expect(goesOnInText(`echo x >> ~${ownUser}/.zshrc`, home)).toContain("~/.zshrc");
     expect(goesOnInText(`cd ~${ownUser} && echo x >> .bashrc`, home)).toContain("~/.bashrc");
     expect(homePathPrefixes()).toContain(`~${ownUser}/`);
-    expect(HOME_TOKEN_PREFIX.test("~other/file")).toBe(true);
+    expect(HOME_TOKEN_PREFIX.test("~another/file")).toBe(true);
     expect(HOME_TOKEN_PREFIX.test("~1.2.3")).toBe(false);
   });
 
-  it("flags ~other/file as outside workspace and resolves foldersOfLine with home signs", () => {
+  it("flags ~another/file as outside workspace and resolves foldersOfLine with home signs", () => {
     const req = {
       id: "1",
       callId: "1",
       toolName: "shell",
-      arguments: { command: "cat ~otheruser/.bashrc" },
+      arguments: { command: "cat ~another/.bashrc" },
       reason: "test",
     } as unknown as ToolApprovalRequest;
-    expect(outsideWorkspacePathForWorkspace(req, home)).toBe("~otheruser/.bashrc");
+    expect(outsideWorkspacePathForWorkspace(req, home)).toBe("~another/.bashrc");
     expect(foldersOfLine("cd ~/work/shop && ls", home)).toContain(path.join(home, "work", "shop"));
     expect(foldersOfLine('cd "$HOME/work/shop" && ls', home)).toContain(
       path.join(home, "work", "shop"),
@@ -105,7 +105,7 @@ describe("canonical home-path resolution", () => {
       homeSignAt({ home: "/home/alice", ownUser: "alice" }, "cat ~alice/a", 4, false),
     ).toEqual({ text: "/home/alice", length: 6 });
     expect(
-      homeSignAt({ home: "/home/alice", ownUser: "alice" }, "cat ~bob/a", 4, false),
+      homeSignAt({ home: "/home/alice", ownUser: "alice" }, "cat ~ana/a", 4, false),
     ).toBeUndefined();
   });
 });

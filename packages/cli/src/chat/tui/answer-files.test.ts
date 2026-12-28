@@ -384,7 +384,7 @@ describe("short clickable workspace links", () => {
       { text: "neon-district/police.ts", href: urlOf(tsFile) },
       { text: "." },
     ]);
-    // A home-relative absolute path shortens to ~/..., while a sibling prefix (/home/alice2) never becomes ~2
+    // A home-relative absolute path shortens to ~/..., while a sibling prefix (<home>2) never becomes ~2
     const homeReport = put(path.join(home, "docs", "notes.md"));
     expect(find(homeReport)).toEqual({
       full: homeReport,

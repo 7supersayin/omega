@@ -1258,7 +1258,7 @@ describe("ChatApp — society mode (Phase F)", () => {
     await vi.waitFor(() => expect(withSoc.lastFrame() ?? "").toMatch(TEAM_WORKS)); // the team is one of the running rows
     expect(withSoc.lastFrame()).not.toMatch(/esc to interrupt|Thinking/u); // standalone spinner suppressed
     const noSoc = render(<ChatApp controller={mk(false)} initialStatus={{ ...STATUS, busy: true }} columns={100} />);
-    await vi.waitFor(() => expect(noSoc.lastFrame() ?? "").toMatch(/◆ +Asking .*Esc stops/u)); // ...but a normal busy turn still shows it
+    await vi.waitFor(() => expect(noSoc.lastFrame() ?? "").toMatch(/◆ +Waiting for .*Esc stops/u)); // ...but a normal busy turn still shows it
   });
 });
 
@@ -1308,7 +1308,7 @@ describe("ChatApp — Escape (Phase R)", () => {
     const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await tick();
     controller.submit("do a long thing");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/◆ +Asking .*Esc stops/u));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/◆ +Waiting for .*Esc stops/u));
     await submitSlashLine(stdin, lastFrame, "/stop");
     await vi.waitFor(() => expect(interruptSpy).toHaveBeenCalled());
   });
@@ -1381,7 +1381,7 @@ describe("ChatApp — Escape (Phase R)", () => {
     const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await tick();
     controller.submit("do a long thing");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/◆ +Asking .*Esc stops/u));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/◆ +Waiting for .*Esc stops/u));
     stdin.write("\x03");
     await vi.waitFor(() => expect(interruptSpy).toHaveBeenCalled());
     expect(stopSpy).not.toHaveBeenCalled();
@@ -1470,7 +1470,7 @@ describe("ChatApp — Escape (Phase R)", () => {
     const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     handlers!.onStatus({ busy: true, statusLabel: "thinking" });
-    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/◆ +Asking .*Esc stops/u));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/◆ +Waiting for .*Esc stops/u));
     stdin.write("\x03\x03"); // both presses in one chunk: the second reads the pre-rerender closure
     await pause(400);
     expect(stop).not.toHaveBeenCalled();
@@ -1487,7 +1487,7 @@ describe("ChatApp — Escape (Phase R)", () => {
     const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await tick();
     controller.submit("do a long thing"); // onStatus({busy:true}) fires synchronously; the rest is queued
-    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/◆ +Asking .*Esc stops/u));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/◆ +Waiting for .*Esc stops/u));
     stdin.write(ESC);
     await vi.waitFor(() => expect(interruptSpy).toHaveBeenCalled());
   });
@@ -2446,7 +2446,7 @@ describe("ChatApp — I3 Ctrl-G $EDITOR round-trip", () => {
     );
     await tick();
     controller.submit("do a long thing");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/◆ +Asking .*Esc stops/u));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/◆ +Waiting for .*Esc stops/u));
     stdin.write("\x07");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("the editor opens once this turn finishes"));
     expect(editInEditor).not.toHaveBeenCalled();

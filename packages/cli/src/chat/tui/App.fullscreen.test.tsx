@@ -1313,7 +1313,7 @@ describe("--fullscreen settled transcript (F35)", () => {
       harness.stdin.type(CTRL_F);
       await vi.waitFor(() => expect(text(harness)).toContain("Find in this chat:"));
       // What Omega does stays on the screen; Esc closes the search there and stops nothing.
-      await vi.waitFor(() => expect(text(harness)).toMatch(/^ *◆ Asking \S+(?: · \d+s)?$/mu));
+      await vi.waitFor(() => expect(text(harness)).toMatch(/^ *◆ Waiting for \S+(?: · \d+s)?$/mu));
       expect(text(harness)).not.toContain("Esc stops");
       harness.stdin.type("pears");
       await vi.waitFor(() => expect(inverse(harness)).toBe("pears"));

@@ -171,7 +171,7 @@ describe("shortWorkspace boundary safety", () => {
     expect(shortWorkspace("/home/alice/proj", "/home/alice")).toBe("~/proj");
     expect(shortWorkspace("/home/alice/proj", "/home/alice/")).toBe("~/proj");
     expect(shortWorkspace("/home/alice", "/home/alice")).toBe("~");
-    expect(shortWorkspace("/home/alice2/proj", "/home/alice")).toBe("/home/alice2/proj");
+    expect(shortWorkspace("/home/user/proj", "/home/u")).toBe("/home/user/proj");
     expect(shortWorkspace("/home/alice", "/")).toBe("/home/alice");
   });
 });

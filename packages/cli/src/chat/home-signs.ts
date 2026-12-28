@@ -42,7 +42,7 @@ export const HOME_TOKEN_PREFIX =
 /**
  * Expand a leading home sign (`~`, `~/`, `$HOME`, `${HOME}`, or `~<own-user>`) in a single path token.
  * Returns `undefined` if `token` does not begin with a resolvable home sign for the current account
- * (for example, `~other/file` returns `undefined`).
+ * (for example, `~another/file` returns `undefined`).
  */
 export function expandHomeToken(token: string, env?: NodeJS.ProcessEnv): string | undefined {
   const home = ownHomeDir(env);
@@ -76,7 +76,7 @@ const stripTrailingSlashes = (place: string): string => {
 
 /**
  * Expand a leading home sign while preserving forward-slash form for glob/rule matchers.
- * Leaves `~other/...` and unrelated paths untouched.
+ * Leaves `~another/...` and unrelated paths untouched.
  */
 export function expandHomeSlashed(written: string, env?: NodeJS.ProcessEnv): string {
   const home = ownHomeDir(env);
@@ -114,7 +114,7 @@ export function homePathPrefixes(env?: NodeJS.ProcessEnv): readonly string[] {
 /**
  * Expand unquoted and double-quoted home signs (`~`, `$HOME`, `${HOME}`, `~<own-user>`) in a shell command line
  * so script and rule analyzers see the same paths the shell resolves.
- * Single-quoted literals, `~other`, `$HOMES`, and mid-word `~` are left untouched.
+ * Single-quoted literals, `~another`, `$HOMES`, and mid-word `~` are left untouched.
  */
 export function expandHomeInCommand(command: string, env?: NodeJS.ProcessEnv): string {
   const home = ownHomeDir(env);
