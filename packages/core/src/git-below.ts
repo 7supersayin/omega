@@ -138,7 +138,8 @@ function readLine(line: string, top: string, start: Places, found: Found, depth:
   if (steps === undefined) {
     if (!regExpTest(MAY_BE_MORE, line)) return;
     found.says.add(NOT_READ);
-    found.isBelow ||= storeOf(top) === undefined || regExpTest(/\s-C\s|\b(?:cd|pushd)\b/, line);
+    found.isBelow ||=
+      start.isLost || storeOf(top) === undefined || regExpTest(/\s-C\s|\b(?:cd|pushd)\b/, line);
     return;
   }
   let places = start;
@@ -315,6 +316,13 @@ function readFindExec(
 ): boolean {
   const findAt = words.findIndex((word) => word !== undefined && regExpTest(IS_FIND, word.text));
   if (findAt < 0) return false;
+  if (
+    words
+      .slice(0, findAt)
+      .some((word) => isShell(word) || (word !== undefined && regExpTest(GIT, word.text)))
+  ) {
+    return false;
+  }
   const hasExec = words
     .slice(findAt + 1)
     .some((word) => word !== undefined && regExpTest(IS_FIND_EXEC, word.text));
@@ -357,7 +365,11 @@ function readFindExec(
     }
     const clauseWords = words
       .slice(clauseStart, clauseEnd)
-      .map((word) => (word !== undefined && word.text.includes("{}") ? undefined : word));
+      .map((word) =>
+        word !== undefined && word.text.includes("{}") && !regExpTest(/\s/, word.text)
+          ? undefined
+          : word,
+      );
     const clauseRaws = raws.slice(clauseStart, clauseEnd);
     if (clauseWords.length > 0) {
       readCommand(clauseWords, clauseRaws, line, top, execPlaces, found, depth);

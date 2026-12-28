@@ -316,6 +316,21 @@ describe("git in a folder below the open one", () => {
       says: "asks",
       why: expect.stringContaining("changes the settings of git"),
     });
+    for (const line of [
+      "cd code/shop && sh -c 'git config user.name Bob' find -exec true \\;",
+      "cd code/shop && git config user.name find -exec x",
+    ]) {
+      expect(await said(line), line).toEqual({
+        says: "asks",
+        why: expect.stringContaining("changes the settings of git"),
+      });
+    }
+    expect(
+      await said("find code/shop -exec bash -lc 'cd {} && git config user.name Bob' \\;"),
+    ).toEqual({
+      says: "asks",
+      why: expect.stringContaining("settings"),
+    });
   });
   it("has nothing to say where the place is known and nothing is there", () => {
     const top = 'cd code/shop/src && cd "$(git rev-parse --show-toplevel)" && git add -A';
