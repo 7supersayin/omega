@@ -3883,7 +3883,7 @@ export function createUntrustedTurnReadTracker(
     },
     beforeTool(call, context) {
       if (isExcluded(context.agent.id)) return undefined;
-      const tool = toolByName.get(call.name), annotations = tool === undefined ? undefined : ownField(tool, "annotations"), sensitiveSource = sensitiveSourceFromCall(call, options.isTrusted?.() === true, annotations !== undefined && builtInToolIdentity(annotations) === "grep");
+      const tool = toolByName.get(call.name), annotations = tool === undefined ? undefined : ownField(tool, "annotations"), sensitiveSource = sensitiveSourceFromCall(call, options.isTrusted?.() === true, annotations !== undefined && builtInToolIdentity(annotations) === "grep" && ["includeHidden", "includeIgnored"].every((wider) => ownField(call.arguments as Record<string, unknown>, wider) !== true));
       if (sensitiveSource !== undefined) markEvidence(context.runId, "sensitive", sensitiveSource);
       return undefined;
     },

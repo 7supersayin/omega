@@ -26,12 +26,16 @@ const trusted = () => true;
 const PASSES = [
   "ls -d .[a-z]*", "cd app && ls -la server; ls -d .*", "ls -ld .??* | head -20",
   "grep -rnE \"process\\.env\\.[A-Z_]+\" server scripts --include=*.js | head -30",
-  "grep -rn 'process\\.env' src", "rg -n 'import\\.meta\\.env' src",
+  "grep -n 'process\\.env' src/a.ts", "grep -rn 'import\\.meta\\.env' . --include='*.ts' --include=*.tsx",
   "grep -rnE '^func .*(commit|index)' --include=*.go internal | grep -v _test.go | cut -c1-200 | head -170",
   "export HOME=$PWD/.tmp/home CHROMIUM_PATH=/usr/bin/google-chrome; timeout 55 npx playwright test --project=desktop --reporter=list > .tmp/d.log 2>&1; grep -E \"^ok .*\\[desktop\\]\" .tmp/d.log | cut -c1-200",
-  "find . -name '*.go' | xargs wc -l && go version && go build -o bin/x ./cmd/x; go test ./... 2>&1 | tail -20; grep -rn '^func Test' . | sed 's/(t .*//' | head -250",
+  "find . -name '*.go' | xargs wc -l && go version && go build -o bin/x ./cmd/x; go test ./... 2>&1 | tail -20; grep -rn '^func Test' --include='*_test.go' . | sed 's/(t .*//' | head -250",
 ];
 const MARKS = [
+  // A search through folders comes to `.env` itself, unless it takes only files of code.
+  "grep -rn 'process\\.env' src", "grep -rnE 'process\\.env|KEY'", "grep -R 'process\\.env' .", "grep -d recurse 'process\\.env' .", "grep --recursive 'process\\.env' .", "rg -n 'process\\.env' src", "git grep 'process\\.env'", "ag 'process\\.env'",
+  "grep -rn 'process\\.env' . --include='*.env'", "grep -rn 'process\\.env' . --include='.*'", "grep -rn 'process\\.env' . --include=*.local", "grep -rn 'process\\.env' . --include=*.ts --include='*'", "grep -rn 'process\\.env' . --include '*.ts'",
+  "grep -rn 'K.* .*' . | cut -c1-200", "grep -rn 'K .*' . | grep -v _test", "go test ./...; grep -rn 'K .*' .", "npx vitest; rg 'K .*'", "ls -d .*; grep -rn K .", "ls -d .[a-z]*; rg K",
   // The names themselves, beside what is passed over.
   "ls -d .env", "ls -d .e*", "ls -d .[e]nv", "ls -d .en?", "ls ~/.ssh", "ls -d ~/.ss?", "ls -d */.*", "cat .[a-z]*", "head .*", "ls -d .[a-z]*; cat .env",
   "grep K process/.env", "grep 'process\\.env' .env", "grep -f 'process\\.env' x", "grep -rf 'process\\.env' .", "grep --file='process\\.env' x", "grep 'process\\.env' .e*", "cat process\\.env", "cat 'process\\.env'",
@@ -66,6 +70,7 @@ describe("what a message may read in a trusted folder before its next command as
     expect(asksAfter(grep({ path: "server" }))).toBe(true);
     expect(asksAfter(grep({ path: "server" }), trusted, [FOREIGN_GREP])).toBe(true);
     expect(asksAfter(grep({ path: ".env" }), trusted)).toBe(true);
+    for (const wider of ["includeHidden", "includeIgnored"]) expect(asksAfter({ name: "grep", arguments: { pattern: "process\\.env", path: "server", [wider]: true } }, trusted)).toBe(true);
     expect(asksAfter(grep({ path: ".", glob: ".env" }), trusted)).toBe(true);
     expect(asksAfter({ name: "grep", arguments: { pattern: "K", path: "process\\.env" } }, trusted)).toBe(true);
     expect(asksAfter({ name: "grep", arguments: { pattern: "\\.env", path: "." } }, trusted)).toBe(true);

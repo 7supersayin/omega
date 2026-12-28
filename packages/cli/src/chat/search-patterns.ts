@@ -40,14 +40,15 @@ export function withoutSearchPatterns(
   const changes: { readonly word: Word; readonly text: string }[] = [];
   const onlyWrites = commands.every(isWriting);
   const isStrict = commands.every(isKnown);
-  if (!onlyWrites && !isStrict && !(inTrusted && commands.every(isKnownInTrusted))) return line;
+  const isWider = inTrusted && commands.every(isKnownInTrusted);
+  if (!onlyWrites && !isStrict && !isWider) return line;
   const isAlone = commands.length === 1;
-  const onlyShown = onlyShownOf(commands, inTrusted);
+  const onlyShown = onlyShownOf(commands, isWider);
   for (const [at, command] of commands.entries()) {
     if (onlyWrites && command.here !== undefined && writesCode(command))
       change(command.here, IN_CODE);
     if (!onlyShown[at]) continue;
-    if (inTrusted) for (const word of readsNoFile(command)) changes.push(word);
+    if (isWider) for (const word of readsNoFile(command)) changes.push(word);
     // A file that is changed in place can be run by the next command.
     const pattern =
       isAlone ||
@@ -200,14 +201,14 @@ const isWriting = ({ words, here, isPiped }: Command): boolean =>
  * For each command whether its output is only shown: it goes into no file, and what a pipe hands it to only shows it too. So
  * nothing takes it for the names of files or for commands.
  */
-function onlyShownOf(commands: readonly Command[], inTrusted: boolean): boolean[] {
+function onlyShownOf(commands: readonly Command[], isWider: boolean): boolean[] {
   const onlyShown: boolean[] = [];
   for (let at = commands.length - 1; at >= 0; at -= 1) {
     const { words, isPiped } = commands[at]!;
     const next = commands[at + 1];
     onlyShown[at] =
       !words.some(isToFile) &&
-      (!isPiped || (next !== undefined && onlyShown[at + 1]! && shows(next, inTrusted)));
+      (!isPiped || (next !== undefined && onlyShown[at + 1]! && shows(next, isWider)));
   }
   return onlyShown;
 }
@@ -220,7 +221,7 @@ const TAKES_WORDS = /^(?:cut|tr|[ef]?grep)$/u;
 const PLAIN_WORD = /^[\w./:,@%+][\w./:,@%+-]*$/u;
 /** `cut -c1-200`, `cut -f2-,5`. */
 const COLUMNS = /^-[bcf]\d*-?\d*(?:,\d*-?\d*)*$/u;
-const shows = (command: Command, inTrusted: boolean): boolean => {
+const shows = (command: Command, isWider: boolean): boolean => {
   const [program, ...args] = command.words;
   if (command.here !== undefined) return false;
   if (program!.raw === "sed")
@@ -235,7 +236,7 @@ const shows = (command: Command, inTrusted: boolean): boolean => {
         ? regExpTest(TAKES_WORDS, program!.raw) && !inside.startsWith("-")
         : (regExpTest(/^(?:-[\w:,.]+|\d+|\d?>\/dev\/null|\d>&\d)$/u, raw) &&
             !(program!.raw === "sort" && raw.startsWith("-") && raw.includes("o"))) ||
-          (inTrusted &&
+          (isWider &&
             (program!.raw === "cut"
               ? regExpTest(COLUMNS, raw)
               : regExpTest(/^[ef]?grep$/u, program!.raw) && regExpTest(PLAIN_WORD, raw))),
@@ -303,7 +304,24 @@ function startsBeside(words: readonly Word[]): boolean {
   return first === "npx" && regExpTest(RUNS_A_TOOL, second);
 }
 
+/**
+ * A search through folders comes to `.env` too, whatever it looks for, unless it takes only files of code. Its line is read as
+ * before, so nothing that marks today stops to do so because of what is passed over here.
+ */
+const ONLY_CODE =
+  /^--include=(["']?)\*[\w-]*\.(?:[cm]?[jt]sx?|s?css|html?|vue|svelte|py|rb|php|go|rs|java|kt|swift|cs|[ch](?:pp|c)?|sql|md)\1$/u;
+function searchesEverywhere({ words }: Command): boolean {
+  const first = words[0]!.raw;
+  if (first === "git") return words[1]?.raw === "grep";
+  if (!regExpTest(SEARCHES, first)) return false;
+  if (!regExpTest(/^[ef]?grep$/u, first)) return true;
+  const isDeep = words.some(({ raw }) => regExpTest(/^(?:-\w*[rRd]|--(?:rec|der|dir))/u, raw));
+  const only = words.filter(({ raw }) => raw.startsWith("--inc"));
+  return isDeep && (only.length === 0 || !only.every(({ raw }) => regExpTest(ONLY_CODE, raw)));
+}
+
 function isKnownInTrusted(command: Command): boolean {
+  if (searchesEverywhere(command)) return false;
   if (isKnown(command)) return true;
   const { words, here } = command;
   if (here !== undefined || words.some(({ raw }) => raw.includes("$_") || raw.includes("${_"))) return false;
