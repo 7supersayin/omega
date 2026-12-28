@@ -821,6 +821,54 @@ describe("when an answer is finished and the live row leaves", () => {
     expect(page.scroll.saysNews).toBe(false);
     expect(page.scroll.atEnd).toBe(true);
   });
+
+  it("saves and restores pinnedAtTop and newsNeedsScrollDown across remember() temporary navigation", () => {
+    const page = new Page(55)
+      .add("start", 4, "system")
+      .add("u1", 4, "user")
+      .add("a1", 20)
+      .add("u2", 4, "user")
+      .add("a2", 15)
+      .add("u3", 4, "user");
+    page.running = 2; // 53 rows <= 55 viewport height
+    page.frame();
+
+    // Wheel up while chat still fits -> sets pinnedAtTop = true.
+    page.scroll.scrollBy(3);
+    page.frame();
+
+    // Temporary navigation (e.g., /find or scroll-speed preview) jumps to end, then restores.
+    const restorePinned = page.scroll.remember();
+    page.scroll.toEnd();
+    page.frame();
+    restorePinned();
+
+    // Overflowing answer now lands: restored pinnedAtTop must pin at top and show New message.
+    page.running = 0;
+    page.add("a3", 16).frame();
+    expect(page.scroll.isUp).toBe(true);
+    expect(page.scroll.saysNews).toBe(true);
+    expect(page.firstRow()).toBe("start:0");
+
+    // Another temporary navigation jumps away (clearing newsNeedsScrollDown), then restores.
+    const restoreNews = page.scroll.remember();
+    page.scroll.toEnd();
+    page.frame();
+    expect(page.scroll.saysNews).toBe(false);
+    restoreNews();
+    page.frame();
+
+    // Both scroll position and New message indicator survive restore even though top of a3 is in view.
+    expect(page.scroll.isUp).toBe(true);
+    expect(page.scroll.saysNews).toBe(true);
+    expect(page.firstRow()).toBe("start:0");
+
+    // Explicitly scrolling down still clears New message as expected.
+    page.scroll.scrollBy(-20);
+    page.frame();
+    expect(page.scroll.saysNews).toBe(false);
+    expect(page.scroll.atEnd).toBe(true);
+  });
 });
 
 describe("estimateMessageLines", () => {

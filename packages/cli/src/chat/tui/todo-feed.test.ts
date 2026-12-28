@@ -356,8 +356,8 @@ describe("syncTodoModelWithJobs — live right-rail progress parity", () => {
     expect(synced.steps.filter((step) => step.state === "done")).toHaveLength(7);
     expect(synced.steps.filter((step) => step.state === "running")).toHaveLength(7);
 
-    // Count-matched fallback when step ids/titles differ from right-rail agent names:
-    const renamedStale: TodoModel = {
+    // Unrelated job that merely has the same totalCount MUST NOT advance or complete a fresh plan:
+    const unrelatedPlan: TodoModel = {
       source: "live",
       doneCount: 0,
       totalCount: 14,
@@ -367,9 +367,23 @@ describe("syncTodoModelWithJobs — live right-rail progress parity", () => {
         state: "pending" as const,
       })),
     };
-    const countSynced = syncTodoModelWithJobs(renamedStale, [jobAt7])!;
-    expect(countSynced.doneCount).toBe(7);
-    expect(todoHeadLabel(countSynced)).toBe("▾ plan 7/14");
+    const untouched = syncTodoModelWithJobs(unrelatedPlan, [jobAt7])!;
+    expect(untouched).toBe(unrelatedPlan);
+    expect(untouched.doneCount).toBe(0);
+    expect(todoHeadLabel(untouched)).toBe("▾ plan 0/14");
+
+    // When plan/job rootTitle identity matches, progress syncs even if step titles were renamed:
+    const titleMatchedPlan: TodoModel = {
+      ...unrelatedPlan,
+      rootTitle: "Build Neon District",
+    };
+    const titleMatchedJob: LiveTeamJobLike = {
+      ...jobAt7,
+      name: "Build Neon District",
+    };
+    const titleSynced = syncTodoModelWithJobs(titleMatchedPlan, [titleMatchedJob])!;
+    expect(titleSynced.doneCount).toBe(7);
+    expect(todoHeadLabel(titleSynced)).toBe("▾ plan 7/14");
 
     // Progress fingerprint changes when done count advances and ignores non-team commands.
     const jobAt8: LiveTeamJobLike = {
@@ -404,5 +418,92 @@ describe("syncTodoModelWithJobs — live right-rail progress parity", () => {
       tally.dispose();
       vi.useRealTimers();
     }
+  });
+
+  it("maps agent end 'could not' to failed rather than done", () => {
+    const plan: TodoModel = {
+      source: "live",
+      doneCount: 0,
+      totalCount: 2,
+      steps: [
+        { id: "p1", title: "Patch parser", state: "running" },
+        { id: "p2", title: "Run tests", state: "running" },
+      ],
+    };
+    const job: LiveTeamJobLike = {
+      kind: "swarm",
+      numbers: { all: 2, done: 1, failed: 1, working: 0, waiting: 0, stopped: 0 },
+      agents: () => [
+        { id: "a1", partId: "p1", name: "Patch parser", task: "Patch parser", end: "done" },
+        { id: "a2", partId: "p2", name: "Run tests", task: "Run tests", end: "could not" },
+      ],
+    };
+    const synced = syncTodoModelWithJobs(plan, [job])!;
+    expect(synced.steps[0]!.state).toBe("done");
+    expect(synced.steps[1]!.state).toBe("failed");
+    expect(synced.doneCount).toBe(1);
+    expect(todoHeadLabel(synced)).toBe("▾ plan 1/2");
+  });
+
+  it("guards against older-board, pre-plan ended, conflicting-title, and non-plan background jobs", () => {
+    const freshPlan: TodoModel = {
+      source: "live",
+      rootTitle: "Refactor checkout",
+      startedAt: 5_000,
+      doneCount: 0,
+      totalCount: 2,
+      steps: [
+        { id: "part-1", title: "Update cart", state: "pending" },
+        { id: "part-2", title: "Fix taxes", state: "pending" },
+      ],
+    };
+    // Older board with colliding generic part-1/part-2 ids must be ignored when activeBoardStartedAt differs:
+    const olderBoardJob: LiveTeamJobLike = {
+      id: "1000/r1",
+      kind: "swarm",
+      open: { board: 1_000, group: "r1" },
+      startedAt: 1_000,
+      endedAt: 6_000,
+      numbers: { all: 2, done: 2, failed: 0, working: 0, waiting: 0, stopped: 0 },
+      agents: () => [
+        { id: "h1", partId: "part-1", name: "Audit auth", task: "Audit auth", end: "done" },
+        { id: "h2", partId: "part-2", name: "Audit billing", task: "Audit billing", end: "done" },
+      ],
+    };
+    expect(syncTodoModelWithJobs(freshPlan, [olderBoardJob], { activeBoardStartedAt: 5_000 })).toBe(freshPlan);
+
+    // Job that already ended before the fresh plan started must be ignored even without activeBoardStartedAt:
+    const prePlanEndedJob: LiveTeamJobLike = {
+      ...olderBoardJob,
+      endedAt: 4_000,
+    };
+    expect(syncTodoModelWithJobs(freshPlan, [prePlanEndedJob])).toBe(freshPlan);
+
+    // Job with a conflicting title on the same board must be ignored even with colliding generic part-1 ids:
+    const conflictingTitleJob: LiveTeamJobLike = {
+      ...olderBoardJob,
+      name: "Audit authentication",
+      about: "Audit authentication",
+      open: { board: 5_000, group: "r2" },
+      endedAt: 6_000,
+    };
+    expect(syncTodoModelWithJobs(freshPlan, [conflictingTitleJob], { activeBoardStartedAt: 5_000 })).toBe(freshPlan);
+
+    // A completed swarm job must never mark a background task-tree plan complete:
+    const bgPlan: TodoModel = {
+      ...freshPlan,
+      background: true,
+    };
+    const matchingNameSwarm: LiveTeamJobLike = {
+      kind: "swarm",
+      name: "Refactor checkout",
+      open: { board: 5_000, group: "r3" },
+      numbers: { all: 2, done: 2, failed: 0, working: 0, waiting: 0, stopped: 0 },
+      agents: () => [
+        { id: "h1", partId: "part-1", name: "Update cart", task: "Update cart", end: "done" },
+        { id: "h2", partId: "part-2", name: "Fix taxes", task: "Fix taxes", end: "done" },
+      ],
+    };
+    expect(syncTodoModelWithJobs(bgPlan, [matchingNameSwarm], { activeBoardStartedAt: 5_000 })).toBe(bgPlan);
   });
 });

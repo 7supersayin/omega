@@ -314,4 +314,52 @@ describe("deduplicating superseded ended swarms", () => {
     wait(1500);
     expect(below.current().jobs.map(({ id }) => id).sort()).toEqual(["1/lang", "2/neon"]);
   });
+
+  it("keeps ended jobs from unrelated boards/groups and equal-timestamp distinct jobs", () => {
+    const { below, set, wait } = chat();
+    const endedUnrelated: Job = {
+      ...CHECKOUT,
+      id: "1/group-a",
+      name: "Make Neon District",
+      open: { board: 1, group: "group-a" },
+      startedAt: START,
+      endedAt: START + 1000,
+    };
+    const newerUnrelated: Job = {
+      ...CHECKOUT,
+      id: "2/group-b",
+      name: "Make Neon District",
+      open: { board: 2, group: "group-b" },
+      startedAt: START + 5000,
+    };
+    set([endedUnrelated]);
+    wait(1500);
+    // Different board AND different group -> must NOT drop the ended job just because names match.
+    set([newerUnrelated]);
+    wait(1500);
+    expect(below.current().jobs.map(({ id }) => id).sort()).toEqual(["1/group-a", "2/group-b"]);
+
+    // Equal-timestamp distinct jobs even with matching group must NOT drop the ended job.
+    const eqEnded: Job = {
+      ...CHECKOUT,
+      id: "10/shared",
+      name: "Equal Start",
+      open: { board: 10, group: "shared" },
+      startedAt: START + 9000,
+      endedAt: START + 9500,
+    };
+    const eqOther: Job = {
+      ...CHECKOUT,
+      id: "11/shared",
+      name: "Equal Start",
+      open: { board: 11, group: "shared" },
+      startedAt: START + 9000,
+    };
+    set([eqEnded]);
+    wait(1500);
+    set([eqOther]);
+    wait(1500);
+    expect(below.current().jobs.map(({ id }) => id)).toContain("10/shared");
+    expect(below.current().jobs.map(({ id }) => id)).toContain("11/shared");
+  });
 });

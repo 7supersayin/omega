@@ -397,13 +397,15 @@ export class ChatScroll {
 
   /** What it returns goes back to where the window stands now. */
   remember(): () => void {
-    const { place, left, held } = this;
+    const { place, left, held, pinnedAtTop, newsNeedsScrollDown } = this;
     return () => {
       const isThere = place === undefined || place.id === RUNNING_ANSWER || this.index.has(place.id);
       this.isMoving = true;
       this.place = isThere ? place : undefined;
       this.left = left;
       this.held = held;
+      this.pinnedAtTop = isThere ? pinnedAtTop : false;
+      this.newsNeedsScrollDown = isThere ? newsNeedsScrollDown : false;
     };
   }
 

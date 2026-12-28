@@ -885,20 +885,8 @@ export function jobsNow(boards: TeamBoards, tray: readonly TrayEntry[], _now: nu
   if (sameKeptJobs(before, shown, commands)) return before!.now;
   const inOrder = (jobs: Job[]): Job[] => jobs.sort((a, b) => a.startedAt - b.startedAt);
   const boardJobs = shown.flatMap(jobsOf);
-  const latestBoardJob = new Map<string, Job>();
-  for (const job of boardJobs) {
-    if ("task" in job.open) continue;
-    const key = `${job.kind.length}:${job.kind}:${nameKey(job.name)}`;
-    const prev = latestBoardJob.get(key);
-    if (prev === undefined || job.startedAt > prev.startedAt) {
-      latestBoardJob.set(key, job);
-    }
-  }
-  const dedupedBoardJobs = boardJobs.filter((job) => {
-    if (job.endedAt === undefined || "task" in job.open) return true;
-    const latest = latestBoardJob.get(`${job.kind.length}:${job.kind}:${nameKey(job.name)}`);
-    return latest === undefined || latest === job || latest.startedAt <= job.startedAt;
-  });
+  const superseded = isSupersededEndedJob(boardJobs);
+  const dedupedBoardJobs = boardJobs.filter((job) => !superseded(job));
   const jobs = [...inOrder(dedupedBoardJobs), ...inOrder(commands.map(commandJob))];
   const now = { version: (before?.now.version ?? 0) + 1, jobs, sum: sumOf(jobs) };
   kept.set(boards, {
@@ -908,6 +896,63 @@ export function jobsNow(boards: TeamBoards, tray: readonly TrayEntry[], _now: nu
     now,
   });
   return now;
+}
+
+function jobSupersedeScopeKey(
+  kind: JobKind,
+  name: string,
+  agent: string | undefined,
+  scope: "b" | "g",
+  value: string,
+): string {
+  const lp = (s: string): string => `${s.length}:${s}`;
+  const agentPart = agent === undefined ? "-" : `+${lp(agent)}`;
+  return `${lp(kind)}:${lp(nameKey(name))}:${agentPart}:${scope}:${lp(value)}`;
+}
+
+/**
+ * Returns a predicate identifying ended non-command board jobs superseded by a strictly newer copy
+ * (`newer.startedAt > ended.startedAt`) sharing the same kind, normalized name, agent slot, and
+ * either the same board or the same group identity. Unrelated boards/groups and equal-timestamp
+ * distinct jobs are never dropped.
+ */
+/** Per-board positional group ids (`t1`, `t2`, ...) reset on every board and never identify the same group across unrelated boards. */
+const isBoardLocalGroupId = (group: string | undefined): boolean =>
+  group === undefined || /^t\d+$/u.test(group);
+
+export function isSupersededEndedJob(candidates: readonly Job[]): (job: Job) => boolean {
+  const latestStartedAt = new Map<string, number>();
+  const record = (key: string, startedAt: number): void => {
+    const prev = latestStartedAt.get(key);
+    if (prev === undefined || startedAt > prev) latestStartedAt.set(key, startedAt);
+  };
+  for (const job of candidates) {
+    if (job.kind === "command" || "task" in job.open) continue;
+    record(
+      jobSupersedeScopeKey(job.kind, job.name, job.open.agent, "b", String(job.open.board)),
+      job.startedAt,
+    );
+    if (!isBoardLocalGroupId(job.open.group)) {
+      record(
+        jobSupersedeScopeKey(job.kind, job.name, job.open.agent, "g", job.open.group!),
+        job.startedAt,
+      );
+    }
+  }
+  return (job: Job): boolean => {
+    if (job.endedAt === undefined || job.kind === "command" || "task" in job.open) return false;
+    const boardLatest = latestStartedAt.get(
+      jobSupersedeScopeKey(job.kind, job.name, job.open.agent, "b", String(job.open.board)),
+    );
+    if (boardLatest !== undefined && boardLatest > job.startedAt) return true;
+    if (!isBoardLocalGroupId(job.open.group)) {
+      const groupLatest = latestStartedAt.get(
+        jobSupersedeScopeKey(job.kind, job.name, job.open.agent, "g", job.open.group!),
+      );
+      if (groupLatest !== undefined && groupLatest > job.startedAt) return true;
+    }
+    return false;
+  };
 }
 
 /** The job that `page` belongs to, or an agent of which it shows; undefined when it is not there any more. */

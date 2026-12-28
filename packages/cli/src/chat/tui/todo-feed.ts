@@ -41,6 +41,10 @@ export interface TodoModel {
   readonly background?: true;
   /** Opaque identity of the live receipt generation; never rendered as copy. */
   readonly generation?: string;
+  /** Plan/tree root title used to match live right-rail jobs to this plan (never rendered). */
+  readonly rootTitle?: string;
+  /** Wall-clock start of the live plan tree, preventing earlier ended jobs from closing a fresh plan. */
+  readonly startedAt?: number;
   readonly steps: readonly TodoStep[];
   readonly doneCount: number;
   readonly totalCount: number;
@@ -126,7 +130,13 @@ export function todoModelFromSocietyTree(tree: SocietyTree | undefined): TodoMod
     }
   };
   walk(root.childIds);
-  return steps.length === 0 ? undefined : finishModel("live", steps);
+  if (steps.length === 0) return undefined;
+  const rootTitle = root.title.trim();
+  return {
+    ...finishModel("live", steps),
+    ...(rootTitle !== "" ? { rootTitle } : {}),
+    ...(tree.startedAt !== undefined ? { startedAt: tree.startedAt } : {}),
+  };
 }
 
 /** Whether two TodoModels represent identical rendered checklist state. */
@@ -137,6 +147,8 @@ export function sameTodoModel(a: TodoModel | undefined, b: TodoModel | undefined
     a.source !== b.source ||
     a.background !== b.background ||
     a.generation !== b.generation ||
+    a.rootTitle !== b.rootTitle ||
+    a.startedAt !== b.startedAt ||
     a.doneCount !== b.doneCount ||
     a.totalCount !== b.totalCount ||
     a.steps.length !== b.steps.length
@@ -257,7 +269,16 @@ export interface LiveTeamAgentLike {
 }
 
 export interface LiveTeamJobLike {
+  readonly id?: string | undefined;
   readonly kind: "swarm" | "workflow" | "plan" | "agent" | "command";
+  readonly name?: string | undefined;
+  readonly about?: string | undefined;
+  readonly startedAt?: number | undefined;
+  readonly endedAt?: number | undefined;
+  readonly open?:
+    | { readonly board?: number | undefined; readonly group?: string | undefined; readonly agent?: string | undefined }
+    | { readonly task: string }
+    | undefined;
   readonly numbers: {
     readonly all: number;
     readonly done: number;
@@ -268,6 +289,11 @@ export interface LiveTeamJobLike {
   };
   readonly steps?: readonly LiveTeamStepLike[] | undefined;
   readonly agents?: (() => Iterable<LiveTeamAgentLike>) | undefined;
+}
+
+export interface SyncTodoModelWithJobsOptions {
+  /** Active turn board timestamp: jobs belonging to older boards are ignored for this plan. */
+  readonly activeBoardStartedAt?: number | undefined;
 }
 
 function normalizedStepKey(text: string): string {
@@ -298,8 +324,8 @@ function teamStepToTodoState(state: LiveTeamStepLike["state"]): TodoStepState {
 }
 
 function teamAgentToTodoState(agent: LiveTeamAgentLike): TodoStepState {
-  if (agent.end === "done" || agent.end === "unconfirmed" || agent.end === "could not") return "done";
-  if (agent.end === "failed") return "failed";
+  if (agent.end === "done" || agent.end === "unconfirmed") return "done";
+  if (agent.end === "failed" || agent.end === "could not") return "failed";
   if (agent.end === "stopped") return "cancelled";
   if (agent.end === "not begun") return "pending";
   return "running";
@@ -311,23 +337,38 @@ export function liveJobsProgressKey(jobs: readonly LiveTeamJobLike[]): string {
   for (const job of jobs) {
     if (job.kind === "command") continue;
     const stepKey = job.steps?.map((step) => `${step.id}:${step.state}`).join(",") ?? "";
-    parts.push(`${job.kind}:${job.numbers.done}/${job.numbers.all}:${job.numbers.failed}:${job.numbers.working}:${job.numbers.stopped}:${stepKey}`);
+    parts.push(`${job.id ?? ""}:${job.kind}:${job.numbers.done}/${job.numbers.all}:${job.numbers.failed}:${job.numbers.working}:${job.numbers.stopped}:${stepKey}`);
   }
   return parts.join("|");
 }
 
 /**
- * Reconcile a live TodoModel with the active team jobs shown in the right rail so inline progress
- * (`▾ plan X/Y`, `Plan, X of Y tasks done`) never lags at `0/N` beside live `7/N` right-rail counts.
+ * Reconcile a live TodoModel with matching active team jobs shown in the right rail so inline progress
+ * (`▾ plan X/Y`, `Plan, X of Y tasks done`) never lags at `0/N` beside live `7/N` right-rail counts,
+ * while ignoring unrelated jobs that merely happen to share the same task count.
  */
 export function syncTodoModelWithJobs(
   model: TodoModel | undefined,
   jobs: readonly LiveTeamJobLike[],
+  options?: SyncTodoModelWithJobsOptions,
 ): TodoModel | undefined {
   if (model === undefined || model.source !== "live" || jobs.length === 0) return model;
-  const nonCommand = jobs.filter((job) => job.kind !== "command");
-  if (nonCommand.length === 0) return model;
+  const activeBoard = options?.activeBoardStartedAt;
+  const eligible = jobs.filter((job) => {
+    if (job.kind === "command") return false;
+    if (model.background === true && job.kind !== "plan") return false;
+    if (activeBoard !== undefined && job.open !== undefined) {
+      if ("task" in job.open) return false;
+      if (job.open.board !== undefined && job.open.board !== activeBoard) return false;
+    }
+    if (model.startedAt !== undefined && job.endedAt !== undefined && job.endedAt < model.startedAt) {
+      return false;
+    }
+    return true;
+  });
+  if (eligible.length === 0) return model;
 
+  const modelRootKey = model.rootTitle === undefined ? "" : normalizedStepKey(model.rootTitle);
   const stepStateById = new Map<string, TodoStepState>();
   const stepStateByTitle = new Map<string, TodoStepState>();
   const recordCandidate = (map: Map<string, TodoStepState>, key: string, next: TodoStepState): void => {
@@ -337,25 +378,48 @@ export function syncTodoModelWithJobs(
   };
 
   let matchedDoneFloor = 0;
-  for (const job of nonCommand) {
+  for (const job of eligible) {
+    const jobNameKey = job.name === undefined ? "" : normalizedStepKey(job.name);
+    const jobAboutKey = job.about === undefined ? "" : normalizedStepKey(job.about);
+    const titleMatches =
+      modelRootKey !== "" && (jobNameKey === modelRootKey || jobAboutKey === modelRootKey);
+    const titleConflicts =
+      modelRootKey !== "" && (jobNameKey !== "" || jobAboutKey !== "") && !titleMatches;
+    if (titleConflicts) continue;
+
+    const jobStepById = new Map<string, TodoStepState>();
+    const jobStepByTitle = new Map<string, TodoStepState>();
     if (job.steps !== undefined) {
       for (const step of job.steps) {
         const mapped = teamStepToTodoState(step.state);
-        recordCandidate(stepStateById, step.id, mapped);
-        recordCandidate(stepStateByTitle, normalizedStepKey(step.name), mapped);
-      }
-      if (job.steps.length === model.totalCount) {
-        matchedDoneFloor = Math.max(matchedDoneFloor, job.steps.filter((s) => s.state === "done").length);
+        recordCandidate(jobStepById, step.id, mapped);
+        recordCandidate(jobStepByTitle, normalizedStepKey(step.name), mapped);
       }
     }
     if (job.agents !== undefined) {
       for (const agent of job.agents()) {
         const mapped = teamAgentToTodoState(agent);
-        if (agent.partId !== undefined) recordCandidate(stepStateById, agent.partId, mapped);
-        recordCandidate(stepStateById, agent.id, mapped);
-        recordCandidate(stepStateByTitle, normalizedStepKey(agent.name), mapped);
-        recordCandidate(stepStateByTitle, normalizedStepKey(agent.task), mapped);
+        if (agent.partId !== undefined) recordCandidate(jobStepById, agent.partId, mapped);
+        recordCandidate(jobStepById, agent.id, mapped);
+        recordCandidate(jobStepByTitle, normalizedStepKey(agent.name), mapped);
+        recordCandidate(jobStepByTitle, normalizedStepKey(agent.task), mapped);
       }
+    }
+
+    let matchedSteps = 0;
+    for (const step of model.steps) {
+      if (jobStepById.has(step.id) || jobStepByTitle.has(normalizedStepKey(step.title))) {
+        matchedSteps += 1;
+      }
+    }
+    // Never reconcile from an unrelated job that merely happens to have the same task count.
+    if (!titleMatches && matchedSteps === 0) continue;
+
+    for (const [id, state] of jobStepById) recordCandidate(stepStateById, id, state);
+    for (const [title, state] of jobStepByTitle) recordCandidate(stepStateByTitle, title, state);
+
+    if (job.steps !== undefined && job.steps.length === model.totalCount) {
+      matchedDoneFloor = Math.max(matchedDoneFloor, job.steps.filter((s) => s.state === "done").length);
     }
     if (job.numbers.all === model.totalCount) {
       matchedDoneFloor = Math.max(matchedDoneFloor, job.numbers.done);
@@ -377,7 +441,8 @@ export function syncTodoModelWithJobs(
     return step;
   });
   const doneFromSteps = steps.filter((step) => step.state === "done").length;
-  const doneCount = Math.min(steps.length, Math.max(doneFromSteps, matchedDoneFloor));
+  const maxPossibleDone = steps.filter((step) => step.state !== "failed" && step.state !== "cancelled").length;
+  const doneCount = Math.min(maxPossibleDone, Math.max(doneFromSteps, matchedDoneFloor));
   if (!changed && doneCount === model.doneCount) return model;
   return { ...model, steps, doneCount };
 }
@@ -443,7 +508,8 @@ export function todoModelFromLiveTaskTree(receipt: JsonObject | undefined, lanes
     return { id: node.id, title: stepTitle(node.title), state: lane !== undefined ? stateOf(lane)
       : failed.has(node.id) ? "failed" : started.has(node.id) ? "stale" : "pending" };
   });
-  return { ...finishModel("live", steps), background: true };
+  const rootTitle = parsed.task.trim();
+  return { ...finishModel("live", steps), background: true, ...(rootTitle !== "" ? { rootTitle } : {}) };
 }
 
 // The optional live feed stays outside the cross-venue controller contract. Managed/demo controllers

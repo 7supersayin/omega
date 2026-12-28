@@ -41,7 +41,7 @@ function statusBarText(status: Partial<TuiStatus>): string {
   return frame;
 }
 
-async function readCostJson(chat: SwarmChat): Promise<{ readonly inputTokens: number; readonly outputTokens: number; readonly usd: number; readonly priced: boolean }> {
+async function readCostJson(chat: SwarmChat): Promise<{ readonly inputTokens: number; readonly outputTokens: number; readonly usd?: number; readonly priced: boolean }> {
   const floor = chat.messages.length;
   chat.controller.dispatchSlash!("/cost --json");
   await vi.waitFor(() => {
@@ -129,7 +129,7 @@ describe("real-time subagent cost rollup in the TUI footer", () => {
     // Exact parity between footer usedUsd/usedTokens, status.costUsd, and canonical /cost ledger — zero double-counting.
     expect(settledUsd).toBeGreaterThan(midSwarmUsd + 0.02);
     expect(settledUsd).toBeCloseTo(chat.status.costUsd!, 8);
-    expect(Number(settledUsd.toFixed(4))).toBeCloseTo(costBeforeClose.usd, 4);
+    expect(Number(settledUsd.toFixed(4))).toBeCloseTo(costBeforeClose.usd ?? 0, 4);
     expect(settledTokens).toBe(costBeforeClose.inputTokens + costBeforeClose.outputTokens);
 
     // Close and reopen the saved session from disk: footer totals must reload identically (zero drift / double-count).
@@ -156,12 +156,77 @@ describe("real-time subagent cost rollup in the TUI footer", () => {
     );
     const costAfterResumeTurn = await readCostJson(reopened);
     expect(reopened.status.usedUsd).toBeCloseTo(reopened.status.costUsd!, 8);
-    expect(Number(reopened.status.usedUsd!.toFixed(4))).toBeCloseTo(costAfterResumeTurn.usd, 4);
+    expect(Number(reopened.status.usedUsd!.toFixed(4))).toBeCloseTo(costAfterResumeTurn.usd ?? 0, 4);
     expect(reopened.status.usedTokens).toBe(
       costAfterResumeTurn.inputTokens + costAfterResumeTurn.outputTokens,
     );
     expect(costAfterResumeTurn.inputTokens + costAfterResumeTurn.outputTokens).toBe(
       settledTokens + 110,
     );
+  }, 60_000);
+
+  it("drops late spend callbacks from pre-/new subagents so old usage and cost never leak into a fresh session", async () => {
+    const bigUsage = { inputTokens: 100_000, outputTokens: 20_000 };
+    chat = await openSwarmChat({
+      hasMoneyLimit: true,
+      replies: [
+        { calls: [CHECKOUT] },
+        { text: "Swarm is running." },
+        { text: "Fresh session reply." },
+      ],
+      member: (_request, goal) => ({
+        after: goal,
+        content: `${goal}: checked src/a.js`,
+        usage: bigUsage,
+      }),
+    });
+    workspaceToClean = chat.workspace;
+
+    chat.send("check checkout performance");
+    await chat.until(
+      () => chat!.atWork(FIRST[0]) && chat!.atWork(FIRST[1]) && chat!.status.busy === false,
+    );
+
+    // Release subagent 1 so session 1 accumulates real cost and tokens.
+    chat.release(FIRST[0]);
+    await chat.until(() => (chat!.status.usedTokens ?? 0) >= 120_000 && (chat!.status.usedUsd ?? 0) > 0.02);
+    expect(chat.atWork(FIRST[1]), "second subagent is still running before /new").toBe(true);
+
+    // Reset into a fresh session via /new while subagent 2 from the old session is still in flight.
+    const msgFloor = chat.messages.length;
+    chat.controller.dispatchSlash!("/new");
+    await vi.waitFor(
+      () => {
+        expect(chat!.status.usedTokens).toBe(0);
+        expect(chat!.status.costUsd).toBe(0);
+        expect(chat!.status.usedUsd).toBeUndefined();
+        expect(chat!.messages.length).toBeGreaterThan(msgFloor);
+      },
+      { timeout: 15_000 },
+    );
+
+    // Now release the old pre-/new subagent 2 (worth 120k tokens / >$0.02) and wait for its callbacks to settle.
+    chat.release(FIRST[1]);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+
+    // Fresh session must remain at exact zero — zero leaked tokens or dollars from the pre-/new subagent.
+    expect(chat.status.usedTokens).toBe(0);
+    expect(chat.status.usedUsd).toBeUndefined();
+    expect(chat.status.costUsd).toBe(0);
+    const costAfterLateCallback = await readCostJson(chat);
+    expect(costAfterLateCallback.inputTokens).toBe(0);
+    expect(costAfterLateCallback.outputTokens).toBe(0);
+    expect(costAfterLateCallback.usd ?? 0).toBe(0);
+    expect(costAfterLateCallback.priced).toBe(false);
+
+    // A fresh turn in the new session counts ONLY its own 110 tokens (never the dropped 120k pre-/new subagent).
+    chat.send("hello fresh session");
+    await chat.until(
+      () => chat!.answers().includes("Fresh session reply.") && chat!.status.busy === false,
+    );
+    const costAfterFreshTurn = await readCostJson(chat);
+    expect(costAfterFreshTurn.inputTokens + costAfterFreshTurn.outputTokens).toBe(110);
+    expect(chat.status.usedTokens).toBe(110);
+    expect(chat.status.usedUsd).toBeCloseTo(chat.status.costUsd!, 8);
   }, 60_000);
 });

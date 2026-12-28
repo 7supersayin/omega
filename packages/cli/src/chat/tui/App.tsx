@@ -1758,10 +1758,14 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   // receipt events (the folded society tree; never model prose) while a plan runs; archived into
   // the transcript when the turn settles; rebuilt from PERSISTED receipts on resume.
   const [todoModel, paintTodoModel, liveTodoModel] = useLiveState<TodoModel | undefined>(undefined);
+  const todoBoardStartedAtRef = useRef<number | undefined>(undefined);
   const setTodoModel = (next: TodoModel | undefined | ((previous: TodoModel | undefined) => TodoModel | undefined)): void => {
     const previous = liveTodoModel();
     const value = typeof next === "function" ? next(previous) : next;
-    if (value === undefined && previous !== undefined) retireLiveTaskTreeTodo(controller, previous);
+    if (value === undefined) {
+      todoBoardStartedAtRef.current = undefined;
+      if (previous !== undefined) retireLiveTaskTreeTodo(controller, previous);
+    }
     paintTodoModel(value);
   };
 
@@ -3108,7 +3112,10 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     todoArchiveSettleRef.current = state.turnsSettled;
     const rawCurrent = liveTodoModel();
     if (rawCurrent === undefined || rawCurrent.source !== "live") { return; }
-    const current = syncTodoModelWithJobs(rawCurrent, agentRows.below.current().jobs) ?? rawCurrent;
+    // Never let an external/unrelated right-rail job prematurely archive a still-running background plan.
+    if (rawCurrent.background === true && rawCurrent.steps.some(step => step.state === "running" || step.state === "pending")) return;
+    const activeBoardStartedAt = todoBoardStartedAtRef.current ?? team.boards.message?.startedAt ?? team.boards.ofNewest?.startedAt;
+    const current = syncTodoModelWithJobs(rawCurrent, agentRows.below.current().jobs, { activeBoardStartedAt }) ?? rawCurrent;
     if (current.background === true && current.steps.some(step => step.state === "running" || step.state === "pending")) return;
     dispatch({ type: "system", text: formatTodoArchiveLine(current) });
     setTodoModel(undefined);
@@ -7086,9 +7093,21 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const liveTeamProgressKey = useSyncExternalStore(agentRows.below.subscribe, () =>
     todoModel?.source === "live" ? liveJobsProgressKey(agentRows.below.current().jobs) : "",
   );
+  if (todoModel?.source === "live" && todoBoardStartedAtRef.current === undefined && team.boards.message !== undefined) {
+    todoBoardStartedAtRef.current = team.boards.message.startedAt;
+  }
+  const activeTodoBoardStartedAt =
+    todoModel?.source === "live"
+      ? (todoBoardStartedAtRef.current ?? team.boards.message?.startedAt ?? team.boards.ofNewest?.startedAt)
+      : undefined;
   const liveTodo = useMemo(
-    () => (todoModel?.source === "live" ? syncTodoModelWithJobs(todoModel, agentRows.below.current().jobs) : todoModel),
-    [todoModel, liveTeamProgressKey, agentRows.below],
+    () =>
+      todoModel?.source === "live"
+        ? syncTodoModelWithJobs(todoModel, agentRows.below.current().jobs, {
+            activeBoardStartedAt: activeTodoBoardStartedAt,
+          })
+        : todoModel,
+    [todoModel, liveTeamProgressKey, agentRows.below, activeTodoBoardStartedAt],
   );
   const plan = liveTodo?.source === "live" ? liveTodo : undefined;
   const { inRun: teamOfRun } = team;

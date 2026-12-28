@@ -716,4 +716,62 @@ describe("the numbers of the answer and of the screen", () => {
     expect(neonJobs).toHaveLength(1);
     expect(neonJobs[0]!.endedAt).toBeUndefined();
   });
+
+  it("never drops ended jobs from unrelated boards/groups or equal-timestamp distinct runs", () => {
+    // Two distinct boards (different board.startedAt) with different groups that share the same name:
+    let wishAt = START;
+    const boards = new TeamBoards(() => ({ text: "Make Neon District", at: wishAt }));
+    let seq = 0;
+    const tell = (kind: string, metadata: Record<string, unknown>, runId: string, at: number): void => {
+      seq += 1;
+      boards.event({
+        protocol: "omega-society-tree-event/v0",
+        runId,
+        sequence: seq,
+        timestamp: new Date(at).toISOString(),
+        kind,
+        nodeId: "n1",
+        metadata,
+      } as unknown as SocietyBoardEvent);
+    };
+    boards.messageBegan();
+    tell("agent.task.delegated", { memberId: "m1", subtaskId: "p1", objective: "Physics" }, "run-a", START + 1000);
+    tell("agent.task.delegated", { memberId: "m2", subtaskId: "p2", objective: "Lights" }, "run-a", START + 1200);
+    tell("agent.task.completed", { memberId: "m1", subtaskId: "p1", ok: true, summary: "ok" }, "run-a", START + 2000);
+    tell("agent.task.completed", { memberId: "m2", subtaskId: "p2", ok: true, summary: "ok" }, "run-a", START + 2200);
+    boards.messageEnded("ended", "done");
+
+    // Different board timestamp AND different group id -> unrelated board/group, both must survive.
+    wishAt = START + 5000;
+    boards.messageBegan();
+    tell("agent.task.delegated", { memberId: "m3", subtaskId: "p3", objective: "Audio" }, "run-b", START + 6000);
+    tell("agent.task.delegated", { memberId: "m4", subtaskId: "p4", objective: "HUD" }, "run-b", START + 6200);
+
+    const unrelated = jobsNow(boards, [], START + 7000).jobs.filter((job) => job.kind === "swarm");
+    expect(unrelated).toHaveLength(2);
+
+    // Equal-timestamp distinct runs on the same board timestamp also must both survive.
+    const sameTs = chat("Make Neon District");
+    sameTs.boards.messageBegan();
+    sameTs.parts([
+      ["p1", "Physics"],
+      ["p2", "Lights"],
+    ], { at: START + 1000, runId: "r-eq-1" });
+    sameTs.hand("p1", "Write physics.js", { at: START + 1000, runId: "r-eq-1" });
+    sameTs.hand("p2", "Write lights.js", { at: START + 1000, runId: "r-eq-1" });
+    sameTs.ends("p1", "ok", true, { at: START + 2000, runId: "r-eq-1" });
+    sameTs.ends("p2", "ok", true, { at: START + 2000, runId: "r-eq-1" });
+    sameTs.boards.messageEnded("ended", "done");
+
+    sameTs.boards.messageBegan();
+    sameTs.parts([
+      ["p3", "Audio"],
+      ["p4", "HUD"],
+    ], { at: START + 1000, runId: "r-eq-2" });
+    sameTs.hand("p3", "Write audio.js", { at: START + 1000, runId: "r-eq-2" });
+    sameTs.hand("p4", "Write hud.js", { at: START + 1000, runId: "r-eq-2" });
+
+    const equalJobs = jobsNow(sameTs.boards, [], START + 3000).jobs.filter((job) => job.kind === "swarm");
+    expect(equalJobs).toHaveLength(2);
+  });
 });

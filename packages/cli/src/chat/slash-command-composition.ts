@@ -770,6 +770,7 @@ export function createChatSlashComposition(
       priced: false,
       unpricedTurns: 0,
       unpricedReasons: [],
+      voiceNotCounted: false,
       requests: [],
       cacheReadInputTokens: 0,
       cacheWriteInputTokens: 0,

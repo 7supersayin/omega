@@ -7,6 +7,7 @@
  * same cards, for the message that started them, and never for a later one. A swarm that writes files, a swarm inside a swarm,
  * one that Omega starts without a message of the person, and every swarm of a script or of the line chat hold the answer.
  */
+import path from "node:path";
 import {
   OMEGA_FAN_OUT_MAX_CONCURRENCY,
   type JsonObject,
@@ -86,27 +87,47 @@ function normalizeKeyPart(value: string): string {
   return value.trim().replace(/\s+/gu, " ").toLowerCase();
 }
 
-function swarmCallSignature(input: JsonObject): string {
+function normalizeRolePart(value: string): string {
+  return value.trim().replace(/\s+/gu, " ");
+}
+
+/** Case-sensitive path normalization so distinct files differing only in case never collide on POSIX filesystems. */
+function normalizePathEntry(value: string): string {
+  const trimmed = value.trim().replace(/\\/gu, "/");
+  if (trimmed === "") return "";
+  const normalized = path.posix.normalize(trimmed);
+  return normalized.length > 1 ? normalized.replace(/\/+$/u, "") : normalized;
+}
+
+function normalizePathList(raw: unknown): string[] {
+  const items = typeof raw === "string" ? [raw] : Array.isArray(raw) ? raw : [];
+  return items
+    .filter((entry): entry is string => typeof entry === "string")
+    .map(normalizePathEntry)
+    .filter((entry) => entry !== "")
+    .sort();
+}
+
+export function swarmCallSignature(input: JsonObject): string {
   const lp = (s: string): string => `${s.length}:${s}`;
   const task = normalizeKeyPart(String(ownField(input, "task") ?? ""));
+  const topScope = normalizePathList(ownField(input, "scope"));
   const rawChildren = ownField(input, "children");
   const parts: string[] = [];
   if (Array.isArray(rawChildren)) {
     for (const child of rawChildren) {
       if (child === null || typeof child !== "object" || Array.isArray(child)) continue;
       const goal = normalizeKeyPart(String(ownField(child, "goal") ?? ownField(child, "task") ?? ""));
-      const rawFiles = ownField(child, "files");
-      const files = Array.isArray(rawFiles)
-        ? rawFiles
-            .filter((entry): entry is string => typeof entry === "string")
-            .map((entry) => normalizeKeyPart(entry))
-            .sort()
-        : [];
-      parts.push(`${lp(goal)}#${files.map(lp).join(",")}`);
+      const role = normalizeRolePart(String(ownField(child, "role") ?? ""));
+      const scope = normalizePathList(ownField(child, "scope"));
+      const files = normalizePathList(ownField(child, "files"));
+      parts.push(
+        `${lp(goal)}#${lp(role)}#${scope.length}:${scope.map(lp).join(",")}#${files.length}:${files.map(lp).join(",")}`,
+      );
     }
   }
   parts.sort();
-  return `${lp(task)}|${parts.length}|${parts.join("|")}`;
+  return `${lp(task)}|${topScope.length}:${topScope.map(lp).join(",")}${"|"}${parts.length}|${parts.join("|")}`;
 }
 
 export class SwarmsBeside {
@@ -155,6 +176,7 @@ export class SwarmsBeside {
           wiring !== undefined &&
           chat !== undefined &&
           binding !== undefined &&
+          teamKind !== "foreground" &&
           besideNow() === undefined &&
           currentHelper() === undefined &&
           !insideBackgroundLane() &&

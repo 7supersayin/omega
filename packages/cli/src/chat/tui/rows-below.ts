@@ -7,8 +7,7 @@
  * picture in which a message goes out that was begun after everything had ended.
  */
 import { chooseRows, rowsWanted, type AgentRow, type HeldRows, type RowsAsked } from "./agent-rows.js";
-import { type Job, type JobsNow, sumOf } from "./agent-groups.js";
-import { nameKey } from "./team-names.js";
+import { isSupersededEndedJob, type Job, type JobsNow, sumOf } from "./agent-groups.js";
 
 /** Numbers, words and times change together, this often. */
 export const RENEWED_MS = 1_000;
@@ -221,18 +220,7 @@ export class RowsBelow {
     if (from !== this.#from) this.#changedAt = now;
     // Teams that ended leave the list of what runs with the next message; here they stay until somebody knows of them.
     const there = new Set(from.jobs.map(({ id }) => id));
-    const latestByIdentity = new Map<string, number>();
-    const identityOf = (job: Pick<Job, "kind" | "name">): string => `${job.kind.length}:${job.kind}:${nameKey(job.name)}`;
-    for (const job of from.jobs) {
-      if (job.kind === "command") continue;
-      const key = identityOf(job);
-      const prev = latestByIdentity.get(key);
-      if (prev === undefined || job.startedAt > prev) latestByIdentity.set(key, job.startedAt);
-    }
-    const isSuperseded = (job: Job): boolean => {
-      const newerAt = latestByIdentity.get(identityOf(job));
-      return newerAt !== undefined && newerAt >= job.startedAt;
-    };
+    const isSuperseded = isSupersededEndedJob(from.jobs);
     for (const job of this.#picture.jobs)
       if (
         job.kind !== "command" &&

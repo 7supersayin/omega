@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { bindLiveTaskTreeTodoSource, createLiveTaskTreeTodoReader } from "./todo-feed.js"; import { createLevelFacts } from "./level-facts.js"; import { contextNow, levelChanged, levelWords } from "./bottom-rows.js"; import { JobsForModel } from "./jobs-for-model.js";
 import { haveOwnTemporaryFolder } from "../refused-anyway.js";
 import {
@@ -2170,6 +2171,24 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   let usedTokens = 0; let usedUsd = 0; let hasUnpriced = false;
   interface OpenTurnUsage { tokens: number; usd: number; unpriced: boolean }
   const openTurnAccounts = new Map<ModelCallAccount, OpenTurnUsage>();
+  /** Monotonic counter incremented on /new, /resume, and session reset so late callbacks from prior turns/lanes are dropped. */
+  let sessionGeneration = 0;
+  const activeSpendGeneration = new AsyncLocalStorage<number>();
+  const laneSpendGeneration = new Map<string, number>();
+  const MAX_TRACKED_LANE_GENERATIONS = 512;
+  const rememberLaneGeneration = (taskId: string, generation: number): void => {
+    laneSpendGeneration.delete(taskId);
+    laneSpendGeneration.set(taskId, generation);
+    while (laneSpendGeneration.size > MAX_TRACKED_LANE_GENERATIONS) {
+      const oldest = laneSpendGeneration.keys().next().value;
+      if (oldest === undefined) break;
+      laneSpendGeneration.delete(oldest);
+    }
+  };
+  let advanceSessionGenerationFn: () => void = () => {
+    sessionGeneration += 1;
+    openTurnAccounts.clear();
+  };
   /** One call without a price does not take the rest away: the sum is then the least that it cost. Without any price there is none. */
   const usedMoney = (): Pick<TuiStatus, "usedUsd" | "usedUsdIsPart"> => ({ usedUsd: hasUnpriced && usedUsd === 0 ? undefined : usedUsd, usedUsdIsPart: hasUnpriced });
   /** Canonical footer usage: settled/side session totals (`liveSessionCost`, updated live for subagents/lanes) plus any in-flight foreground turn calls. */
@@ -2211,6 +2230,8 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
     openTurnAccounts.clear();
     usedTokens = inputTokens + outputTokens; usedUsd = usd ?? 0; hasUnpriced = unpricedTurns > 0; // as /cost has them
     handlers?.onStatus({
+      inputTokens,
+      outputTokens,
       costUsd: usd ?? 0,
       costPriced: priced === true,
       usedTokens,
@@ -5268,8 +5289,10 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         // not just detach the UI. Gated on modelTurnActive: `abort` outlives its turn, so an idle or
         // background-lane delegate call must never inherit a stale (possibly already-aborted) signal.
         if (options.headless !== true) delegateSocietyWiring.attachBeside({
-          mayBegin: isPersonsTurn, isSwarmsEndedTurn: () => activeTurnInput === SWARMS_HAVE_ENDED, isLimited: () => tuiHardBudget?.budgetUsd !== undefined, asWorkOf: (chat, work) => callsOfChat(chat, () => besideTheTurns(memory, () => wordsOfChats.atOnePlace(work))), place: wordsOfChats.goesTo,
-          start: async (spec) => { if (backgroundRuntime === undefined) return { ok: false, reason: "starting" }; const started = await backgroundRuntime.startExternalLane(spec); if (started.ok) besideLaunchedEpoch = turnEpoch; return started; }, results: swarmResults,
+          mayBegin: isPersonsTurn, isSwarmsEndedTurn: () => activeTurnInput === SWARMS_HAVE_ENDED, isLimited: () => tuiHardBudget?.budgetUsd !== undefined,
+          asWorkOf: (chat, work) => { const gen = activeSpendGeneration.getStore() ?? sessionGeneration; return activeSpendGeneration.run(gen, () => callsOfChat(chat, () => besideTheTurns(memory, () => wordsOfChats.atOnePlace(work)))); },
+          place: wordsOfChats.goesTo,
+          start: async (spec) => { if (backgroundRuntime === undefined) return { ok: false, reason: "starting" }; const launchGen = sessionGeneration; const started = await backgroundRuntime.startExternalLane({ ...spec, run: (ctx) => activeSpendGeneration.run(launchGen, () => spec.run(ctx)) }); if (started.ok) besideLaunchedEpoch = turnEpoch; return started; }, results: swarmResults,
           level: () => refusedTeamChanges.permissionMode(operatorState.permissionMode), isTrusted: refusedTeamChanges.trust(directoryTrustAutoApprovalGate({ workspaceRoot: options.workspaceRoot, env: options.io.env ?? process.env })),
           keepers: () => [operatorState.approvedToolCalls, ...(readsOfTurn === undefined ? [] : [readsOfTurn.keeper])], reads: () => { const secrets = readsOfTurn?.turnReadEvidence().sensitiveSource; return { hasRead: operatorState.approvedToolCalls.facts.hasRead, ...(secrets === undefined ? {} : { secrets }) }; },
         });
@@ -6955,9 +6978,135 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             usage: sessionCost.usage
           };
         };
+        const createGenerationSessionSpend = (generation: number): ChatSessionSpend => {
+          const isCurrent = (): boolean => generation === sessionGeneration;
+          const rawSpend = createChatSessionSpend({
+            cost: {
+              get inputTokens() { return sessionInputTokens; }, set inputTokens(value) { sessionInputTokens = value; },
+              get outputTokens() { return sessionOutputTokens; }, set outputTokens(value) { sessionOutputTokens = value; },
+              // Each add writes its canonical billed cost here; refreshSessionCost only refreshes the token view.
+              get usd() { return sessionCost.usd; }, set usd(value) { sessionCost.usd = value; },
+              get priced() { return sessionCost.priced; }, set priced(value) { sessionCost.priced = value; },
+              get unpricedTurns() { return sessionCost.unpricedTurns ?? 0; }, set unpricedTurns(value) { sessionCost.unpricedTurns = value; },
+              get unpricedReasons() { return sessionCost.unpricedReasons ?? []; }, set unpricedReasons(value) { sessionCost.unpricedReasons = value; },
+              get voiceNotCounted() { return sessionCost.voiceNotCounted === true; }, set voiceNotCounted(value) { sessionCost.voiceNotCounted = value; },
+              get usage() { return sessionCost.usage; }, set usage(value) { sessionCost.usage = value; },
+              get cacheReadInputTokens() { return sessionCost.cacheReadInputTokens ?? 0; }, set cacheReadInputTokens(value) { sessionCost.cacheReadInputTokens = value; },
+              get cacheWriteInputTokens() { return sessionCost.cacheWriteInputTokens ?? 0; }, set cacheWriteInputTokens(value) { sessionCost.cacheWriteInputTokens = value; },
+              get cacheWrite1hInputTokens() { return sessionCost.cacheWrite1hInputTokens ?? 0; }, set cacheWrite1hInputTokens(value) { sessionCost.cacheWrite1hInputTokens = value; },
+              get cacheSavingsUsd() { return sessionCost.cacheSavingsUsd ?? 0; }, set cacheSavingsUsd(value) { sessionCost.cacheSavingsUsd = value; },
+              get children() { return (sessionCost.children ??= []); }, set children(value) { sessionCost.children = value; },
+            },
+            getModel: () => model,
+            priceUsage: (usage, attribution) => priceChatTurn({
+              providerId: attribution?.providerId ?? activeProviderId,
+              usage,
+              model: attribution?.model ?? model,
+              route: attribution?.route ?? liveProvider?.route, endpoint: attribution === undefined ? overlayVendor() : undefined
+            }),
+            billed: () => sentinel.status, // S2-spend-b: a society checks the sentinel's own billed totals and price
+            ...(sentinelTokenBudget !== undefined ? { tokenBudget: sentinelTokenBudget } : {}),
+            ...(sentinelCostBudgetUsd !== undefined ? { costBudgetUsd: sentinelCostBudgetUsd } : {}),
+            onAdd: () => {
+              if (!isCurrent()) return;
+              refreshSessionCost();
+              const cache = cacheStatusFn();
+              handlers?.onStatus({
+                inputTokens: sessionInputTokens,
+                outputTokens: sessionOutputTokens,
+                costUsd: sessionCost.usd,
+                costPriced: sessionCost.priced,
+                ...usedStatusSnapshot(),
+                ...(cache !== undefined ? {
+                  cacheReadInputTokens: cache.cacheReadInputTokens,
+                  cacheWriteInputTokens: cache.cacheWriteInputTokens,
+                  ...(cache.hitRate !== undefined ? { cacheHitRate: cache.hitRate } : {}),
+                  ...(cache.cacheMissNotice !== undefined ? { cacheMissNotice: cache.cacheMissNotice } : {})
+                } : {})
+              });
+              checkpointUsageFn();
+            },
+          });
+          return {
+            get cost() { return rawSpend.cost; },
+            reserve(estimate) {
+              if (!isCurrent()) {
+                return { estimate: { inputTokens: 0, outputTokens: 0 }, settle() {}, release() {} };
+              }
+              const reservation = rawSpend.reserve(estimate);
+              return {
+                estimate: reservation.estimate,
+                settle(usage, child) {
+                  if (!isCurrent()) { reservation.release(); return; }
+                  reservation.settle(usage, child);
+                },
+                release: reservation.release,
+              };
+            },
+            add(usage, source, child, known) {
+              if (!isCurrent()) return;
+              rawSpend.add(usage, source, child, known);
+            },
+            recordLead(usage) {
+              if (!isCurrent()) return;
+              rawSpend.recordLead(usage);
+            },
+            recordSide(usage, source) {
+              if (!isCurrent()) return;
+              rawSpend.recordSide(usage, source);
+            },
+            recordTurn(usage, requests, fallback) {
+              if (!isCurrent()) return;
+              rawSpend.recordTurn(usage, requests, fallback);
+            },
+            settleTurn(lead, requests, metered) {
+              if (!isCurrent()) return {};
+              return rawSpend.settleTurn(lead, requests, metered);
+            },
+            takePending(onPrice) {
+              if (!isCurrent()) return undefined;
+              return rawSpend.takePending(onPrice);
+            },
+            markPendingBilled() {
+              if (!isCurrent()) return;
+              rawSpend.markPendingBilled();
+            },
+            peekPendingBilled() {
+              if (!isCurrent()) return undefined;
+              return rawSpend.peekPendingBilled();
+            },
+            takeSocietyStops() {
+              if (!isCurrent()) return [];
+              return rawSpend.takeSocietyStops();
+            },
+            blockReason(extra) {
+              if (!isCurrent()) return undefined;
+              return rawSpend.blockReason(extra);
+            },
+            society(societyOptions) {
+              const rawSociety = rawSpend.society(societyOptions);
+              return {
+                ...(rawSociety.add !== undefined
+                  ? { add: (usage, child) => { if (!isCurrent()) return; rawSociety.add!(usage, child); } }
+                  : {}),
+                blockReason: (own) => (isCurrent() ? rawSociety.blockReason(own) : undefined),
+                ...(rawSociety.stopped !== undefined ? { stopped: (reason: string) => { if (!isCurrent()) return; rawSociety.stopped!(reason); } } : {}),
+              };
+            },
+          };
+        };
+        // SOC-S2 — lanes' calls reach the session's tokens as they finish, and the next turn's sentinel reading.
+        let liveSessionSpend = createGenerationSessionSpend(sessionGeneration);
+        advanceSessionGenerationFn = () => {
+          sessionGeneration += 1;
+          openTurnAccounts.clear();
+          liveSessionSpend = createGenerationSessionSpend(sessionGeneration);
+        };
         const applyUsageAccounting = (usage: ChatUsageAccounting | undefined): void => {
+          advanceSessionGenerationFn();
           usageAccountingActive = true; if (usage === undefined) uncountedIn = toldWhySilentIn = undefined; // a new chat, also where none can be saved
           const next = usage ?? zeroChatUsageAccounting();
+          hasSpokenUncounted = next.voiceNotCounted === true;
           sessionInputTokens = next.inputTokens;
           sessionOutputTokens = next.outputTokens;
           sessionCost.inputTokens = next.inputTokens;
@@ -6969,10 +7118,14 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           sessionCost.voiceNotCounted = next.voiceNotCounted === true;
           sessionCost.usage = next.usage;
           sessionCost.children = [];
+          sessionCost.requests = [];
           sessionCost.cacheReadInputTokens = next.cacheReadInputTokens ?? 0;
           sessionCost.cacheWriteInputTokens = next.cacheWriteInputTokens ?? 0;
           sessionCost.cacheWrite1hInputTokens = next.cacheWrite1hInputTokens ?? 0;
           sessionCost.cacheSavingsUsd = next.cacheSavingsUsd ?? 0;
+          delete sessionCost.lastCacheTurn;
+          delete sessionCost.cacheMissNotice;
+          delete sessionCost.lastCacheModel;
           sentinel.seedBaseline({ totalTokens: next.billedTotalTokens, totalCostUsd: next.billedTotalCostUsd, priced: next.priced }); goOnFromUsed(next);
         };
         const resetUsageAccounting = (): void => {
@@ -6988,54 +7141,11 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           const checkpointUsage = currentUsageAccountingFn();
           void postTurnWork.run(() => saveTranscript(checkpointStore, checkpointRecordId, checkpointHistory, checkpointUsage));
         };
-        // SOC-S2 — lanes' calls reach the session's tokens as they finish, and the next turn's sentinel reading.
-        const sessionSpend = createChatSessionSpend({
-          cost: {
-            get inputTokens() { return sessionInputTokens; }, set inputTokens(value) { sessionInputTokens = value; },
-            get outputTokens() { return sessionOutputTokens; }, set outputTokens(value) { sessionOutputTokens = value; },
-            // Each add writes its canonical billed cost here; refreshSessionCost only refreshes the token view.
-            get usd() { return sessionCost.usd; }, set usd(value) { sessionCost.usd = value; },
-            get priced() { return sessionCost.priced; }, set priced(value) { sessionCost.priced = value; },
-            get unpricedTurns() { return sessionCost.unpricedTurns ?? 0; }, set unpricedTurns(value) { sessionCost.unpricedTurns = value; },
-            get unpricedReasons() { return sessionCost.unpricedReasons ?? []; }, set unpricedReasons(value) { sessionCost.unpricedReasons = value; },
-            get voiceNotCounted() { return sessionCost.voiceNotCounted === true; }, set voiceNotCounted(value) { sessionCost.voiceNotCounted = value; },
-            get usage() { return sessionCost.usage; }, set usage(value) { sessionCost.usage = value; },
-            get cacheReadInputTokens() { return sessionCost.cacheReadInputTokens ?? 0; }, set cacheReadInputTokens(value) { sessionCost.cacheReadInputTokens = value; },
-            get cacheWriteInputTokens() { return sessionCost.cacheWriteInputTokens ?? 0; }, set cacheWriteInputTokens(value) { sessionCost.cacheWriteInputTokens = value; },
-            get cacheWrite1hInputTokens() { return sessionCost.cacheWrite1hInputTokens ?? 0; }, set cacheWrite1hInputTokens(value) { sessionCost.cacheWrite1hInputTokens = value; },
-            get cacheSavingsUsd() { return sessionCost.cacheSavingsUsd ?? 0; }, set cacheSavingsUsd(value) { sessionCost.cacheSavingsUsd = value; },
-            get children() { return (sessionCost.children ??= []); }, set children(value) { sessionCost.children = value; },
-          },
-          getModel: () => model,
-          priceUsage: (usage, attribution) => priceChatTurn({
-            providerId: attribution?.providerId ?? activeProviderId,
-            usage,
-            model: attribution?.model ?? model,
-            route: attribution?.route ?? liveProvider?.route, endpoint: attribution === undefined ? overlayVendor() : undefined
-          }),
-          billed: () => sentinel.status, // S2-spend-b: a society checks the sentinel's own billed totals and price
-          ...(sentinelTokenBudget !== undefined ? { tokenBudget: sentinelTokenBudget } : {}),
-          ...(sentinelCostBudgetUsd !== undefined ? { costBudgetUsd: sentinelCostBudgetUsd } : {}),
-          onAdd: () => {
-            refreshSessionCost();
-            const cache = cacheStatusFn();
-            handlers?.onStatus({
-              inputTokens: sessionInputTokens,
-              outputTokens: sessionOutputTokens,
-              costUsd: sessionCost.usd,
-              costPriced: sessionCost.priced,
-              ...usedStatusSnapshot(),
-              ...(cache !== undefined ? {
-                cacheReadInputTokens: cache.cacheReadInputTokens,
-                cacheWriteInputTokens: cache.cacheWriteInputTokens,
-                ...(cache.hitRate !== undefined ? { cacheHitRate: cache.hitRate } : {}),
-                ...(cache.cacheMissNotice !== undefined ? { cacheMissNotice: cache.cacheMissNotice } : {})
-              } : {})
-            });
-            checkpointUsageFn();
-          },
-        });
-        sessionSpendFn = () => sessionSpend;
+        sessionSpendFn = () => {
+          const ambientGen = activeSpendGeneration.getStore();
+          if (ambientGen !== undefined && ambientGen !== sessionGeneration) return undefined;
+          return liveSessionSpend;
+        };
         // GATE-CMP-008 — and FEED it. A budget that is never observed can never trip: this surface
         // constructed a sentinel but called `observe` nowhere, so its status stayed the boot snapshot
         // ("on track · 0 tok · $0.00") for the whole session. Prices the turn with the SAME rate table
@@ -7043,8 +7153,8 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         observeSentinelTurnFn = ({ turn: settledTurn, usage: runUsage, cost, actionSignature, progressed }) => {
           // SOC-S2 — the turn's reading also carries the lanes that finished since the last one.
           let sidePrice: { readonly usd?: number; readonly unpricedReason?: string } = {};
-          const lanes = sessionSpend.takePending((price) => { sidePrice = price; });
-          const stopLine = [formatSocietyBudgetStops(sessionSpend.takeSocietyStops()), tuiHardBudget?.nearLimit({ voiceNotCounted: isVoiceMissing() })].filter((line) => line !== undefined).join("\n") || undefined;
+          const lanes = liveSessionSpend.takePending((price) => { sidePrice = price; });
+          const stopLine = [formatSocietyBudgetStops(liveSessionSpend.takeSocietyStops()), tuiHardBudget?.nearLimit({ voiceNotCounted: isVoiceMissing() })].filter((line) => line !== undefined).join("\n") || undefined;
           // `mergeTurnUsage` keeps the run's own `totalTokens` (Gemini counts thinking tokens there), as the reading
           // without lanes does, and adds the lanes' input and output on top, so a pending lane never makes the
           // sentinel count less than the run alone.
@@ -7109,7 +7219,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         };
 
         const laneReports = new LaneReports(watchTeam, () => backgroundRuntime?.tasks ?? []); const background = await startupStep("starting background task support", createChatBackgroundRuntime({
-          app: omega.app, cards: operatorState.approvedToolCalls.sources, provider: startupProvider, getProvider: sessionProvider, memory, atOnePlace: wordsOfChats.atOnePlace, placeOfLane: wordsOfChats.goesTo, mayReadLane: wordsOfChats.admitsHelper, tools, io: laneRuntimeIo, isTty: true, json: false,
+          app: omega.app, cards: operatorState.approvedToolCalls.sources, provider: startupProvider, getProvider: sessionProvider, memory, atOnePlace: (work) => { const gen = activeSpendGeneration.getStore() ?? sessionGeneration; return activeSpendGeneration.run(gen, () => wordsOfChats.atOnePlace(work)); }, placeOfLane: wordsOfChats.goesTo, mayReadLane: wordsOfChats.admitsHelper, tools, io: laneRuntimeIo, isTty: true, json: false,
           // P0 — a lane's approval opens the SAME overlay a foreground approval does (labelled with the
           // lane). The raw io has no `confirm`, so lanes used to print a gate card to stdout and read
           // stdin underneath Ink. The lane's diff card is discarded: the overlay is the prompt.
@@ -7125,9 +7235,15 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           // GATE-CT-018 — a lane inherits the conversation's declines.
           declinedWritePaths: operatorState.declinedWritePaths,
           getToolCallBudget: () => activeTurnToolCallBudget,
-          onLaneUsage: (usage, child) => sessionSpend.add(usage, "lanes", child), onTeamWatch: watchTeam, showsJobs: options.headless !== true,
+          onLaneUsage: (usage, child) => {
+            const ambientGen = activeSpendGeneration.getStore();
+            if (ambientGen !== undefined && ambientGen !== sessionGeneration) return;
+            const laneGen = child?.id === undefined ? undefined : laneSpendGeneration.get(child.id);
+            if (laneGen !== undefined && laneGen !== sessionGeneration) return;
+            sessionSpendFn()?.add(usage, "lanes", child);
+          }, onTeamWatch: watchTeam, showsJobs: options.headless !== true,
           browserOriginPolicy: toolRuntime.browserOriginPolicy,
-          onTaskStarted: (task) => { laneReports.began(task, commandScopes.current() !== undefined ? "you" : "omega");
+          onTaskStarted: (task) => { rememberLaneGeneration(task.id, activeSpendGeneration.getStore() ?? sessionGeneration); laneReports.began(task, commandScopes.current() !== undefined ? "you" : "omega");
             // Keep the always-on workspace HUD honest as soon as an isolated lane receives its checkout.
             // The startup callback can run before `backgroundRuntime` is assigned, so include the task
             // directly rather than briefly reporting zero lanes.
@@ -7471,7 +7587,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         });
         void liveLivingMemory.refreshDreamHistory();
 
-        forgetStepsTakenBack = () => forgetEpisodes(omega.app.runtime.embodiment?.memory); const composition = createChatSlashComposition({ sayAtOnce: (line) => { if (stopped || handlers === undefined) return false; handlers.onMessage({ id: `notes-taken-${createIdentifierSuffix()}`, role: "system", text: line }); return true; }, anotherChat: () => { chatNumber += 1; wordsOfChats.anotherChat(); forgetEpisodes(omega.app.runtime.embodiment?.memory); }, chatOpened: wordsOfChats.chatOpened, savesRewound: () => !isReplacing, chatBranched: (from) => filesRead.branchedFrom(from), onChatDeleted: () => { goalCheckpointMeta = { filesChanged: [], stepsCompleted: 0 }; unfinishedTurn.wipe(); besideChat.forget(); for (const wipe of teamWipes) wipe(); }, forgetResults: (sessionId, deletedAt) => { filesRead.forget(sessionId); settledLanes.forget(sessionId, deletedAt); swarmResults.forget(sessionId, deletedAt); swarm.forget(sessionId); jobsForModel.forget(sessionId, deletedAt); runActivityLedger.forgetRequests(sessionId); replacedMessages.forget(); }, goalRun: goalLoop, forgottenRecords, getSocietyAuto: () => societyAutoMode, getHardBudget: () => tuiHardBudget, personTypes: () => true,
+        forgetStepsTakenBack = () => forgetEpisodes(omega.app.runtime.embodiment?.memory); const composition = createChatSlashComposition({ sayAtOnce: (line) => { if (stopped || handlers === undefined) return false; handlers.onMessage({ id: `notes-taken-${createIdentifierSuffix()}`, role: "system", text: line }); return true; }, anotherChat: () => { advanceSessionGenerationFn(); chatNumber += 1; wordsOfChats.anotherChat(); forgetEpisodes(omega.app.runtime.embodiment?.memory); }, chatOpened: wordsOfChats.chatOpened, savesRewound: () => !isReplacing, chatBranched: (from) => filesRead.branchedFrom(from), onChatDeleted: () => { goalCheckpointMeta = { filesChanged: [], stepsCompleted: 0 }; unfinishedTurn.wipe(); besideChat.forget(); for (const wipe of teamWipes) wipe(); }, forgetResults: (sessionId, deletedAt) => { filesRead.forget(sessionId); settledLanes.forget(sessionId, deletedAt); swarmResults.forget(sessionId, deletedAt); swarm.forget(sessionId); jobsForModel.forget(sessionId, deletedAt); runActivityLedger.forgetRequests(sessionId); replacedMessages.forget(); }, goalRun: goalLoop, forgottenRecords, getSocietyAuto: () => societyAutoMode, getHardBudget: () => tuiHardBudget, personTypes: () => true,
           args: options.args, cfgArgs, io: captureIo, promptIo: captureIo, json: false, isTty: true,
           // `/review --independent`: the fresh-context reviewer is not part of this build. The flag says so
           // and queues a normal review in this conversation. Its runner is ../independent-review-live.ts; to
@@ -9258,6 +9374,8 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       // `ownsTurn()` before settling anything — a stale (interrupted/superseded) turn stands down.
       turnEpoch += 1;
       const epoch = turnEpoch;
+      const turnSessionGeneration = sessionGeneration;
+      const turnSessionSpend = sessionSpendFn();
       turnOrchestrationConsent = { epoch, requested: orchestrationRequested || (operatorTurn && !pastedMessages.has(text) && helpersRequested(text)), text: routeText };
       swarm.messageBegan(operatorTurn ? text : "", currentSessionId());
       const ownsTurn = (): boolean => epoch === turnEpoch;
@@ -9356,13 +9474,19 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         (call) => {
           const source = turnUsage.source ?? "lead";
           countTurnRequest(turnUsage.requests, source, call.usage);
-          turnLedgerCalls.push({ call, source }); noteUsed(call, openTurn);
+          turnLedgerCalls.push({ call, source });
+          if (sessionGeneration === turnSessionGeneration) noteUsed(call, openTurn);
         },
-        (call) => { turnLedgerCalls.push({ call }); if (liveSessionCost === undefined) noteUsed(call); },
+        (call) => {
+          turnLedgerCalls.push({ call });
+          if (liveSessionCost === undefined && sessionGeneration === turnSessionGeneration) noteUsed(call);
+        },
       );
       openTurnAccounts.set(turnCalls, openTurn);
       const publishTurnRequests = (): void => {
-        if (liveSessionCost !== undefined) liveSessionCost.requests = requestLedgerFromCalls(turnLedgerCalls);
+        if (liveSessionCost !== undefined && sessionGeneration === turnSessionGeneration) {
+          liveSessionCost.requests = requestLedgerFromCalls(turnLedgerCalls);
+        }
       };
       // Adds the turn to the session once. A call that finishes after this goes to the session on its own.
       const settleTurnCalls = (): { readonly usage: NonNullable<RunOutput["usage"]>; readonly cost: ModelCallsCost } | undefined => {
@@ -9371,10 +9495,11 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         turnUsageRecorded = true;
         turnCalls.close();
         openTurnAccounts.delete(turnCalls);
+        if (sessionGeneration !== turnSessionGeneration) return undefined;
         const cost = priceModelCalls(turnCalls.calls);
         sessionInputTokens += usage.inputTokens ?? 0;
         sessionOutputTokens += usage.outputTokens ?? 0;
-        sessionSpendFn()?.recordTurn(usage, turnUsage.requests, turnUsage.source ?? "lead");
+        turnSessionSpend?.recordTurn(usage, turnUsage.requests, turnUsage.source ?? "lead");
         refreshSessionCostFn(usage, cost);
         publishTurnRequests();
         const cache = cacheStatusFn();
@@ -10018,7 +10143,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
                   // on every live turn spends the shared tool budget before evidence can be opened.
                   minimumIndependentMembers: 1,
                   ...(elasticMemberRunner !== undefined ? { memberRunner: elasticMemberRunner } : {}),
-                  ...(sessionSpendFn() !== undefined ? { spend: sessionSpendFn()!.society({ live: true, childPrefix: `foreground:${turn}` }) } : {}),
+                  ...(turnSessionSpend !== undefined ? { spend: turnSessionSpend.society({ live: true, childPrefix: `foreground:${turn}` }) } : {}),
                   onTreeModel: onSocietyTreeThrottled,
                   onEvent: (event) => { onElasticStreamEvent(event); onSocietyEvent(event); }, onTasks: (tasks) => h.onTeamWatch?.({ kind: "tasks", at: Date.now(), runId: onElasticStreamEvent.runId, tasks }),
                 }).finally(() => { teamOver();
@@ -10041,7 +10166,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
               ...(mentionSandbox !== undefined ? { verifyNode: createExecutionVerifier(mentionSandbox, { env: options.io.env ?? process.env }) } : {}),
               ...(societyMemberRunner !== undefined ? { workerExecutor: societyMemberRunner } : {}),
               ...(societyBudget !== undefined ? { budget: societyBudget } : {}), ...(societyMemberCopies ? { memberCopies: true, workspaceRoot: options.workspaceRoot, ...(scheduleMonitorConfirm !== undefined ? { confirmMemberCopies: refusedTeamChanges.watch(scheduleMonitorConfirm) } : {}) } : {}),
-              ...(sessionSpendFn() !== undefined ? { spend: sessionSpendFn()!.society({ live: true, childPrefix: `foreground:${turn}` }) } : {}),
+              ...(turnSessionSpend !== undefined ? { spend: turnSessionSpend.society({ live: true, childPrefix: `foreground:${turn}` }) } : {}),
               control: societyControl,
               onStreamEvent: onSocietyStreamEvent,
               // v2/L2 cost opt-out — `OMEGA_SOCIETY_ROSTER_SEED=0` or `--no-society-roster-seed` disables the roster
@@ -12785,9 +12910,13 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           if (!turnUsageRecorded) {
             turnUsageRecorded = true;
             openTurnAccounts.delete(turnCalls);
-            addUnsettledTurn(sessionSpendFn(), turnCalls, turnUsage.source);
-            if (turnCalls.calls.length > 0) publishTurnRequests();
-            else handlers?.onStatus(usedStatusSnapshot());
+            if (sessionGeneration === turnSessionGeneration) {
+              addUnsettledTurn(turnSessionSpend, turnCalls, turnUsage.source);
+              if (turnCalls.calls.length > 0) publishTurnRequests();
+              else handlers?.onStatus(usedStatusSnapshot());
+            } else {
+              turnCalls.close();
+            }
           } else {
             openTurnAccounts.delete(turnCalls);
           }
@@ -12795,7 +12924,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           // claimed the shared state — must NOT finalize the successor's stream, flip the HUD to
           // ready, or emit the settle frame that drains the queue. The catch above swallowed any
           // error, so standing down here discards nothing. What it cost is saved: the save at the stop came before the sum.
-          if (!ownsTurn()) { checkpointUsageFn(); return; }
+          if (!ownsTurn()) { if (sessionGeneration === turnSessionGeneration) checkpointUsageFn(); return; }
           if (autoModelSelection !== undefined && !signal.aborted && rulesRefusedErrorIn(turnError) === undefined) { // not sent: no answer to judge
             const outcome = classifyAutoModelOutcome({
               ...(turnVerifyVerdict !== undefined ? { verifyVerdict: turnVerifyVerdict } : {}),

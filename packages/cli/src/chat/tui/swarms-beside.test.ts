@@ -4,6 +4,7 @@
  */
 import type { ToolResult } from "@omega/core";
 import { afterEach, describe, expect, it } from "vitest";
+import { swarmCallSignature } from "../swarm-beside.js";
 import { openSwarmChat, type SwarmChat, swarmCall, textOf } from "./swarm-chat.test-helper.js";
 import { sumOf } from "./agent-groups.js";
 import { RowsBelow } from "./rows-below.js";
@@ -277,5 +278,96 @@ describe("swarms beside the chat", () => {
     expect(chat.model.agents).toHaveLength(2);
     expect(chat.jobs().filter((job) => job.kind === "swarm")).toHaveLength(1);
     expect(below.current().jobs.filter((job) => job.kind === "swarm")).toHaveLength(1);
+  }, 60_000);
+
+  it("distinguishes swarmCallSignature by role, scope, and case-sensitive normalized files", () => {
+    const base = {
+      task: "update modules",
+      children: [{ goal: "edit entry", role: "implement", scope: ["src/App.ts"], files: ["src/App.ts"] }],
+    };
+    // Equivalent normalized file/scope paths match:
+    expect(
+      swarmCallSignature({
+        task: "  Update   Modules ",
+        children: [{ goal: "Edit entry", role: "implement", scope: ["./src//App.ts"], files: ["src\\App.ts"] }],
+      }),
+    ).toBe(swarmCallSignature(base));
+    // Case-sensitive files never collide on POSIX filesystems:
+    expect(
+      swarmCallSignature({
+        task: "update modules",
+        children: [{ goal: "edit entry", role: "implement", scope: ["src/App.ts"], files: ["src/app.ts"] }],
+      }),
+    ).not.toBe(swarmCallSignature(base));
+    // Distinct scope (including case-only differences) never collides:
+    expect(
+      swarmCallSignature({
+        task: "update modules",
+        children: [{ goal: "edit entry", role: "implement", scope: ["src/Other.ts"], files: ["src/App.ts"] }],
+      }),
+    ).not.toBe(swarmCallSignature(base));
+    expect(
+      swarmCallSignature({
+        task: "update modules",
+        children: [{ goal: "edit entry", role: "implement", scope: ["src/app.ts"], files: ["src/App.ts"] }],
+      }),
+    ).not.toBe(swarmCallSignature(base));
+    // Distinct role never collides:
+    expect(
+      swarmCallSignature({
+        task: "update modules",
+        children: [{ goal: "edit entry", role: "fix", scope: ["src/App.ts"], files: ["src/App.ts"] }],
+      }),
+    ).not.toBe(swarmCallSignature(base));
+    expect(
+      swarmCallSignature({
+        task: "update modules",
+        children: [{ goal: "edit entry", role: "explore", scope: ["src/App.ts"], files: ["src/App.ts"] }],
+      }),
+    ).not.toBe(swarmCallSignature(base));
+  });
+
+  it("does not replay a cached swarm result when the follow-up turn changes scope or role", async () => {
+    const differentScopeCall = {
+      id: "call-2",
+      name: "delegate_to_society",
+      arguments: {
+        task: "make the checkout fast",
+        children: [
+          {
+            id: "call-2-part-1",
+            goal: "read cart.js",
+            role: "review",
+            independent: true,
+            scope: ["src/Cart.js"],
+            successCriterion: 'The file listing holds exactly "a.js"',
+          },
+          {
+            id: "call-2-part-2",
+            goal: "read tax.js",
+            role: "review",
+            independent: true,
+            scope: ["src/Tax.js"],
+            successCriterion: 'The file listing holds exactly "a.js"',
+          },
+        ],
+      },
+    };
+    chat = await openSwarmChat({
+      replies: [
+        { calls: [CHECKOUT] },
+        { text: "Started checkout swarm." },
+        // Follow-up turn uses the same task and goals, but different role + scope: must execute, not replay!
+        { calls: [differentScopeCall] },
+        { text: "Second distinct swarm finished." },
+      ],
+    });
+    chat.send(ASK);
+    await chat.until(() => work([...FIRST]) && chat!.status.busy === false);
+    chat.release(...FIRST);
+    await chat.until(() => chat!.answers().includes("Second distinct swarm finished.") && chat!.status.busy === false);
+
+    // Both swarms ran: 2 initial agents + 2 distinct follow-up agents = 4 agent calls total.
+    expect(chat.model.agents).toHaveLength(4);
   }, 60_000);
 });
