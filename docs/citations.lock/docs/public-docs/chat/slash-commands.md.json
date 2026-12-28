@@ -31,7 +31,7 @@
       "packages/cli/src/chat/tui/App.tsx:2780-2781": [{ "text": "const archiveBackground = todo !== undefined && previous?.background === true && !previous.steps.some(step => step.state === \"running\" || step.state === \"pending\");", "sha": "02ced158368f" }],
       "packages/cli/src/chat/tui/App.tsx:3870-3875": [{ "text": "});", "sha": "c8a5835d828f" }],
       "packages/cli/src/chat/tui/App.tsx:4859-4864": [{ "text": "try {", "sha": "1df0123c4e6a" }],
-      "packages/cli/src/chat/tui/App.tsx:7881-7928": [{ "text": "if (sentAtTrust.current !== undefined && !liveInput().startsWith(sentAtTrust.current)) { sentAtTrust.current = undefined; }", "sha": "e0ea5492f768" }],
+      "packages/cli/src/chat/tui/App.tsx:7898-7945": [{ "text": "if (sentAtTrust.current !== undefined && !liveInput().startsWith(sentAtTrust.current)) { sentAtTrust.current = undefined; }", "sha": "e0ea5492f768" }],
       "packages/cli/src/chat/tui/command-search.ts:35-59": [{ "text": "function commandSearchTier(q: string, command: TuiSlashCommandInfo): number | undefined {", "sha": "4356d9dfe1d0" }],
       "packages/cli/src/chat/tui/components/ApiKeyOverlay.tsx:115-191": [{ "text": "/**", "sha": "8c71aff7bd51" }],
       "packages/cli/src/chat/tui/components/CommandPalette.tsx:21-23": [{ "text": "export function paletteRowsIn(rows: number | undefined): number {", "sha": "3353b2fb8991" }],
@@ -73,7 +73,7 @@
       "packages/cli/src/connect/local-server-probe.ts:275-280": [{ "text": "export function localServerStatusText(probe: LocalServerProbeResult): string {", "sha": "c2942cf707c8" }],
       "packages/cli/src/connect/local-server-probe.ts:295-329": [{ "text": "export function chooseLocalServerModel(", "sha": "716111c6231f" }],
       "packages/cli/src/connect/vendor-argument.ts:191": [{ "text": "export const API_KEY_VENDORS: readonly ConnectVendor[] = CONNECT_VENDORS.filter((vendor) => VENDOR_PROFILES[vendor].keyless !== true);", "sha": "21330b8599dd" }],
-      "packages/cli/src/setup-command.ts:540-599": [{ "text": "async function saveLocalServerChoice(", "sha": "db31c1f1d642" }]
+      "packages/cli/src/setup-command.ts:541-600": [{ "text": "async function saveLocalServerChoice(", "sha": "db31c1f1d642" }]
     }
   }
 }
