@@ -17,8 +17,10 @@ import {
   type StudioRouteMethod,
 } from "./route.js";
 
+/** What kind of caller sent a request. Only `user` is a person. */
 export type SwarmPrincipalKind = "user" | "token" | "service" | "channel" | "dispatch" | "worker";
 
+/** The caller of a request, with the tenant and the roles that the server knows it by. */
 export interface SwarmPrincipal {
   readonly id: string;
   /** Only `user` is a person. A shared serve token does not say who holds it, so it is not one. */
@@ -36,6 +38,7 @@ export interface SwarmResourceOwner {
   readonly orgId?: string;
 }
 
+/** The request to decide on. Its `owner` comes from the server, never from the request itself. */
 export interface SwarmRouteRequest {
   readonly method: string;
   /** The path as the server decides on it: normalized, percent-encoded segments, an optional query. */
@@ -69,6 +72,7 @@ export type SwarmRouteSurface =
   | "mcp"
   | "channel";
 
+/** What one route asks of its caller. */
 export interface SwarmRouteRule {
   readonly method: StudioRouteMethod;
   readonly path: string;
@@ -618,6 +622,7 @@ const literalFirst = [...ENTRIES.keys()].sort(
 );
 const COMPILED = compileStudioRoutes(literalFirst);
 
+/** Why a request was refused. */
 export type SwarmDenialCode =
   | "unauthenticated"
   | "tenant_mismatch"
@@ -628,6 +633,7 @@ export type SwarmDenialCode =
   | "missing_scope"
   | "invalid_request";
 
+/** The decision on a request: why it is allowed, or the answer to refuse it with. */
 export type SwarmAuthorizationResult =
   | {
       readonly allowed: true;
@@ -651,6 +657,7 @@ export type SwarmAuthorizationResult =
       readonly authorizations: readonly OmegaOperationAuthorization[];
     };
 
+/** Settings of {@link authorizeSwarmRouteRequest}. */
 export interface AuthorizeSwarmRouteOptions {
   /** Replaces SWARM_ACCESS_POLICY. Its `defaultDecision` is ignored: what no grant covers is denied. */
   readonly policy?: OmegaAccessPolicy;

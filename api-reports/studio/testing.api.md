@@ -326,7 +326,7 @@ class LegacyStudioRuns {
     readonly location: string;
 }
 
-// @public (undocumented)
+// @public
 interface LockedSwarmPermissionProfile {
     // (undocumented)
     readonly allowedTools?: readonly string[];
@@ -3830,7 +3830,7 @@ interface StudioStoreVolume {
     readonly ino: number;
 }
 
-// @public (undocumented)
+// @public
 interface StudioSwarmAccess {
     readonly owner: SwarmResourceOwner;
     readonly policy?: OmegaAccessPolicy;
@@ -4127,7 +4127,7 @@ type StudioWriteReservation = {
     readonly fence?: number;
 };
 
-// @public (undocumented)
+// @public
 interface SwarmApprovalActor {
     // (undocumented)
     readonly claimedKind?: string;
@@ -4237,7 +4237,7 @@ interface SwarmApprovalGroup {
     readonly workerIds: readonly string[];
 }
 
-// @public (undocumented)
+// @public
 class SwarmApprovalInbox {
     constructor(options?: SwarmApprovalInboxOptions);
     // (undocumented)
@@ -4330,7 +4330,7 @@ class SwarmApprovalInbox {
     verifyRuleChain(swarmId: string): boolean;
 }
 
-// @public (undocumented)
+// @public
 interface SwarmApprovalInboxOptions {
     // (undocumented)
     readonly clock?: () => number | Date;
@@ -4386,7 +4386,7 @@ interface SwarmApprovalQuery {
     readonly workerId?: string;
 }
 
-// @public (undocumented)
+// @public
 interface SwarmApprovalRecord {
     // (undocumented)
     readonly expiresAt: string;
@@ -4416,7 +4416,7 @@ interface SwarmApprovalRecord {
     readonly workerId: string;
 }
 
-// @public (undocumented)
+// @public
 interface SwarmApprovalRequest {
     // (undocumented)
     readonly [key: string]: unknown;
@@ -4525,7 +4525,7 @@ interface SwarmApprovalRule {
 // @public (undocumented)
 type SwarmApprovalStatus = "pending" | "approved" | "denied";
 
-// @public (undocumented)
+// @public
 interface SwarmPrincipal {
     // (undocumented)
     readonly id: string;
@@ -4539,7 +4539,7 @@ interface SwarmPrincipal {
     readonly tenantId: string;
 }
 
-// @public (undocumented)
+// @public
 type SwarmPrincipalKind = "user" | "token" | "service" | "channel" | "dispatch" | "worker";
 
 // @public

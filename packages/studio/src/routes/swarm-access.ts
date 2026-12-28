@@ -23,6 +23,7 @@ export interface StudioSwarmCaller {
   readonly user?: ServeAuthUser;
 }
 
+/** Turns role checks on for a Studio server (`StudioServerOptions.swarmAccess`): who a caller is, and whose server this is. */
 export interface StudioSwarmAccess {
   /** The caller with their roles; undefined refuses the request with 401. */
   readonly principalOf: (
