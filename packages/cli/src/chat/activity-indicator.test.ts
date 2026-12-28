@@ -8,6 +8,9 @@ import {
   terminalWrapsOnNarrow
 } from "./activity-indicator.js";
 
+/** A terminal that can redraw a line, whatever terminal the tests run in: TERM=dumb gets no activity line. */
+const TERMINAL = { ...process.env, TERM: "xterm-256color" };
+
 function capture(): { readonly stdout: { write(value: string): boolean }; readonly text: () => string } {
   const chunks: string[] = [];
   return {
@@ -192,7 +195,7 @@ describe("chat activity indicator", () => {
     const out = capture();
     let clock = 10_000;
     const indicator = createChatActivityIndicator({
-      io: { stdout: out.stdout },
+      io: { stdout: out.stdout, env: TERMINAL },
       enabled: true,
       label: "thinking fixture",
       hint: "Ctrl-C to interrupt",
@@ -214,7 +217,7 @@ describe("chat activity indicator", () => {
     const mask = new OutputMaskStream({ always: [], triggers: [], gated: () => [], placeholder: "[redacted]", candidateRuns: true });
     let screen = "";
     const indicator = createChatActivityIndicator({
-      io: { stdout: { write: (text: string) => { screen += mask.push(text); return true; } } },
+      io: { stdout: { write: (text: string) => { screen += mask.push(text); return true; } }, env: TERMINAL },
       enabled: true,
       label: "starting omega chat"
     });

@@ -34,7 +34,7 @@ describe("chat-command components", () => {
 
   it("routes the premium TUI only for explicit or eligible interactive sessions", () => {
     expect(shouldRouteToChatTui(["--tui", "--json"], { stdout }, false)).toBe(true);
-    expect(shouldRouteToChatTui([], {}, true)).toBe(true);
+    expect(shouldRouteToChatTui([], { env: { TERM: "xterm-256color" } }, true)).toBe(true);
     expect(shouldRouteToChatTui(["--classic"], {}, true)).toBe(false);
     expect(shouldRouteToChatTui(["--json"], {}, true)).toBe(false);
     expect(shouldRouteToChatTui([], { stdout }, true)).toBe(false);
