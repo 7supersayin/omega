@@ -1056,9 +1056,9 @@ function replacedServer(earlier: McpServerEntry | undefined, saved: McpServerEnt
   const gone = (label: string, had: Readonly<Record<string, string>> = {}, has: Readonly<Record<string, string>> = {}): string[] =>
     Object.keys(had).filter((key) => !Object.hasOwn(has, key)).map((key) => `${label} ${key}`);
   const saidElsewhere = new Set(["name", "command", "args", "url", "transport", "env", "headers", "enabled"]);
-  const { url, command, args } = shownServer(earlier);
+  const shown = shownServer(earlier);
   return {
-    target: url ?? consentCommandLine(command ?? "?", args ?? []),
+    target: ownField(shown, "url") ?? consentCommandLine(ownField(shown, "command") ?? "?", ownField(shown, "args") ?? []),
     noLongerSet: [
       ...gone("env", earlier.env, saved.env),
       ...gone("header", earlier.headers, saved.headers),

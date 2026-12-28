@@ -43,7 +43,7 @@ import { StudioReviewerNotes } from "../content-lane/reviewer-notes.js";
  * tool of one is marked, and core's `validateAgainstSchema` leaves them out of a marked schema, also in a stored copy.
  */
 function reviewedSchemaOf(tool: ToolDefinition | undefined): ToolDefinition["inputSchema"] | undefined {
-  return tool?.annotations?.provenance?.kind === "mcp" ? { ...tool.inputSchema, "x-omega-patterns": "server" } : tool?.inputSchema;
+  return tool !== undefined && ownField(ownField(ownField(tool, "annotations") ?? {}, "provenance") ?? {}, "kind") === "mcp" ? { ...tool.inputSchema, "x-omega-patterns": "server" } : tool?.inputSchema;
 }
 
 /** What Studio passes a run beyond core's options: how the attempt asks a person about tool calls. */
@@ -283,3 +283,6 @@ function runWithApp(
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { withHelperOwner, type StudioHelperOwner } from "../subagents/running-helpers.js";
+
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { ownField } from "../own-fields.js";
