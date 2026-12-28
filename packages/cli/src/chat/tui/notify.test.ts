@@ -18,8 +18,8 @@ describe("notify escape builders", () => {
     const evil = `x${ESC}]0;pwned${BEL}y`;
     expect(osc9(evil)).toBe(`${ESC}]9;x ]0;pwned y${BEL}`); // control chars → spaces
     const zw = "Omega (physics\u200b\u200c\u200d\ufeff) needs approval";
-    expect(osc9(zw)).not.toMatch(/[\u200b-\u200d\ufeff]/u);
-    expect(setTitle(zw)).not.toMatch(/[\u200b-\u200d\ufeff]/u);
+    expect(osc9(zw)).toBe(`${ESC}]9;Omega (physics) needs approval${BEL}`);
+    expect(setTitle(zw)).toBe(`${ESC}]0;Omega (physics) needs approval${BEL}`);
   });
 });
 

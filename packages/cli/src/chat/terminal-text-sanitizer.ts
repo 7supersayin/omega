@@ -71,8 +71,11 @@ const TERMINAL_UNSAFE_TEXT_PATTERN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u
 /** Quick guard so clean text (the overwhelmingly common case) costs one regex test and no rewrite. */
 const NEEDS_SANITIZING_PATTERN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u;
 
-/** OSC payloads are single-line and must not contain any control, bidi, zero-width format, or Unicode line separator. */
-const OSC_PAYLOAD_UNSAFE_PATTERN = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/gu;
+/** Single-line control, bidi, and Unicode line-separator characters replaced with spaces. */
+const OSC_PAYLOAD_UNSAFE_PATTERN = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
+
+/** Zero-width format characters (ZWSP, ZWNJ, ZWJ, BOM) additionally stripped from OSC payloads. */
+const OSC_ZERO_WIDTH_PATTERN = /[\u200b-\u200d\ufeff]/gu;
 
 /** Characters JSON.stringify leaves literal but which can affect a terminal or reorder displayed JSON. */
 const JSON_TERMINAL_UNSAFE_PATTERN = /[\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
@@ -98,14 +101,26 @@ export function replaceControlCharsWithSpaces(text: string): string {
 }
 
 /**
+ * Sanitize text for OSC payloads (OSC-9 notifications and OSC-0 window/tab titles): replaces every
+ * control, bidi, and Unicode line-separator character with a space and strips zero-width format
+ * characters (ZWSP, ZWNJ, ZWJ, BOM) so invisible characters cannot be smuggled into OSC payloads.
+ */
+export function sanitizeOscPayloadText(text: string): string {
+  return regExpReplace(
+    regExpReplace(text, OSC_PAYLOAD_UNSAFE_PATTERN, " "),
+    OSC_ZERO_WIDTH_PATTERN,
+    "",
+  );
+}
+
+/**
  * A name of a model or backend, from settings, a flag or the environment, as plain text on one line. A name without control
  * characters stays as it is, byte for byte. One that holds nothing else becomes `?`, so that no other name takes its place.
  */
 export function plainNameText(name: string): string {
   const clean = sanitizeExternalTerminalText(name);
-  const flat = replaceControlCharsWithSpaces(clean);
-  if (flat === name) return name;
-  return flat.trim() || "?";
+  if (clean === name && !name.includes("\n") && !name.includes("\t")) return name;
+  return replaceControlCharsWithSpaces(clean).trim() || "?";
 }
 
 /**
