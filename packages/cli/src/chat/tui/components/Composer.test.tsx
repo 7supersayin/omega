@@ -1386,6 +1386,54 @@ describe("Composer — keys that arrive in one read, before the list for them is
     expect(view.onSubmit).not.toHaveBeenCalled();
   });
 
+  it("the file list: of a folder that was cut the typed start is asked for, and Enter takes the file behind the cut", async () => {
+    const asked: string[] = [];
+    const file = (name: string) => ({ name, kind: "file" as const });
+    const listPathEntries = async (dir: string, start = "") => {
+      asked.push(`${dir} ${start}`);
+      return start === ""
+        ? Object.assign([file("alpha.ts"), file("zero.ts")], { isCut: true as const })
+        : [file("zebra.ts"), file("zero.ts")].filter(({ name }) => name.startsWith(start));
+    };
+    const view = mount({ listPathEntries });
+    view.stdin.write("see @big/");
+    await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("alpha.ts"));
+    view.stdin.write("z");
+    await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("zebra.ts"));
+    view.stdin.write("e");
+    await pause(30);
+    view.stdin.write("b");
+    await pause(30);
+    // What came for "z" was whole: it is not asked again for "ze" and "zeb".
+    expect(asked).toEqual(["big ", "big z"]);
+    view.stdin.write("\t");
+    await vi.waitFor(() => expect(view.draft()).toBe("see @big/zebra.ts "));
+  });
+
+  it("the file list: letters taken back in a folder that was cut ask for the shorter start", async () => {
+    const asked: string[] = [];
+    const listPathEntries = async (dir: string, start = "") => {
+      asked.push(start);
+      return start === ""
+        ? Object.assign([{ name: "alpha.ts", kind: "file" as const }], { isCut: true as const })
+        : [{ name: `${start}-found.ts`, kind: "file" as const }];
+    };
+    const view = mount({ listPathEntries });
+    view.stdin.write("see @big/z");
+    await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("z-found.ts"));
+    view.stdin.write("\x7f");
+    await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("alpha.ts"));
+    expect(asked).toEqual(["", "z", ""]);
+  });
+
+  it("the file list: a folder that fits is asked for once", async () => {
+    const listPathEntries = vi.fn(async () => [{ name: "main.ts", kind: "file" as const }]);
+    const view = mount({ listPathEntries });
+    for (const key of ["see @src/", "m", "a", "\x7f", "a"]) { view.stdin.write(key); await pause(30); }
+    await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("main.ts"));
+    expect(listPathEntries).toHaveBeenCalledTimes(1);
+  });
+
   it("the file list: Tab for a folder that is not read yet says so", async () => {
     const { listPathEntries } = heldFolder();
     const view = mount({ listPathEntries });

@@ -11,6 +11,6 @@ export function projectFilesLater(...given: Parameters<typeof chatProjectFiles>)
   };
   return {
     findPaths: async (...asked) => (await there()).findPaths(...asked),
-    listPathEntries: async (folder) => (await there()).listPathEntries(folder),
+    listPathEntries: async (...asked) => (await there()).listPathEntries(...asked),
   };
 }

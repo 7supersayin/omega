@@ -61,6 +61,7 @@ import {
   completeSkillMentions, mentionInMessage,
   searchedPath,
   splitMentionPath,
+  type ChatCompletionFolder,
   type ChatCompletionListPathEntries,
   type ChatCompletionPathEntry
 } from "../../input-completion.js"; import { QUESTION_NEW_MS } from "../question-times.js"; import { draftOnScreen, nameOnScreen } from "../../terminal-text-sanitizer.js"; import { keysHidden, LOOKS_LIKE_A_KEY, withHiddenKeys } from "../../hidden-keys.js"; import type { FoundPaths, ProjectFiles } from "../../project-files.js";
@@ -1319,7 +1320,7 @@ export const Composer = memo(function Composer({
   const [mentionDismissed, setMentionDismissed, liveMentionDismissed] = useLiveState(false);
   // The entries of ONE directory. They answer for that directory only: the draft may already name another.
   // A directory that cannot be read, or not in time, has none. Another `dir`, or `undefined`: not read yet.
-  const [pathListing, setPathListing, livePathListing] = useLiveState<{ readonly dir: string; readonly entries: readonly ChatCompletionPathEntry[] } | undefined>(undefined);
+  const [pathListing, setPathListing, livePathListing] = useLiveState<{ readonly dir: string; readonly start: string; readonly entries: ChatCompletionFolder } | undefined>(undefined);
   /** What the search through the project has found, and for which letters. */
   const [foundPaths, setFoundPaths, liveFoundPaths] = useLiveState<(FoundPaths & { readonly asked: string }) | undefined>(undefined);
   const [inputCostPreview, setInputCostPreview] = useState<ChatInputCostPreview | undefined>(undefined);
@@ -1512,6 +1513,19 @@ export const Composer = memo(function Composer({
   const mentionDir = mention !== undefined && mention.completable
     ? splitMentionPath(mention.path).dir
     : undefined;
+  /**
+   * With which start of a name its folder is still to be asked for; undefined when what is there answers for `active`. A folder is read
+   * whole. Only one that was cut is asked for the typed letters, and for other ones when they do not begin so any more.
+   */
+  const startToAsk = (active: ReturnType<typeof activeMentionToken>, listing: typeof pathListing): string | undefined => {
+    if (active?.completable !== true) { return undefined; }
+    const { dir, base } = splitMentionPath(active.path);
+    if (listing?.dir !== dir) { return ""; }
+    return base.startsWith(listing.start) && (listing.entries.isCut !== true || base === listing.start) ? undefined : base;
+  };
+  const askStart = startToAsk(mention, pathListing);
+  /** The newest question for a folder: only its answer counts. */
+  const folderAsked = useRef<object | undefined>(undefined);
 
   // The rest of the project is searched beside the folder, and nothing waits for it: the rows come when they are there.
   const searched = findPaths === undefined ? undefined : searchedPath(mention);
@@ -1530,22 +1544,35 @@ export const Composer = memo(function Composer({
     return () => { cancelled = true; };
   }, [findPaths, searched]);
 
-  // Fetch the directory listing ONCE per directory (keyed on `mentionDir`); typing within the same dir keeps
-  // the key stable, so we filter the cached entries in-memory rather than re-listing on every keystroke.
+  // Fetch the directory listing ONCE per directory; typing within the same dir filters the cached entries in-memory
+  // rather than re-listing on every keystroke. Only a folder that was cut is asked again (`startToAsk`).
   useEffect(() => {
     if (listPathEntries === undefined || mentionDir === undefined) {
+      folderAsked.current = undefined;
       setPathListing(undefined);
       return;
     }
-    let cancelled = false;
-    const listed = (entries: readonly ChatCompletionPathEntry[]): void => {
-      if (!cancelled) { setPathListing({ dir: mentionDir, entries }); }
+    if (askStart === undefined) { return; }
+    const asked = {};
+    folderAsked.current = asked;
+    let answered = false;
+    const listed = (entries: ChatCompletionFolder): void => {
+      const { value, cursor } = draftRef.current;
+      const base = splitMentionPath(mentionAt(value, cursor)?.path ?? "").base;
+      if (folderAsked.current === asked && base.startsWith(askStart)) { setPathListing({ dir: mentionDir, start: askStart, entries }); }
+    };
+    /** No answer: the folder counts as empty, but of one that was cut the rows that are there stay. */
+    const nothing = (): void => {
+      const known = livePathListing();
+      listed(known?.dir === mentionDir ? known.entries : []);
     };
     // A late answer still fills the list; only the wait for it is over.
-    const giveUp = setTimeout(() => { if (livePathListing()?.dir !== mentionDir) { listed([]); } }, MENTION_READ_LIMIT_MS);
-    void listPathEntries(mentionDir).then(listed, () => { listed([]); });
-    return () => { cancelled = true; clearTimeout(giveUp); };
-  }, [listPathEntries, mentionDir]);
+    // A late answer still fills the list; only the wait for it is over.
+    const giveUp = setTimeout(() => { if (!answered) { nothing(); } }, MENTION_READ_LIMIT_MS);
+    const over = (): void => { answered = true; clearTimeout(giveUp); };
+    void listPathEntries(mentionDir, ...(askStart === "" ? [] : [askStart])).then((entries) => { over(); listed(entries); }, () => { over(); nothing(); });
+  }, [listPathEntries, mentionDir, askStart]);
+  useEffect(() => () => { folderAsked.current = undefined; }, []);
 
   useEffect(() => {
     if (previewInputCost === undefined || value.trim().length === 0 || (!value.includes("@") && !/^\/load(?:\s|$)/u.test(value.trim()))) {
@@ -1682,7 +1709,7 @@ export const Composer = memo(function Composer({
   };
   /** Is the folder of this `@path` still to be read? */
   const mentionUnreadIn = (active: typeof mention): boolean =>
-    listPathEntries !== undefined && active?.completable === true && splitMentionPath(active.path).dir !== livePathListing()?.dir;
+    listPathEntries !== undefined && startToAsk(active, livePathListing()) !== undefined;
   const mentionMatches = mentionMatchesFor(mention, mentionDismissed, value, curCursor, pathListing);
   const mentionIndex = markedMention(mention?.token, mentionMatches, mentionSel);
 
