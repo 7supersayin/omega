@@ -13734,7 +13734,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       }
       // It would take the screen away under an answer that is being written, and the questions of its steps with it.
       if (h.terminal !== undefined && needsKeyboard(cmd) && (modelTurnActive || busyPeriodCommands() > 0 || postTurnFold.holdsHud())) {
-        h.onMessage({ id: `sys-shell-keys-${createIdentifierSuffix()}`, role: "system", text: `Not run: \`${cmd}\` needs the whole terminal. Send it again when Omega is done.` });
+        h.onMessage({ id: `sys-hold-${createIdentifierSuffix()}`, role: "system", text: `Not run: \`${cmd}\` needs the whole terminal. Send it again when Omega is done.` });
         return;
       }
       // Same command-busy separation as dispatchSlash (finding 1): a `!cmd` fired mid-turn must not
@@ -14950,7 +14950,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
     setPermissionMode(mode: ChatPermissionMode) {
       if (startupFailure !== undefined) return;
       const refusal = ready ? modeRefusal(options.io.env ?? process.env, mode) : undefined; // before anything of the choice is taken over or kept
-      if (refusal !== undefined) { handlers?.onMessage({ id: `mode-refused-${createIdentifierSuffix()}`, role: "system", text: `Not applied: ${refusal}` }); handlers?.onStatus({ mode: modeFn() }); return; }
+      if (refusal !== undefined) { handlers?.onMessage({ id: `mode-${createIdentifierSuffix()}`, role: "system", text: `Not applied: ${refusal}` }); handlers?.onStatus({ mode: modeFn() }); return; }
       dropTaskPermissionScope(); if (!ready) { chosenBeforeReady = mode; startupPermissions.hold(`/mode ${mode}`); return; } startupPermissions.supersede(["mode"]);
       refusedTeamChanges.lift(); setPermissionModeImpl(mode, true); keepChosenLevel(mode); if (mode === "default") endEditAnswersFn(); // chosen on purpose: every edit asks again
     },
@@ -15880,7 +15880,6 @@ import { backgroundVerificationCommand } from "../package-scripts.js";
 // Appended so no line above moves.
 import { browserProfileClearedNotice } from "../browser-surface.js";
 
-/** A line for the terminal after the full screen has closed. */
 /** Ctrl-C and Ctrl-Z of a terminal that a program of the person has reach the chat as signals too: the first one ends the program, neither ends or stops the chat. */
 async function withKeysOfTerminal<T>(stop: () => void, run: () => Promise<T>): Promise<T> {
   const stays = (): void => {};
@@ -15900,6 +15899,7 @@ function wholeAnswerOf(response: ModelResponse | undefined, hasOpenCalls: boolea
   return (response === undefined ? "" : textOf(response.content).trim()) || shown.trim();
 }
 
+/** A line for the terminal after the full screen has closed. */
 function writeAtProcessExit(text: string | undefined): void {
   if (text !== undefined) process.once("exit", () => { process.stderr.write(`${text}\n`); });
 }

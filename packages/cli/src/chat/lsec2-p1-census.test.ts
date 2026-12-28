@@ -543,6 +543,8 @@ const permittedTerminalReaders = [
   `${chat}line-answer.ts | lineModeTrustAnswerReader | question | rl.question(question, (answer) => settle(answer))`,
   // The pre-mount OSC probe consumes terminal colour replies, not decisions.
   `${chat}tui/terminal-background.ts | subscribe | stdin.data | stdin.on("data", onData)`,
+  // No new reader: the chat's own key reader is taken off while a program of a `!` line has the terminal, and put back after it.
+  `${chat}tui/give-terminal.ts | giveKeysAway | stdin.readable | stdin.on("readable", reader)`,
   // Code-worker task and supervisor bodies use the shared bounded stdin adapter, not raw data listeners.
 ];
 
