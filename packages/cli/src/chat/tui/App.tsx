@@ -1427,7 +1427,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const [termsCard, setTermsCard] = useState<{ readonly request: SubscriptionTermsRequest; readonly answer: (acknowledged: boolean) => void } | undefined>(undefined);
   const [apiKeyOverlayOpen, setApiKeyOverlayOpen] = useState(false);
   /** The questions about a service with its own address are open; Esc goes back to where they were opened. */
-  const [ownService, setOwnService] = useState<"menu" | "chat" | { readonly saved: UnlistedService; readonly from: "chat" | "models" } | undefined>(undefined);
+  const [ownService, setOwnService] = useState<"menu" | "chat" | { readonly saved: UnlistedService; readonly from: "chat" | "models" } | GivenAddress | undefined>(undefined);
   /** The model that a person named for an address without one is used at once. */
   const keepModelOf = (id: string, model: string): void => {
     nameUnlistedModels(id, [model], env ?? process.env, { replaces: true });
@@ -1521,7 +1521,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     }, TRIES_BY_ITSELF_MS);
     return () => clearTimeout(timer);
   }, [accessQuestion, accessTried, waysShown]);
-  const [authPicked, setAuthPicked] = useState<AuthMethod | undefined>(undefined);
+  const [authPicked, setAuthPicked] = useState<AuthMethod | undefined>(undefined); const givenAddressRef = useRef<GivenAddress | undefined>(undefined);
   // TUI-B06 (FR-03): a /model pick of a provider with no key opens the key field for THAT provider; once
   // the key is saved, the switch goes on to the model already chosen.
   const [apiKeyPick, setApiKeyPick] = useState<{ readonly vendor: string; readonly modelId?: string; readonly requestedName?: string; readonly source?: "login" | "model" | "retry" | "question"; readonly makeAt?: { readonly name: string; readonly page: string; readonly says: string } } | undefined>(undefined);
@@ -4895,6 +4895,8 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           });
           return;
         }
+        // A server that was added is only an address and a key: without the key nothing of it is left to list.
+        await Promise.all(removedVendors.map((vendor) => forgetAdded(vendor, env ?? process.env, workspaceRoot).catch(() => false)));
         const invalidation = removedNotes.length > 0
           ? await controller
               .invalidateCredentials?.(plan.requestedAll ? ["all", ...removedVendors] : removedVendors)
@@ -5085,8 +5087,19 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   };
   /** What the person chose for one of the accounts. */
   const isFromListRef = useRef(false);
+  /** The key of a server whose address is known. It goes the way of the card's own row, so the rules of a company for signing in hold here too. */
+  const askKeyOf = (given: GivenAddress): void => { givenAddressRef.current = given; setAuthPicked("own-address"); setAuthOverlayOpen(true); };
   const takeAccountStep = (vendor: string, step: AccountStep): void => {
     accountsUnaskedRef.current = false; setAccountsOpen(false);
+    if (step === "sign-out" && isKeylessServer(vendor, env ?? process.env, workspaceRoot)) {
+      const name = new URL(addedAddress(vendor, env ?? process.env, workspaceRoot)!).host;
+      void forgetAdded(vendor, env ?? process.env, workspaceRoot).then(async (isGone) => {
+        const now = isGone ? await controller.invalidateCredentials?.([vendor]).catch(() => undefined) : undefined;
+        controller.refreshModelOptions?.();
+        dispatch({ type: "system", text: isGone ? `✓ Removed ${name}.${now?.note !== undefined ? ` ${now.note}` : " /login adds it again."}` : `${name} could not be removed. Try: omega provider remove ${wordToCopy(vendor, "NAME")}` });
+      });
+      return;
+    }
     if (step === "sign-out") { isFromListRef.current = true; submitWizardCommand(`/logout ${vendor}`); return; }
     if (step === "models") { openModelsOf(vendor, undefined, true); return; }
     if (step === "use") {
@@ -5097,6 +5110,9 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       switchModelFromPicker(vendor);
       return;
     }
+    const own = addedAddress(vendor, env ?? process.env, workspaceRoot);
+    if (step === "test") { void testAdded(vendor, env ?? process.env, workspaceRoot).then((text) => dispatch({ type: "system", text: safeTuiText(text) })); return; }
+    if (own !== undefined) { askKeyOf({ address: own, from: "accounts", rekeyed: vendor }); return; }
     const isPlan = accountsNow().find((option) => option.configured && option.vendor === vendor)?.authMode === "oauth";
     const method = vendor === "gateway" ? "gateway" : isPlan ? vendorToOAuthMethod(vendor as ConnectVendor, env) : "apikey";
     if (method === "apikey") setApiKeyPick({ vendor, source: "login" });
@@ -6441,6 +6457,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           const requestedToken = requested.trim().split(/\s+/u)[0]!;
           const resolvedArg = resolveVendorArgument(withVendorIds([requestedToken]));
           dispatch({ type: "localEcho", text: line });
+          if (isServiceAddress(requestedToken)) { askKeyOf({ address: requestedToken, from: "chat" }); return; }
           if (resolvedArg.kind === "unknown") {
             dispatch({ type: "system", text: unknownVendorMessage(resolvedArg.token, "login").trim() });
             return;
@@ -6572,7 +6589,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           const vendorsToRemove = [...candidateVendors.values()];
           const summaryLabels: string[] = [
             ...(dropGateway && currentGateway !== undefined ? [`Future AGI (${currentGateway.user.email})`] : []),
-            ...vendorsToRemove.map((v) => signInName(v, loadedCredentials[v]))
+            ...vendorsToRemove.map((v) => signInName(v, loadedCredentials[v], addedAddress(v, env ?? process.env, workspaceRoot)))
           ];
 
           if (summaryLabels.length === 0) {
@@ -8119,6 +8136,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           theme={theme}
           options={accountsNow()}
           named={namesOfSaved(listProviderSummaries(env))}
+          address={(vendor) => addedAddress(vendor, env ?? process.env, workspaceRoot)}
           isInUse={isInUse}
           env={env ?? process.env}
           columns={cols}
@@ -8451,6 +8469,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
             return true;
           } } : {})}
           onKeyText={(text) => { keyFieldTextRef.current += text; }}
+          onAddress={(address) => { givenAddressRef.current = { address, from: "menu" }; }}
           onChoose={(method: AuthMethod) => {
             keyFieldUnaskedRef.current = loginMenuUnaskedRef.current || keyFieldTextRef.current !== ""; // a key was pasted at the list: the field takes it
             loginMenuUnaskedRef.current = false; accountsBehindRef.current = false;
@@ -8461,6 +8480,8 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
             }
             earlyKeyRef.current = "";
             wayRef.current = method;
+            const givenAddress = method === "own-address" ? givenAddressRef.current : undefined;
+            givenAddressRef.current = undefined;
             const free = method.startsWith("free:") ? wayWithoutKey(method.slice("free:".length)) : keyPageInstead(method, env ?? process.env);
             setAuthOverlayOpen(false); setAuthPicked(undefined);
             // Enforce managed auth policy (forceLoginMethod, allowedLoginMethods, allowedProviders, forceOrgId).
@@ -8519,7 +8540,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
               return;
             }
             if (method === "own-address") {
-              setOwnService("menu");
+              setOwnService(givenAddress ?? "menu");
               return;
             }
             if (method.startsWith("local:")) {
@@ -8683,16 +8704,17 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           theme={theme}
           columns={cols}
           host={{ env: env ?? process.env, ...(workspaceRoot !== undefined ? { cwd: workspaceRoot } : {}) }}
-          {...(typeof ownService === "object" ? { saved: ownService.saved, onMessage: (text: string) => { setOwnService(undefined); setInput(text); } } : {})}
+          {...(typeof ownService === "object" && "address" in ownService ? { startAddress: ownService.address, rekeyed: ownService.rekeyed } : typeof ownService === "object" ? { saved: ownService.saved, onMessage: (text: string) => { setOwnService(undefined); setInput(text); } } : {})}
           onBack={() => {
             setOwnService(undefined);
-            if (ownService === "menu") setAuthOverlayOpen(true);
+            if (ownService === "menu" || (typeof ownService === "object" && ownService.from === "menu")) setAuthOverlayOpen(true);
+            else if (typeof ownService === "object" && ownService.from === "accounts") setAccountsOpen(true);
             else if (typeof ownService === "object" && ownService.from === "models") dispatch({ type: "showModelPicker", show: true });
           }}
           onConnected={(vendor, model) => {
             setOwnService(undefined);
             controller.refreshModelOptions?.();
-            if (typeof ownService === "object") {
+            if (typeof ownService === "object" && "saved" in ownService) {
               if (model !== undefined) keepModelOf(vendor, model);
               // Its list came: the chat goes on with the best of it, as it does at a start where the server answers at once.
               switchModelFromPicker(vendor, model ?? customProviderModels(vendor, env ?? process.env)[0], undefined, model !== undefined, ...(ownService.saved.refused !== undefined ? ["same-provider" as const] : []));
@@ -9162,7 +9184,7 @@ import { GATEWAY_NAME } from "./gateway-sign-in.js";
 import { defaultOpenBrowser } from "../../open-browser.js";
 import { dotenvKeyLine } from "./first-run-login.js";
 import { NO_PENDING_LOGIN_LINE, isLoginCancelRequest } from "./pending-login.js";
-import { PendingLoginLine } from "./components/PendingLoginLine.js"; import { type AccountStep, connectedAccounts, hasAccounts, isOnlyKeys, namesOfSaved, signInName, withSavedSignIns } from "./account-rows.js"; import { SignInWait } from "./components/SignInWait.js"; import { signInWaitRows } from "./sign-in-wait-rows.js"; import { LOGIN_STOPPED } from "./pending-login.js"; import { foundLoginWords } from "./connect-rows.js"; import { accountName } from "../ended-access.js";
+import { wordToCopy } from "../../copy-line.js"; import { isServiceAddress } from "../../connect/service-address.js"; import { addedAddress, forgetAdded, type GivenAddress, isKeylessServer, testAdded } from "./added-servers.js"; import { PendingLoginLine } from "./components/PendingLoginLine.js"; import { type AccountStep, connectedAccounts, hasAccounts, isOnlyKeys, namesOfSaved, signInName, withSavedSignIns } from "./account-rows.js"; import { SignInWait } from "./components/SignInWait.js"; import { signInWaitRows } from "./sign-in-wait-rows.js"; import { LOGIN_STOPPED } from "./pending-login.js"; import { foundLoginWords } from "./connect-rows.js"; import { accountName } from "../ended-access.js";
 // Imported last for the same reason: the live activity line, its settled summary and the background tray.
 import { wantsAnotherModel } from "./model-wish.js"; import { levelChanged, levelWords, LIST_KNOWN_AFTER, TWO_ROWS_FROM } from "./bottom-rows.js"; import { signInWords } from "./use-bottom-running.js"; import { useEscAgain } from "./esc-again.js"; import { useBoxSaying } from "./box-saying.js"; import { useChangeLast } from "./change-last.js"; import { ranSinceMessage } from "./up-lines.js"; import { BottomLists, useBottomList } from "./use-bottom-list.js";
 import { useLiveActivity } from "./use-live-activity.js";

@@ -104,6 +104,7 @@ import {
 import { omegaToolCallContext, type ProcessEntry, processAncestry } from "./chat/tool-call-ancestry.js";
 import { insideOmega } from "./connect/inside-omega.js";
 import { MODEL_LIST_FETCH_TIMEOUT_MS } from "./connect/model-list-refresh.js";
+import { companyKeyRefusal } from "./model-policy.js";
 
 export interface ModelRegistryCommandIo {
   readonly stdout?: { write(chunk: string): unknown };
@@ -176,7 +177,7 @@ export const MODELS_REGISTRY_USAGE = [
 ].join("\n");
 
 export const PROVIDERS_REGISTRY_USAGE = [
-  "omega providers add --openai-compatible <base-url> [--id <id>] [--label <text>] [--auth-env NAME | --key-stdin | --keyless]",
+  "omega providers add (--openai-compatible | --anthropic-compatible) <base-url> [--id <id>] [--label <text>] [--auth-env NAME | --key-stdin | --keyless]",
   "    [--header Name=Value|Name=env:VAR] [--default-model <id>] [--discover] [--project] [--json]",
   "omega providers edit <id> [--openai-compatible <base-url>] [--label <text>] [--header Name=Value] [--default-model <id>]",
   "omega providers confirm <id> --base-url <address> [--json]",
@@ -236,6 +237,7 @@ const VALUE_FLAGS = new Set([
   "--default-model",
   "--model",
   "--openai-compatible",
+  "--anthropic-compatible",
   "--base-url",
   "--auto-compact",
   "--forecast",
@@ -1275,8 +1277,7 @@ export function isProvidersRegistryInvocation(
   const sub = args[0];
   if (sub === "add")
     return (
-      args.includes("--openai-compatible") ||
-      args.some((arg) => arg.startsWith("--openai-compatible="))
+      args.some((arg) => /^--(?:openai|anthropic)-compatible(?:=|$)/u.test(arg))
     );
   if (sub === "discover" || sub === "confirm") return true;
   if (sub === "edit") {
@@ -1331,7 +1332,7 @@ async function readAllStdin(): Promise<string> {
   return readStdinBounded(process.stdin);
 }
 
-function parseHeaders(
+export function parseHeaders(
   args: readonly string[],
 ): Record<string, string | { env: string }> | undefined {
   const values = flagValues(args, "--header");
@@ -1455,16 +1456,18 @@ async function addProvider(
 ): Promise<number> {
   const env = io.env ?? process.env;
   // A server's own docs often show the whole request address: Omega adds that path itself.
-  const baseUrl = (flagValue(args, "--openai-compatible") ?? "")
+  let kind: EndpointKind | undefined = flagValue(args, "--anthropic-compatible") === undefined ? undefined : "anthropic";
+  const addressFlag = kind === "anthropic" ? "--anthropic-compatible" : "--openai-compatible";
+  const baseUrl = (flagValue(args, addressFlag) ?? "")
     .trim()
-    .replace(/\/chat\/completions\/*$/iu, "");
+    .replace(kind === "anthropic" ? /\/v1\/messages\/*$/iu : /\/chat\/completions\/*$/iu, "");
   if (baseUrl === "") throw new UsageError(`Usage: ${PROVIDERS_REGISTRY_USAGE.split("\n")[0]}`);
   const problem = baseUrlCharacterProblem(baseUrl) ?? baseUrlProblem(baseUrl);
   if (problem !== undefined && /^(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/[\w.-]*)*$/iu.test(baseUrl))
     throw new UsageError(
-      `--openai-compatible needs http:// before the address: omega provider add --openai-compatible http://${baseUrl}`,
+      `${addressFlag} needs http:// before the address: omega provider add ${addressFlag} http://${baseUrl}`,
     );
-  if (problem !== undefined) throw new UsageError(`--openai-compatible ${problem}.`);
+  if (problem !== undefined) throw new UsageError(`${addressFlag} ${problem}.`);
   const host = new URL(baseUrl).hostname;
   const id = (flagValue(args, "--id") || providerIdFromBaseUrl(baseUrl)).toLowerCase();
   if (!regExpTest(PROVIDER_ID_SHAPE, id) || RESERVED_PROVIDER_KEYS.has(id))
@@ -1570,6 +1573,30 @@ async function addProvider(
   const label = flagValue(args, "--label");
   const defaultModel = flagValue(args, "--default-model") ?? flagValue(args, "--model");
   let credential = undefined as string | undefined;
+  // Asked before anything is saved: a key that the server refuses is not kept, and the server says how it is talked to.
+  let answered: AddressAnswer | undefined;
+  if (args.includes("--discover") && layer === "global" && (authEnv === undefined || env[authEnv]?.trim())) {
+    const existing = existingIn(before);
+    const asked: OverlayProvider = {
+      baseUrl: withoutTrailingSlashes(baseUrl),
+      ...(authEnv !== undefined ? { auth: { env: authEnv } } : key === undefined ? { auth: { none: true as const } } : {}),
+      ...(headers !== undefined ? { headers } : {}),
+    };
+    refuseMovedByModel(id, before.path, existing, key !== undefined && existing !== undefined ? undefined : asked, io);
+    const answer = await askAddress(
+      { id, baseUrl: asked.baseUrl, key: key ?? env[authEnv ?? ""]?.trim() ?? "", headers: sentHeaders(headers, env), kind },
+      { env, ...(io.fetch !== undefined ? { fetch: io.fetch } : {}) },
+    );
+    answered = answer;
+    if (answer.ok) kind = answer.kind;
+    else if (isKeyRefusal(statusOf(answer))) {
+      const { whyNot } = await import("./connect-address-command.js");
+      const error = `${whyNot(new URL(baseUrl).host, key ?? (authEnv !== undefined ? authEnv : ""), answer)} Nothing was saved.`;
+      if (out.json) out.line(JSON.stringify({ modelRegistry: { action: "provider-add", id, ok: false, status: statusOf(answer), error } }));
+      out.warn(error);
+      return 1;
+    }
+  }
   const saved = await changeOverlay(layer, io, out, async (overlay) => {
     const existing = existingIn(overlay);
     // Before the key is stored: a refusal must leave nothing behind.
@@ -1587,6 +1614,7 @@ async function addProvider(
     }
     const provider: OverlayProvider = {
       ...(label ? { label } : {}),
+      ...(kind === "anthropic" ? { kind } : {}),
       baseUrl: withoutTrailingSlashes(baseUrl),
       ...(authEnv !== undefined
         ? { auth: { env: authEnv } }
@@ -1666,7 +1694,7 @@ async function addProvider(
   }
   let discovered: DiscoverResult | undefined;
   if (args.includes("--discover")) {
-    discovered = await discover(id, io, out, layer);
+    discovered = await discover(id, io, out, layer, answered);
     if (discovered === undefined) {
       if (out.json)
         out.line(
@@ -1776,7 +1804,8 @@ async function editProvider(args: readonly string[], io: ModelRegistryCommandIo,
   const saved = await changeOverlay(layer, io, out, (overlay) => {
     const existing = overlay.doc.providers?.[id];
     if (existing === undefined) throw new UsageError(`No custom provider "${id}" in ${overlay.path}.`);
-    const baseUrl = (flagValue(args, "--openai-compatible") ?? flagValue(args, "--base-url"))?.trim();
+    const anthropicUrl = flagValue(args, "--anthropic-compatible"), openAiUrl = flagValue(args, "--openai-compatible");
+    const baseUrl = (anthropicUrl ?? openAiUrl ?? flagValue(args, "--base-url"))?.trim();
     if (baseUrl !== undefined && baseUrl !== "") {
       const problem = baseUrlCharacterProblem(baseUrl) ?? baseUrlProblem(baseUrl);
       if (problem !== undefined) throw new UsageError(`--openai-compatible ${problem}.`);
@@ -1791,6 +1820,7 @@ async function editProvider(args: readonly string[], io: ModelRegistryCommandIo,
     if (defaultModel !== undefined && defaultModel.trim() === "") throw new UsageError("--default-model needs a value.");
     const provider: OverlayProvider = {
       ...existing,
+      ...(anthropicUrl !== undefined ? { kind: "anthropic" as const } : openAiUrl !== undefined && existing.kind !== undefined ? { kind: "openai-compatible" as const } : {}),
       ...(baseUrl !== undefined && baseUrl !== "" ? { baseUrl: withoutTrailingSlashes(baseUrl) } : {}),
       ...(label !== undefined ? { label: label.trim() } : {}),
       ...(headers !== undefined ? { headers } : {}),
@@ -1975,9 +2005,7 @@ export type ModelsAtAddress =
   | { readonly ok: true; readonly models: readonly OverlayModel[] }
   | { readonly ok: false; readonly error: string; readonly status?: number; readonly refused?: true };
 
-/**
- * GET `<baseUrl>/models`. The key in `headers` goes to that server and to no other, and only where the company's rules permit it.
- */
+/** GET `<baseUrl>/models` with these headers. {@link askAddress} also finds out how the server is talked to. */
 export async function modelsAtAddress(
   at: {
     readonly id: string;
@@ -1987,118 +2015,172 @@ export async function modelsAtAddress(
   },
   io: { readonly env: NodeJS.ProcessEnv; readonly fetch?: typeof fetch; readonly timeoutMs?: number },
 ): Promise<ModelsAtAddress> {
-  const rule = companyKeyRefusal(io.env, at.id, { address: at.baseUrl, added: true });
-  if (rule !== undefined) return { ok: false, error: rule, refused: true };
-  const read = await readImportSource(`${at.baseUrl}${at.modelsPath ?? "/models"}`, {
-    ...(io.fetch !== undefined ? { fetch: io.fetch } : {}),
-    headers: at.headers,
-    allowLoopbackHttp: true,
-    timeoutMs: io.timeoutMs ?? MODEL_LIST_FETCH_TIMEOUT_MS,
-  });
-  if (!read.ok) return read;
-  const mapped = mapOpenAIModels(read.body, { provider: at.id });
-  return mapped.ok ? { ok: true, models: mapped.models } : { ok: false, error: mapped.error };
+  if (at.modelsPath !== undefined) {
+    const rule = companyKeyRefusal(io.env, at.id, { address: at.baseUrl, added: true });
+    if (rule !== undefined) return { ok: false, error: rule, refused: true };
+    const read = await readImportSource(`${at.baseUrl}${at.modelsPath}`, {
+      ...(io.fetch !== undefined ? { fetch: io.fetch } : {}),
+      headers: at.headers,
+      allowLoopbackHttp: true,
+      timeoutMs: io.timeoutMs ?? MODEL_LIST_FETCH_TIMEOUT_MS,
+    });
+    if (!read.ok) return read;
+    const mapped = mapOpenAIModels(read.body, { provider: at.id });
+    return mapped.ok ? { ok: true, models: mapped.models } : { ok: false, error: mapped.error };
+  }
+  return await askAddress(
+    { ...at, key: "", kind: "openai-compatible" },
+    {
+      env: io.env,
+      ...(io.fetch !== undefined ? { fetch: io.fetch } : {}),
+      timeoutMs: io.timeoutMs ?? MODEL_LIST_FETCH_TIMEOUT_MS,
+    },
+  );
 }
 
+/** What a provider in the file answers, or why it was not asked (`notAsked`). */
+export type AddedProviderAnswer =
+  | AddressAnswer
+  | { readonly ok: false; readonly notAsked: string; readonly isUnknown?: true };
+
 /**
- * What a provider in the file answers when it is asked for its models with its own key. Nothing is saved. Undefined, and `out` says why, when
- * it was not asked or gave no list.
+ * Asks a provider in the file for its models with its own key and headers. Nothing is saved. `key`: another key for it, which is only tried.
  */
-export async function modelsOfProvider(
+export async function askAddedProvider(
   id: string,
-  io: ModelRegistryCommandIo,
-  out: Pick<Out, "warn">,
-): Promise<{ readonly url: string; readonly models: readonly OverlayModel[] } | undefined> {
+  io: ModelRegistryCommandIo & { readonly timeoutMs?: number },
+  key?: string,
+): Promise<AddedProviderAnswer> {
   const env = io.env ?? process.env;
   // Authoritative providers.json wins over a shadowed same-ID entry in models.json.
   const fileDef = loadCustomProviders(env).find((entry) => entry.id.toLowerCase() === id.toLowerCase());
   if (fileDef !== undefined) {
     const baseUrl = fileDef.baseUrl;
     if (baseUrl === undefined || hasUnfilledPart(baseUrl)) {
-      out.warn(`Not discovering ${fileDef.id}: its baseUrl in providers.json is missing or incomplete.`);
-      return undefined;
+      return { ok: false, notAsked: "its baseUrl in providers.json is missing or incomplete" };
     }
     const urlRefusal = baseUrlCharacterProblem(baseUrl) ?? baseUrlProblem(baseUrl);
     if (urlRefusal !== undefined) {
-      out.warn(`Not discovering ${fileDef.id}: ${urlRefusal}`);
-      return undefined;
+      return { ok: false, notAsked: urlRefusal.replace(/\.$/u, "") };
     }
-    const key = fileDef.keyless === true ? undefined : env[fileDef.apiKeyEnv]?.trim();
-    if (fileDef.keyless !== true && !key) {
-      out.warn(`Not discovering ${fileDef.id}: $${fileDef.apiKeyEnv} is not set.`);
-      return undefined;
+    const secret = key ?? (fileDef.keyless === true ? "" : (env[fileDef.apiKeyEnv]?.trim() ?? ""));
+    if (key === undefined && fileDef.keyless !== true && secret === "") {
+      return { ok: false, notAsked: `$${fileDef.apiKeyEnv} is not set` };
     }
+    const fileKind: EndpointKind = fileDef.kind === "anthropic" ? "anthropic" : "openai-compatible";
     const headers: Record<string, string> =
-      fileDef.kind === "anthropic"
-        ? { ...(key ? { "x-api-key": key } : {}), "anthropic-version": "2023-06-01" }
-        : key
-          ? { authorization: `Bearer ${key}` }
+      fileKind === "anthropic"
+        ? { ...(secret !== "" ? { "x-api-key": secret } : {}), "anthropic-version": "2023-06-01" }
+        : secret !== ""
+          ? { authorization: `Bearer ${secret}` }
           : {};
     const trimmed = withoutTrailingSlashes(baseUrl);
     const discoveryBase =
-      fileDef.kind === "anthropic"
-        ? (trimmed.endsWith("/v1") ? trimmed : `${trimmed}/v1`)
+      fileKind === "anthropic"
+        ? trimmed.endsWith("/v1")
+          ? trimmed
+          : `${trimmed}/v1`
         : normalizeOpenAIBaseUrl(baseUrl);
-    const modelsPath = fileDef.kind === "anthropic" ? "/models?limit=1000" : "/models";
+    const modelsPath = fileKind === "anthropic" ? "/models?limit=1000" : "/models";
     const url = `${discoveryBase}${modelsPath}`;
     const mapped = await modelsAtAddress(
       { id: fileDef.id, baseUrl: discoveryBase, headers, modelsPath },
-      { env, ...(io.fetch !== undefined ? { fetch: io.fetch } : {}), ...(io.timeoutMs !== undefined ? { timeoutMs: io.timeoutMs } : {}) },
+      {
+        env,
+        ...(io.fetch !== undefined ? { fetch: io.fetch } : {}),
+        ...(io.timeoutMs !== undefined ? { timeoutMs: io.timeoutMs } : {}),
+      },
     );
     if (!mapped.ok) {
-      out.warn(mapped.refused === true ? `Not discovering ${fileDef.id}: ${mapped.error}` : `Discover failed for ${fileDef.id} (GET ${url}): ${mapped.error}`);
-      return undefined;
+      return {
+        ok: false,
+        url,
+        error: mapped.error,
+        ...(mapped.status !== undefined ? { status: mapped.status } : {}),
+        ...(mapped.refused === true ? { refused: true } : {}),
+        ...(/^could not fetch it/u.test(mapped.error) ? { isUnreachable: true as const } : {}),
+      };
     }
-    return { url, models: mapped.models };
+    return { ok: true, kind: fileKind, url, models: mapped.models };
   }
   const registry = loadModelRegistry(locationOf(io));
   const provider = registry.providers.find((entry) => entry.id === id);
-  if (provider === undefined) {
-    out.warn(
-      `No custom provider "${id}" in models.json (omega providers list). Built-in providers are refreshed from their catalogs.`,
-    );
-    return undefined;
-  }
+  if (provider === undefined) return { ok: false, notAsked: `No custom provider "${id}" in models.json`, isUnknown: true };
   const refusal = overlayProviderRefusal(provider, registry, env);
-  if (refusal !== undefined) {
-    out.warn(`Not discovering ${id}: it is ${refusal}.`);
-    return undefined;
-  }
-  const headers: Record<string, string> = {};
-  for (const [name, value] of Object.entries(provider.headers ?? {})) {
-    const resolved = typeof value === "string" ? value : env[value.env];
-    if (resolved) headers[name] = resolved;
-  }
+  if (refusal !== undefined) return { ok: false, notAsked: `it is ${refusal}` };
   const auth = provider.auth;
-  if (auth !== undefined && "env" in auth) {
-    const key = env[auth.env]?.trim();
-    if (!key) {
-      out.warn(`Not discovering ${id}: $${auth.env} is not set.`);
-      return undefined;
-    }
-    headers.authorization = `Bearer ${key}`;
-  } else if (auth !== undefined && "credential" in auth) {
+  let secret = key ?? "";
+  if (key === undefined && auth !== undefined && "env" in auth) {
+    secret = env[auth.env]?.trim() ?? "";
+    if (secret === "") return { ok: false, notAsked: `$${auth.env} is not set` };
+  } else if (key === undefined && auth !== undefined && "credential" in auth) {
     const store = io.store ?? new OmegaProviderStore({ env });
     const account = await store.account(auth.credential);
     const material =
       account !== undefined && account.providerId === id
         ? await store.resolveSecret(auth.credential)
         : undefined;
-    if (material === undefined || material.kind !== "api-key") {
-      out.warn(
-        `Not discovering ${id}: its stored credential ${auth.credential} was not found for this provider.`,
-      );
-      return undefined;
-    }
-    headers.authorization = `Bearer ${material.secret.reveal()}`;
+    if (material === undefined || material.kind !== "api-key")
+      return {
+        ok: false,
+        notAsked: `its stored credential ${auth.credential} was not found for this provider`,
+      };
+    secret = material.secret.reveal();
   }
-  const url = `${provider.baseUrl}/models`;
-  const mapped = await modelsAtAddress({ id, baseUrl: provider.baseUrl, headers }, { env, ...(io.fetch !== undefined ? { fetch: io.fetch } : {}), ...(io.timeoutMs !== undefined ? { timeoutMs: io.timeoutMs } : {}) });
-  if (!mapped.ok) {
-    out.warn(mapped.refused === true ? `Not discovering ${id}: ${mapped.error}` : `Discover failed for ${id} (GET ${url}): ${mapped.error}`);
-    return undefined;
+  return await askAddress(
+    {
+      id,
+      baseUrl: provider.baseUrl,
+      key: secret,
+      headers: sentHeaders(provider.headers, env),
+      kind: provider.kind ?? "openai-compatible",
+    },
+    {
+      env,
+      ...(io.fetch !== undefined ? { fetch: io.fetch } : {}),
+      ...(io.timeoutMs !== undefined ? { timeoutMs: io.timeoutMs } : {}),
+    },
+  );
+}
+
+export function sentHeaders(headers: OverlayProvider["headers"], env: NodeJS.ProcessEnv): Record<string, string> {
+  const sent = new Map<string, string>();
+  for (const [name, value] of Object.entries(headers ?? {})) {
+    const resolved = typeof value === "string" ? value : env[value.env];
+    if (resolved) sent.set(name, resolved);
   }
-  return { url, models: mapped.models };
+  return Object.fromEntries(sent);
+}
+
+/** The same, for a caller that only wants the list. Undefined, and `out` says why, when it was not asked or gave none. */
+export async function modelsOfProvider(
+  id: string,
+  io: ModelRegistryCommandIo,
+  out: Pick<Out, "warn">,
+): Promise<{ readonly url: string; readonly models: readonly OverlayModel[] } | undefined> {
+  return listOrWhyNot(id, await askAddedProvider(id, io), out);
+}
+
+/** The list in an answer. Without one, `out` says why. */
+function listOrWhyNot(
+  id: string,
+  answer: AddedProviderAnswer,
+  out: Pick<Out, "warn">,
+): { readonly url: string; readonly models: readonly OverlayModel[] } | undefined {
+  if (answer.ok) return answer;
+  if ("notAsked" in answer)
+    out.warn(
+      answer.isUnknown === true
+        ? `${answer.notAsked} (omega providers list). Built-in providers are refreshed from their catalogs.`
+        : `Not discovering ${id}: ${answer.notAsked}.`,
+    );
+  else
+    out.warn(
+      answer.refused === true
+        ? `Not discovering ${id}: ${answer.error}`
+        : `Discover failed for ${id} (GET ${answer.url}): ${answer.error}`,
+    );
+  return undefined;
 }
 
 /** The entry of a provider as it was before it was asked: a list is not filed under one that changed meanwhile. */
@@ -2158,13 +2240,15 @@ async function discover(
   io: ModelRegistryCommandIo,
   out: Out,
   preferLayer?: OverlayLayer,
+  /** What it answered a moment ago: it is not asked twice. */
+  answered?: AddressAnswer,
 ): Promise<DiscoverResult | undefined> {
   const layer =
     preferLayer ??
     loadModelRegistry(locationOf(io)).providers.find((entry) => entry.id === id)?.layer ??
     "global";
   const asked = entryNow(id, layer, io);
-  const listed = await modelsOfProvider(id, io, out);
+  const listed = answered !== undefined ? listOrWhyNot(id, answered, out) : await modelsOfProvider(id, io, out);
   if (listed === undefined) return undefined;
   const { url, models } = listed;
   const saved = await fileModels(id, models, asked, layer, io, out);
@@ -2323,5 +2407,5 @@ export function customProvidersListJson(
     };
   });
 }
-import { companyKeyRefusal } from "./model-policy.js";
 import { wordToCopy } from "./copy-line.js";
+import { askAddress, isKeyRefusal, statusOf, type AddressAnswer, type EndpointKind } from "./connect/ask-address.js";

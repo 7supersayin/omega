@@ -22,6 +22,7 @@ const THINGS: Readonly<Record<string, string>> = {
   "windows-prerequisites": "Windows",
   "update-cache": "Updates",
   credentials: "Model",
+  "model-server": "Model",
   "chat-backend": "New chats",
   "backend-vendor": "New chats",
   "mcp-config": "Connected tools",
@@ -34,7 +35,7 @@ const THINGS: Readonly<Record<string, string>> = {
   browser: "Web pages",
 };
 /** Without these nobody answers in the chat. */
-const NEEDED = new Set(["credentials", "chat-backend", "backend-vendor"]);
+const NEEDED = new Set(["credentials", "model-server", "chat-backend", "backend-vendor"]);
 
 type Plain = Pick<SaidCheck, "words" | "command">;
 

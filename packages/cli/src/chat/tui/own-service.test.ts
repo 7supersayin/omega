@@ -91,7 +91,8 @@ describe("askForModels", () => {
       url: `${url}/v1`,
       ids: ["gpt-6.3-astra", "gpt-5.5"],
     });
-    expect(asked).toEqual([`/v1/models Bearer ${KEY}`]);
+    expect(asked[0]).toBe(`/v1/models Bearer ${KEY}`);
+    expect(asked.slice(1).every((request) => !request.startsWith("/v1/models"))).toBe(true); // only which chat paths it has
   });
 
   it("says that the key was not accepted, or that one is needed, and saves nothing", async () => {

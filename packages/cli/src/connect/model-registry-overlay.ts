@@ -127,7 +127,7 @@ export type OverlayHeaderValue = string | { readonly env: string };
 
 export interface OverlayProvider {
   readonly label?: string;
-  readonly kind?: "openai-compatible";
+  readonly kind?: "openai-compatible" | "anthropic";
   readonly baseUrl: string;
   /** Absent: the endpoint is keyless (a local server). */
   readonly auth?: OverlayAuth;
@@ -526,8 +526,8 @@ function validateProvider(
   }
   unknownKeys(raw, ["label", "kind", "baseUrl", "auth", "headers", "capabilities", "defaultModel"], at, errors);
   const kind = own(raw, "kind");
-  if (kind !== undefined && kind !== "openai-compatible")
-    errors.push(`${at}.kind: only "openai-compatible" is supported`);
+  if (kind !== undefined && kind !== "openai-compatible" && kind !== "anthropic")
+    errors.push(`${at}.kind: must be "openai-compatible" or "anthropic"`);
   const baseUrl = own(raw, "baseUrl");
   let base: string | undefined;
   if (typeof baseUrl !== "string" || baseUrl.trim() === "") {
@@ -557,7 +557,7 @@ function validateProvider(
   if (base === undefined) return undefined;
   return {
     ...(typeof label === "string" ? { label: plainNameText(label.trim()) } : {}),
-    ...(kind !== undefined ? { kind: "openai-compatible" as const } : {}),
+    ...(kind !== undefined ? { kind: kind === "anthropic" ? ("anthropic" as const) : ("openai-compatible" as const) } : {}),
     baseUrl: base,
     ...(auth !== undefined ? { auth } : {}),
     ...(headers !== undefined ? { headers } : {}),

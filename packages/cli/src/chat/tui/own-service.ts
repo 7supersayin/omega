@@ -10,8 +10,8 @@ import {
   loadModelRegistry,
 } from "../../connect/model-registry-overlay.js";
 import { ownField } from "../../own-fields.js";
-import { companyKeyRefusal } from "../../model-policy.js";
-import { modelsAtAddress, providerIdFromBaseUrl } from "../../models-registry-command.js";
+import { type EndpointKind, findServer, isKeyRefusal, statusOf } from "../../connect/ask-address.js";
+import { providerIdFromBaseUrl } from "../../connect/provider-id-of-address.js";
 import { loadCustomProviders } from "../custom-providers.js";
 import { runModelRegistryArgv } from "./model-registry-slash.js";
 import { bestModel } from "./model-order.js";
@@ -39,7 +39,7 @@ export function readAddress(typed: string): Address {
     url = `${isLoopbackHost(host) ? "http" : "https"}://${text}`;
   }
   url = url
-    .replace(/\/(?:chat\/completions|completions|models|responses)\/*$/iu, "")
+    .replace(/\/(?:chat\/completions|completions|models|responses|messages)\/*$/iu, "")
     .replace(/\/+$/u, "");
   const problem = baseUrlProblem(url);
   if (problem === undefined) {
@@ -62,62 +62,64 @@ export function readAddress(typed: string): Address {
 export const addressName = (url: string): string => new URL(url).host;
 
 export type ServiceAnswer =
-  | { readonly kind: "models"; readonly url: string; readonly ids: readonly string[] }
+  | { readonly kind: "models"; readonly url: string; readonly ids: readonly string[]; readonly speaks?: "anthropic" }
   /** It answers, but does not say which models it has. */
-  | { readonly kind: "no-list"; readonly url: string }
+  | { readonly kind: "no-list"; readonly url: string; readonly speaks?: "anthropic" }
+  /** It took the address and perhaps the key, but not the request. */
+  | { readonly kind: "header"; readonly why: string }
   /** `isRefused`: the service did not take the key. Otherwise the same key can be tried again. */
   | { readonly kind: "key"; readonly why: string; readonly isRefused: boolean }
   | { readonly kind: "address"; readonly why: string };
 
-/** Asks the service for its models. An address without a path is tried with `/v1` first, where nearly every such service answers. */
+/** Asks the service for its models, before anything is saved. */
 export async function askForModels(
   url: string,
   key: string,
   host: OwnServiceHost,
+  headers: Readonly<Record<string, string>> = {},
 ): Promise<ServiceAnswer> {
-  const path = new URL(url).pathname.replace(/\/+$/u, "");
-  const places =
-    path === "" ? [`${url}/v1`, url] : /\/v\d[^/]*$/u.test(path) ? [url] : [url, `${url}/v1`];
   const secret = pastedApiKey(key);
   const name = addressName(url);
-  let answer: ServiceAnswer | undefined;
-  const refusal = companyKeyRefusal(host.env, serviceId(url, host).id, { address: url, added: true });
-  if (refusal !== undefined) return { kind: "address", why: refusal };
-  for (const place of places) {
-    const found = await modelsAtAddress(
-      {
-        id: serviceId(place, host).id,
-        baseUrl: place,
-        headers: secret === "" ? {} : { authorization: `Bearer ${secret}` },
-      },
-      { env: host.env, ...(host.fetch !== undefined ? { fetch: host.fetch } : {}) },
-    );
-    const ids = found.ok
-      ? found.models.filter((model) => model.hidden !== true).map((model) => model.id)
-      : [];
-    if (ids.length > 0) return { kind: "models", url: place, ids };
-    if (!found.ok && ownField(found, "refused") === true)
-      return { kind: "address", why: found.error };
-    const status = found.ok ? undefined : ownField(found, "status");
-    if (status === 401 || status === 403) {
-      return {
-        kind: "key",
-        isRefused: true,
-        why: secret === "" ? `${name} wants a key.` : `${name} did not accept this key.`,
-      };
-    }
-    if (status !== undefined && (status >= 500 || status === 429)) {
-      return {
-        kind: "key",
-        isRefused: false,
-        why: `${name} has a problem now (${status}). Enter tries it again.`,
-      };
-    }
-    if (!found.ok && /^could not fetch it/u.test(found.error))
-      return { kind: "address", why: `Nothing answers at ${name}.` };
-    answer ??= { kind: "no-list", url: place };
+  const { baseUrl, answer, hasNoList } = await findServer(
+    { id: serviceId(url, host).id, baseUrl: url, key: secret, headers },
+    { env: host.env, ...(host.fetch !== undefined ? { fetch: host.fetch } : {}) },
+  );
+  if (hasNoList !== undefined) return { kind: "no-list", url: baseUrl, ...spoken(hasNoList.kind) };
+  if (answer.ok) {
+    const ids = answer.models.filter((model) => model.hidden !== true).map((model) => model.id);
+    return { kind: "models", url: baseUrl, ids, ...spoken(answer.kind) };
   }
-  return answer!;
+  if (answer.refused === true) return { kind: "address", why: answer.error };
+  if (answer.isUnreachable === true) return { kind: "address", why: `Nothing answers at ${name}.` };
+  const status = statusOf(answer);
+  if (status === 403 && secret !== "")
+    return {
+      kind: "header",
+      why: `${name} refused the request (403). It may want a header of its own beside the key.`,
+    };
+  if (status === 401 || status === 403)
+    return {
+      kind: "key",
+      isRefused: true,
+      why: secret === "" ? `${name} wants a key.` : `${name} did not accept this key.`,
+    };
+  return {
+    kind: "key",
+    isRefused: false,
+    why: `${name} has a problem now (${status}). Enter tries it again.`,
+  };
+}
+
+/** Said only where it is not the usual way. */
+const spoken = (kind: EndpointKind): { readonly speaks?: "anthropic" } =>
+  kind === "anthropic" ? { speaks: kind } : {};
+
+/** `X-Team: blue`, as pages show it, or `X-Team=blue`. */
+export function readHeader(
+  typed: string,
+): { readonly name: string; readonly value: string } | undefined {
+  const [, name, value] = /^\s*([A-Za-z0-9!#$%&'*+.^_`|~-]{1,64})\s*[:=]\s*(\S.*?)\s*$/u.exec(typed) ?? [];
+  return name === undefined || value === undefined ? undefined : { name, value };
 }
 
 /** The name a new service gets: made from its address, with a number behind it where that name is taken. */
@@ -151,7 +153,12 @@ export type SavedService =
 
 /** Saves the service, its key and its models. `model`: the one name the person typed, for a service that gives no list. */
 export async function saveService(
-  service: { readonly url: string; readonly key: string } & (
+  service: {
+    readonly url: string;
+    readonly key: string;
+    readonly speaks?: "anthropic" | undefined;
+    readonly headers?: Readonly<Record<string, string>>;
+  } & (
     | { readonly ids: readonly string[] }
     | { readonly model: string }
   ),
@@ -171,8 +178,9 @@ export async function saveService(
     [
       "providers",
       "add",
-      "--openai-compatible",
+      service.speaks === "anthropic" ? "--anthropic-compatible" : "--openai-compatible",
       service.url,
+      ...Object.entries(service.headers ?? {}).flatMap(([name, value]) => ["--header", `${name}=${value}`]),
       "--id",
       id,
       ...(secret === "" ? ["--keyless"] : ["--key-stdin"]),
@@ -192,6 +200,77 @@ export async function saveService(
     if (!isDone(named, "add") && !/already/iu.test(named)) return { ok: false, why: whyNot(named) };
   }
   return { ok: true, id, model };
+}
+
+/**
+ * Gives a server that is saved already another key, once it took it. Its name, headers, models and all else stay. `why` alone: the same
+ * question again.
+ */
+export async function giveKey(
+  id: string,
+  key: string,
+  host: OwnServiceHost,
+): Promise<SavedService> {
+  const { askAddedProvider } = await import("../../models-registry-command.js");
+  const { whyNot: whyRefused } = await import("../../connect-address-command.js");
+  const server = loadModelRegistry({
+    env: host.env,
+    ...(host.cwd !== undefined ? { projectRoot: host.cwd } : {}),
+  }).providers.find((provider) => provider.id === id);
+  if (server === undefined) return { ok: false, why: "It is not there any more." };
+  const name = addressName(server.baseUrl);
+  const { auth } = server;
+  if (auth !== undefined && "env" in auth)
+    return { ok: false, why: `Its key is in the variable ${auth.env}. Change it there.` };
+  const secret = pastedApiKey(key);
+  if (secret === "" && auth !== undefined && "credential" in auth)
+    return { ok: false, why: "Paste the new key first." };
+  const io = {
+    env: host.env,
+    ...(host.cwd !== undefined ? { cwd: host.cwd } : {}),
+    ...(host.fetch !== undefined ? { fetch: host.fetch } : {}),
+  };
+  const answer = await askAddedProvider(id, io, secret);
+  if (!answer.ok) {
+    if ("notAsked" in answer) return { ok: false, why: answer.notAsked };
+    // One that gives no list took the request all the same.
+    const status = statusOf(answer);
+    if (status === undefined || isKeyRefusal(status) || status >= 500 || status === 429)
+      return { ok: false, why: whyRefused(name, secret, answer) };
+  }
+  const { RedactedSecret } = await import("../../connect/redacted-secret.js");
+  const { OmegaProviderStore } = await import("../../providers/provider-store.js");
+  const store = new OmegaProviderStore({ env: host.env });
+  const material = { kind: "api-key" as const, secret: new RedactedSecret(secret, `${id}-api-key`) };
+  const isReplaced =
+    auth !== undefined && "credential" in auth
+      ? (await store.replaceSecret(auth.credential, material)) !== undefined
+      : secret === "";
+  if (isReplaced) return { ok: true, id, model: server.defaultModel ?? "" };
+  // It had no key in Omega's store until now.
+  const said = await runModelRegistryArgv(
+    [
+      "providers",
+      "add",
+      server.kind === "anthropic" ? "--anthropic-compatible" : "--openai-compatible",
+      server.baseUrl,
+      "--id",
+      id,
+      "--replace",
+      "--key-stdin",
+      ...(server.label !== undefined ? ["--label", server.label] : []),
+      ...(server.defaultModel !== undefined ? ["--default-model", server.defaultModel] : []),
+      ...Object.entries(server.headers ?? {}).flatMap(([header, value]) => [
+        "--header",
+        `${header}=${typeof value === "string" ? value : `env:${value.env}`}`,
+      ]),
+      "--json",
+    ],
+    { ...io, stdin: secret },
+  );
+  return isDone(said, "provider-add")
+    ? { ok: true, id, model: server.defaultModel ?? "" }
+    : { ok: false, why: whyNot(said) };
 }
 
 /** Saves the name of a model for a service that was saved without one. */

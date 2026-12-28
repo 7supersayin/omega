@@ -226,7 +226,7 @@ const OTHER_VALUES: Readonly<Record<string, string>> = {
   "migrate/chat-history-hint.ts": "1 own",
   "model-catalog-list.ts": "3 own",
   "model-command.ts": "2 own",
-  "models-registry-command.ts": "9 own",
+  "models-registry-command.ts": "10 own",
   "os-command.ts": "4 own",
   "own-memory-keys.ts": "4 own text",
   "patch-capture-snapshot.ts": "1 own text",

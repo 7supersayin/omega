@@ -231,8 +231,8 @@ export function createHealthSlashCommands<Ctx>(
         // W1-15: the SAME check registry `omega doctor` runs (collectDoctorChecks reads the same
         // files, runDoctorChecks emits the same ids) — the two doctors agree by construction.
         // Loaded here, so that no chat start waits for the code of `omega doctor`.
-        const { buildDoctorReport, collectDoctorChecks, doctorBrowserProbe, formatDoctorCheckRows } = await import("../doctor/doctor-command.js");
-        const { results } = collectDoctorChecks(input.io.env ?? process.env, input.workspaceRoot, await doctorBrowserProbe(input.io.env ?? process.env));
+        const { askChatServer, buildDoctorReport, collectDoctorChecks, doctorBrowserProbe, formatDoctorCheckRows } = await import("../doctor/doctor-command.js");
+        const checks = collectDoctorChecks(input.io.env ?? process.env, input.workspaceRoot, await doctorBrowserProbe(input.io.env ?? process.env)), { results } = checks;
         if (parsed.json) {
           writeOut(input.io, mergeDoctorReportIntoReceipt(receipt, buildDoctorReport(results)));
           return;
@@ -242,7 +242,7 @@ export function createHealthSlashCommands<Ctx>(
           const [{ commandsCheck, doctorInChat }, { buildDoctorSandboxReport, checkHostSandbox }] = await Promise.all([import("../doctor/doctor-in-chat.js"), import("../doctor/sandbox-command.js")]);
           writeOut(input.io, doctorInChat({
             status, env, columns: input.columns ?? chatOutputColumns(input.io),
-            results: [...results, ...commandsCheck(() => checkHostSandbox(buildDoctorSandboxReport(input.workspaceRoot, input.io), env))],
+            results: [...await askChatServer(checks, env, input.workspaceRoot, input.getBackend?.() ?? checks.chosen), ...commandsCheck(() => checkHostSandbox(buildDoctorSandboxReport(input.workspaceRoot, input.io), env))],
             memory: input.getTrajectDb?.(),
             hasAnswered: status.providerId !== "echo" && (input.getCost().outcomes?.completed ?? 0) > 0,
             notes: programNotes(input.workspaceRoot).slice(1).map((note) => note.trim())

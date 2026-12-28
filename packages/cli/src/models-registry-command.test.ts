@@ -493,6 +493,7 @@ describe("omega providers add --openai-compatible / discover / remove", () => {
     expect(result.code).toBe(0);
     expect(calls).toEqual([
       { url: "https://vllm.example.com/v1/models", auth: "Bearer vllm-secret-value" },
+      { url: "https://vllm.example.com/v1/chat/completions", auth: "Bearer vllm-secret-value" }, // empty: whether it has that path
     ]);
     expect(result.out).toContain(
       "Discovered 1 model(s) at https://vllm.example.com/v1/models: 1 added",

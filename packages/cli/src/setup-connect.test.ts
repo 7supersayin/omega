@@ -265,7 +265,10 @@ describe("a service with its own address in omega setup", () => {
         },
       },
     );
-    expect(asked).toEqual([{ url: "https://models.example.com/v1/models", key: "Bearer made-up" }]);
+    expect(asked).toEqual([
+      { url: "https://models.example.com/v1/models", key: "Bearer made-up" },
+      { url: "https://models.example.com/v1/chat/completions", key: "Bearer made-up" }, // empty: whether it has that path
+    ]);
     expect(way).toEqual({
       kind: "service",
       service: {
@@ -274,6 +277,7 @@ describe("a service with its own address in omega setup", () => {
         hasList: true,
         address: "https://models.example.com/v1",
         key: "made-up",
+        kind: "openai-compatible",
         model: "gpt-6.3-astra",
       },
     });

@@ -83,7 +83,7 @@ export async function resolveCustomProviderBackend(
         model,
         authMode: "apiKey",
         token: () => key ?? "",
-        ...(definition.baseUrl !== undefined ? { baseUrl: definition.baseUrl } : {}),
+        ...(definition.baseUrl !== undefined ? { baseUrl: normalizeAnthropicBaseUrl(definition.baseUrl) } : {}),
         ...(defaultHeaders !== undefined ? { defaultHeaders } : {}),
         ...(route?.reasoningEffort !== undefined ? { thinkingEffort: route.reasoningEffort } : {}),
         // The provider refuses a named tool_choice and disable_parallel_tool_use unless baseUrl is Anthropic's own API.
@@ -169,6 +169,6 @@ export async function resolveCustomProviderBackend(
     source: "env",
   };
 }
-import { withServedContextWindow } from "../../connect/served-context-window.js";
+import { normalizeAnthropicBaseUrl } from "../../connect/vendor-metadata.js"; import { withServedContextWindow } from "../../connect/served-context-window.js";
 import { toolPictures } from "../../connect/tool-pictures.js";
 import { localServerCallOptions, withLocalServerPatience } from "../../connect/local-server-patience.js"; import { noteAddedEndpoint } from "../../connect/added-endpoint.js";

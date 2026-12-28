@@ -123,6 +123,8 @@ export interface AuthOverlayProps extends WithTheme {
   readonly onChoose: (method: AuthMethod) => void;
   /** Text for the API-key field, which is not on screen yet. It may be a key: never show it. */
   readonly onKeyText?: (text: string) => void;
+  /** The address of a model server that was pasted on the card. */
+  readonly onAddress?: (address: string) => void;
   readonly onCancel?: () => void;
   /** The logins of other programs that were found on this computer. */
   readonly detectedReusables?: readonly ReusableLoginEntry[];
@@ -184,6 +186,7 @@ function AuthMenu({
   onStrayInput,
   onSend,
   onKeyText,
+  onAddress,
   openedItself = false,
   typedBefore = false,
   boxHolds,
@@ -379,6 +382,7 @@ function AuthMenu({
         act.current({ kind: "choose", method: "apikey" });
         return;
       }
+      if (onAddress !== undefined && !typedRef.current && isServerAddress(action.text)) { onAddress(action.text.trim()); onChoose("own-address"); return; }
       if (regExpTest(MAY_HOLD_A_KEY, action.text)) { setLeftOut(true); return; }
       setTyped(true);
       setSent(false);
@@ -581,3 +585,4 @@ import { defaultOpenBrowser } from "../../../open-browser.js";
 /** Above the ways to connect; the narrow window keeps the sentence that helps to choose. At the end, so that the lines the docs cite stay. */
 const NARROW_CARD_NOTE = "One of these is enough.";
 const CARD_NOTE = `A model is the AI that answers you. ${NARROW_CARD_NOTE}`;
+import { isServerAddress } from "../../../connect/service-address.js";

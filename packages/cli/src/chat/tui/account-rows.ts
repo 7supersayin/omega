@@ -13,7 +13,7 @@ import type { TuiModelOption } from "./types.js";
 export const ACCOUNTS_TITLE = "Accounts";
 export const ADD_ACCOUNT = "Add an account or a key";
 
-export type AccountStep = "use" | "models" | "sign-in" | "sign-out";
+export type AccountStep = "use" | "models" | "test" | "sign-in" | "sign-out";
 
 export interface AccountsHost {
   readonly options: readonly TuiModelOption[];
@@ -21,6 +21,8 @@ export interface AccountsHost {
   readonly named?: (vendor: string) => string | undefined;
   readonly isInUse: (vendor: string) => boolean;
   readonly env: NodeJS.ProcessEnv;
+  /** The address of a server that the person added, and undefined for every other account. */
+  readonly address?: (vendor: string) => string | undefined;
 }
 
 /** The ones that Omega can use. The stand-in without a model is none. */
@@ -71,7 +73,8 @@ export const hasAccounts = (
 
 const isPlan = ({ authMode }: TuiModelOption): boolean => authMode === "oauth";
 
-const nameOf = (option: TuiModelOption): string => {
+const nameOf = (option: TuiModelOption, address?: string): string => {
+  if (address !== undefined) return new URL(address).host;
   if (option.vendor === "gateway") return "Future AGI";
   if (option.credential === "local-cli") return "Claude Code";
   if (option.via === "local") return option.label.replace(/ \(local\)$/u, "");
@@ -79,7 +82,8 @@ const nameOf = (option: TuiModelOption): string => {
 };
 
 /** Who pays, or where it comes from. */
-function whatItIs(option: TuiModelOption, env: NodeJS.ProcessEnv): string {
+function whatItIs(option: TuiModelOption, env: NodeJS.ProcessEnv, address?: string): string {
+  if (address !== undefined) return "a server that you added";
   if (option.vendor === "gateway") return "your company's gateway";
   if (option.credential === "local-cli") return "your Claude plan, through the claude program";
   if (option.via === "local") return "runs on this computer";
@@ -92,14 +96,14 @@ function whatItIs(option: TuiModelOption, env: NodeJS.ProcessEnv): string {
   return `a key, from ${place ?? "the environment"}`;
 }
 
-export function accountRows({ options, isInUse, env, named }: AccountsHost): readonly PickRow[] {
+export function accountRows({ options, isInUse, env, named, address }: AccountsHost): readonly PickRow[] {
   return [
     { id: "add", words: ADD_ACCOUNT },
     ...connectedAccounts(options).map((option) => ({
       id: option.vendor,
-      words: nameOf(option),
+      words: nameOf(option, address?.(option.vendor)),
       more:
-        option.ended ?? [named?.(option.vendor), whatItIs(option, env)].filter(Boolean).join(" · "),
+        option.ended ?? [named?.(option.vendor), whatItIs(option, env, address?.(option.vendor))].filter(Boolean).join(" · "),
       isNow: isInUse(option.vendor),
       warns: option.ended !== undefined,
     })),
@@ -122,7 +126,15 @@ export const firstAccountMarked = (
 export function accountSteps(
   option: TuiModelOption,
   isInUse: boolean,
+  address?: string,
 ): readonly { readonly id: AccountStep; readonly words: string }[] {
+  if (address !== undefined)
+    return [
+      ...(option.ended === undefined && !isInUse ? [{ id: "use" as const, words: "Use this one" }] : []),
+      { id: "test", words: "Test it now" },
+      { id: "sign-in", words: "Give it another key" },
+      { id: "sign-out", words: "Remove it" },
+    ];
   const isOmegas = option.via === "connect" || option.vendor === "gateway";
   const again =
     isPlan(option) || option.vendor === "gateway" ? "Sign in again" : "Paste another key";
@@ -151,10 +163,12 @@ export const isOnlyKeys = (names: readonly string[]): boolean =>
   names.length > 0 && names.every((name) => name.endsWith(" key"));
 
 /** What a saved sign-in or key is called where it is to be deleted. */
-export function signInName(vendor: string, saved: unknown): string {
+export function signInName(vendor: string, saved: unknown, address?: string): string {
+  if (address !== undefined) return `${new URL(address).host} and its key`;
   const isPlanOfIt =
     saved !== null && typeof saved === "object" && ownField(saved, "authMode") === "oauth";
   return isPlanOfIt ? `the sign-in to ${accountName(vendor)}` : `the ${makerName(vendor)} key`;
 }
 
-export const accountTitle = (option: TuiModelOption): string => nameOf(option);
+export const accountTitle = (option: TuiModelOption, address?: string): string =>
+  nameOf(option, address);

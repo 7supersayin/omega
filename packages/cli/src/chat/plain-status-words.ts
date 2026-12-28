@@ -8,6 +8,7 @@ import { sep } from "node:path";
 import { wordToCopy } from "../copy-line.js";
 import { nameOnScreen } from "./terminal-text-sanitizer.js";
 import { contextLeft, contextShare } from "./context-left.js";
+import { connectedAddresses } from "./custom-providers/connected-address.js";
 import type { ChatCostSnapshot } from "./cost-surface.js";
 import { accountName, makerName } from "./ended-access.js";
 import { goOnCommand } from "./go-on-command.js";
@@ -331,9 +332,15 @@ function modelRows(status: ChatSessionStatus): readonly string[] {
 function accountWords(account: StatusForPerson["account"], provider: string): string {
   const vendor = account?.vendor ?? provider;
   const host = account?.routeHost ? nameOnScreen(account.routeHost) : undefined;
+  const server = connectedAddresses(vendor).at(-1);
+  const serverHost =
+    server !== undefined && URL.canParse(server) ? nameOnScreen(new URL(server).host) : undefined;
   let base: string;
   if (account?.isCustomProxy === true) {
-    base = host ? `${makerName(vendor)}, custom proxy at ${host}` : `${makerName(vendor)}, custom proxy`;
+    const proxyHost = host ?? serverHost;
+    base = proxyHost ? `${makerName(vendor)}, custom proxy at ${proxyHost}` : `${makerName(vendor)}, custom proxy`;
+  } else if (serverHost !== undefined) {
+    base = `${serverHost}, a server that you added`;
   } else if (account?.authMode === "oauth") {
     base = `signed in to ${accountName(vendor)}`;
   } else if (account?.authMode === "apiKey") {
@@ -341,7 +348,7 @@ function accountWords(account: StatusForPerson["account"], provider: string): st
   } else {
     base = makerName(vendor);
   }
-  if (account?.isCustomProxy !== true && host !== undefined) {
+  if (account?.isCustomProxy !== true && serverHost === undefined && host !== undefined) {
     base = `${base} (via ${host})`;
   }
   const total = account?.connectedCount ?? 0;
