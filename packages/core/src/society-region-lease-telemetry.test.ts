@@ -27,4 +27,31 @@ describe("FileRegionLeaseCoordinator telemetry", () => {
     expect(snap2.activeLeaseCount).toBe(0);
     expect(events.some((e) => e.type === "lease:expired" && e.agentId === "agent-a")).toBe(true);
   });
+
+  it("increments conflictsPrevented and emits lease:acquired and lease:conflict events", () => {
+    let nowMs = 5_000;
+    const events: RegionLeaseTelemetryEvent[] = [];
+    const coord = new FileRegionLeaseCoordinator({
+      defaultTtlMs: 60_000,
+      now: () => nowMs,
+      onEvent: (ev) => events.push(ev),
+    });
+
+    const first = coord.acquire("agent-a", [{ path: "src/service.ts", range: { startLine: 10, endLine: 25 } }]);
+    expect(first.ok).toBe(true);
+    expect(events.some((e) => e.type === "lease:acquired" && e.agentId === "agent-a")).toBe(true);
+    expect(coord.getTelemetrySnapshot().conflictsPrevented).toBe(0);
+
+    const conflict = coord.acquire("agent-b", [{ path: "src/service.ts", range: { startLine: 20, endLine: 35 } }]);
+    expect(conflict.ok).toBe(false);
+    expect(coord.getTelemetrySnapshot().conflictsPrevented).toBe(1);
+    expect(
+      events.some(
+        (e) =>
+          e.type === "lease:conflict" &&
+          e.agentId === "agent-b" &&
+          (e.conflicts?.length ?? 0) === 1,
+      ),
+    ).toBe(true);
+  });
 });

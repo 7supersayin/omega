@@ -533,6 +533,13 @@ export class FileRegionLeaseCoordinator {
     }
 
     if (conflicts.length > 0) {
+      this.conflictsPrevented += 1;
+      this.emitTelemetry({
+        type: "lease:conflict",
+        timestampMs: this.now(),
+        agentId: cleanAgent,
+        conflicts,
+      });
       return {
         ok: false,
         conflicts,
@@ -554,6 +561,15 @@ export class FileRegionLeaseCoordinator {
       };
       this.leases.set(lease.leaseId, lease);
       granted.push(lease);
+    }
+
+    if (granted.length > 0) {
+      this.emitTelemetry({
+        type: "lease:acquired",
+        timestampMs: acquiredAtMs,
+        agentId: cleanAgent,
+        leases: granted,
+      });
     }
 
     return { ok: true, leases: granted };
