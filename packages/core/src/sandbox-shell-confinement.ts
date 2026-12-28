@@ -115,13 +115,17 @@ export const SANDBOX_DEFAULT_HOME_SECRET_PATHS: readonly string[] = Object.freez
   ".npmrc", ".pypirc", ".cargo/credentials", ".cargo/credentials.toml",
   ".azure", ".terraform.d", ".config/op", "Library/Keychains",
   ".omega", ".config/omega", ".codex/auth.json", ".claude/.credentials.json",
-  ".config/anthropic", ".config/openai", ".vault-token", ".pgpass", ".config/configstore"
+  ".config/anthropic", ".config/openai", ".vault-token", ".pgpass", ".config/configstore",
+  // Where the same programs keep them on Windows. `%APPDATA%` is this folder unless an administrator moved it.
+  ...(process.platform === "win32"
+    ? ["gcloud", "GitHub CLI", "gnupg", "terraform.d", "postgresql/pgpass.conf"].map((store) => `AppData/Roaming/${store}`)
+    : [])
 ]);
 
 /** The stores of {@link SANDBOX_DEFAULT_HOME_SECRET_PATHS} that are single files, not directories. */
 const SANDBOX_HOME_SECRET_FILES: ReadonlySet<string> = new Set([
   ".docker/config.json", ".netrc", ".git-credentials", ".npmrc", ".pypirc", ".cargo/credentials", ".cargo/credentials.toml",
-  ".codex/auth.json", ".claude/.credentials.json", ".vault-token", ".pgpass"
+  ".codex/auth.json", ".claude/.credentials.json", ".vault-token", ".pgpass", "AppData/Roaming/postgresql/pgpass.conf"
 ]);
 
 /**

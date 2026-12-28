@@ -267,14 +267,16 @@ function withoutExtglobs(command: string): string {
  * (the exact word `--help` or `-h`, as the CLI checks, and not `deploy import`) changes nothing, but
  * that exemption holds only for a plain line: no expansion (`$`), process substitution, backtick or
  * here-document, nothing the lexer could not read, and no quoted word that itself spells a deploy.
- * A line with an extglob group is read twice: as the lexer sees it, and with each group as `*`.
+ * A line with an extglob group is read twice: as the lexer sees it, and with each group as `*`. On Windows a line is
+ * also read with its programs and folders named plainly ({@link withPlainPrograms}).
  */
 function isDeploymentChange(command: string, depth = 0, found?: LineFindings): boolean {
   const { deploys, programSearch } = readOnce(`deployment ${depth} ${found !== undefined}`, command, () => {
     const own: LineFindings | undefined = found === undefined ? undefined : { programSearch: false };
-    const globbed = withoutExtglobs(command);
+    const globbed = withoutExtglobs(command), plain = process.platform === "win32" ? withPlainPrograms(globbed) : globbed;
     const deploys = readsAsDeployment(command, depth, own)
-      || (globbed !== command && readsAsDeployment(globbed, depth, own, DEPLOY_GROUP.test(command)));
+      || (globbed !== command && readsAsDeployment(globbed, depth, own, DEPLOY_GROUP.test(command)))
+      || (plain !== globbed && readsAsDeployment(plain, depth, own));
     return { deploys, programSearch: own?.programSearch === true };
   });
   if (found !== undefined && programSearch) found.programSearch = true;
@@ -803,6 +805,10 @@ function classifyInBothSpellings(rawCommand: string): OmegaCommandRiskAssessment
       factors.push(rule.factor);
       if (RISK_ORDER[rule.level] > RISK_ORDER[level]) level = rule.level;
     }
+  }
+  for (const hit of process.platform === "win32" ? windowsCommandRisks(command) : []) {
+    if (!factors.includes(hit.factor)) factors.push(hit.factor);
+    if (RISK_ORDER[hit.level] > RISK_ORDER[level]) level = hit.level;
   }
   return withOwnSign(command, { level, factors });
 }
@@ -1684,4 +1690,111 @@ function onlyShowsWhatItCleans(command: string): boolean {
     isDryRun = true;
   }
   return isDryRun;
+}
+
+// The commands Windows has under names of its own, read only on Windows: other systems have no such programs, and grade every line as before.
+import { COMMAND_WRAPPERS, givesNoInput, isPowerShell, scanShellInvocation, scanWrapper, shellProgramName } from "./shell-line-wrappers.js";
+import { omegaShellCommandWords } from "./worker-command-segments.js";
+
+/** `C:\npm\omega.cmd` as `C:/npm/omega`: npm starts `omega` on Windows through `omega.cmd` or `omega.ps1`. */
+function withPlainPrograms(command: string, endings = /\.(?:exe|cmd|bat|com|ps1)\.*(?=["'\s]|$)/gi): string {
+  return command.replace(/(?<=[\w.:~%-])\\+(?=[\w.@-])/g, "/").replace(endings, "");
+}
+
+type FoundRisk = Omit<RiskRule, "pattern" | "keepsDenied">;
+
+const CMD_DELETE = /(?<![\w-])(?:del|erase|remove-item)(?![\w-])/i;
+const POWERSHELL_DELETE = /(?<![\w-])(?:remove-item|ri|rm|rd|rmdir|del|erase)(?![\w-])/i;
+const REMOVE_FOLDER = /(?<![\w-])(?:rd|rmdir)(?![\w-])/i;
+/** `rd` removes only an empty folder without its `/s`. */
+const WHOLE_TREE = /(?:\s|rd|rmdir)["']?(?:\/q)*\/{1,2}s(?![\w.-])/i;
+const FORMAT_DISK = /(?<![\w-])(?:format["']?\s+(?:\/\S+\s+)*["']?[a-z]:|(?:format-volume|clear-disk)(?![\w-]))/i;
+
+/** PowerShell's `-EncodedCommand`, or any start of that name, after `-`, `/` or a longer dash. */
+function isEncodedCommandFlag(word: string): boolean {
+  const name = /^[-/\u2013-\u2015]([a-z]+)(?::|$)/iu.exec(word)?.[1]?.toLowerCase();
+  return name !== undefined && (name === "ec" || "encodedcommand".startsWith(name));
+}
+
+/**
+ * Whether PowerShell gets no line of its own from these words: they name a script file, ask for its version or help, or start
+ * it bare in a line that hands it no input. It then runs as any program does: words after a script file are its arguments.
+ */
+function runsNoPowerShellLine(words: readonly string[], noInput: boolean): boolean {
+  if (!isPowerShell(shellProgramName(words[0] ?? ""))) return false;
+  const scan = scanShellInvocation(words, 1);
+  return scan.command === undefined && scan.inlineCommand === undefined && scan.uncertain !== true && (!scan.stdin || (scan.idle === true && noInput));
+}
+
+/** Words split at spaces, without `> file`, `>file` and `2>&1`: the shell keeps those for itself. */
+function withoutRedirections(words: readonly string[]): string[] {
+  return words.filter((word, index) => !/^\d?(?:<|>>?(?:&\d|[^&]*))$/u.test(word) && !/^\d?(?:<|>>?)$/u.test(words[index - 1] ?? ""));
+}
+
+const START_OPTION = /^\/?(?:\/(?:d|node|affinity|machine|i|w|wait|b|min|max|separate|shared|low|belownormal|normal|abovenormal|high|realtime|\?))+$/iu;
+/** The options of `start` whose value is the next word: `start /d C:\x del a.txt`. */
+const START_VALUE_OPTION = /^\/(?:[^]*\/)?(?:d|node|affinity|machine)$/iu;
+/** So many places are read where the program behind one `start` may stand, and so many programs behind one another. */
+const MAX_STARTED = 8;
+
+/**
+ * The words from each program on that `start`, `winpty` or a wrapper such as `env` starts here, and the words themselves. `cmd` takes a first
+ * word in quotes for the title of the window, and Git Bash may pass it on without them: where a word can be either, both readings count.
+ */
+function startedOnWindows(command: string, words: readonly string[]): readonly (readonly string[])[] {
+  const found = [words], seen = new Set([0]);
+  const follow = (from: number, depth: number): void => {
+    const program = shellProgramName(words[from] ?? "");
+    const wrapper = Object.hasOwn(COMMAND_WRAPPERS, program) ? COMMAND_WRAPPERS[program] : undefined;
+    if (depth >= MAX_STARTED || (wrapper === undefined && program !== "start" && program !== "winpty")) return;
+    const places: number[] = [];
+    let titled = program !== "start";
+    if (wrapper !== undefined) places.push(scanWrapper(wrapper, words, from + 1).program);
+    else for (let at = from + 1; at < words.length; at += 1) {
+      const word = words[at]!, isOption = program === "start" ? /^[-/]/u.test(word) : word.startsWith("-");
+      if (!isOption || (program === "start" && !START_OPTION.test(word))) places.push(at);
+      if (isOption) {
+        if (program === "start" && START_VALUE_OPTION.test(word)) at += 1;
+        continue;
+      }
+      if (titled || !(word === "" || command.includes(`"${word}"`) || command.includes(`'${word}'`))) break;
+      titled = true;
+    }
+    for (const at of new Set([...places.slice(0, MAX_STARTED), ...places.slice(-1)])) {
+      if (at < 0 || seen.has(at)) continue;
+      seen.add(at);
+      found.push(words.slice(at));
+      follow(at, depth + 1);
+    }
+  };
+  follow(0, 0);
+  return found;
+}
+
+/**
+ * The risks of a line that runs a Windows command: a delete, a disk format, or a line given to `cmd` or PowerShell. The commands of the line
+ * count as the shell splits it, and so do those between its spaces and separators.
+ */
+function windowsCommandRisks(command: string): FoundRisk[] {
+  const risks: FoundRisk[] = [];
+  const lines = new Set([command, withPlainPrograms(command, /\.(?:exe|cmd|bat|com)\.*(?=["'\s]|$)/gi)]); // `.ps1` stays: it says that a word is a script
+  const noInput = givesNoInput(command);
+  const read = [...[...lines].flatMap((line) => omegaShellCommandWords(line).map(({ words }) => words)), ...whitespaceCommands(command).map((words) => withoutRedirections(words))];
+  for (const words of read.flatMap((each) => startedOnWindows(command, each))) {
+    if (runsNoPowerShellLine(words, noInput)) continue;
+    const name = shellProgramName(words[0] ?? ""), isPowerShellThere = isPowerShell(name), shell = isPowerShellThere || name === "cmd";
+    if (!shell && !/^(?:del|erase|remove-item|rd|rmdir|format|format-volume|clear-disk)$/.test(name)) continue;
+    const written = [name, ...words.slice(1)].join(" ").replace(/\.(?:exe|cmd|bat|com)\.*["']?(?=\s|$)/gi, "");
+    spendShellReading(written.length);
+    const line = name === "cmd" ? written.replace(/(\s\/{1,2}(?:[^\s/]+\/)*[ckr])(?=\S)/iu, "$1 ") : written; // `cmd /cdel` runs `del`
+    const text = shell ? line : name; // an argument of `rd` or `format` is a folder or a disk, not a command
+    if (FORMAT_DISK.test(line) && (shell || !/^(?:rd|rmdir|del|erase|remove-item)$/.test(name))) risks.push({ level: "critical", factor: "format_filesystem" });
+    if ((isPowerShellThere ? POWERSHELL_DELETE : CMD_DELETE).test(text) || (REMOVE_FOLDER.test(text) && WHOLE_TREE.test(line))) risks.push({ level: "high", factor: "file_delete" });
+    if (!shell) continue;
+    // `^`, `%NAME%` and `!NAME!` hide words from a reader of a `cmd` line; an encoded line shows none at all.
+    const parts = line.split(/[\s"'&|]+/u);
+    const isHidden = /^cmd [^]*[\^%!]/u.test(line) || (parts.some((part) => isPowerShell(shellProgramName(part))) && parts.some(isEncodedCommandFlag));
+    risks.push({ level: isHidden ? "high" : "moderate", factor: "opaque_or_egress_shape" });
+  }
+  return risks;
 }
