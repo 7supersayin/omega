@@ -4738,9 +4738,10 @@ const FLAGGED_CONTENT_FACTOR = "something this run read holds orders for Omega";
  * Core puts its reason behind the tool's own once a run has read a result that its screen flagged (run-injection-taint.ts). In words for
  * the card, with the tools that brought it; undefined for every other call.
  */
-function flaggedContent(reason: string): string | undefined {
-  const at = reason.indexOf(RUN_INJECTION_ESCALATION_PREFIX);
-  if (at < 0) return undefined;
+function flaggedContent(reason: string | undefined): string | undefined {
+  // A question that this program puts together itself can come without a reason.
+  const at = reason?.indexOf(RUN_INJECTION_ESCALATION_PREFIX) ?? -1;
+  if (reason === undefined || at < 0) return undefined;
   const from = regExpExec(/\(source ([^;()]{1,200});/u, reason.slice(at))?.[1];
   return `what Omega read${from === undefined ? "" : ` with ${from}`} holds text that tries to give it orders`;
 }

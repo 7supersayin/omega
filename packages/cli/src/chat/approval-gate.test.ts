@@ -1380,6 +1380,17 @@ describe("a run that read a result with orders in it", () => {
     expect(cards[0]!.command).toBe("bash -s");
   });
 
+  it("answers about a script whose request comes without a reason as about one with a plain reason", async () => {
+    const script = {
+      toolName: "run_orchestration_script",
+      arguments: { script: "return 1;", args: {}, maxAgents: 1 },
+      annotations: { provenance: { source: "@omega/cli/chat/orchestration-script-tool" } }
+    } as unknown as ToolApprovalRequest;
+    const { decision, cards } = await ask(script);
+    expect(decision.approved).toBe(false);
+    expect({ decision, cards: cards.length }).toEqual({ decision: (await ask(withReason(script, "asks"))).decision, cards: (await ask(withReason(script, "asks"))).cards.length });
+  });
+
   it("goes on as before in full access, and where nobody can answer", async () => {
     const cat = withReason(approval("terminal_exec", { command: "cat", args: ["hello.txt"] }), FLAGGED);
     expect(await ask(cat, { mode: "full-access" })).toMatchObject({ decision: { approved: true }, cards: [] });

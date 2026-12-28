@@ -28,31 +28,26 @@ function known(short: RegExp, long: string, valued: string, operand?: RegExp): K
 /** An address `curl` and `wget` read as written: no user name in it, and no list or range that `curl` would expand. */
 const WEB_ADDRESS = /^https?:\/\/(?:[\w.-]+|\[[\da-fA-F:.]+\])(?::\d+)?(?:[/?#][^\s[\]{}]*)?$/u;
 
-const DOWNLOADS: ReadonlyMap<string, KnownOptions> = new Map([
-  [
-    "curl",
-    known(
-      /^-(?:[#046fiILNOqRsSv]+|[#046fiILNOqRsSv]*[Amor](.*))$/u,
-      "compressed create-dirs disable fail fail-early fail-with-body head http1.0 http1.1 http2 include ipv4 ipv6 location " +
-        "no-buffer no-progress-meter progress-bar remote-name remote-name-all remote-time retry-all-errors " +
-        "retry-connrefused show-error silent tlsv1.2 tlsv1.3 verbose",
-      "connect-timeout limit-rate max-filesize max-redirs max-time output output-dir range retry retry-delay " +
-        "retry-max-time user-agent",
-      WEB_ADDRESS,
-    ),
-  ],
-  [
-    "wget",
-    known(
-      /^-(?:[46cNqSvx]*(?:n[cdHv])?|[46cNqSvx]*[OPTtU](.*))$/u,
-      "continue force-directories https-only inet4-only inet6-only no-clobber no-directories no-host-directories " +
-        "no-verbose quiet retry-connrefused server-response show-progress spider timestamping verbose",
-      "connect-timeout directory-prefix max-redirect output-document progress read-timeout timeout tries user-agent " +
-        "wait waitretry",
-      WEB_ADDRESS,
-    ),
-  ],
-]);
+const CURL_OPTIONS = known(
+  /^-(?:[#046fiILNOqRsSv]+|[#046fiILNOqRsSv]*[Amor](.*))$/u,
+  "compressed create-dirs disable fail fail-early fail-with-body head http1.0 http1.1 http2 include ipv4 ipv6 location " +
+    "no-buffer no-progress-meter progress-bar remote-name remote-name-all remote-time retry-all-errors " +
+    "retry-connrefused show-error silent tlsv1.2 tlsv1.3 verbose",
+  "connect-timeout limit-rate max-filesize max-redirs max-time output output-dir range retry retry-delay " +
+    "retry-max-time user-agent",
+  WEB_ADDRESS,
+);
+const WGET_OPTIONS = known(
+  /^-(?:[46cNqSvx]*(?:n[cdHv])?|[46cNqSvx]*[OPTtU](.*))$/u,
+  "continue force-directories https-only inet4-only inet6-only no-clobber no-directories no-host-directories " +
+    "no-verbose quiet retry-connrefused server-response show-progress spider timestamping verbose",
+  "connect-timeout directory-prefix max-redirect output-document progress read-timeout timeout tries user-agent " +
+    "wait waitretry",
+  WEB_ADDRESS,
+);
+const DOWNLOADS: ReadonlyMap<string, KnownOptions> = new Map(
+  Object.entries({ curl: CURL_OPTIONS, wget: WGET_OPTIONS }),
+);
 
 const NODE_PACKAGES = known(
   /^-(?:[BDEOPSdqsWy]+|[CFw](.*))$/u,
