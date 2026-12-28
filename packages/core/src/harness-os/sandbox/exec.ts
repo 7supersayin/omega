@@ -14,6 +14,8 @@ import type { SandboxOutputObserver } from "./types.js";
 export const DEFAULT_TIMEOUT_MS = 30_000;
 export const DEFAULT_MAX_OUTPUT_BYTES = 1_000_000;
 const KILL_GRACE_MS = 1_500;
+/** How long the output pipes may stay open after the command has ended; the same as for the commands of a chat. */
+const OUTPUT_DRAIN_AFTER_EXIT_MS = 250;
 /** Host env keys the minimal base always forwards (value read from the host) so interpreters resolve. */
 const MINIMAL_ENV_KEYS = ["PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "SystemRoot", "WINDIR"] as const;
 
@@ -61,6 +63,10 @@ export interface SpawnCappedResult {
  * - The cap stops appending once a stream reaches `maxOutputBytes` (still draining so
  *   `close` fires); the timeout sends SIGTERM then SIGKILL after a grace, killing the
  *   process GROUP on non-win32. The terminating signal is reported in the result.
+ * - A background process the command leaves behind (`npm run dev &`) can hold the output pipes
+ *   open. The call then settles {@link OUTPUT_DRAIN_AFTER_EXIT_MS} after the command itself has
+ *   ended, with what was read by then, and closes its ends of the pipes. That process keeps
+ *   running; the workspace ends it when it is destroyed.
  */
 export function spawnCapped(options: SpawnCappedOptions): Promise<SpawnCappedResult> {
   options = ownOptionCopy(options, SPAWN_CAPPED_OPTION_FIELDS); return new Promise((resolve, reject) => {
@@ -96,6 +102,7 @@ export function spawnCapped(options: SpawnCappedOptions): Promise<SpawnCappedRes
     let killSignal: string | undefined;
     let forceKillTimer: ReturnType<typeof setTimeout> | undefined;
     let settleTrackedGroup: (() => void) | undefined;
+    let drainTimer: ReturnType<typeof setTimeout> | undefined;
 
     const timer = setTimeout(() => {
       timedOut = true;
@@ -130,6 +137,7 @@ export function spawnCapped(options: SpawnCappedOptions): Promise<SpawnCappedRes
       if (forceKillTimer !== undefined) {
         clearTimeout(forceKillTimer);
       }
+      clearTimeout(drainTimer);
       options.signal?.removeEventListener("abort", onAbort);
     };
 
@@ -189,6 +197,27 @@ export function spawnCapped(options: SpawnCappedOptions): Promise<SpawnCappedRes
       finish(1, null);
     });
     child.on("close", (code, signal) => finish(code ?? 1, signal));
+    child.on("exit", (code, signal) => {
+      // The command ended in time: a process it left behind must not turn that into a timeout.
+      clearTimeout(timer);
+      const settleAfterDrain = (): void => {
+        drainTimer = setTimeout(() => {
+          // Output that has already arrived is read first: one more poll of the event loop.
+          setImmediate(() => {
+            if (settled) return;
+            // A stopped command: what is left of its group still has its grace, and then gets the SIGKILL.
+            if (killSignal === "SIGTERM") return settleAfterDrain();
+            finish(code ?? 1, signal);
+            for (const stream of [child.stdout, child.stderr]) {
+              stream.removeAllListeners("data");
+              stream.on("error", () => undefined);
+              stream.destroy();
+            }
+          });
+        }, OUTPUT_DRAIN_AFTER_EXIT_MS);
+      };
+      if (!settled) settleAfterDrain();
+    });
 
     if (options.stdin !== undefined) {
       child.stdin.write(options.stdin);
