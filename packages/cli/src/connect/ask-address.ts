@@ -108,6 +108,19 @@ async function chatStatus(
 const takesKey = (status: number | undefined): boolean =>
   status !== undefined && ((status >= 200 && status < 300) || status === 400 || status === 422);
 
+/** No key of anybody: a server that refuses it, and not the key in question, has looked at the key. */
+const NO_KEY = "omega-key-check-not-a-key";
+
+/**
+ * {@link chatStatus} as an answer about the key. Some proxies (CLIProxyAPI 7.0.0 to 7.2.120) let the key in and then answer an empty request
+ * with a 5xx, because it names no model. There the same request with a key that cannot be right tells whether the key was looked at.
+ */
+async function keyStatus(kind: EndpointKind, at: AskedAddress, io: AskIo): Promise<number | undefined> {
+  const status = await chatStatus(kind, at, io);
+  if (status === undefined || status < 500 || at.key === "") return status;
+  return isKeyRefusal(await chatStatus(kind, { ...at, key: NO_KEY }, io)) ? 400 : status;
+}
+
 interface Chat {
   readonly kind: EndpointKind;
   /** One of the paths took the key. */
@@ -126,7 +139,7 @@ const unreachableAt = (url: string) =>
 
 /** The way of OpenAI, unless it surely has no path for that, or refuses the key there, and takes it the way of Anthropic. */
 async function chatOf(at: AskedAddress, io: AskIo): Promise<Chat> {
-  const usual = await chatStatus("openai-compatible", at, io);
+  const usual = await keyStatus("openai-compatible", at, io);
   if (takesKey(usual)) return { kind: "openai-compatible", works: true };
   if (usual === undefined) {
     return {
@@ -135,7 +148,7 @@ async function chatOf(at: AskedAddress, io: AskIo): Promise<Chat> {
       failed: unreachableAt(chatUrl("openai-compatible", at.baseUrl)),
     };
   }
-  const other = await chatStatus("anthropic", at, io);
+  const other = await keyStatus("anthropic", at, io);
   if (takesKey(other)) return { kind: "anthropic", works: true };
   const kind =
     (!isKeyRefusal(usual) && isKeyRefusal(other)) ||
@@ -218,14 +231,14 @@ export async function askAddress(at: AskedAddress, io: AskIo): Promise<AddressAn
   if (at.kind !== undefined) {
     if (!first.ok) {
       if (at.testsKey === true && at.key !== "" && gaveNoList(first)) {
-        const status = await chatStatus(at.kind, at, io);
+        const status = await keyStatus(at.kind, at, io);
         if (status !== undefined && isKeyRefusal(status))
           return refusalAt(chatUrl(at.kind, at.baseUrl), status);
       }
       return first;
     }
     if (at.testsKey !== true || at.key === "") return first;
-    const status = await chatStatus(at.kind, at, io);
+    const status = await keyStatus(at.kind, at, io);
     if (takesKey(status)) return first;
     const url = chatUrl(at.kind, at.baseUrl);
     return status !== undefined ? refusalAt(url, status) : unreachableAt(url);
@@ -244,7 +257,7 @@ export async function askAddress(at: AskedAddress, io: AskIo): Promise<AddressAn
   if (!mayBeAnthropic) return first;
   const second = await listOf("anthropic", at, io);
   if (second.ok) {
-    const secondChat = await chatStatus("anthropic", at, io);
+    const secondChat = await keyStatus("anthropic", at, io);
     if (takesKey(secondChat)) return second;
     if (secondChat !== undefined && isKeyRefusal(secondChat))
       return refusalAt(chatUrl("anthropic", at.baseUrl), secondChat);

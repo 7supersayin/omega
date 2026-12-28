@@ -123,3 +123,24 @@ describe("an address where a name or a key is expected", () => {
   it("a page is an address all the same where a server was asked for", () =>
     expect(isServiceAddress("https://github.com/acme/repo")).toBe(true));
 });
+
+// CLIProxyAPI 7.0.0 to 7.2.120 lets the key in, then answers an empty request with 502 because it names no model.
+describe("a proxy that answers an empty request with a 5xx", () => {
+  const answers = (chat: (key: string) => number) =>
+    (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      const key = headers.get("x-api-key") ?? headers.get("authorization")?.replace("Bearer ", "") ?? "";
+      return String(input).endsWith("/models")
+        ? Response.json({ data: [{ id: "m-one" }] })
+        : new Response("{}", { status: chat(key) });
+    }) as typeof fetch;
+  const at = { id: "srv", baseUrl: "http://127.0.0.1:8317/v1", key: "good-key", testsKey: true } as const;
+  it.each([undefined, "openai-compatible", "anthropic"] as const)("takes the key that it does not refuse (%s)", async (kind) => {
+    const fetch = answers((key) => (key === "good-key" ? 502 : 401));
+    expect(await askAddress({ ...at, kind }, { env: {}, fetch })).toMatchObject({ ok: true });
+    expect(await askAddress({ ...at, kind, key: "old-key" }, { env: {}, fetch })).toMatchObject({ ok: false, status: 401 });
+  });
+  it("takes no key where every key gets the same answer", async () => {
+    expect(await askAddress(at, { env: {}, fetch: answers(() => 503) })).toMatchObject({ ok: false, status: 503 });
+  });
+});

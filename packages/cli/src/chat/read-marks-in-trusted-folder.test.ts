@@ -33,7 +33,7 @@ const PASSES = [
 ];
 const MARKS = [
   // A search through folders comes to `.env` itself, unless it takes only files of code.
-  "grep -rn 'process\\.env' src", "grep -rnE 'process\\.env|KEY'", "grep -R 'process\\.env' .", "grep -d recurse 'process\\.env' .", "grep --recursive 'process\\.env' .", "rg -n 'process\\.env' src", "git grep 'process\\.env'", "ag 'process\\.env'",
+  "grep -rn 'process\\.env' src", "grep -rnE 'process\\.env|KEY'", "grep -R 'process\\.env' .", "grep -d recurse 'process\\.env' .", "grep --di=recurse 'process\\.env' .", "grep --recursive 'process\\.env' .", "rg -n 'process\\.env' src", "git grep 'process\\.env'", "ag 'process\\.env'",
   "grep -rn 'process\\.env' . --include='*.env'", "grep -rn 'process\\.env' . --include='.*'", "grep -rn 'process\\.env' . --include=*.local", "grep -rn 'process\\.env' . --include=*.ts --include='*'", "grep -rn 'process\\.env' . --include '*.ts'",
   "grep -Rn 'process\\.env' . --include=*.ts", "grep --dereference-recursive 'process\\.env' . --include=*.ts", "grep -rS 'process\\.env' . --include=*.ts", "grep -r 'process\\.env' . --exclude=*.log --include=*.ts", "grep 'process\\.env' . '-r'", "grep 'process\\.env' . \\-r", "X=-r; grep 'process\\.env' . $X", "grep -r 'process\\.env' . --include=*.ts '--include=*'",
   "grep -rn 'K.* .*' . | cut -c1-200", "grep -rn 'K .*' . | grep -v _test", "go test ./...; grep -rn 'K .*' .", "npx vitest; rg 'K .*'", "ls -d .*; grep -rn K .", "ls -d .[a-z]*; rg K",

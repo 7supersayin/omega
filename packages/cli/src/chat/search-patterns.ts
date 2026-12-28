@@ -326,7 +326,7 @@ function searchesEverywhere({ words }: Command): boolean {
   // As the shell hands them over. `-R` follows links, and with `--exclude` in front `--include` takes every other file too.
   const plain = words.map(({ raw }) => regExpReplace(raw, /["'\\]/gu, ""));
   if (plain.some((word) => regExpTest(/^(?:\$|-\w*[RS]|--(?:der|exclude(?!-dir)))/u, word))) return true;
-  const isDeep = plain.some((word) => regExpTest(/^(?:-\w*[rd]|--(?:rec|dir))/u, word));
+  const isDeep = plain.some((word) => regExpTest(/^(?:-\w*[rd]|--(?:rec|di))/u, word));
   const only = words.filter((_, at) => plain[at]!.startsWith("--inc"));
   return isDeep && (only.length === 0 || !only.every(({ raw }) => regExpTest(ONLY_CODE, raw)));
 }
