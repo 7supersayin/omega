@@ -111,6 +111,119 @@ describe("writing-team static integration audit", () => {
     ]);
   });
 
+  it("scans inline <script type=\"module\"> bodies for missing local imports and entry wiring", () => {
+    const physics = put("physics.js", "export const step = (dt) => dt;\n");
+    const main = put("main.js", 'import { step } from "./physics.js";\nexport const go = () => step(1);\n');
+    const htmlGood = put(
+      "index.html",
+      '<!doctype html><html><body>\n' +
+        '  <script type="module">\n' +
+        '    import { go } from "./main.js";\n' +
+        '    go();\n' +
+        '  </script>\n' +
+        '</body></html>\n',
+    );
+    expect(auditWrittenFiles(folder, [htmlGood, main, physics])).toEqual([]);
+
+    const htmlBroken = put(
+      "index.html",
+      '<!doctype html><html><body>\n' +
+        '  <script type="module">\n' +
+        '    import { go } from "./main.js";\n' +
+        '    import { missing } from "./not-there.js";\n' +
+        '    go(missing);\n' +
+        '  </script>\n' +
+        '</body></html>\n',
+    );
+    expect(auditWrittenFiles(folder, [htmlBroken, main, physics])).toEqual([
+      expect.objectContaining({
+        kind: "missing-import",
+        file: "index.html",
+        detail: expect.stringContaining("./not-there.js"),
+      }),
+    ]);
+  });
+
+  it("catches indented, minified, and re-export statements while surviving regex literals with /* or backticks", () => {
+    put("present.js", "export const ok = 1;\n");
+    const file = put(
+      "bundle.js",
+      '  import { ok } from "./present.js";\n' +
+        '  export { ok } from "./present.js";\n' +
+        "import{a}from'./missing-minified.js';export*from'./missing-star.js';\n" +
+        'const r1 = /[/*]/;\n' +
+        'const r2 = /`/;\n' +
+        '  import { afterRegex } from "./missing-after-regex.js";\n' +
+        'export { ok, a, r1, r2, afterRegex };\n',
+    );
+    const html = put("index.html", '<!doctype html><script src="bundle.js"></script>');
+
+    expect(auditWrittenFiles(folder, [html, file, "present.js"])).toEqual([
+      expect.objectContaining({
+        kind: "missing-import",
+        file: "bundle.js",
+        detail: expect.stringContaining("./missing-minified.js"),
+      }),
+      expect.objectContaining({
+        kind: "missing-import",
+        file: "bundle.js",
+        detail: expect.stringContaining("./missing-star.js"),
+      }),
+      expect.objectContaining({
+        kind: "missing-import",
+        file: "bundle.js",
+        detail: expect.stringContaining("./missing-after-regex.js"),
+      }),
+      expect.objectContaining({
+        kind: "html-script-mismatch",
+        file: "index.html",
+        detail: expect.stringContaining('type="module"'),
+      }),
+    ]);
+  });
+
+  it("handles <base href>, URL-encoded filenames, SvelteKit ./$types, and .jsx->.tsx mappings", () => {
+    const css = put("sub/style.css", "body{}\n");
+    const spaced = put("sub/my app.js", "export const boot = () => 1;\n");
+    const html = put(
+      "index.html",
+      '<!doctype html><head><base href="/sub/"><link rel="stylesheet" href="style.css"></head>' +
+        '<body><script type="module" src="my%20app.js"></script></body>',
+    );
+    const card = put("src/Card.tsx", "export const Card = () => null;\n");
+    const page = put(
+      "src/page.tsx",
+      'import type { PageLoad } from "./$types";\n' +
+        'import { Card } from "./Card.jsx";\n' +
+        'export const load: PageLoad = () => Card;\n',
+    );
+    expect(auditWrittenFiles(folder, [html, css, spaced, card, page])).toEqual([]);
+
+    const brokenBase = put(
+      "broken.html",
+      '<!doctype html><head><base href="/sub/"></head><script type="module" src="missing.js"></script>',
+    );
+    expect(auditWrittenFiles(folder, [brokenBase])).toEqual([
+      expect.objectContaining({
+        kind: "missing-asset",
+        file: "broken.html",
+        detail: expect.stringContaining("missing.js"),
+      }),
+    ]);
+  });
+
+  it("finishes an import line followed by 8,000 spaces in <20ms with zero ReDoS backtracking", () => {
+    const file = put(
+      "spaces.js",
+      `import${" ".repeat(8_000)}x\nexport${" ".repeat(8_000)}y\n`,
+    );
+    auditWrittenFiles(folder, []);
+    const started = performance.now();
+    const issues = auditWrittenFiles(folder, [file]);
+    expect(performance.now() - started).toBeLessThan(20);
+    expect(issues).toEqual([]);
+  });
+
   it("finishes malformed syntax like `export const { a ) = x;` in <5ms with zero hang", () => {
     const file = put("malformed.js", "export const { a ) = x;\nexport const [ b } = y;\n");
     auditWrittenFiles(folder, []);
@@ -148,8 +261,11 @@ describe("writing-team static integration audit", () => {
     expect(performance.now() - started).toBeLessThan(50);
   });
 
-  it("handles thousands of unclosed <script> tags in linear time without quadratic backtracking", () => {
-    const html = put("index.html", `${"<script>".repeat(5_000)}<script src="ok.js">`);
+  it("handles thousands of unclosed <script> and <script type=\"module\"> tags in linear time without quadratic backtracking", () => {
+    const html = put(
+      "index.html",
+      `${"<script>".repeat(5_000)}${'<script type="module">'.repeat(2_000)}<script src="ok.js">`,
+    );
     const ok = put("ok.js", "console.log(1);\n");
     auditWrittenFiles(folder, []);
     const started = performance.now();
@@ -157,7 +273,7 @@ describe("writing-team static integration audit", () => {
     expect(performance.now() - started).toBeLessThan(25);
   });
 
-  it("rejects arrived symlinks and never traverses symlink targets or reads non-written disk files", () => {
+  it("rejects out-of-project symlinks while allowing in-project symlinks and never reading non-written disk files", () => {
     const outside = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-writers-outside-")));
     try {
       const secret = path.join(outside, "secret.js");
@@ -167,16 +283,18 @@ describe("writing-team static integration audit", () => {
       symlinkSync(path.join(folder, realMod), path.join(folder, "local-link.js"));
       // Pre-existing non-written index.html with broken asset must never be read off disk.
       put("index.html", '<!doctype html><script src="does-not-exist.js"></script>');
-      // Importer pointing at an arrived symlink must NOT treat the rejected symlink as an existing file.
+      // In-project symlink resolves cleanly; out-of-project symlink is rejected as missing.
       const caller = put(
         "caller.js",
-        'import { ok } from "./local-link.js";\nexport const run = () => ok;\n',
+        'import { ok } from "./local-link.js";\n' +
+          'import { bad } from "./evil-link.js";\n' +
+          "export const run = () => [ok, bad];\n",
       );
       expect(auditWrittenFiles(folder, ["evil-link.js", "local-link.js", caller])).toEqual([
         expect.objectContaining({
           kind: "missing-import",
           file: "caller.js",
-          detail: expect.stringContaining("./local-link.js"),
+          detail: expect.stringContaining("./evil-link.js"),
         }),
       ]);
     } finally {
