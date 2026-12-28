@@ -1169,9 +1169,6 @@ function pickNonEmpty(...values: Array<string | undefined>): string | undefined 
 /** OpenAI's model for an editor session that names none. packages/cli/src/chat/openai-small-model.ts has the same two. */
 const OPENAI_SMALL_MODEL = "gpt-6-luna";
 
-/** An Azure model is a deployment that the person named, often after OpenAI's model. This one is tried when no name is set. */
-const AZURE_USUAL_DEPLOYMENT = "gpt-4o-mini";
-
 /** The one before it, or undefined from the day OpenAI ends it: developers.openai.com/api/docs/deprecations. */
 function previousSmallOpenAiModel(now: Date = new Date()): string | undefined {
   return now.toISOString().slice(0, 10) < "2027-01-14" ? "gpt-4o-mini" : undefined;
@@ -1428,7 +1425,7 @@ export function resolveOmegaAcpProvider(options: OmegaAcpBackendOptions = {}): M
         return OPENAI_SMALL_MODEL;
       case "azure":
       case "azure-cognitive-services":
-        return AZURE_USUAL_DEPLOYMENT;
+        throw new Error(`OMEGA_BACKEND=${vendor} needs your Azure deployment name. Set OMEGA_MODEL=${vendor}:<your deployment name>; Omega does not guess a retired OpenAI deployment.`);
       // Of its small OpenAI models only this one goes on. gpt-6-luna is not on its list, and works there only with an OpenAI key that the
       // person stored at Helicone: api.helicone.ai/v1/public/model-registry/models, docs.helicone.ai/gateway/provider-routing, 2026-12-25.
       case "helicone":

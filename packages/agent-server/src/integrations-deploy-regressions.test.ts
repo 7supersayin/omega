@@ -236,35 +236,15 @@ describe("agent-server deploy and ACP regressions", () => {
       const AZURE = { OMEGA_BACKEND: "azure", AZURE_OPENAI_API_KEY: "test-key", AZURE_OPENAI_ENDPOINT: "https://mine.openai.azure.com" };
       const refusal = { refused: "gpt-4o-mini", code: "DeploymentNotFound" };
 
-      it.each([false, true])("goes on with a deployment that has the usual name (stream: %s)", async (stream) => {
-        const { answer, sent } = await turn(AZURE, { stream });
-        expect(answer).toBe("ok");
-        expect(sent.map(({ body }) => body.model)).toEqual(["gpt-4o-mini"]);
-      });
-
-      it.each([
-        [404, false],
-        [404, true],
-        [410, false],
-      ])("asks for the deployment's name when none is set and Azure answers %i (stream: %s)", async (status, stream) => {
-        const { answer, sent } = await turn(AZURE, { ...refusal, status, stream });
-        expect(answer).toMatch(
-          /^Azure needs the name of your own deployment\. Set it as OMEGA_MODEL=azure:<your deployment name>\. No name is set, so Omega tried gpt-4o-mini\. Azure's answer: .*DeploymentNotFound/u,
+      it("requires the operator's deployment name and never guesses a retired OpenAI model", () => {
+        expect(() => backendOnly("azure", { AZURE_OPENAI_API_KEY: "test-key", AZURE_OPENAI_ENDPOINT: "https://mine.openai.azure.com" })).toThrow(
+          /needs your Azure deployment name.*does not guess a retired OpenAI deployment/u,
         );
-        expect(sent).toHaveLength(1);
-      });
-
-      it("names the deployment that it tried at Azure AI Foundry", async () => {
-        const { answer } = await turn(
-          { OMEGA_BACKEND: "azure-foundry", AZURE_AI_API_KEY: "test-key", AZURE_AI_PROJECT_ENDPOINT: "https://mine.services.ai.azure.com/api/projects/p" },
-          { ...refusal, refused: "gpt-6-luna" },
-        );
-        expect(answer).toContain("Set it as OMEGA_MODEL=azure-foundry:<your deployment name>. No name is set, so Omega tried gpt-6-luna.");
       });
 
       it("leaves every other error, and the one about a name that is set, as Azure gives it", async () => {
         for (const [env, options] of [
-          [AZURE, { ...refusal, status: 403 }],
+          [{ ...AZURE, OMEGA_MODEL: "azure:gpt-4o-mini" }, { ...refusal, status: 403 }],
           [{ ...AZURE, OMEGA_MODEL: "azure:gpt-4o-mini" }, refusal],
           [{ ...AZURE, OMEGA_MODEL: "gpt-4o-mini" }, refusal],
         ] as const) {

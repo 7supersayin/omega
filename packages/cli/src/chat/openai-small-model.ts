@@ -12,3 +12,10 @@ export const OPENAI_SMALL_MODEL = "gpt-6-luna";
 export function previousSmallOpenAiModel(now: Date = new Date()): string | undefined {
   return now.toISOString().slice(0, 10) < "2027-01-14" ? "gpt-4o-mini" : undefined;
 }
+
+/** Whether automatic model selection must stop offering a retired OpenAI model. */
+export function isOpenAiRetiredModel(vendor: string, model: string, now: Date = new Date()): boolean {
+  if (now.toISOString().slice(0, 10) < "2027-01-14") return false;
+  const id = vendor === "openrouter" ? model.replace(/^openai\//u, "") : model;
+  return (vendor === "openai" || vendor === "openrouter" || vendor === "apertis") && /^(?:gpt-4o|gpt-4o-mini)$/u.test(id);
+}

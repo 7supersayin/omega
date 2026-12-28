@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   autoModelCanEscalate,
   classifyAutoModelOutcome,
@@ -551,4 +551,21 @@ describe("auto-model-selector (item 3)", () => {
     })).toBe("tool-error-loop");
     expect(classifyAutoModelOutcome({ verifyVerdict: "fail" })).toBe("failed-verify");
   });
+});
+
+
+it("does not offer gpt-4o to /model auto after OpenAI's shutdown date", () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date("2027-01-14T00:00:00Z"));
+    const result = selectAutoModelForTurn({
+      prompt: "explain the change",
+      candidates: [{ vendor: "openai", configured: true, defaultModel: "gpt-4o", models: ["gpt-4o", "gpt-6.2-sol"] }],
+      currentVendor: "openai",
+      currentModel: "gpt-4o",
+    });
+    expect(result.model).toBe("gpt-6.2-sol");
+  } finally {
+    vi.useRealTimers();
+  }
 });
