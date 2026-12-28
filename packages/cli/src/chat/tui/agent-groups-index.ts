@@ -7,7 +7,7 @@
  */
 import type { AgentState } from "./agent-tries.js";
 import { agentStateOf, doesAgain } from "./agent-tries.js";
-import type { TeamHelper } from "./team-rows.js";
+import type { TeamGroup, TeamHelper } from "./team-rows.js";
 import { foldersIn } from "./team-names.js";
 import type { JobNumbers } from "./agent-groups.js";
 
@@ -250,6 +250,10 @@ export function createAgentGroupsIndex(): AgentGroupsIndexCache {
   return {
     get(nextVersion, helpers) {
       if (version === nextVersion) return snapshot;
+      const priorHelpers = snapshot.all;
+      let priorBySelectionKey:
+        | Map<string, { readonly helper: TeamHelper; readonly index: number }>
+        | undefined;
       const records: RecordOfHelper[] = [];
       const nextRecords = new Map<TeamHelper, RecordOfHelper>();
       for (const helper of helpers) {
@@ -291,11 +295,20 @@ export function createAgentGroupsIndex(): AgentGroupsIndexCache {
         all.filter(({ memberId }) => memberId !== "").map((helper) => [helper.memberId, helper]),
       );
       const retainSelectionKey = (previous: string | undefined): string | undefined => {
+        if (all.length === 0) return undefined;
         if (previous === undefined) return all[0]?.id;
         if (bySelectionKey.has(previous)) return previous;
-        const prior = [...recordsByHelper.values()].find(({ helper }) => helper.id === previous);
-        const replacement = prior === undefined ? undefined : byMemberId.get(prior.helper.memberId);
-        return replacement?.id ?? all[0]?.id;
+        if (priorBySelectionKey === undefined) {
+          priorBySelectionKey = new Map(
+            priorHelpers.map((helper, index) => [helper.id, { helper, index }]),
+          );
+        }
+        const prior = priorBySelectionKey.get(previous);
+        if (prior === undefined) return all[0]?.id;
+        const replacement =
+          prior.helper.memberId === "" ? undefined : byMemberId.get(prior.helper.memberId);
+        if (replacement !== undefined) return replacement.id;
+        return all[Math.min(prior.index, all.length - 1)]?.id;
       };
       const numbers = numbersOf(records);
       const folders = rollups(records, ({ folders }) => folders);
@@ -332,26 +345,89 @@ export function createAgentGroupsIndex(): AgentGroupsIndexCache {
   };
 }
 
-const defaultCache = createAgentGroupsIndex();
 const lookupCaches = new WeakMap<object, AgentGroupsIndexCache>();
+const iterableCaches = new WeakMap<object, AgentGroupsIndexCache>();
+const rootTeamCaches = new WeakMap<object, AgentGroupsIndexCache>();
+const iterableRootTeams = new WeakMap<object, object>();
+
+function getOrCreateCache(
+  store: WeakMap<object, AgentGroupsIndexCache>,
+  key: object,
+): AgentGroupsIndexCache {
+  let cache = store.get(key);
+  if (cache === undefined) {
+    cache = createAgentGroupsIndex();
+    store.set(key, cache);
+  }
+  return cache;
+}
+
+function rootTeamObjectOf(helper: TeamHelper): object | undefined {
+  const team: TeamGroup | unknown = helper.team;
+  if (typeof team !== "object" || team === null) return undefined;
+  let current = team as TeamGroup;
+  const visited = new Set<object>();
+  while (
+    typeof current.parent === "object" &&
+    current.parent !== null &&
+    !visited.has(current)
+  ) {
+    visited.add(current);
+    current = current.parent;
+  }
+  return current;
+}
+
+function uniformRootTeamOf(helpers: readonly TeamHelper[]): object | undefined {
+  if (helpers.length === 0) return undefined;
+  const root = rootTeamObjectOf(helpers[0]!);
+  if (root === undefined) return undefined;
+  for (let i = 1; i < helpers.length; i += 1) {
+    if (rootTeamObjectOf(helpers[i]!) !== root) return undefined;
+  }
+  return root;
+}
 
 export function memoizedAgentGroupsIndex(
   key: object,
   version: number,
   helpers: Iterable<TeamHelper>,
 ): AgentGroupsIndex {
-  let cache = lookupCaches.get(key);
-  if (cache === undefined) {
-    cache = createAgentGroupsIndex();
-    lookupCaches.set(key, cache);
-  }
-  return cache.get(version, helpers);
+  return getOrCreateCache(lookupCaches, key).get(version, helpers);
 }
 
 export const indexForAgentGroups = memoizedAgentGroupsIndex;
 
 export function indexAgentGroups(version: number, helpers: Iterable<TeamHelper>): AgentGroupsIndex {
-  return defaultCache.get(version, helpers);
+  if (Array.isArray(helpers)) {
+    if (helpers.length === 0) return emptyIndex(version);
+    const firstRoot = rootTeamObjectOf(helpers[0]!);
+    const cached = iterableCaches.get(helpers);
+    if (cached !== undefined && iterableRootTeams.get(helpers) === firstRoot) {
+      return cached.get(version, helpers);
+    }
+    const root = uniformRootTeamOf(helpers);
+    if (root !== undefined) {
+      const cache = getOrCreateCache(rootTeamCaches, root);
+      iterableCaches.set(helpers, cache);
+      iterableRootTeams.set(helpers, root);
+      return cache.get(version, helpers);
+    }
+    const cache = createAgentGroupsIndex();
+    iterableCaches.set(helpers, cache);
+    iterableRootTeams.delete(helpers);
+    return cache.get(version, helpers);
+  }
+  const items = [...helpers];
+  if (items.length === 0) return emptyIndex(version);
+  const root = uniformRootTeamOf(items);
+  if (root !== undefined) {
+    return getOrCreateCache(rootTeamCaches, root).get(version, items);
+  }
+  if (typeof helpers === "object" && helpers !== null && !("next" in helpers)) {
+    return getOrCreateCache(iterableCaches, helpers).get(version, items);
+  }
+  return createAgentGroupsIndex().get(version, items);
 }
 
 export const buildAgentGroupsIndex = indexAgentGroups;

@@ -42,6 +42,8 @@ const NO_REFUSAL_AFTER_MS = 3_000;
 /** When a minute is full, one more goes out after so long, and after twice as long each time that one is refused. */
 const FIRST_TRY_MS = 5_000;
 const LONGEST_TRY_MS = 40_000;
+/** Consecutive non-refused requests required for each additive RPM recovery step toward a configured ceiling. */
+const RPM_RECOVERY_STREAK = 4;
 /** So many refusals one after the other are no chance: then all rest. So they do when fewer calls than `LOOKS_AT` are known. */
 const IN_A_ROW = 3;
 const LOOKS_AT = 8;
@@ -148,6 +150,7 @@ export function createProviderPace({
   let tryGapMs = FIRST_TRY_MS;
   let tryWins = 1;
   let isTrying = false;
+  let rpmSuccessStreak = 0;
   /** The rest after a refusal: since when, and how many were at work before it. */
   let restSince = Number.NEGATIVE_INFINITY;
   let before = first;
@@ -176,7 +179,10 @@ export function createProviderPace({
     last = [];
     inAMinute = configuredRate;
     tryAt = configuredRate === undefined ? 0 : Number.POSITIVE_INFINITY;
+    tryGapMs = FIRST_TRY_MS;
+    tryWins = 1;
     isTrying = false;
+    rpmSuccessStreak = 0;
     lastError = undefined;
     refusedSince = undefined;
     isHopeless = false;
@@ -232,6 +238,19 @@ export function createProviderPace({
       last = [...last.slice(1 - LOOKS_AT), false];
       if (goesAhead) opens();
       if (isTry) tryWon();
+      else if (configuredRate !== undefined && inAMinute !== undefined && inAMinute < configuredRate) {
+        rpmSuccessStreak += 1;
+        if (rpmSuccessStreak >= RPM_RECOVERY_STREAK) {
+          rpmSuccessStreak = 0;
+          const recoveryStep = Math.max(1, Math.ceil(configuredRate / 10));
+          inAMinute = Math.min(configuredRate, inAMinute + recoveryStep);
+          if (inAMinute >= configuredRate) {
+            tryAt = Number.POSITIVE_INFINITY;
+            tryWins = 1;
+            tryGapMs = FIRST_TRY_MS;
+          }
+        }
+      }
     };
     // Whoever thinks for a minute before the first word holds nobody up: a refusal comes at once.
     const notRefused = setTimeout(() => {
@@ -290,10 +309,26 @@ export function createProviderPace({
     last = [];
     answered = 0;
   };
+  const armMinuteRecovery = (): void => {
+    if (configuredRate === undefined || inAMinute === undefined || inAMinute >= configuredRate) return;
+    tryWins = 1;
+    tryGapMs = FIRST_TRY_MS;
+    tryAt = now() + tryGapMs;
+  };
   /** One more than a full minute was taken: it takes more than was thought. */
   const tryWon = (): void => {
     isTrying = false;
-    if (inAMinute !== undefined) inAMinute = Math.max(inAMinute, lastMinute().length) + tryWins - 1;
+    if (inAMinute !== undefined) {
+      const next = Math.max(inAMinute, lastMinute().length) + tryWins - 1;
+      inAMinute = configuredRate === undefined ? next : Math.min(configuredRate, next);
+    }
+    if (configuredRate !== undefined && inAMinute !== undefined && inAMinute >= configuredRate) {
+      tryAt = Number.POSITIVE_INFINITY;
+      tryWins = 1;
+      tryGapMs = FIRST_TRY_MS;
+      rpmSuccessStreak = 0;
+      return;
+    }
     tryWins *= 2;
     tryGapMs = FIRST_TRY_MS;
     tryAt = now();
@@ -308,6 +343,7 @@ export function createProviderPace({
     }: Readonly<Record<"wentAhead" | "wasTry" | "isOneMore", boolean>>,
   ): void => {
     const asked = askedMs(error);
+    rpmSuccessStreak = 0;
     refusedSince ??= now();
     last = [...last.slice(1 - LOOKS_AT), true];
     if (wentAhead) {
@@ -333,8 +369,10 @@ export function createProviderPace({
       (asked ?? 0) < A_LONG_WAIT_MS
     ) {
       // One now and then: only that call waits, and one fewer asks at the same time.
-      if (inAMinute !== undefined && lastMinute().length >= inAMinute - 1)
+      if (inAMinute !== undefined && lastMinute().length >= inAMinute - 1) {
         inAMinute = Math.max(1, sent.length);
+        armMinuteRecovery();
+      }
       fewer(places - 1);
       rounds = isOneMore ? ROUNDS_AT_THE_WALL : 1;
     } else {
@@ -363,14 +401,17 @@ export function createProviderPace({
   const learnsMinute = (): void => {
     const many = lastMinute().length;
     if (many === 0) return; // it takes nothing at all
-    inAMinute = many;
+    inAMinute = configuredRate === undefined ? many : Math.min(configuredRate, many);
     places = before;
     wall = undefined;
     opens();
     goesOnAt = now();
     tryWins = 1;
     tryGapMs = FIRST_TRY_MS;
-    tryAt = now() + tryGapMs;
+    tryAt =
+      configuredRate !== undefined && inAMinute >= configuredRate
+        ? Number.POSITIVE_INFINITY
+        : now() + tryGapMs;
   };
   const grows = (): void => {
     answered += 1;

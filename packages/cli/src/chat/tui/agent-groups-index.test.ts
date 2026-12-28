@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TeamHelper } from "./team-rows.js";
-import { createAgentGroupsIndex } from "./agent-groups-index.js";
+import { createAgentGroupsIndex, indexAgentGroups } from "./agent-groups-index.js";
 
 function helper(index: number, state: "working" | "waiting" | "done" | "failed" = "working"): TeamHelper {
   return {
@@ -101,5 +101,65 @@ describe("agent groups index", () => {
     expect(changed.numbers.done).toBe(1);
     expect(changed.numbers.working).toBe(999);
     expect(rebuildMs).toBeLessThan(20);
+  });
+
+  it("isolates shared indexAgentGroups cache across distinct teams with the same version", () => {
+    const teamGroupA = { id: "team-a", runId: "run-a", nodeId: "node-a", parent: undefined };
+    const teamGroupB = { id: "team-b", runId: "run-b", nodeId: "node-b", parent: undefined };
+    const teamA = [
+      { ...helper(0), id: "a-0", team: teamGroupA } as unknown as TeamHelper,
+      { ...helper(1), id: "a-1", team: teamGroupA } as unknown as TeamHelper,
+    ];
+    const teamB = [
+      { ...helper(2), id: "b-0", team: teamGroupB } as unknown as TeamHelper,
+    ];
+
+    const firstA = indexAgentGroups(1, teamA);
+    const firstB = indexAgentGroups(1, teamB);
+    expect(firstA.all.map((h) => h.id)).toEqual(["a-0", "a-1"]);
+    expect(firstB.all.map((h) => h.id)).toEqual(["b-0"]);
+    // Same team with same version (even in a fresh array copy) hits its own team cache.
+    expect(indexAgentGroups(1, [...teamA])).toBe(firstA);
+    expect(indexAgentGroups(1, [...teamB])).toBe(firstB);
+
+    // Separate plain arrays with non-object team fixtures and identical version never collide either.
+    const plainA = [helper(10), helper(11)];
+    const plainB = [helper(20)];
+    const indexPlainA = indexAgentGroups(7, plainA);
+    const indexPlainB = indexAgentGroups(7, plainB);
+    expect(indexPlainA.all.map((h) => h.id)).toEqual(["helper-10", "helper-11"]);
+    expect(indexPlainB.all.map((h) => h.id)).toEqual(["helper-20"]);
+    expect(indexAgentGroups(7, plainA)).toBe(indexPlainA);
+  });
+
+  it("preserves replacement key by memberId and row index when an agent is replaced", () => {
+    const cache = createAgentGroupsIndex();
+    const initial = [helper(0), helper(1), helper(2), helper(3)];
+    cache.get(1, initial);
+
+    // Replace helper-2 with a new row id carrying the same memberId (even when reordered).
+    const replacedSameMember = [
+      initial[0]!,
+      initial[1]!,
+      initial[3]!,
+      { ...helper(2), id: "helper-2-retry", memberId: "member-2" } as unknown as TeamHelper,
+    ];
+    const second = cache.get(2, replacedSameMember);
+    expect(second.retainSelectionKey("helper-2")).toBe("helper-2-retry");
+
+    // Replace index 1 (helper-1) with a fresh agent that has both a new id and a new memberId.
+    const replacedSameSlot = [
+      replacedSameMember[0]!,
+      { ...helper(99), id: "helper-99", memberId: "member-99" } as unknown as TeamHelper,
+      replacedSameMember[2]!,
+      replacedSameMember[3]!,
+    ];
+    const third = cache.get(3, replacedSameSlot);
+    expect(third.retainSelectionKey("helper-1")).toBe("helper-99");
+
+    // Removing the last selected row clamps to the new last row index rather than jumping to row 0.
+    const shrunk = [replacedSameSlot[0]!, replacedSameSlot[1]!, replacedSameSlot[2]!];
+    const fourth = cache.get(4, shrunk);
+    expect(fourth.retainSelectionKey("helper-2-retry")).toBe("helper-3");
   });
 });

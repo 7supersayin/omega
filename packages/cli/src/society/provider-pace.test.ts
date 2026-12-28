@@ -529,4 +529,56 @@ describe("the pace of a team at its provider", () => {
     expect(took).toBeLessThan(4);
     expect(seen.refused).toBeLessThan(60);
   });
+
+  it("recovers configured RPM smoothly via AIMD after 429 backoff without exceeding the ceiling", async () => {
+    let throttled = true;
+    const { model } = provider(100, ({ lastMinute }) =>
+      throttled && lastMinute >= 4 ? 5_000 : undefined,
+    );
+    const pace = createProviderPace({ first: 8, most: 32, ratePerMinute: 100 });
+    const chat = asTheChat(model, pace);
+
+    // Burst into temporary 4 RPM 429s so effective RPM drops to 4.
+    const burst = Promise.all(Array.from({ length: 6 }, () => chat.generate(ask())));
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(pace.inAMinute()).toBeLessThanOrEqual(4);
+
+    // Rate-limit clears; finish burst and send steady consecutive requests (not filling a minute).
+    throttled = false;
+    await minutes(burst, 2);
+
+    let previous = pace.inAMinute()!;
+    expect(previous).toBeLessThan(100);
+    for (let i = 0; i < 40; i += 1) {
+      await minutes(chat.generate(ask()), 1);
+      const current = pace.inAMinute()!;
+      expect(current).toBeGreaterThanOrEqual(previous);
+      expect(current).toBeLessThanOrEqual(100);
+      previous = current;
+    }
+    expect(pace.inAMinute()).toBe(100);
+  });
+
+  it("recovers configured RPM after occasional near-ceiling 429 reductions instead of staying pinned", async () => {
+    const pace = createProviderPace({ first: 8, most: 32, ratePerMinute: 10 });
+    // Seed 9 successful calls so `last` has LOOKS_AT entries and `sent.length` is near `inAMinute - 1`.
+    for (let i = 0; i < 9; i += 1) {
+      const place = await pace.take();
+      place.over();
+    }
+    expect(pace.inAMinute()).toBe(10);
+
+    // Trigger occasional 429 near the minute cap (not a streak of 3).
+    const refusedPlace = await pace.take();
+    refusedPlace.over(tooMany(1_000));
+    expect(pace.inAMinute()).toBe(9);
+
+    // Advance past the minute window and issue consecutive successes; RPM recovers back to 10.
+    await vi.advanceTimersByTimeAsync(62_000);
+    for (let i = 0; i < 8; i += 1) {
+      const place = await pace.take();
+      place.over();
+    }
+    expect(pace.inAMinute()).toBe(10);
+  });
 });
