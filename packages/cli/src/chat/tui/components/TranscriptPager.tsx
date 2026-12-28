@@ -52,6 +52,8 @@ export interface TranscriptPagerProps extends WithTheme {
   readonly finds?: (() => string) | undefined;
   /** Edit the user entry containing the current line, forking before rewinding it. */
   readonly onEdit?: (entry: TranscriptEntry) => void;
+  /** Copy an answer as a quote. Gives what to say about it: the chat behind the reader cannot be seen. */
+  readonly onCopyQuote?: (entry: TranscriptEntry) => string;
 }
 
 /**
@@ -59,7 +61,8 @@ export interface TranscriptPagerProps extends WithTheme {
  * picker). A thin shell: entries/lines/search/scroll math live in `transcript-source.ts`; this
  * component holds only the view state (top, wrap mode, horizontal offset, search draft, current match) and
  * the key handling — `j/k/↑/↓` line-scroll, `g/G` ends, PgUp/PgDn/space/b pages, `/` search,
- * `n/N` next/prev match, `r` raw toggle, `w` wrap toggle, `←/→` horizontal scroll, `s` split view and `[`/`]` hunks (diffs), `e` edit, `q`/Esc/Ctrl-T close.
+ * `n/N` next/prev match, `r` raw toggle, `w` wrap toggle, `←/→` horizontal scroll, `s` split view and `[`/`]` hunks (diffs), `e` edit,
+ * Tab/Shift-Tab next/previous answer, `c` copies it as a quote, `q`/Esc/Ctrl-T close.
  * Tool cards render their FULL output here (retro-expand).
  */
 export function TranscriptPager({
@@ -73,10 +76,15 @@ export function TranscriptPager({
   onClose,
   onToggleRaw,
   onEdit,
+  onCopyQuote,
   finds,
 }: TranscriptPagerProps) {
   /** The first row that is shown; undefined: the last page. */
-  const [topState, setTop] = useState<number | undefined>(startsAtEnd ? undefined : 0);
+  const [topState, setTop, liveTop] = useLiveState<number | undefined>(startsAtEnd ? undefined : 0);
+  /** The entry that Tab or a search chose. As an answer it counts while it is on the screen. */
+  const [, setPicked, picked] = useLiveState<number | undefined>(undefined);
+  /** What the last `c` did, until the next key. */
+  const [notice, setNotice] = useState<string | undefined>(undefined);
   const [wrapMode, setWrapMode] = useState(true);
   const [horizontalOffset, setHorizontalOffset] = useState(0);
   /** undefined = not typing a search; a string = the `/…` draft being typed. */
@@ -147,6 +155,41 @@ export function TranscriptPager({
     setTop((now) =>
       typeof to === "number" ? to : to(clampTop(now ?? rowCount, rowCount, viewport)),
     );
+  /** The answers in order, each with its first and last row. */
+  const answers = useMemo(() => {
+    const found = new Map<number, { readonly entry: TranscriptEntry; readonly first: number; last: number }>();
+    if (onCopyQuote === undefined) return [];
+    displayLines.forEach(({ entryN }, row) => {
+      if (entryN === undefined) return;
+      const known = found.get(entryN);
+      if (known !== undefined) {
+        known.last = row;
+        return;
+      }
+      const entry = source.entries[entryN - 1];
+      if (entry?.role === "assistant" && entry.rawText.trim().length > 0) found.set(entryN, { entry, first: row, last: row });
+    });
+    return [...found.values()];
+  }, [displayLines, source, onCopyQuote === undefined]);
+  /** The answer that `c` copies: the chosen one, else the last one on the screen. Never one that is not on it. */
+  const answerAt = (from: number) => {
+    const onScreen = answers.filter(({ first, last }) => first < from + viewport && last >= from);
+    return onScreen.find(({ entry }) => entry.n === picked()) ?? onScreen.at(-1);
+  };
+  const answer = answerAt(top);
+  const topNow = (): number => clampTop(liveTop() ?? rowCount, rowCount, viewport);
+  const stepAnswer = (direction: 1 | -1): void => {
+    const from = topNow();
+    const current = answerAt(from);
+    // With no answer on the screen, the ones above it come before the next one.
+    const above = answers.filter(({ first }) => first < from).length;
+    const at = current !== undefined ? answers.indexOf(current) + direction : direction > 0 ? above : above - 1;
+    // Past either end it begins again at the other one, as `n` does.
+    const next = answers[at] ?? (direction > 0 ? answers[0] : answers.at(-1));
+    if (next === undefined) return;
+    setPicked(next.entry.n);
+    if (next.first < from || next.first >= from + viewport) setTopState(centerOn(next.first, rowCount, viewport));
+  };
   const currentMatchSource =
     matchIdx !== undefined && matchIdx < logicalMatches.length
       ? logicalMatches[matchIdx]
@@ -155,6 +198,7 @@ export function TranscriptPager({
   const jumpToMatch = (idx: number | undefined): void => {
     setMatchIdx(idx);
     if (idx !== undefined && matches[idx] !== undefined) {
+      setPicked(displayLines[matches[idx]!]?.entryN);
       setTopState(centerOn(matches[idx]!, rowCount, viewport));
     }
   };
@@ -174,7 +218,10 @@ export function TranscriptPager({
     const idx =
       seen >= 0 ? seen : isBelow || found.length === 0 ? firstMatchAtOrAfter(found, from) : found.length - 1;
     setMatchIdx(idx);
-    if (idx !== undefined && found[idx] !== undefined) setTopState(centerOn(found[idx]!, rowCount, viewport));
+    if (idx !== undefined && found[idx] !== undefined) {
+      setPicked(displayLines[found[idx]!]?.entryN);
+      setTopState(centerOn(found[idx]!, rowCount, viewport));
+    }
   };
   const goOn = (direction: "up" | "down"): void => {
     const count = searchMatches(searchLines, liveSearchDraft() ?? "").length;
@@ -207,6 +254,7 @@ export function TranscriptPager({
 
   usePickerInput((ch, key, pasted) => {
     const searchDraft = liveSearchDraft();
+    setNotice(undefined);
     if (pasted) {
       if (searchDraft === undefined) return "for-message";
       const text = filterChunkText(ch);
@@ -324,6 +372,21 @@ export function TranscriptPager({
       }
       return;
     }
+    if (key.tab) {
+      stepAnswer(key.shift ? -1 : 1);
+      return;
+    }
+    if (ch === "c" && !key.ctrl && !key.meta && onCopyQuote !== undefined) {
+      const chosen = answerAt(topNow());
+      setNotice(
+        chosen !== undefined
+          ? onCopyQuote(chosen.entry)
+          : answers.length > 0
+            ? "No answer on this screen to quote. Tab goes to the next one."
+            : "There is no answer to quote yet.",
+      );
+      return;
+    }
     if ((ch === "n" || ch === "N") && matches.length > 0) {
       jumpToMatch(stepMatch(matches, matchIdx, ch === "n" ? 1 : -1));
     }
@@ -412,6 +475,9 @@ export function TranscriptPager({
                 </Box>
               );
             }
+            // The sign takes the place of the first dash of the header, so the row is as wide as it was.
+            const words =
+              top + i === answer?.first && line.text.startsWith("──") ? `▸${line.text.slice(1)}` : line.text;
             return (
               <Text
                 key={`${top + i}`}
@@ -424,11 +490,11 @@ export function TranscriptPager({
                   theme={theme}
                   typed={query}
                   text={
-                    line.text.length === 0
+                    words.length === 0
                       ? " "
                       : wrapping
-                        ? line.text
-                        : pagerLineSlice(line.text, visibleHorizontalOffset, contentWidth)
+                        ? words
+                        : pagerLineSlice(words, visibleHorizontalOffset, contentWidth)
                   }
                 />
               </Text>
@@ -440,7 +506,7 @@ export function TranscriptPager({
         <Text
           color={dim}
           wrap="truncate-end"
-        >{searchDraft !== undefined ? `${findHint(searchDraft, matches.length, endOfPlaces, contentWidth)} · ${position}` : `${position} · ${pagerFooterHint(wrapMode, splitAvailable ? (split ? "split" : "inline") : undefined, contentWidth - pagerLineCellWidth(position) - 3)}`}</Text>
+        >{notice !== undefined ? notice : searchDraft !== undefined ? `${findHint(searchDraft, matches.length, endOfPlaces, contentWidth)} · ${position}` : `${position} · ${pagerFooterHint(wrapMode, splitAvailable ? (split ? "split" : "inline") : undefined, contentWidth - pagerLineCellWidth(position) - 3, answers.length === 0 ? undefined : (answer?.entry.n ?? 0))}`}</Text>
       </Box>
     </Surface>
   );

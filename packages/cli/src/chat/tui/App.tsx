@@ -273,6 +273,8 @@ import {
   codeBlockReceiptLine,
   copyReceiptJson,
   copyReceiptLine,
+  quoteAnswerText,
+  quoteReceiptLine,
   parsePagerCommand,
   rawModeJson,
   rawModeReceipt,
@@ -8866,6 +8868,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           onClose={() => { setPagerSource(undefined); if (cameFrom.current === "whole") backToBottomList(); }} {...(pagerFinds ? { finds: () => findDoor.opened() } : {})}
           onToggleRaw={() => setRawSourceMode((v) => !v)}
           onEdit={editTranscriptEntry}
+          onCopyQuote={(entry) => quoteReceiptLine(entry, deliverCopy(quoteAnswerText(entry.rawText)))}
         />
       ) : stepsRequested !== undefined ? (
         <StepsView
