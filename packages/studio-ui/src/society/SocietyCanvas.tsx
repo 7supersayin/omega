@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState, type ReactElement } from "react";
 import type { SocietyBoardMember, SocietyBoardView, StudioSocietyFold, StudioSocietyMemberFold, StudioSocietyNodeFold } from "@omega/studio-protocol/client";
 import { boardMemberWord, memberStateWord, neverHadTask, noRoleWord, nodeStatusWord, roleWord } from "./society-words.js";
 import { SocietyMemberTable } from "./SocietyMemberTable.js";
+import { societyMemberDetail, societySpendWords } from "./society-model.js";
 import { SocietyReviewQueue } from "./SocietyReviewQueue.js";
 
 export interface SocietyCanvasProps {
@@ -46,7 +47,7 @@ export function SocietyCanvas({ fold, board, boardMembers, selectedMemberId, onS
                 <span className="society-board-kicker">Swarm board</span>
                 <strong data-testid="society-board-summary">{board.totals.members} members · {board.totals.done} done · {board.totals.failed} failed</strong>
               </div>
-              <span className="society-board-spend" data-testid="society-board-spend">{spendWords(board)}</span>
+              <span className="society-board-spend" data-testid="society-board-spend">{spendWords(board, allMembers[0])}</span>
             </header>
             <div className="society-board-columns">
               <NeedsYouRail board={board} folded={folded} selectedMemberId={selectedMemberId} onSelect={onSelect} />
@@ -139,9 +140,13 @@ function NodeChip({ node, root }: { readonly node: StudioSocietyNodeFold; readon
   );
 }
 
-function spendWords(board: SocietyBoardView): string {
-  const cap = board.totals.spendCapUsd === null ? "no cap" : `$${board.totals.spendCapUsd.toFixed(2)} cap`;
-  return `$${board.totals.usd.toFixed(4)} · ${cap}`;
+/** The whole society's spend, as the member table counts it; without a member's detail the board's zero is "nobody said". */
+function spendWords(board: SocietyBoardView, member: SocietyBoardMember | undefined): string {
+  const { tokens, usd, spendCapUsd } = board.totals;
+  const spend = (member === undefined ? undefined : societyMemberDetail(member)?.societySpend)
+    ?? { tokens: tokens > 0 ? tokens : null, usd: usd > 0 ? usd : null, partial: false };
+  const cap = spendCapUsd === null ? "no cap" : `$${spendCapUsd.toFixed(2)} cap`;
+  return `${societySpendWords(spend)} · ${cap}`;
 }
 
 export function memberAccessibility(member: StudioSocietyMemberFold, ended: boolean): string {

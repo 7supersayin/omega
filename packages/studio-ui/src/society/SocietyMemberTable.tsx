@@ -4,8 +4,16 @@ import type {
   SocietyBoardView,
   StudioSocietyMemberFold,
 } from "@omega/studio-protocol/client";
-import { lastBoardLine } from "./society-model.js";
+import {
+  lastBoardLine,
+  memberSpend,
+  societyMemberDetail,
+  societySpendWords,
+} from "./society-model.js";
 import { boardMemberWord } from "./society-words.js";
+
+/** The open tasks a row names; the rest are counted, and the member's panel lists them all. */
+const ROW_TASKS = 3;
 
 export interface SocietyMemberTableProps {
   readonly board: SocietyBoardView;
@@ -25,12 +33,19 @@ export function SocietyMemberTable({
   onSelect,
   onPage,
 }: SocietyMemberTableProps): ReactElement {
+  const first = board.rows[0];
+  const society = first === undefined ? undefined : societyMemberDetail(first);
   return (
     <div
       className="society-table-wrap"
       data-testid="society-member-table"
       data-total-rows={board.totalRows}
     >
+      {society?.held === true && !ended && (
+        <p className="society-table-window" role="status" data-testid="society-held">
+          This society is held: nobody gets a new task until Release swarm.
+        </p>
+      )}
       <table className="society-table" aria-label="Society members" aria-rowcount={board.totalRows}>
         <thead>
           <tr>
@@ -64,6 +79,11 @@ export function SocietyMemberTable({
             ? "No members"
             : `Showing ${board.offset + 1}–${board.offset + board.rows.length} of ${board.totalRows}`}
         </p>
+        {society !== undefined && (
+          <p className="society-table-window" data-testid="society-members-spend">
+            All members: {societySpendWords(society.societySpend)}
+          </p>
+        )}
         {onPage !== undefined && board.totalRows > board.rows.length && (
           <nav className="society-table-pages" aria-label="Member table pages">
             <button
@@ -129,14 +149,36 @@ function MemberRow({
         </button>
       </td>
       <td>{member.role ?? "Unassigned"}</td>
-      <td title={member.task ?? ""}>{member.task ?? "—"}</td>
+      <TaskCell member={member} />
       <td>{elapsed(member)}</td>
-      <td>{formatSpend(member)}</td>
+      <td data-testid="society-row-spend">{societySpendWords(memberSpend(member))}</td>
       <td>{member.placement ?? "local"}</td>
       <td className="society-last-line" title={lastBoardLine(member)}>
         {lastBoardLine(member)}
       </td>
     </tr>
+  );
+}
+
+/** The tasks a member works on or is paused in now, each on its own line; with none, the last one it was given. */
+function TaskCell({ member }: { readonly member: SocietyBoardMember }): ReactElement {
+  const open = (societyMemberDetail(member)?.tasks ?? []).filter(
+    (task) => task.paused || task.state === "running" || task.state === "stopping",
+  );
+  if (open.length === 0) return <td title={member.task ?? ""}>{member.task ?? "—"}</td>;
+  const lines = open.map((task) => {
+    const words = task.objective ?? task.subtaskId ?? "A task";
+    return task.paused ? `${words} (paused)` : words;
+  });
+  return (
+    <td title={lines.join("\n")}>
+      {lines.slice(0, ROW_TASKS).map((line, index) => (
+        <div key={index} data-testid="society-row-task" data-paused={open[index]!.paused}>
+          {line}
+        </div>
+      ))}
+      {lines.length > ROW_TASKS && <div>+{lines.length - ROW_TASKS} more</div>}
+    </td>
   );
 }
 
@@ -146,8 +188,4 @@ function elapsed(member: SocietyBoardMember): string {
   if (!Number.isFinite(start) || !Number.isFinite(end)) return "—";
   const seconds = Math.max(0, Math.round((end - start) / 1000));
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-}
-
-function formatSpend(member: SocietyBoardMember): string {
-  return `$${member.spend.usd.toFixed(4)} · ${member.spend.tokens.toLocaleString("en-US")} tok`;
 }
