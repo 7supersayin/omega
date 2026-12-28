@@ -3665,6 +3665,8 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   // once when it (re)appears, then on a slow tick; a plain interval because this is data, not
   // motion — it must refresh with animations off too.
   const processPanelVisible = processPanelOpen && !approvalShown;
+  /** For a page that draws as many of its lines as the window has room for. */
+  const windowSize = { rows };
   useEffect(() => {
     if (!processPanelVisible || (controller.listProcesses === undefined && controller.listProcessesAsync === undefined)) { return; }
     // The selection is an id, so a refresh never moves it (see processSelId). Process-table reads use
@@ -8462,6 +8464,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       ) : processPanelOpen ? (
         <Box flexDirection="column">
           <ProcessPanel
+            {...windowSize}
             theme={theme}
             processes={processes}
             {...(processResources !== undefined ? { resources: processResources } : {})}
