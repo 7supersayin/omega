@@ -4386,3 +4386,47 @@ describe("tool-call history with zero current tools", () => {
     ]);
   });
 });
+
+describe("half of an emoji in a request", () => {
+  const odd = "cut \ud83d here, NUL \u0000, spelled \\ud83d, whole \u{1F642}";
+  const sent = "cut \ufffd here, NUL \ufffd, spelled \\ud83d, whole \u{1F642}";
+  const call = { id: "call_1", name: "note", arguments: { text: odd } };
+  const request = {
+    agent,
+    messages: [
+      { role: "user", content: odd },
+      { role: "assistant", content: "", toolCalls: [call] },
+      { role: "tool", content: odd, toolCallId: "call_1", name: "note" }
+    ],
+    tools: [],
+    modalities: ["text"]
+  } as unknown as ModelRequest;
+  const providers: [string, (fetch: typeof globalThis.fetch) => ModelProvider][] = [
+    ["Chat Completions", (fetch) => new ChatCompletionsCompatibleProvider({ id: "c", model: "m", baseUrl: "https://example.test/v1", fetch })],
+    ["Responses", (fetch) => new StructuredResponsesProvider({ id: "r", model: "m", apiKey: "k", baseUrl: "https://example.test/v1", fetch })],
+    ["Anthropic Messages", (fetch) => createProviderFromModel("anthropic:claude-opus-5-5", { apiKey: "k", env: {}, fetch })]
+  ];
+
+  it.each(providers)("%s: goes out as U+FFFD, in the text and in the arguments of a call", async (_name, make) => {
+    const bodies: string[] = [];
+    const provider = make(async (_url, init) => {
+      bodies.push(String(init?.body));
+      return new Response("{}", { status: 400 });
+    });
+    await provider.generate(request).catch(() => undefined);
+    await (async () => { for await (const _event of provider.stream!(request)); })().catch(() => undefined);
+    expect(bodies.length).toBeGreaterThanOrEqual(2);
+    for (const body of bodies) {
+      const texts: string[] = [];
+      const walk = (value: unknown): void => {
+        if (typeof value === "string") {
+          texts.push(value);
+          if (value.startsWith("{")) walk(JSON.parse(value)); // the arguments of a call are JSON in a string
+        } else if (value !== null && typeof value === "object") Object.values(value).forEach(walk);
+      };
+      walk(JSON.parse(body));
+      expect(texts.filter((text) => text.includes(sent)).length).toBeGreaterThanOrEqual(3);
+      expect(texts.filter((text) => !text.isWellFormed())).toEqual([]);
+    }
+  });
+});

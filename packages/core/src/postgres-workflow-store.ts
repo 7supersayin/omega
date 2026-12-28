@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { jsonbText } from "./jsonb-text.js";
 import { ownField } from "./own-fields.js";
 import type { PostgresQueryable } from "./postgres-workflow-run-store.js";
 import type { JsonObject, JsonValue } from "./types.js";
@@ -106,16 +107,19 @@ function assertParts(parts: readonly string[], key?: string): void {
   if (key !== undefined) assertWellFormed(key);
 }
 
-/** PostgreSQL `jsonb` cannot hold U+0000, so a value that contains it is rejected before any query. */
+/**
+ * PostgreSQL `jsonb` cannot hold U+0000, so a value that contains it is rejected before any query. A lone surrogate in a text
+ * is written as U+FFFD ({@link jsonbText}); in a field name it is rejected, because two names could become one.
+ */
 function assertStorable(value: JsonValue): void {
   if (typeof value === "string") {
     if (value.includes("\0")) throw new TypeError("Workflow store JSON cannot contain NUL (U+0000) characters in PostgreSQL");
-    assertWellFormed(value);
   } else if (Array.isArray(value)) {
     for (const item of value) assertStorable(item);
   } else if (value !== null && typeof value === "object") {
     for (const key of Object.keys(value)) {
       assertStorable(key);
+      assertWellFormed(key);
       assertStorable(ownField(value, key) as JsonValue);
     }
   }
@@ -149,8 +153,8 @@ function finite(value: number): number {
  * same detached values, newest-update-first search, namespace listing, `ttlSeconds`, `defaultTtlSeconds` and `sweep()`.
  * An expired item is not returned by `get`, `search` or `listNamespaces`; `sweep()` deletes the expired rows and returns
  * how many. Expiry compares the store's `now` clock (milliseconds), not the server's clock. Writing an expired item again
- * starts it afresh, with a new `createdAt`. Text that contains U+0000 or a lone UTF-16 surrogate is rejected, because
- * PostgreSQL cannot store it.
+ * starts it afresh, with a new `createdAt`. PostgreSQL cannot store U+0000 or a lone UTF-16 surrogate: text with U+0000 is
+ * rejected, and a lone surrogate becomes U+FFFD in a value and is rejected in a namespace part, a key or a field name.
  *
  * Every namespace, key, value, limit and clock reading is bound as a `$n` parameter; the SQL text holds only the checked
  * schema and table names. Unless `createTable` is false, the table and its indexes are created on first use:
@@ -218,14 +222,14 @@ export class PostgresWorkflowStore implements WorkflowStore {
       if (this.#refreshOnRead === true) {
         await client.query(
           `INSERT INTO ${this.#table} AS existing (namespace, key, value, created_at, updated_at, expires_at, ttl_ms) VALUES ($1::text[], $2, $3::jsonb, $4, $4, $5::double precision, $7::double precision) ON CONFLICT (namespace, key) DO UPDATE SET value = EXCLUDED.value, created_at = CASE WHEN existing.expires_at IS NOT NULL AND existing.expires_at <= $6::double precision THEN EXCLUDED.created_at ELSE existing.created_at END, updated_at = EXCLUDED.updated_at, expires_at = EXCLUDED.expires_at, ttl_ms = EXCLUDED.ttl_ms`,
-          [checkedNamespace, checkedKey, JSON.stringify(snapshot), at, lifetime === undefined ? null : finite(now + lifetime), finite(now),
+          [checkedNamespace, checkedKey, jsonbText(snapshot), at, lifetime === undefined ? null : finite(now + lifetime), finite(now),
             lifetime === undefined ? null : finite(lifetime)]
         );
         return;
       }
       await client.query(
         `INSERT INTO ${this.#table} AS existing (namespace, key, value, created_at, updated_at, expires_at) VALUES ($1::text[], $2, $3::jsonb, $4, $4, $5::double precision) ON CONFLICT (namespace, key) DO UPDATE SET value = EXCLUDED.value, created_at = CASE WHEN existing.expires_at IS NOT NULL AND existing.expires_at <= $6::double precision THEN EXCLUDED.created_at ELSE existing.created_at END, updated_at = EXCLUDED.updated_at, expires_at = EXCLUDED.expires_at`,
-        [checkedNamespace, checkedKey, JSON.stringify(snapshot), at, lifetime === undefined ? null : finite(now + lifetime), finite(now)]
+        [checkedNamespace, checkedKey, jsonbText(snapshot), at, lifetime === undefined ? null : finite(now + lifetime), finite(now)]
       );
     });
   }
@@ -288,7 +292,7 @@ export class PostgresWorkflowStore implements WorkflowStore {
         for (const field of Object.keys(filter)) {
           const expected = ownField(filter, field) as JsonValue, operators = operatorsOf(expected);
           if (operators === undefined) {
-            where.push(`value -> ${bind(field)}::text = ${bind(JSON.stringify(expected))}::jsonb`);
+            where.push(`value -> ${bind(field)}::text = ${bind(jsonbText(expected))}::jsonb`);
             continue;
           }
           const name = bind(field);
@@ -415,8 +419,8 @@ function live(bind: (value: unknown) => string, now: number): string {
 /** One comparison operator on a filter field, with the field name and operand bound as parameters. */
 function operatorCondition(name: string, operator: FilterOperator, operand: JsonValue, bind: (value: unknown) => string): string {
   const field = `value -> ${name}::text`;
-  if (operator === "$eq") return `${field} = ${bind(JSON.stringify(operand))}::jsonb`;
-  if (operator === "$ne") return `(${field} IS NULL OR ${field} <> ${bind(JSON.stringify(operand))}::jsonb)`;
+  if (operator === "$eq") return `${field} = ${bind(jsonbText(operand))}::jsonb`;
+  if (operator === "$ne") return `(${field} IS NULL OR ${field} <> ${bind(jsonbText(operand))}::jsonb)`;
   const symbol = operator === "$gt" ? ">" : operator === "$gte" ? ">=" : operator === "$lt" ? "<" : "<=";
   // CASE keeps the cast from running on a field of another type; a field of another type does not match.
   return typeof operand === "number"

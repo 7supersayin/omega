@@ -1293,7 +1293,7 @@ export class ChatCompletionsCompatibleProvider implements ModelProvider {
     try {
     namedToolChoiceName(providerRequest, this.id);
     const postUrl = chatCompletionsPostUrl(this.options.baseUrl);
-    const body = JSON.stringify(this.chatBody(postUrl, providerRequest, false, toolNames));
+    const body = jsonbText(this.chatBody(postUrl, providerRequest, false, toolNames));
     const sessionKey = promptCacheKeyField(providerRequest).prompt_cache_key;
     const headers = mergeProviderDefaultHeaders({
       "content-type": "application/json",
@@ -1398,7 +1398,7 @@ export class ChatCompletionsCompatibleProvider implements ModelProvider {
     try {
     namedToolChoiceName(providerRequest, this.id);
     const postUrl = chatCompletionsPostUrl(this.options.baseUrl);
-    const body = JSON.stringify(this.chatBody(postUrl, providerRequest, true, toolNames));
+    const body = jsonbText(this.chatBody(postUrl, providerRequest, true, toolNames));
     const sessionKey = promptCacheKeyField(providerRequest).prompt_cache_key;
     const headers = mergeProviderDefaultHeaders({
       "content-type": "application/json",
@@ -2719,7 +2719,7 @@ export class StructuredResponsesProvider implements ModelProvider {
         const response = await call.fetch(`${this.options.baseUrl.replace(/\/$/, "")}/responses`, {
           method: "POST",
           headers,
-          body: JSON.stringify(resolved.body),
+          body: jsonbText(resolved.body),
           ...signalInit(call.signal)
         });
         if (response.ok) return { response, chain: body.chain, capture: body.capture };
@@ -5048,7 +5048,7 @@ export class AnthropicMessagesProvider implements ModelProvider {
   /** One POST of `/v1/messages`, with the token resolved fresh. */
   private async sendOnce(request: ModelRequest, stream: boolean, call: ModelCall, count?: AnthropicCountSink): Promise<{ readonly response: Response; readonly tokens: readonly string[]; readonly token: string; readonly headers: Readonly<Record<string, string>>; readonly mask: (text: string) => string; readonly body: JsonObject }> {
     const { body: withTokens, tokens } = await this.withMcpTokens(count === undefined ? this.body(request, stream, false, true) : this.countBody(request, count));
-    const body = JSON.stringify(withTokens);
+    const body = jsonbText(withTokens);
     const { headers: builtHeaders, token } = await this.buildHeaders(stream);
     const baseHeaders = this.thinkingBinding.headers(builtHeaders, withTokens);
     const rawCacheKey = promptCacheKeyField(request).prompt_cache_key;
@@ -8308,7 +8308,7 @@ function messageToChatCompletionsMessage(
           type: "function",
           function: {
             name: toolNameForward?.get(call.name) ?? sanitizeChatToolName(call.name),
-            arguments: JSON.stringify(call.arguments ?? {})
+            arguments: jsonbText(call.arguments ?? {})
           },
           // Replay the captured provider passthrough (Gemini thought_signature lives in extra_content.google) so
           // thinking models can resume their chain-of-thought across tool turns. When a call has NO captured
@@ -8494,7 +8494,7 @@ function splitInstructionsAndInput(
             type: "custom_tool_call",
             call_id: call.id,
             name: call.name,
-            input: typeof raw === "string" ? raw : JSON.stringify(call.arguments ?? {})
+            input: typeof raw === "string" ? raw : jsonbText(call.arguments ?? {})
           });
           continue;
         }
@@ -8502,7 +8502,7 @@ function splitInstructionsAndInput(
           type: "function_call",
           call_id: call.id,
           name: call.name,
-          arguments: typeof call.arguments === "string" ? call.arguments : JSON.stringify(call.arguments ?? {})
+          arguments: typeof call.arguments === "string" ? call.arguments : jsonbText(call.arguments ?? {})
         });
       }
       continue;
@@ -10493,6 +10493,8 @@ function ownStatus(value: JsonObject | undefined): JsonValue | undefined {
 import { ownField } from "./own-fields.js";
 import { logprobEntries, responsesDeltaLogprobs, responsesIncludedMetadata, withResponsesIncludedResults, type ModelLogprobEntry } from "./openai-responses-included.js";
 import { isMemoryFilesTool } from "./memory-files-tool.js";
+import { jsonbText } from "./jsonb-text.js"; // a request holds no half of an emoji either: several model services refuse it
+export { modelResponseServiceTier } from "./model-request-reasoning.js";
 
 /**
  * The idle limit Omega's long-horizon surfaces pass as `timeoutMs` when they build a provider: Harbor's entry,
@@ -10519,8 +10521,6 @@ function tagAnthropicStableMessages(messages: readonly Message[], starts: readon
     const first = starts[index]!;
     const end = index + 1 < starts.length ? starts[index + 1]! : out.length;
     const entry = first < end ? out[first] : undefined;
-import { jsonbText } from "./jsonb-text.js"; // a request holds no half of an emoji either: several model services refuse it
-export { modelResponseServiceTier } from "./model-request-reasoning.js";
     if (entry !== undefined && entry !== null && typeof entry === "object") anthropicStableMessages.add(entry);
   });
   return out;
