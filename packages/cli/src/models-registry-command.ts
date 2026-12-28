@@ -2106,11 +2106,12 @@ export async function askAddedProvider(
       },
     );
     if (!mapped.ok) {
+      const mappedStatus = statusOf(mapped);
       return {
         ok: false,
         url,
         error: mapped.error,
-        ...(mapped.status !== undefined ? { status: mapped.status } : {}),
+        ...(mappedStatus !== undefined ? { status: mappedStatus } : {}),
         ...(mapped.refused === true ? { refused: true } : {}),
         ...(/^could not fetch it/u.test(mapped.error) ? { isUnreachable: true as const } : {}),
       };

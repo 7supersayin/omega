@@ -1,6 +1,8 @@
 /**
  * Whether a word is an address, where the name of a company, a message or a key is expected. Light: the first screen of the chat asks it.
  */
+import { regExpReplace } from "../own-fields.js";
+
 const LOOPBACK = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])$/iu;
 
 /** An address with `http://` or `https://`, or one on this computer without it. */
@@ -42,7 +44,11 @@ export function shownAddress(address: string): string {
 
 /** The same while it is typed into its field: the parts that are not shown stand there as dots. */
 export const maskedAddress = (typed: string): string =>
-  typed.replace(/^([a-z][a-z\d+.-]*:\/\/)?\S*@/iu, "$1•••@").replace(/([?#])\S+/u, "$1•••");
+  regExpReplace(
+    regExpReplace(typed, /^([a-z][a-z\d+.-]*:\/\/)?\S*@/iu, "$1•••@"),
+    /([?#])\S+/u,
+    "$1•••",
+  );
 
 const ADDRESS_IN_LINE =
   /(^|[\s"'`]|\s--[a-z-]+=)((?:https?:\/\/|(?:localhost|127(?:\.\d{1,3}){3}|\[::1\]):\d)[^\s"'`]*)/giu;
