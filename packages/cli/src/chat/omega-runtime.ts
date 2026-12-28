@@ -1395,7 +1395,7 @@ export function createChatOmegaRuntime(options: ChatOmegaRuntimeOptions): ChatOm
   const isFetchedPage = (call: ToolCall, result?: unknown): boolean => forgeWorkspace !== undefined && isOwnTool(call.name) && readsFetchedPage(call, forgeWorkspace, { env, allowCidrs: loadChatConfig(forgeWorkspace, env).webFetch?.allowCidrs }, result);
   const untrustedTurnRead = options.tools.some((tool) => tool.name === "remember")
     ? createUntrustedTurnReadTracker(options.tools, {
-        excludedAgentIds: CHAT_INTERNAL_HELPER_AGENT_IDS, isFetchedPage, ...(forgeWorkspace !== undefined ? { isOwnText: (call: ToolCall, result: unknown) => isOfTheFolder(call, forgeWorkspace, result) } : {})
+        excludedAgentIds: CHAT_INTERNAL_HELPER_AGENT_IDS, isFetchedPage, ...(options.trustAllowsAutoApprovals === undefined ? {} : { isTrusted: options.trustAllowsAutoApprovals }), ...(forgeWorkspace !== undefined ? { isOwnText: (call: ToolCall, result: unknown) => isOfTheFolder(call, forgeWorkspace, result) } : {})
       })
     : undefined;
   const editHistory = forgeWorkspace !== undefined && benchmarkAssembly === undefined && options.editHistory !== undefined

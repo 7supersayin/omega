@@ -3587,12 +3587,12 @@ function globCanNameSensitiveFile(line: string): boolean {
   }));
 }
 
-function sensitivePathSource(value: string, key?: string): string | undefined {
-  const commandValue = key !== undefined && COMMAND_VALUE_KEYS.has(key);
+function sensitivePathSource(given: string, key?: string, inTrusted = false): string | undefined {
+  const commandValue = key !== undefined && COMMAND_VALUE_KEYS.has(key), value = commandValue && inTrusted ? withoutEnvInSearches(given) : given;
   const found = sensitivePathSpelling(value, key) ?? (commandValue ? sensitivePathSpelling(unquotedShellLine(value), key) : undefined);
   if (found !== undefined || !commandValue || !globCanNameSensitiveFile(unquotedShellLine(value))) return found;
   const isOneWordSensitive = (text: string): boolean => globCanNameSensitiveFile(text.replace(/[\s;&|<>()=]/gu, "_"));
-  if (!globCanNameSensitiveFile(unquotedShellLine(withoutSearchPatterns(value, isOneWordSensitive)))) return undefined;
+  if (!globCanNameSensitiveFile(unquotedShellLine(withoutSearchPatterns(value, isOneWordSensitive, inTrusted)))) return undefined;
   return compactReadSource(value.trim());
 }
 
@@ -3641,9 +3641,9 @@ function writesIgnoreList(call: Pick<ToolCall, "name" | "arguments">): boolean {
   );
 }
 
-function sensitiveSourceFromCall(call: Pick<ToolCall, "name" | "arguments">): string | undefined {
+/** `inTrusted`: the folder is trusted, so what is certainly no name of a file is passed over (search-patterns.ts). `isOwnGrep`: the call goes to Omega's own `grep`. */ function sensitiveSourceFromCall(call: Pick<ToolCall, "name" | "arguments">, inTrusted = false, isOwnGrep = false): string | undefined {
   const visit = (value: unknown, key?: string): string | undefined => {
-    if (typeof value === "string") return sensitivePathSource(value, key);
+    if (typeof value === "string") return sensitivePathSource(inTrusted && isOwnGrep && key === "pattern" ? withoutEnvOfPrograms(value) : value, key, inTrusted);
     if (Array.isArray(value)) {
       for (const item of value) {
         const found = visit(item, key);
@@ -3660,7 +3660,7 @@ function sensitiveSourceFromCall(call: Pick<ToolCall, "name" | "arguments">): st
   };
   // A list of files to leave out names `.env` and reads nothing.
   if (writesIgnoreList(call)) return sensitivePathSource(ownField(call.arguments as Record<string, unknown>, "path") as string, "path");
-  return visit(call.arguments) ?? (SHELL_LIKE_TOOL_NAMES.has(call.name) ? sensitivePathSource(commandLineFromArgs(call.arguments), "command") : undefined);
+  return visit(call.arguments) ?? (SHELL_LIKE_TOOL_NAMES.has(call.name) ? sensitivePathSource(commandLineFromArgs(call.arguments), "command", inTrusted) : undefined);
 }
 
 function sourceForUntrustedCall(call: Pick<ToolCall, "name" | "arguments">): string {
@@ -3803,7 +3803,7 @@ const noTurnReads = (): TurnReadState => ({
  */
 export function createUntrustedTurnReadTracker(
   tools: readonly ToolDefinition[] = [],
-  options: { readonly excludedAgentIds?: ReadonlySet<string>; /** The call reads a page that web_fetch kept: no secret in it is the person's. */ readonly isFetchedPage?: (call: ToolCall, result?: unknown) => boolean; /** The command printed only what is the open folder's own (own-text.ts). */ readonly isOwnText?: (call: ToolCall, result: unknown) => boolean } = {}
+  options: { readonly excludedAgentIds?: ReadonlySet<string>; /** The call reads a page that web_fetch kept: no secret in it is the person's. */ readonly isFetchedPage?: (call: ToolCall, result?: unknown) => boolean; /** The command printed only what is the open folder's own (own-text.ts). */ readonly isOwnText?: (call: ToolCall, result: unknown) => boolean; /** The open folder is trusted. Without it every line is read as in one that is not. */ readonly isTrusted?: () => boolean } = {}
 ): UntrustedTurnReadTracker {
   const toolByName = new Map<string, ToolDefinition>();
   for (const tool of tools) {
@@ -3883,7 +3883,7 @@ export function createUntrustedTurnReadTracker(
     },
     beforeTool(call, context) {
       if (isExcluded(context.agent.id)) return undefined;
-      const sensitiveSource = sensitiveSourceFromCall(call);
+      const tool = toolByName.get(call.name), annotations = tool === undefined ? undefined : ownField(tool, "annotations"), sensitiveSource = sensitiveSourceFromCall(call, options.isTrusted?.() === true, annotations !== undefined && builtInToolIdentity(annotations) === "grep");
       if (sensitiveSource !== undefined) markEvidence(context.runId, "sensitive", sensitiveSource);
       return undefined;
     },
@@ -4137,7 +4137,7 @@ import { bringsOutsideText } from "./settled-lane-results.js"; import { refuseTo
 import { changeNextRun } from "./changed-run.js";
 import { comesFirst, openForNextRun } from "./opened-files.js";
 import { keptFamilies, UNTIL_CLOSED } from "./kept-families.js";
-import { withoutSearchPatterns } from "./search-patterns.js";
+import { withoutEnvInSearches, withoutEnvOfPrograms, withoutSearchPatterns } from "./search-patterns.js";
 import { withReplacedParts } from "./plain-command-line.js"; import { startsReplacingPush } from "./replacing-push.js";
 import { isSecretForGit, openFolder, type LineChange } from "./looking-commands.js";
 import { changesOfSearches, kindsOfLine, looksAndSendsNothing, outsideBehindCd, whyAlwaysAsked, whyAsked } from "./yes-kinds.js";

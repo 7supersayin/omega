@@ -2752,7 +2752,7 @@ function createBackgroundApp(input: CreateBackgroundAppInput): CreatedBackground
   // forge tool in a REDUCED directory, and the lane settles failed with the stop's message (reduced-run-stop.ts).
   const laneNobodyCanAnswer = chatNobodyCanAnswer(input.io, interactive);
   const permissionMode = input.permissionMode;
-  const untrustedTurnRead = createUntrustedTurnReadTracker(input.sub.tools);
+  const untrustedTurnRead = createUntrustedTurnReadTracker(input.sub.tools, { isTrusted: input.trustAllowsAutoApprovals });
   const trifectaEgress = trifectaEgressGate(permissionMode ?? (() => "default"), untrustedTurnRead, laneNobodyCanAnswer === undefined ? undefined : input.io);
   const backgroundApp = createOmega({
     providers: [input.provider],
