@@ -3651,7 +3651,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   let registerLiveAgent: ((nextAgent: OmegaAgent) => void) | undefined;
   let mayKeepPage: ((path: string) => boolean) | undefined; let activePermissionProfile: (() => PermissionProfile | undefined) | undefined;
   let registerExactLiveAgent: ((nextAgent: OmegaAgent) => void) | undefined;
-  let liveMemberBaseAgentSpec: AgentSpec | undefined;
+  let liveMemberBaseAgentSpec: AgentSpec | undefined; let lastComposedBaseInstructions: string | undefined; // the base prompt as composed last: one that differs was improved or restored, and is not composed again
   interface ActiveAutomaticFailover {
     readonly id: number;
     readonly ownerEpoch: number;
@@ -4485,7 +4485,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         getEnvironment: () => liveChatEnvironment(effortRebind.providerId),
         setModel: (next) => { model = next; },
         setActiveProviderId: (next) => { activeProviderId = next; },
-        setAgent: (next) => { adoptLiveAgent(next); },
+        setAgent: (next) => { adoptLiveAgent(next); lastComposedBaseInstructions = next.spec.instructions; lastLiveSelfAwarenessKey = ""; }, // composed here, so a later change of the mode reaches it
         setLiveProvider: (next) => { liveProvider = next; },
         setTools: (next) => {
           if (setLiveTools !== undefined) setLiveTools(next);
@@ -6420,7 +6420,6 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             (source) => !source.included && source.omittedReason === "not trusted",
           ).length,
         });
-        let lastComposedBaseInstructions: string | undefined;
         const buildComposedLiveAgent = (): ReturnType<typeof chatAgent> => {
           const env = liveChatEnvironment();
           lastLiveSelfAwarenessKey = JSON.stringify({
@@ -10531,7 +10530,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             activeOpenAiAuthRoute: { ...activeOpenAiAuthRoute },
             keylessFallback,
             liveProvider,
-            committedLiveProvider,
+            committedLiveProvider, lastComposedBaseInstructions,
             liveTools: [...liveTools],
             agent: agent === undefined
               ? undefined
@@ -10566,7 +10565,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             if (setLiveTools !== undefined) setLiveTools(snapshot.liveTools);
             else liveTools = snapshot.liveTools;
             agent = snapshot.agent;
-            liveMemberBaseAgentSpec = snapshot.liveMemberBaseAgentSpec;
+            liveMemberBaseAgentSpec = snapshot.liveMemberBaseAgentSpec; lastComposedBaseInstructions = snapshot.lastComposedBaseInstructions; lastLiveSelfAwarenessKey = "";
             if (snapshot.liveProvider !== undefined) registerLiveProvider?.(snapshot.liveProvider);
             if (snapshot.agent !== undefined) registerExactLiveAgent?.(snapshot.agent);
             providerBindingRevision += 1;
