@@ -8,6 +8,11 @@ export function isReaderGone(error: NodeJS.ErrnoException): boolean {
   return error.code === "EPIPE" || error.code === "EIO";
 }
 
+/** Terminal-only write/input failures handled by the full-screen chat. Ordinary commands keep their existing policy. */
+export function isTuiReaderGone(error: NodeJS.ErrnoException): boolean {
+  return error.code === "EIO" || error.code === "EBADF";
+}
+
 let shutdownExits = false;
 
 /** The chat's shutdown has a time limit and exits by itself: a gone reader must not cut it short. */

@@ -201,10 +201,10 @@ const TUI_CRASH_CODE = "TUI-CRASH-001";
  * the redacted one-line cause, and one next step. The same text backs the boundary card and the
  * unhandledRejection log so the three surfaces can never drift apart.
  */
-export function formatTuiRenderCrash(error: unknown): string {
+export function formatTuiRenderCrash(error: unknown, resumeCommand?: string): string {
   return [
     "The chat had to close. This was a fault in Omega, not something you did.",
-    "omega -c goes on with this chat. If it happens again, type /bug in the chat to tell us.",
+    ...(resumeCommand === undefined ? ["Start omega again. If it happens again, type /bug in the chat to tell us."] : [`Resume this saved chat with: ${resumeCommand}`]),
     `details: ${causeText(error)}`,
     `[${TUI_CRASH_CODE}]`
   ].join("\n");

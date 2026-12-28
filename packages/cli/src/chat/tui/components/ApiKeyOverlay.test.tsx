@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   API_KEY_OVERLAY_VENDORS,
   ApiKeyOverlay,
-  apiKeyOverlayAction
+  apiKeyOverlayAction,
+  deleteLastWord
 } from "./ApiKeyOverlay.js";
 import { CONNECT_VENDORS, VENDOR_PROFILES } from "../../../connect/backend.js";
 import { defaultTuiTheme } from "../theme.js";
@@ -17,6 +18,11 @@ const { render, cleanup: cleanupInkRenders } = createTrackedInkRenderer();
 afterEach(cleanupInkRenders);
 
 describe("apiKeyOverlayAction (pure reducer)", () => {
+  it("supports shared Ctrl-W and Ctrl-U editing", () => {
+    expect(deleteLastWord("abc def")).toBe("abc ");
+    expect(apiKeyOverlayAction("w", { ctrl: true })).toEqual({ kind: "edit", value: "w" });
+    expect(apiKeyOverlayAction("u", { ctrl: true })).toEqual({ kind: "edit", value: "u" });
+  });
   it("appends printable runs (incl. hyphens — API keys use them)", () => {
     expect(apiKeyOverlayAction("sk-ant-abc", {})).toEqual({ kind: "append", ch: "sk-ant-abc" });
     expect(apiKeyOverlayAction("x", {})).toEqual({ kind: "append", ch: "x" });

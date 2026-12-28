@@ -31,11 +31,24 @@ interface ApiKeyKey {
   readonly meta?: boolean;
 }
 
+/** Shared one-line editing semantics for overlay fields. */
+export function deleteLastWord(value: string): string {
+  return value.replace(/\s*\S+\s*$/u, "");
+}
+
+export function editOverlayText(value: string, key: { readonly ctrl?: boolean; readonly backspace?: boolean; readonly delete?: boolean }, ch = ""): string | undefined {
+  if (key.ctrl === true && ch.toLowerCase() === "u") return "";
+  if (key.ctrl === true && ch.toLowerCase() === "w") return deleteLastWord(value);
+  if (key.backspace === true || key.delete === true) return Array.from(value).slice(0, -1).join("");
+  return undefined;
+}
+
 export type ApiKeyOverlayAction =
   | { readonly kind: "submit" }
   | { readonly kind: "moveVendor"; readonly delta: -1 | 1 }
   | { readonly kind: "pickVendor"; readonly index: number }
   | { readonly kind: "backspace" }
+  | { readonly kind: "edit"; readonly value: string }
   | { readonly kind: "append"; readonly ch: string }
   | { readonly kind: "cancel" }
   | { readonly kind: "noop" };
@@ -69,6 +82,7 @@ export function apiKeyOverlayAction(ch: string, key: ApiKeyKey, _keyEmpty = fals
   if (key.upArrow) { return { kind: "moveVendor", delta: -1 }; }
   if (key.downArrow || key.tab) { return { kind: "moveVendor", delta: 1 }; }
   if (key.backspace || key.delete) { return { kind: "backspace" }; }
+  if (key.ctrl === true && (ch === "u" || ch === "U" || ch === "w" || ch === "W")) { return { kind: "edit", value: ch.toLowerCase() }; }
   if (!key.ctrl && !key.meta && ch.length > 0) {
     const text = secretInputText(ch);
     if (text !== undefined) { return { kind: "append", ch: text }; }
@@ -178,6 +192,9 @@ export function ApiKeyOverlay({ theme, onSubmit, onCancel, vendor, startVendor, 
     if (action.kind === "backspace") {
       setKey(liveKey().slice(0, -1));
       typedRef.current.back(liveKey() === "");
+    } else if (action.kind === "edit") {
+      setKey(action.value === "u" ? "" : deleteLastWord(liveKey()));
+      typedRef.current.begin();
     } else if (action.kind === "append") {
       // The second half of one paste goes behind the first; a key from its beginning, or one that comes later, is the whole once more.
       const early = earlyAtRef.current;

@@ -23,6 +23,7 @@ import { writeTtyControlSequence } from "../terminal-input.js";
 import { clickedRow, CURSOR_REPORT_RE, type ClickTarget } from "../terminal-row.js";
 import { surfaceEdge, surfaceWidth, withoutMark } from "../page.js";
 import { filterChunkText, usePickerInput } from "../picker-input.js";
+import { deleteLastWord } from "./ApiKeyOverlay.js";
 
 /** A short, human relative age for an ISO timestamp (pure — `now` injected for tests). */
 export function relativeAge(timestamp: string, now: number): string {
@@ -531,8 +532,13 @@ export function SessionPicker({ theme, sessions, elsewhere = [], notLookedInto, 
       setSel(() => 0);
       return false;
     }
-    if (key.ctrl === true && ch === "u") {
+    if (key.ctrl === true && (ch === "u" || ch === "U")) {
       setQuery(() => "");
+      setSel(() => 0);
+      return false;
+    }
+    if (key.ctrl === true && (ch === "w" || ch === "W")) {
+      setQuery((q) => deleteLastWord(q));
       setSel(() => 0);
       return false;
     }

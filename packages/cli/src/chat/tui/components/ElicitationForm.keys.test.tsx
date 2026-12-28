@@ -3,7 +3,7 @@ import { createTrackedInkRenderer } from "../ink-test-renderer.test-helper.js";
 import { ownPromptTime } from "../prompt-ready.test-helper.js";
 import { parseElicitationSchema } from "../../elicitation.js";
 import { defaultTuiTheme } from "../theme.js";
-import { ElicitationForm } from "./ElicitationForm.js";
+import { ElicitationForm, elicitationFormAction } from "./ElicitationForm.js";
 
 const { render, cleanup } = createTrackedInkRenderer();
 afterEach(cleanup);
@@ -59,6 +59,10 @@ const readable = (): void => {
 };
 
 describe("ElicitationForm keys", () => {
+  it("clears and deletes the last word in text fields", () => {
+    expect(elicitationFormAction("u", { ctrl: true }, "string")).toEqual({ kind: "clear" });
+    expect(elicitationFormAction("w", { ctrl: true }, "string")).toEqual({ kind: "deleteWord" });
+  });
   beforeEach(() => {
     ownPromptTime();
   });

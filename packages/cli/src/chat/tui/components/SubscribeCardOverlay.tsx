@@ -4,6 +4,7 @@ import { cellWidth, padToCells } from "../../cell-width.js";
 import type { WithTheme } from "../types.js";
 import { ChoiceScreen } from "./ChoiceScreen.js";
 import { AddressRow } from "./InsufficientCreditsCard.js";
+import { wrapWords } from "./approval-card-text.js";
 
 export interface SubscribeCardOverlayProps extends WithTheme {
   readonly data: SubscribeViewData;
@@ -48,11 +49,13 @@ export function SubscribeCardOverlay({ theme, data, columns, onRefresh, onClose,
       <Box flexDirection="column" marginTop={1}>
         {FUTURE_AGI_PLANS.map((plan) => {
           const isYours = data.authenticated && plan.id === active;
+          const width = Math.max(12, (columns ?? 80) - NAMES - PRICES - 6);
+          const summary = `${isYours ? "your plan · " : ""}${plan.includedSummary}`;
           return (
-            <Text key={plan.id} color={theme.text} bold={isYours} wrap="truncate-end">
-              {`${padToCells(plan.name, NAMES)}  ${padToCells(plan.priceLabel, PRICES)}  `}
-              <Text color={theme.muted}>{`${isYours ? "your plan · " : ""}${plan.includedSummary}`}</Text>
-            </Text>
+            <Box key={plan.id} flexDirection="column">
+              <Text color={theme.text} bold={isYours}>{`${padToCells(plan.name, NAMES)}  ${padToCells(plan.priceLabel, PRICES)}`}</Text>
+              {wrapWords(summary, width).map((line, index) => <Text key={`${plan.id}-${index}`} color={theme.muted}>{`  ${line}`}</Text>)}
+            </Box>
           );
         })}
       </Box>

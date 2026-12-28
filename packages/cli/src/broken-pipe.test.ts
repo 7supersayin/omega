@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   installBrokenPipeHandlers,
+  isTuiReaderGone,
   leaveExitToShutdown,
   onReaderGoneShutDown,
   type ErrorEventStream,
@@ -20,6 +21,10 @@ class FakeStream implements ErrorEventStream {
 }
 
 describe("broken pipe handlers", () => {
+  it("keeps EBADF terminal failures TUI-only", () => {
+    expect(isTuiReaderGone(Object.assign(new Error(), { code: "EBADF" }))).toBe(true);
+    expect(isTuiReaderGone(Object.assign(new Error(), { code: "EPIPE" }))).toBe(false);
+  });
   it.each(["EPIPE", "EIO"] as const)("quietly exits for %s on stdout and stderr", (code) => {
     const stdout = new FakeStream();
     const stderr = new FakeStream();

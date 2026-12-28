@@ -3,7 +3,7 @@ import { startNews } from "./start-news.js"; import { keepMemorySmall } from "./
 import { writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
 import { render } from "ink"; import { inkCountsWideSigns } from "./ink-widths.js"; import { askingWidthsToo, expectWideSigns, startAsksWidths } from "./sign-widths.js";
-import { stopStartupProgress } from "../../startup-progress.js"; import { isReaderGone, leaveExitToShutdown, onReaderGoneShutDown } from "../../broken-pipe.js";
+import { stopStartupProgress } from "../../startup-progress.js"; import { isReaderGone, isTuiReaderGone, leaveExitToShutdown, onReaderGoneShutDown } from "../../broken-pipe.js";
 import { createElement } from "react";
 import { ChatApp, type ChatAppProps } from "./App.js";
 import { TuiCrashBoundary } from "./components/TuiCrashBoundary.js";
@@ -280,6 +280,8 @@ export const TUI_INPUT_MODES_RESTORE = `\x1b[?1006l\x1b[?1000l${KEYBOARD_ENHANCE
 
 interface TuiLifecycleOutput {
   write(value: string): unknown;
+  on?(event: "error", listener: (error: NodeJS.ErrnoException) => void): unknown;
+  removeListener?(event: "error", listener: (error: NodeJS.ErrnoException) => void): unknown;
   /** Present on a real stdout; absent on the fake outputs the lifecycle tests pass. */
   readonly fd?: number;
 }
@@ -505,10 +507,17 @@ export function installTuiLifecycleCleanup(options: TuiLifecycleCleanupOptions):
   // An uncaught exception skips every signal path but still emits `exit`; only synchronous work
   // runs there, which is exactly what the terminal restore is.
   processRef.once("exit", onProcessExit); const hangUp = (): void => terminate(129), stopWatchingInput = whenTerminalIsGone(options.input, hangUp), stopWatchingOutput = onReaderGoneShutDown(hangUp);
+  const outputGone = (error: NodeJS.ErrnoException): void => { if (isTuiReaderGone(error)) hangUp(); else throw error; };
+  options.output.on?.("error", outputGone);
+  process.stderr.on("error", outputGone);
+  const removeOutputGone = (): void => { options.output.removeListener?.("error", outputGone); process.stderr.removeListener("error", outputGone); };
+  const oldDispose = dispose;
+  // dispose is declared above and closes every listener; remove the output guards alongside it.
+  const guardedDispose = (): void => { removeOutputGone(); oldDispose(); };
   return {
     cleanup,
     shutdown,
-    dispose,
+    dispose: guardedDispose,
     exitProcess: (code: number = 0) => terminate(code),
   };
 }
@@ -1158,6 +1167,7 @@ import { attachTerminalTitle, createTerminalTitle, silenceTerminalTitle, termina
 function whenTerminalIsGone(input: TuiLifecycleInput, hangUp: () => void): () => void {
   if (input.isTTY !== true || input.on === undefined) return () => {};
   const onError = (error: NodeJS.ErrnoException): void => {
+    if (isTuiReaderGone(error)) { hangUp(); return; }
     if (!isReaderGone(error)) throw error;
     hangUp();
   };

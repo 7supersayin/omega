@@ -50,6 +50,15 @@ const marked = (frame: string): string =>
     .trim() ?? "";
 
 describe("PickList", () => {
+  it("Ctrl-W deletes the last search word and Ctrl-U clears it", async () => {
+    const { stdin, frame } = list();
+    stdin.write("apple pie");
+    await vi.waitFor(() => expect(frame()).toContain("Search: apple pie"));
+    stdin.write("\u0017");
+    await vi.waitFor(() => expect(frame()).toContain("Search: apple "));
+    stdin.write("\u0015");
+    await vi.waitFor(() => expect(frame()).not.toContain("Search:"));
+  });
   it("has a title, its lines and one hint", () => {
     const { frame } = list();
     expect(frame()).toContain("Which one?");

@@ -22,6 +22,7 @@ import { airRows, insideFrame, ListFrame, ListNote, ListRow } from "./ListFrame.
 import { wrapWords } from "./approval-card-text.js";
 import { MarkedRow } from "./surface/MarkedRow.js";
 import { modelPickerRowBudget } from "./model-picker-window.js";
+import { deleteLastWord } from "./ApiKeyOverlay.js";
 
 export interface PickRow {
   readonly id: string;
@@ -215,7 +216,8 @@ export function PickList({
       }
       return take();
     } else if (key.backspace || key.delete) type(Array.from(liveTyped()).slice(0, -1).join(""));
-    else if (key.ctrl && ch === "u") type("");
+    else if (key.ctrl && (ch === "u" || ch === "U")) type("");
+    else if (key.ctrl && (ch === "w" || ch === "W")) type(deleteLastWord(liveTyped()));
     else if (!key.ctrl && !key.meta && !key.tab) {
       const chunk = filterChunkText(ch);
       const text = chunk === undefined ? undefined : digit + chunk;

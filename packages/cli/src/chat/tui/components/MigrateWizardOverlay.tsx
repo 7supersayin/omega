@@ -34,8 +34,11 @@ export function MigrateWizardOverlay({ theme, plan, statusMessage, lastBackupId,
   const labels = [...new Set(plan.rows.map(({ sourceLabel }) => sourceLabel))];
   const names = labels.length > 0 ? labels : plan.selectedSources;
   const rows = plan.rows.slice(0, LISTED);
-  const width = (texts: readonly string[], most: number): number => Math.min(most, Math.max(0, ...texts.map((text) => cellWidth(text))));
-  const [from, to] = [width(rows.map((row) => row.fromDisplay), 32), width(rows.map((row) => row.toTarget), 32)];
+  const available = Math.max(16, (columns ?? 80) - 8);
+  const fromNatural = Math.max(0, ...rows.map((row) => cellWidth(row.fromDisplay)));
+  const toNatural = Math.max(0, ...rows.map((row) => cellWidth(row.toTarget)));
+  const from = Math.min(fromNatural, Math.max(8, Math.floor((available - 3) / 2)));
+  const to = Math.min(toNatural, Math.max(8, available - from - 3));
   const cell = (text: string, cells: number): string => padToCells(cutToCells(text, cells), cells);
   return (
     <ChoiceScreen
