@@ -99901,7 +99901,7 @@ export interface SwarmAnswerSlice {
 // @public
 export function swarmControlPath(swarmId: string, request: SocietyRemoteControlRequest | SwarmHubControlRequest): string;
 
-// @public (undocumented)
+// @public
 export interface SwarmControlReceipt {
     // (undocumented)
     readonly [key: string]: unknown;
@@ -99935,7 +99935,7 @@ export interface SwarmControlReceipt {
     readonly targetId?: string;
 }
 
-// @public (undocumented)
+// @public
 export interface SwarmControlResult {
     // (undocumented)
     readonly [key: string]: unknown;
@@ -100030,7 +100030,7 @@ export interface SwarmDispatchResult {
     readonly usage?: SwarmMemberUsage;
 }
 
-// @public (undocumented)
+// @public
 export type SwarmHubControlAction = "pause" | "resume" | "stop" | "steer" | "retry" | "reassign" | "hold" | "release";
 
 // @public
@@ -100092,7 +100092,7 @@ export interface SwarmHubControlRequest {
     readonly squadId?: string;
 }
 
-// @public (undocumented)
+// @public
 export type SwarmHubControlScope = "member" | "squad" | "swarm";
 
 // @public
