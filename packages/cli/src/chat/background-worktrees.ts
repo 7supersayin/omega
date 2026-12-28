@@ -17,7 +17,6 @@ import { formatWorktreeSetupFailure, setupCreatedWorktree } from "./worktree-set
  */
 const GIT_METADATA_TIMEOUT_MS = 15_000;
 const GIT_WORKTREE_ADD_TIMEOUT_MS = 120_000;
-const GIT_WORKTREE_REMOVE_TIMEOUT_MS = 60_000;
 const GIT_DIFF_TIMEOUT_MS = 30_000;
 const GIT_DIFF_MAX_BUFFER_BYTES = 64 * 1024 * 1024;
 
@@ -261,8 +260,8 @@ export async function prepareBackgroundWorktree(input: {
 
 /**
  * Removes a background worktree checkout + its `omega/chat/*` branch. Best-effort and fail-soft:
- * `git worktree remove --force` first (unregisters it), then a plain `rm -rf` fallback so a broken
- * registration can't strand 136MB on disk, then `git worktree prune` to drop stale metadata.
+ * the folder goes first (`removeCheckout`), then `git worktree prune` drops the registration of the missing
+ * folder.
  * Every checkout this module creates MUST eventually pass through here (merge, cancel, or the
  * age sweep below) — the missing removal path is exactly what filled a 926GB disk with leaked
  * checkouts before this existed.
@@ -282,27 +281,10 @@ export async function removeBackgroundWorktree(input: {
   if (!(await isInsideBucket(path.join(worktreeBucket(), hashPath(topLevel)), input.worktree.path))) {
     return false;
   }
-  let removed = false;
   const readings = new Map<string, Promise<unknown>>();
   const git = (args: readonly string[]) => gitOutput(topLevel, args, GIT_METADATA_TIMEOUT_MS, [], true, undefined, readings);
-  try {
-    await execGit(["-C", topLevel, "worktree", "remove", "--force", input.worktree.path], {
-      cwd: topLevel,
-      timeoutMs: GIT_WORKTREE_REMOVE_TIMEOUT_MS,
-      readings
-    });
-    removed = true;
-  } catch {
-    // Unregistered or half-deleted → fall through to the filesystem removal.
-  }
-  if (existsSync(input.worktree.path)) {
-    try {
-      await rm(input.worktree.path, { recursive: true, force: true });
-      removed = true;
-    } catch {
-      // Still in use (e.g. a live process cwd) — the sweep gets another chance later.
-    }
-  }
+  // Still in use (e.g. a live process cwd) — the sweep gets another chance later.
+  const removed = await removeCheckout(input.worktree.path).then(() => true, () => false);
   await git(["worktree", "prune"]);
   if (input.worktree.branch.startsWith("omega/chat/")) {
     // A lane can commit its work, and then only its branch holds it. So can a person, up to the moment the checkout goes.
@@ -349,15 +331,7 @@ export async function sweepStaleBackgroundWorktrees(input: {
       continue;
     }
     try {
-      await execGit(["-C", topLevel, "worktree", "remove", "--force", candidate], {
-        cwd: topLevel,
-        timeoutMs: GIT_WORKTREE_REMOVE_TIMEOUT_MS
-      });
-    } catch {
-      // Session buckets nest task dirs (not worktree roots themselves) — plain removal handles both.
-    }
-    try {
-      await rm(candidate, { recursive: true, force: true });
+      await removeCheckout(candidate);
       removedCount += 1;
     } catch {
       // Busy — next sweep.
@@ -540,6 +514,7 @@ function errorSummary(error: unknown): string {
 
 // Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.
 import { GitProgramRefusal } from "./git-programs.js";
+import { removeCheckout } from "./worktree-sweep.js";
 
 /** Whether an agent can get a copy of this folder: git keeps it, and it has a commit to begin from. */
 export async function canCopyFolder(workspaceRoot: string): Promise<boolean> {
