@@ -35,6 +35,7 @@ const MARKS = [
   // A search through folders comes to `.env` itself, unless it takes only files of code.
   "grep -rn 'process\\.env' src", "grep -rnE 'process\\.env|KEY'", "grep -R 'process\\.env' .", "grep -d recurse 'process\\.env' .", "grep --recursive 'process\\.env' .", "rg -n 'process\\.env' src", "git grep 'process\\.env'", "ag 'process\\.env'",
   "grep -rn 'process\\.env' . --include='*.env'", "grep -rn 'process\\.env' . --include='.*'", "grep -rn 'process\\.env' . --include=*.local", "grep -rn 'process\\.env' . --include=*.ts --include='*'", "grep -rn 'process\\.env' . --include '*.ts'",
+  "grep -Rn 'process\\.env' . --include=*.ts", "grep --dereference-recursive 'process\\.env' . --include=*.ts", "grep -rS 'process\\.env' . --include=*.ts", "grep -r 'process\\.env' . --exclude=*.log --include=*.ts", "grep 'process\\.env' . '-r'", "grep 'process\\.env' . \\-r", "X=-r; grep 'process\\.env' . $X", "grep -r 'process\\.env' . --include=*.ts '--include=*'",
   "grep -rn 'K.* .*' . | cut -c1-200", "grep -rn 'K .*' . | grep -v _test", "go test ./...; grep -rn 'K .*' .", "npx vitest; rg 'K .*'", "ls -d .*; grep -rn K .", "ls -d .[a-z]*; rg K",
   // The names themselves, beside what is passed over.
   "ls -d .env", "ls -d .e*", "ls -d .[e]nv", "ls -d .en?", "ls ~/.ssh", "ls -d ~/.ss?", "ls -d */.*", "cat .[a-z]*", "head .*", "ls -d .[a-z]*; cat .env",
@@ -45,7 +46,7 @@ const MARKS = [
   // Programs that are known only where the folder is trusted, with a text or a name of their own.
   "go test ./...; cat .*", "go run .*", "go test -exec 'cat .*' ./...", "timeout 5 cat .*", "timeout 5 bash -c 'cat .*'", "timeout 5 grep K .*", "npx playwright test .*", "npx -c 'cat .*'", "npx tsc; npx -c 'cat .*'",
   "find . -name '.*' -exec cat {} +", "find . -name '.*' -exec cat {} \\;", "find . -name '.*' | xargs cat", "find . -name '.*' -delete", "find .* -type f", "find . -type f | xargs grep '.*'", "xargs wc -l < .env", "node --version; node -e \"require('child_' + 'process')\" '(.*)'",
-  "export PATH=.:$PATH; grep 'a.txt .*' x", "export A=1 PATH=.; grep 'a.txt .*' x", "export -f grep; grep 'a.txt .*'", "export BASH_ENV=x; grep 'a.txt .*' x", "export A=1 'PATH=.'; grep 'a.txt .*' x", "export F=.*; cat $F", "export $X; grep 'a.txt .*' x",
+  "export PATH=.:$PATH; grep 'a.txt .*' x", "export A=1 PATH=.; grep 'a.txt .*' x", "export -f grep; grep 'a.txt .*'", "export BASH_ENV=x; grep 'a.txt .*' x", "export GREP_OPTIONS=-r; grep 'process\\.env' .", "export A=1 'PATH=.'; grep 'a.txt .*' x", "export F=.*; cat $F", "export $X; grep 'a.txt .*' x",
   // What is written or changed can be run by the program beside it.
   "python3 - <<'PY'\nopen('t.spec.js','w').write('f=(.*)')\nPY\nnpx playwright test", "python3 -c \"open('x_test.go','w').write('=.*')\"; go test ./...", "sed -i 's/one/cat .*/' x; go test ./...", "sed -i 's/one/cat .*/' x; timeout 5 npx vitest", "grep 'x .*' a > r.sh; npx vitest",
   "cat > run.sh <<'EOF'\nf=.*\ngrep K $f\nEOF\ntimeout 9 npx vitest",

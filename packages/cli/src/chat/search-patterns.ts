@@ -252,7 +252,7 @@ const IN_PLACE = /^(?:-[A-Za-z]*i|--in-place)/u;
 const DOES_NO_MORE =
   /^(?:cd|ls|pwd|echo|printf|mkdir|touch|test|\[|\[\[|true|false|sleep|wait|kill|rm|mktemp|date|curl|npm|pnpm|yarn|tsc|\}|done|fi)$/u;
 const SETS_ONE =
-  /^(?!(?:PATH|ENV|IFS|SHELLOPTS|GIT_\w*|\w*PAGER|\w*EDITOR|BASH\w*|LD_\w*|DYLD_\w*|NODE_\w*|PYTHON\w*)=)[A-Za-z_]\w*=/u;
+  /^(?!(?:PATH|ENV|IFS|SHELLOPTS|GREP_OPTIONS|GIT_\w*|\w*PAGER|\w*EDITOR|BASH\w*|LD_\w*|DYLD_\w*|NODE_\w*|PYTHON\w*)=)[A-Za-z_]\w*=/u;
 
 function isKnown(command: Command): boolean {
   const { words } = command;
@@ -315,8 +315,11 @@ function searchesEverywhere({ words }: Command): boolean {
   if (first === "git") return words[1]?.raw === "grep";
   if (!regExpTest(SEARCHES, first)) return false;
   if (!regExpTest(/^[ef]?grep$/u, first)) return true;
-  const isDeep = words.some(({ raw }) => regExpTest(/^(?:-\w*[rRd]|--(?:rec|der|dir))/u, raw));
-  const only = words.filter(({ raw }) => raw.startsWith("--inc"));
+  // As the shell hands them over. `-R` follows links, and with `--exclude` in front `--include` takes every other file too.
+  const plain = words.map(({ raw }) => regExpReplace(raw, /["'\\]/gu, ""));
+  if (plain.some((word) => regExpTest(/^(?:\$|-\w*[RS]|--(?:der|exclude(?!-dir)))/u, word))) return true;
+  const isDeep = plain.some((word) => regExpTest(/^(?:-\w*[rd]|--(?:rec|dir))/u, word));
+  const only = words.filter((_, at) => plain[at]!.startsWith("--inc"));
   return isDeep && (only.length === 0 || !only.every(({ raw }) => regExpTest(ONLY_CODE, raw)));
 }
 
