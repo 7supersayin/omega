@@ -110,7 +110,8 @@ import {
   chatAgent,
   latestAssistantMessageText,
   nthLatestAssistantMessageText,
-  resolveMemoryStorePath
+  resolveMemoryStorePath,
+  type ChatOperatingEnvironment
 } from "./agent-runtime.js";
 import { countTurns, listChatSessionSummaries, resolveSessionStorePath, persistTaskTreeReceipts, persistTranscript, persistSessionTitle, followDeletion } from "./session-controls.js";
 import { resolveChatStateDirectory } from "./state-directory.js";
@@ -361,6 +362,8 @@ export interface ChatSlashCompositionInput {
   readonly activeVendor?: { readonly get: () => string | undefined; readonly set: (vendor: string) => void }; readonly insteadOfDefault?: () => LineModelTarget | undefined; // the model that takes the place of a refused default: it is not saved for the project
   readonly getAgent: () => OmegaAgent; readonly getMemoryBlockSend?: () => ChatMemoryBlockSendSetting; // whether each turn sends the project blocks, and the cap
   readonly setAgent: (agent: OmegaAgent) => void;
+  /** What the prompt says of the session (folder, approval mode, tools), for the prompt a `/model` composes. */
+  readonly getEnvironment?: () => ChatOperatingEnvironment;
   readonly getProjectInstructionText: () => string | undefined;
   /** The tool surface the runtime sends, so a `/model` rebuild keeps the prompt in agreement with it. */
   readonly getToolSurface?: () => ChatToolSurface | undefined;
@@ -633,7 +636,9 @@ export function createChatSlashComposition(
         input.getActiveProviderId(),
         input.tools,
         input.getProjectInstructionText(),
-        toolSurface !== undefined || input.userId !== undefined
+        input.getEnvironment !== undefined
+          ? input.getEnvironment()
+          : toolSurface !== undefined || input.userId !== undefined
           ? { ...(toolSurface !== undefined ? { toolSurface } : {}), ...(input.userId !== undefined ? { userId: input.userId } : {}) }
           : undefined,
       );

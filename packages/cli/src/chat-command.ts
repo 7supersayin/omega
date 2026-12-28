@@ -1919,7 +1919,18 @@ async function runChatCommand(
     }
   });
   let agent = composeChatAgent(initialChatAgent);
+  let composedMode = operatorState.permissionMode; // the approval mode this prompt names
   app.registerAgent(agent);
+  /** Take a prompt composed for this chat: the refreshes before a turn know it as its own. */
+  const adoptComposedAgent = (next: ReturnType<typeof chatAgent>): void => {
+    memberBaseAgentSpec = next.spec;
+    lastLineBaseInstructions = next.spec.instructions;
+    composedMode = operatorState.permissionMode;
+    agent = composeChatAgent(next);
+    app.registerAgent(agent);
+    refreshMemberToolBridge();
+  };
+  const composeAgentAgain = (): void => adoptComposedAgent(chatAgent(activeProviderId, tools, projectInstructionText, lineChatEnvironment()));
   const renderProjectPrompt = (text: string | undefined) => chatAgent(activeProviderId, tools, text, lineChatEnvironment()).spec.instructions; const instructionTrustChanged = () => instructionTrust !== directoryTrustAllowsRelaxations({ workspaceRoot, env: io.env ?? process.env });
   const reloadProjectInstructions = (): typeof projectInstructionStatus => {
     projectInstructionStatus = readProjectInstructions(true);
@@ -1993,16 +2004,7 @@ async function runChatCommand(
     activeProvider = nextProv;
     model = nextModel ?? nextProv.id; sayLeftOutLimit();
     activeProviderId = nextProv.id;
-    const nextAgent = chatAgent(
-      activeProviderId,
-      tools,
-      projectInstructionText,
-      { ...(toolSurface !== undefined ? { toolSurface } : {}), ...(userId !== undefined ? { userId } : {}) },
-    );
-    memberBaseAgentSpec = nextAgent.spec;
-    agent = composeChatAgent(nextAgent);
-    app.registerAgent(agent);
-    refreshMemberToolBridge();
+    composeAgentAgain();
   };
   onPreviousDefault(startupProvider, (next) => {
     rulesInUse.admit(next.provider, backendRulesCheck(next, chatEnv, vendorInUse() ?? activeProviderId));
@@ -2316,12 +2318,8 @@ async function runChatCommand(
     getProvider: () => activeProvider,
     setProvider: (next) => { activeProvider = next; },
     getAgent: () => agent, getMemoryBlockSend: () => memoryBlockSend,
-    setAgent: (next) => {
-      memberBaseAgentSpec = next.spec;
-      agent = composeChatAgent(next);
-      app.registerAgent(agent);
-      refreshMemberToolBridge();
-    },
+    setAgent: adoptComposedAgent,
+    getEnvironment: lineChatEnvironment,
     getProjectInstructionText: () => projectInstructionText,
     getToolSurface: () => toolSurface,
     getProjectInstructionStatus: () => (instructionTrustChanged() ? reloadProjectInstructions() : projectInstructionStatus), // a decision saved by another chat
@@ -2360,12 +2358,7 @@ async function runChatCommand(
   });
   lineSlashCommandsFn = () => slashRegistry.palette().map((entry) => entry.name);
   if (!oneShot && io.oneShot !== true && toolSurface.mode !== "lean" && memberBaseAgentSpec.instructions === lastLineBaseInstructions) {
-    const refreshed = chatAgent(activeProviderId, tools, projectInstructionText, lineChatEnvironment());
-    memberBaseAgentSpec = refreshed.spec;
-    lastLineBaseInstructions = refreshed.spec.instructions;
-    agent = composeChatAgent(refreshed);
-    app.registerAgent(agent);
-    refreshMemberToolBridge();
+    composeAgentAgain();
   }
   const dispatchLineCommand = async (line: string, isBesideTurn = false): Promise<boolean> => {
     const command = new AbortController();
@@ -2932,6 +2925,8 @@ async function runChatCommand(
     turn += 1;
     // A trust decision recorded since the instructions were read (another process, `omega permissions
     // trust-directory`, or a trust log that stopped verifying) applies to this turn's prompt: read them again.
+    // The approval mode may have changed as well, by `/mode` or a permission profile.
+    if (operatorState.permissionMode !== composedMode && memberBaseAgentSpec.instructions === lastLineBaseInstructions) composeAgentAgain();
     if (toolRuntime.adoptLateMcpTools(tools)) { memberBaseAgentSpec = { ...memberBaseAgentSpec, tools: tools.map((tool) => tool.name) }; agent = composeChatAgent({ ...agent, tools, spec: memberBaseAgentSpec }); app.registerAgent(agent); refreshMemberToolBridge(); } // resources or prompts a server began to offer
     if (instructionTrustChanged()) reloadProjectInstructions(); await refreshLearnedSkills().catch(() => []); await refreshChatMemoryBlockSection(openingOf(history)); // this turn sends the blocks as stored at its start
 
