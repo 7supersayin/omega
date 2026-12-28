@@ -507,7 +507,7 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
     workspaceRoot
   });
   // The runs, the sessions and the memory that a request reaches are those of its login (web-views.ts).
-  const views = createWebViews<RunLogEntry, WebSession>(memory);
+  const views = createWebViews<RunLogEntry, WebSession>(memory); const sessionLimits = createWebSessionLimits<WebSession>(() => ({ history: [] }));
   if ((options.tlsCert === undefined) !== (options.tlsKey === undefined)) {
     throw new Error("--tls-cert and --tls-key must be provided together");
   }
@@ -558,7 +558,7 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
         }
       });
       req.on("end", () => {
-        endsAlone(res, handleChat(body, app, agent, view, view.runs, turns, res, workspaceRoot));
+        endsAlone(res, handleChat(body, app, agent, view, sessionLimits, view.runs, turns, res, workspaceRoot));
       });
       return;
     }
@@ -631,7 +631,7 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
         }
       });
       req.on("end", () => {
-        endsAlone(res, handleChatStream(body, app, agent, view, view.runs, turns, res, workspaceRoot));
+        endsAlone(res, handleChatStream(body, app, agent, view, sessionLimits, view.runs, turns, res, workspaceRoot));
       });
       return;
     }
@@ -659,7 +659,7 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
     server.on("error", reject);
     server.listen(options.port ?? 0, host, () => resolve());
   });
-  const address = server.address() as AddressInfo;
+  const address = server.address() as AddressInfo; server.once("close", () => sessionLimits.end());
   const port = address.port, origin = `${scheme}://${isIPv6(host) ? `[${host}]` : host}:${port}`;
   return {
     server,
@@ -678,7 +678,7 @@ async function handleChat(
   body: string,
   app: ReturnType<typeof createOmega>,
   agent: OmegaAgent,
-  { sessions, nameOf }: WebView<RunLogEntry, WebSession>,
+  { sessions, nameOf }: WebView<RunLogEntry, WebSession>, limits: WebSessionLimits<WebSession>,
   runLog: RunLogEntry[],
   turns: WebTurns,
   res: import("node:http").ServerResponse,
@@ -699,8 +699,8 @@ async function handleChat(
     res.end(JSON.stringify({ error: "empty message" }));
     return;
   }
-  const session = sessions.get(sessionId) ?? { history: [] };
-  sessions.set(sessionId, session);
+  // It stays while this request uses it (web-session-limits.ts).
+  const { session, release } = limits.use(sessions, sessionId);
   const signal = turns.signalFor(res);
   try {
     const output = await app.runtime.run(agent.spec, {
@@ -745,7 +745,7 @@ async function handleChat(
     if (turns.cancelled(signal)) return refuseWhileStopping(res);
     res.writeHead(500, { "content-type": "application/json" });
     res.end(JSON.stringify({ error: reason }));
-  }
+  } finally { release(); }
 }
 
 /**
@@ -758,7 +758,7 @@ async function handleChatStream(
   body: string,
   app: ReturnType<typeof createOmega>,
   agent: OmegaAgent,
-  { sessions, nameOf }: WebView<RunLogEntry, WebSession>,
+  { sessions, nameOf }: WebView<RunLogEntry, WebSession>, limits: WebSessionLimits<WebSession>,
   runLog: RunLogEntry[],
   turns: WebTurns,
   res: import("node:http").ServerResponse,
@@ -787,8 +787,8 @@ async function handleChatStream(
   const sse = (data: Record<string, unknown>): void => {
     res.write(`data: ${JSON.stringify(data)}\n\n`);
   };
-  const session = sessions.get(sessionId) ?? { history: [] };
-  sessions.set(sessionId, session);
+  // It stays while this request uses it (web-session-limits.ts).
+  const { session, release } = limits.use(sessions, sessionId);
   let streamed = "";
   const signal = turns.signalFor(res);
   try {
@@ -848,7 +848,7 @@ async function handleChatStream(
   } catch (error) {
     sse({ error: failedTurn(runLog, { sessionId, input: message }, whyTurnFailed(error, signal, turns)) });
   } finally {
-    res.end();
+    release(); res.end();
   }
 }
 
@@ -1741,7 +1741,7 @@ async function webPageTurn(
 import { createWebConversations, type WebTurnRequest, type WebTurnResult } from "./web-conversations.js";
 import { ignoreNewAddressSignal, offerNewAddress, writeLaunchToken } from "./web-launch-address.js";
 import { WEB_PAGE_CONVERSATION } from "./web-page-conversation.js"; import { SHOWN_BEFORE_CHECK } from "./chat/answer-check-wait.js"; import { createWebRunSignal } from "./web-run-signal.js"; import { providerFailureWords } from "./chat/auth-error-hint.js"; import { knownChatTurnCause } from "./chat/known-turn-cause.js";
-import { createWebPageText, inPageTurn, listenForRefused, pageSaysCheck, pageNeedsAYes, pageShowsRefused, rememberWhatNeededAYes, webTextOf } from "./web-page-turn.js"; import { refusedAnswerLine, type RefusedAnswer } from "./chat/refused-answer.js"; import { withPlainTeamWords } from "./chat/team-notice.js"; import { createWebTurnMemory, DEFAULT_WEB_SESSION } from "./web-turn-memory.js"; import { endWithAnAnswer, notFinished } from "./chat/last-answer.js"; import { createWebViews, type WebView } from "./web-views.js";
+import { createWebPageText, inPageTurn, listenForRefused, pageSaysCheck, pageNeedsAYes, pageShowsRefused, rememberWhatNeededAYes, webTextOf } from "./web-page-turn.js"; import { refusedAnswerLine, type RefusedAnswer } from "./chat/refused-answer.js"; import { withPlainTeamWords } from "./chat/team-notice.js"; import { createWebTurnMemory, DEFAULT_WEB_SESSION } from "./web-turn-memory.js"; import { endWithAnAnswer, notFinished } from "./chat/last-answer.js"; import { createWebViews, type WebView } from "./web-views.js"; import { createWebSessionLimits, type WebSessionLimits } from "./web-session-limits.js";
 
 export interface WebChatServerHandle {
   /** A new address to open, with a new one-time token. It replaces the last one, and opening it ends the login before it. */
