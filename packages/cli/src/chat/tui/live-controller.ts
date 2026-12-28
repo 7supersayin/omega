@@ -483,14 +483,14 @@ import {
 } from "./post-turn-settle.js";
 import { splitStreamForRender } from "./stream-format.js";
 import { currentGitBranch, currentGitBranchAsync } from "../git-branch.js";
-import { type ChatOperatorState, createChatOperatorState, operatorSnapshot, applyOperatorControlFrame, launchRequestsFullAccess, CHAT_PERMISSION_CYCLE, type ChatPermissionMode } from "../operator-state.js"; import { modeForPerson } from "../plain-mode-words.js";
+import { type ChatOperatorState, createChatOperatorState, operatorSnapshot, applyOperatorControlFrame, launchRequestsFullAccess, type ChatPermissionMode } from "../operator-state.js"; import { modeForPerson } from "../plain-mode-words.js";
 import { beginTaskPermissionMode, endTaskPermissionMode, type TaskPermissionModeScope } from "./task-permission-mode.js";
 import { evaluateChatManagedLaunchPolicy, launchModelRefusal, type ManagedLaunchEvaluationInput } from "../managed-launch-policy.js";
 import { pluginDirectoriesFromChatArgs } from "../../chat-command/launch-args.js";
 import { bucketDurationMs, classifyEndpointKind, classifyTelemetryErrorClass, getTelemetryClient, telemetryHttpStatus } from "../../telemetry/index.js";
 import { checkManagedModePolicy, checkManagedModelPolicy, loadManagedSettings, managedLoginRefusal, managedModelRefusal, matchesPolicyPattern, namedModelRefusal, withoutOrgFlag } from "../managed-settings.js";
 import { mayKeepFetchedPage } from "../fetched-page-save-consent.js";
-import { looserDefaultModeOnScreen } from "../managed-mode.js"; import { resolvePermissionProfile, type PermissionProfile } from "../permission-profiles.js";
+import { looserDefaultModeOnScreen, modeInForce, modeRefusal, nextPermittedMode } from "../managed-mode.js"; import { resolvePermissionProfile, type PermissionProfile } from "../permission-profiles.js";
 import { applyExplicitEffortPosture, writeEffortPosture } from "../operator-effort-posture.js";
 import { emptyStateForPerson } from "../empty-state-next-steps.js"; import { noChangesForPerson } from "../plain-answers.js";
 import { createChatReasoningEffortProvider } from "../reasoning-effort-provider.js";
@@ -1420,8 +1420,8 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
     if (current === "plan") return { ok: false, reason: "plan mode stays read-only — leave it with /mode default first, then /mode full-access --task." };
     if (taskPermissionModeScope !== undefined || current === "full-access") return { ok: false, reason: `Omega ${levelWords(current)} already.` };
     if (managedModeSettings === undefined || !ready) return { ok: false, reason: "the session is still starting — try again in a moment." };
-    const policy = checkManagedModePolicy(managedModeSettings, "full-access");
-    if (!policy.allowed) return { ok: false, reason: policy.reason };
+    const refusal = modeRefusal(options.io.env ?? process.env, "full-access");
+    if (refusal !== undefined) return { ok: false, reason: refusal };
     if (!directoryTrustAllowsRelaxations({ workspaceRoot: options.workspaceRoot, env: options.io.env ?? process.env })) {
       return { ok: false, reason: "this directory is not trusted, so approvals stay on — trust it with /trust first." };
     }
@@ -5555,12 +5555,13 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         // HUD mode tag (Phase Y) = the named permission posture. Source of truth is operatorState.permissionMode
         // (set by /mode + Shift+Tab); NO longer derived from approvedCommandPrefixes (which misleadingly flipped to
         // "auto-edit" the moment any shell command was session-approved).
-        modeFn = () => operatorState.permissionMode; answersFn = () => operatorState; sharedFactsFn = () => operatorState.approvedToolCalls.facts;
+        const modeNow = (): ChatPermissionMode => modeInForce(loadManagedSettings(options.io.env ?? process.env).settings, operatorState.permissionMode); // read each time, as before each step: the rules can change while the chat runs
+        modeFn = modeNow; answersFn = () => operatorState; sharedFactsFn = () => operatorState.approvedToolCalls.facts;
         localePreferenceFn = () => operatorState.locale;
         extraReadDirsFn = () => operatorState.extraReadDirs;
         extraWritableDirsFn = () => operatorState.extraWritableDirs ?? [];
         sessionTitleFn = () => operatorState.title;
-        permissionModeFn = () => operatorState.permissionMode;
+        permissionModeFn = modeNow;
         applyOperatorFrameFn = (input) => applyOperatorControlFrame(input, operatorState); // D3 — bind the control-plane injector for runTurn
         endEditAnswersFn = () => { const said = endEdits(operatorState); if (said.length > 0) { handlers?.onMessage({ id: `edits-end-${createIdentifierSuffix()}`, role: "system", text: said.join("\n") }); handlers?.onStatus({}); } }; rememberLevelOwnerFn = () => rememberLevelOwner(operatorState); setPermissionModeImpl = (mode, byPerson = false) => { const prevMode = operatorState.permissionMode; operatorState.permissionMode = mode; if (byPerson) levelIsOfPerson(operatorState); if (prevMode !== mode) { getTelemetryClient({ env: options.io.env ?? process.env, workspaceRoot: options.workspaceRoot, isTty: true }).capture("tui_mode_changed", { from_mode: prevMode, to_mode: mode, source: "tui", surface: "tui" }); } handlers?.onStatus({ mode: modeFn() }); refreshLiveSelfAwareness?.(); };
         browserAutonomyFn = () => operatorState.browserAutonomy;
@@ -14931,10 +14932,13 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
 
     setPermissionMode(mode: ChatPermissionMode) {
       if (startupFailure !== undefined) return;
+      const refusal = ready ? modeRefusal(options.io.env ?? process.env, mode) : undefined; // before anything of the choice is taken over or kept
+      if (refusal !== undefined) { handlers?.onMessage({ id: `mode-refused-${createIdentifierSuffix()}`, role: "system", text: `Not applied: ${refusal}` }); handlers?.onStatus({ mode: modeFn() }); return; }
       dropTaskPermissionScope(); if (!ready) { chosenBeforeReady = mode; startupPermissions.hold(`/mode ${mode}`); return; } startupPermissions.supersede(["mode"]);
       refusedTeamChanges.lift(); setPermissionModeImpl(mode, true); keepChosenLevel(mode); if (mode === "default") endEditAnswersFn(); // chosen on purpose: every edit asks again
     },
 
+    permissionModeRefusal: (mode) => ready ? modeRefusal(options.io.env ?? process.env, mode) : undefined,
     setTaskPermissionMode() {
       if (startupFailure !== undefined) return { ok: false, reason: "permission mode requires an active session." };
       return beginOperatorTaskPermissionMode();
@@ -14951,9 +14955,8 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
     messagesHeld: () => [...heldKeylessTasks], permissionModePending: () => !ready && startupFailure === undefined, cyclePermissionMode(): ChatPermissionMode | undefined {
       const current = ready ? permissionModeFn() : startupPermissions.mode();
       if (startupFailure !== undefined) return current;
-      const idx = CHAT_PERMISSION_CYCLE.indexOf(current);
-      // From full-access (not in the cycle) or an unknown state, land on the first cycle entry; else step forward.
-      const next = idx < 0 ? CHAT_PERMISSION_CYCLE[0]! : CHAT_PERMISSION_CYCLE[(idx + 1) % CHAT_PERMISSION_CYCLE.length]!;
+      // From full-access (not in the cycle) or an unknown state, land on the first cycle entry; else step forward. A mode that is not allowed is stepped over.
+      const next = nextPermittedMode(loadManagedSettings(options.io.env ?? process.env).settings, current);
       dropTaskPermissionScope(); if (!ready) { chosenBeforeReady = next; startupPermissions.hold(`/mode ${next}`); return undefined; } startupPermissions.supersede(["mode"]);
       refusedTeamChanges.lift(); setPermissionModeImpl(next); keepChosenLevel(next); if (next === "default") endEditAnswersFn();
       return next;
