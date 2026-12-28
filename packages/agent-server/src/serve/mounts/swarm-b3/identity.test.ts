@@ -692,7 +692,7 @@ describe("the stop epoch", () => {
     const forged = requestOf({ ...worker, key: newKey(), counter: 1 });
     await expect(service.authenticate(forged)).rejects.toEqual(code("bad_signature"));
 
-    // A new request refused by the stop did not use its counter, and the resume does not let it in either.
+    // The resume lets in neither the old request nor one that the stop refused.
     const refusedOnce = requestOf({ ...worker, counter: 2 });
     await expect(service.authenticate(refusedOnce)).rejects.toEqual(code("scope_stopped"));
     scope.state = { epoch: 2, stopped: false };

@@ -227,8 +227,12 @@ it("takes a member back from a worker that is revoked while it waits, and ends w
   const access = { ...lease, workerId: "w2", enrollmentId: two.sessionId, fence };
   const exec = { execId: "e1", keys: ["DEPLOY_KEY"] };
   const ended = security.secrets.withExecSecrets(access, exec, async ({ signal }) => {
+    // Listen first: the enforcement can end the exec before the answer to the revoke is back.
+    const stopped = new Promise<void>((resolve) =>
+      signal.addEventListener("abort", () => resolve()),
+    );
     await revoke("w2");
-    await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()));
+    await stopped;
     return "aborted";
   });
   expect(await ended).toBe("aborted");

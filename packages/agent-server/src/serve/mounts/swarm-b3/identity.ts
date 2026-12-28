@@ -663,9 +663,10 @@ export function createSwarmIdentity(options: SwarmIdentityOptions): SwarmIdentit
       assertClock(timestamp);
       if (Number(lane) >= SWARM_WORKER_LANES || !Number.isSafeInteger(Number(counter)))
         throw invalid("worker proof");
-      await assertEpoch(session); // before the counter, so a worker that repeats a request learns of a stop
-      if (!(await store.advance(session.sessionId, Number(lane), Number(counter), now())))
+      if (!(await store.advance(session.sessionId, Number(lane), Number(counter), now()))) {
+        await assertEpoch(session); // a stopped worker that repeats a request learns of the stop
         throw refused("counter_replayed", "The request's counter was already used.");
+      }
       const body = Buffer.from(await request.readBody());
       if (sha256(body) !== digest)
         throw refused("body_mismatch", "The body is not the one that was signed.");
