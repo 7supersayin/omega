@@ -18,7 +18,7 @@
       "packages/core/src/bias-guard.ts:355-368": [{ "text": "function detectSunkCost(record: BiasGuardRecord, minInvestment: number, minNoProgress: number): BiasFlag | undefined {", "sha": "0b3ba00f5a2f" }],
       "packages/core/src/bias-guard.ts:440-469": [{ "text": "const confirmation = detectConfirmation(record, ratioThreshold);", "sha": "6207d3856531" }],
       "packages/core/src/bias-guard.ts:501-520": [{ "text": "export function createBiasGuard(config: BiasGuardConfig = {}): BiasGuard {", "sha": "fa464a7f642f" }],
-      "packages/core/src/brain-memory.ts:122-172": [{ "text": "export function embeddingSimilarityPort(embedder: MemoryEmbedder): BrainSimilarityPort {", "sha": "9ce04aed9968" }],
+      "packages/core/src/brain-memory.ts:122-172": [{ "text": "export function embeddingSimilarityPort(embedder: MemoryEmbedder): BrainSimilarityPort {", "sha": "15dff87a9cfc" }],
       "packages/core/src/brain-memory.ts:177-240": [{ "text": "// Configuration", "sha": "02a5077e2852" }],
       "packages/core/src/brain-memory.ts:331-364": [{ "text": "", "sha": "790d699d74d3" }],
       "packages/core/src/brain-memory.ts:358": [{ "text": "/** Whether a saved tombstone has the shape an import reads: a finite time inside the Date range, a string reason, and `useLog` and `tags` arrays. */", "sha": "8b0d023e94d6" }],

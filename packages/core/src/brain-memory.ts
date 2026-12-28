@@ -144,13 +144,6 @@ export function embeddingSimilarityPort(embedder: MemoryEmbedder): BrainSimilari
   };
 }
 
-/**
- * Embedding-free default similarity port: Jaccard token overlap. Dependency-free
- * and deterministic, so the backend has a sane default with no embedder. This is
- * the honest floor for the relevance term — it is the lexical partial-match, not a
- * semantic one — and is exactly why the brain backend TIES (does not beat) the
- * dense vector baseline on pure-paraphrase queries when no embedder is injected.
- */
 function jaccardSets(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
   if (a.size === 0 || b.size === 0) {
     return 0;
@@ -166,6 +159,13 @@ function jaccardSets(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
   return union === 0 ? 0 : intersection / union;
 }
 
+/**
+ * Embedding-free default similarity port: Jaccard token overlap. Dependency-free
+ * and deterministic, so the backend has a sane default with no embedder. This is
+ * the honest floor for the relevance term — it is the lexical partial-match, not a
+ * semantic one — and is exactly why the brain backend TIES (does not beat) the
+ * dense vector baseline on pure-paraphrase queries when no embedder is injected.
+ */
 export const lexicalSimilarityPort: BrainSimilarityPort = {
   id: "brain.lexical-similarity",
   similarity(query: string, itemText: string): number {
