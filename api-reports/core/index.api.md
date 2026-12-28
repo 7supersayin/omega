@@ -37977,6 +37977,9 @@ export function getStreamWriter(name?: string): StreamWriter;
 // @public
 export function getWorkflowContext(): WorkflowContext | undefined;
 
+// @public
+export function gitBelow(argv: readonly string[], root: string, cwd: string, holds: (file: string) => boolean, onLook?: () => void): readonly string[];
+
 // @public (undocumented)
 export interface GitBranchStore extends BranchStore {
     cleanup(): void;
@@ -86927,7 +86930,9 @@ export function sandboxStdinDigest(stdin: string | undefined): string | undefine
 export class SandboxTempDirectory {
     constructor(options?: SandboxTempDirectoryOptions);
     acquire(): Promise<string | undefined>;
-    applyTo(env: NodeJS.ProcessEnv, explicit: Iterable<string>): Promise<string | undefined>;
+    applyTo(env: NodeJS.ProcessEnv, explicit: Iterable<string>, options?: {
+        readonly hostTmpBlocked?: boolean;
+    }): Promise<string | undefined>;
     describe(): SandboxTempDirectoryReport;
     readonly mode: SandboxTempDirectoryMode;
     release(): Promise<void>;
@@ -95853,6 +95858,9 @@ export function stripProviderCredentialEnv(source: Readonly<Record<string, strin
 
 // @public
 export function stripQuotedDataHeredocBodies(command: string): string;
+
+// @public
+export function stripReadOnlySearchLiterals(command: string): string;
 
 // @public
 export function stripUrlQuery(url: string): string;
