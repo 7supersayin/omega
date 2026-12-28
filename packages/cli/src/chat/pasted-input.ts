@@ -1,3 +1,5 @@
+import { goOnAfterStop } from "../after-stop.js";
+import { QUESTION_NEW_MS } from "./tui/consent-gesture.js";
 import { randomInt } from "node:crypto";
 import { writeSync } from "node:fs";
 import type { Interface, Key } from "node:readline";
@@ -134,6 +136,36 @@ export function attachPasteInput(rl: Interface, handlers: PasteHandlers): PasteI
   const state = terminalInput(editor.input);
   let timer: NodeJS.Timeout | undefined;
   let afterReads: NodeJS.Immediate | undefined;
+  /**
+   * Set from a stop at a question until it has stood again for as long as a new card takes no key: over a slow line keys come
+   * one after the other, also when they were typed in one go behind `fg`. `at`: that question; what comes after it is free.
+   */
+  let away: { readonly at: object; readonly end: () => void } | undefined;
+  const awayWhileNew = (): void => {
+    const at = openQuestion();
+    if (at === undefined) return;
+    away?.end();
+    const timer = setTimeout(() => {
+      away = undefined;
+    }, QUESTION_NEW_MS);
+    away = { at, end: () => clearTimeout(timer) };
+  };
+  /** Behind Ctrl-Z, for what came in one piece with it. The stop is told before the next read is handed on. */
+  const awayForThisRead = (): void => {
+    const at = openQuestion();
+    if (at === undefined || away?.at === at) return;
+    away?.end();
+    const turn = setImmediate(() => {
+      away = undefined;
+    });
+    away = { at, end: () => clearImmediate(turn) };
+  };
+
+  /** A key right after a stop is no answer. A paste never is one by itself, so all of it goes the way of every paste. */
+  const isTooEarly = (): boolean =>
+    away !== undefined &&
+    away.at === openQuestion() &&
+    !(state.block?.marked === true && !state.block.ended);
 
   const stopWaiting = (): void => {
     clearTimeout(timer);
@@ -216,8 +248,14 @@ export function attachPasteInput(rl: Interface, handlers: PasteHandlers): PasteI
   // Runs before readline decodes the same read.
   const onData = (chunk: Buffer | string): void => {
     const read = typeof chunk === "string" ? chunk : chunk.toString("latin1");
-    const current = openQuestion();
     const now = performance.now();
+    // Typed while other programs stood on the screen: it does not answer the question that is written again now.
+    if (isTooEarly() && read !== "\u0003") {
+      // It can be the beginning of a paste that nothing marks. Then the rest of it is none of the answer either.
+      if (/[\r\n]/.test(read)) Object.assign(state, { lineEndedAt: now, lineEndedFor: undefined });
+      return;
+    }
+    const current = openQuestion();
     const continues = now - state.lineEndedAt < QUIET_MS && state.lineEndedFor !== current;
     if (/[\r\n]/.test(read)) Object.assign(state, { lineEndedAt: now, lineEndedFor: current });
     state.interrupt = read === "\u0003";
@@ -266,6 +304,12 @@ export function attachPasteInput(rl: Interface, handlers: PasteHandlers): PasteI
     const block = state.block;
     if (key?.sequence === undefined) {
       readlineKey(text, key); // `rl.write()`: Omega editing the line itself
+    } else if (
+      isTooEarly() &&
+      name !== "paste-start" &&
+      !(key.ctrl === true && (name === "c" || name === "z"))
+    ) {
+      return;
     } else if (name === "paste-start") {
       pasteStart();
     } else if (name === "paste-end") {
@@ -297,13 +341,23 @@ export function attachPasteInput(rl: Interface, handlers: PasteHandlers): PasteI
     } else if (enter && editor.line.includes("\n")) {
       submitEditedLine(rl);
     } else {
-      if (key.ctrl === true && name === "z") mode.pause();
+      const stops = key.ctrl === true && name === "z";
+      if (stops) mode.pause();
       readlineKey(text, key);
+      if (stops) awayForThisRead();
     }
   };
-  rl.on("SIGCONT", mode.refresh);
+  goOnAfterStop(rl, openQuestion);
+  // Of the process and not of readline, which tells only of a stop by its own Ctrl-Z.
+  const onContinue = (): void => {
+    mode.refresh();
+    awayWhileNew();
+  };
+  process.on("SIGCONT", onContinue);
   rl.once("close", () => {
+    process.off("SIGCONT", onContinue);
     stopWaiting();
+    away?.end();
     if (state.block?.marked !== true || state.block.ended) state.block = undefined;
     editor.input.removeListener("data", onData);
     mode.release();
@@ -364,7 +418,7 @@ const onFatalSignal = (signal: NodeJS.Signals): void => {
   pasteModeOff();
   process.removeListener(signal, onFatalSignal);
   process.kill(process.pid, signal);
-};
+}; Object.assign(onFatalSignal, { [Symbol.for("omega.signal.ends-when-alone")]: true }); // core's sandbox ends its commands first
 
 /** Ask the terminal to mark pastes until the returned function is called or the process ends, however it ends. */
 function holdPasteMode(): { pause(): void; refresh(): void; release(): void } {

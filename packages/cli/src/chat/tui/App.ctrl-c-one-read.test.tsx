@@ -114,7 +114,7 @@ describe("a key read together with a Ctrl-C", () => {
 
   it.each(READS_WITH_ENTER)("does not trust a folder (%j)", async (read) => {
     const app = await openApp({ askTrust: true });
-    await vi.waitFor(() => expect(app.frame()).toMatch(/trust check/i));
+    await vi.waitFor(() => expect(app.frame()).toMatch(/do you trust the folder/i));
     await wait(CONSENT_SHORTCUT_ARM_MS);
     await app.press(" ");
     await app.press(UP);
@@ -124,7 +124,7 @@ describe("a key read together with a Ctrl-C", () => {
   });
 
   it.each(["\r", "s", "d"].flatMap((key) => [`${key}${CTRL_C}`, `${CTRL_C}${key}`]))(
-    "does nothing in the provider list (%j)",
+    "does nothing in the list of accounts (%j)",
     async (read) => {
       const app = await openApp();
       const keyring = path.join(app.env.OMEGA_HOME!, "auth.json");
@@ -147,8 +147,8 @@ describe("a key read together with a Ctrl-C", () => {
       );
       const before = readFileSync(keyring, "utf8");
       await typeLine(app, "/auth");
-      await app.shows("2/7 connected");
-      await app.press("j");
+      await app.shows("Accounts");
+      await app.press(DOWN);
       await app.press(read);
       expect(app.spies.switchModel).not.toHaveBeenCalled();
       expect(readFileSync(keyring, "utf8")).toBe(before);

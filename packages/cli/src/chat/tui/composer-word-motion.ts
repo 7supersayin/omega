@@ -5,7 +5,7 @@
  *
  * WHY TOKENS MATTER
  *
- * A big paste collapses into one atomic token (`[pasted 300 lines — sent in full]`) whose payload
+ * A big paste collapses into one atomic token (`[300 pasted lines]`) whose payload
  * lives in App's ledger and is swapped back in at submit. The swap matches the token text EXACTLY.
  * A whitespace word boundary cuts that token in half — ⌃W right after it used to delete only
  * `full]` — and the broken remainder no longer matches, so the literal fragment was sent and the

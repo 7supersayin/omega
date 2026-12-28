@@ -380,3 +380,44 @@ describe("EMG-15 omega society form (emerge-cli-society-form-roles)", () => {
       .toBe("Matched critic, reviews, plans (role named like the candidate)");
   });
 });
+
+describe("society run at a terminal", () => {
+  const GOAL = "Recommend a rate-limiting policy for the public API";
+  const atTerminal = (extra: Partial<SocietyCommandIo> = {}) => {
+    let raw = "";
+    const stderr = { isTTY: true, columns: 100, rows: 30, write: (chunk: string) => { raw += chunk; return true; } };
+    const model = scriptedModel(() => "Use a token bucket.");
+    const { io, out } = cap({ env: { ...freshEnv(), TERM: "xterm-256color" }, resolveModel: model.resolveModel, ...extra });
+    return { io: { ...io, stderr } as unknown as SocietyCommandIo, out, raw: () => raw };
+  };
+
+  it("shows the agents in rows that change in place, and then only the result", async () => {
+    const { io, out, raw } = atTerminal();
+    Object.assign(io.stdout as object, { isTTY: true });
+    expect(await societyCommand(["run", "--goal", GOAL, "--route", "fixed", "--model", "scripted"], io)).toBe(0);
+    expect(raw()).toContain("Up to 5 agents will work on this. Agents cost more than Omega alone.");
+    expect(raw()).toMatch(/\d agents? worked and Omega wrote the answer in/u);
+    expect(raw()).not.toContain("[society]");
+    expect(out()).not.toContain("Society run  [route");
+    expect(out().trim()).not.toBe("");
+  });
+
+  it("keeps the whole report on a stdout that goes somewhere else", async () => {
+    const { io, out, raw } = atTerminal();
+    expect(await societyCommand(["run", "--goal", GOAL, "--route", "fixed", "--model", "scripted"], io)).toBe(0);
+    expect(raw()).toContain("wrote the answer in");
+    expect(out()).toMatch(/^Society run {2}\[route: fixed\]\n/u);
+    expect(out()).toMatch(/\n {2}Usage {7}: \d+ input tokens/u);
+  });
+
+  it.each([
+    ["--json", ["--json"], {}],
+    ["CI", [], { CI: "true" }],
+    ["a dumb terminal", [], { TERM: "dumb" }],
+  ])("moves nothing with %s", async (_, flags, env) => {
+    const { io, raw } = atTerminal({ env: { ...freshEnv(), TERM: "xterm-256color", ...env } });
+    expect(await societyCommand(["run", "--goal", GOAL, "--route", "fixed", "--model", "scripted", ...flags], io)).toBe(0);
+    expect(raw()).not.toContain("\u001b");
+    if (flags.length === 0) expect(raw()).toMatch(/^ {2}\[society\] .* started: /mu);
+  });
+});

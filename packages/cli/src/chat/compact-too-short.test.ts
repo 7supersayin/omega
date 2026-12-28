@@ -4,7 +4,6 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { InMemoryDurableRunStore, InMemoryMemoryStore, type Message, type ModelProvider, type ModelRequest, type ModelResponse, type ModelStreamEvent } from "@omega/core";
 import { chatCommand } from "../chat-command.js";
-import { ANTI_STALE_SUMMARY_FRAMING } from "./auto-compaction.js";
 
 // S5: a span too short to shrink gets no summary call, and /compact counts turns.
 // Brief: "before the summary model call, if the folded span's estimated tokens are below a floor where a
@@ -15,8 +14,6 @@ import { ANTI_STALE_SUMMARY_FRAMING } from "./auto-compaction.js";
 // to save ~22 tokens, and "turns vs messages mixed (6 vs 12)".
 const HEADER = "Older turns (reference material):";
 const SUMMARY_ROW = "[Earlier conversation summary";
-/** The floor the fix states: the summary request's own overhead, in estimated tokens. */
-const FLOOR_TOKENS = 197;
 
 const text = (message: Message): string => typeof message.content === "string" ? message.content
   : message.content.map((part) => part.type === "text" ? part.text : "").join("\n");
@@ -59,7 +56,7 @@ async function* scripted(lines: readonly string[]): AsyncIterable<string> {
 const SHORT_TURNS = ["cobalt one", "cobalt two", "cobalt three", "cobalt four"];
 const LONG_TURNS = SHORT_TURNS.map((turn) => `${turn} ${"synthetic detail about the harbour survey ".repeat(30)}`);
 const SHORT_SUMMARY = "The user listed four cobalt notes about a harbour survey.";
-const TOO_SHORT = /\/compact: kept the turns: (\d+) turns \(~(\d+) tokens\) are too short to summarize/;
+const TOO_SHORT = /Nothing was summed up, the chat stays as it was: the first (\d+) messages are too short for that\./;
 
 interface CompactJson {
   readonly status: string;
@@ -108,8 +105,6 @@ describe("/compact keeps a span too short to summarize, and counts turns (S5)", 
     const kept = TOO_SHORT.exec(out);
     expect(kept, out).not.toBeNull();
     expect(kept![1]).toBe("3");
-    expect(Number(kept![2])).toBeGreaterThan(0);
-    expect(Number(kept![2])).toBeLessThan(FLOOR_TOKENS);
     expect(out).not.toContain("Compacting");
     expect(out).not.toMatch(/compacted \d+ turns? into a summary/);
     expect(out).not.toContain("would not be shorter");
@@ -153,23 +148,18 @@ describe("/compact keeps a span too short to summarize, and counts turns (S5)", 
     const provider = new SummaryProvider(SHORT_SUMMARY);
     const out = await run(provider, [...LONG_TURNS, "/compact --keep-recent 1", "cobalt after"]);
     expect(provider.summaryRequests.length, out).toBe(1);
-    expect(out).not.toContain("too short to summarize");
+    expect(out).not.toContain("too short for that");
     // brief: "what was folded (N earlier turns), what stays (last K turns), the size before and after in one
     // plain clause, and how to undo or see it (/history)".
-    const folded = /\/compact: folded (\d+) earlier turns into a summary[^\n]*\n {2}The conversation went from about (\d+) to about (\d+) tokens\./.exec(out);
+    const folded = /The first (\d+) messages of this chat are summed up now[^\n]*\n {2}The conversation went from about (\d+) to about (\d+) tokens\./.exec(out);
     expect(folded, out).not.toBeNull();
     expect(folded![1]).toBe("3");
     expect(Number(folded![2])).toBeGreaterThan(Number(folded![3]));
     expect(out).toMatch(/Compacting 3 earlier turns \(~\d+ tokens\)\.\.\./);
-    expect(out).toContain("/compact: folded 3 earlier turns into a summary; the last turn stays as written.");
-    // The /compact block names turns, not messages.
+    expect(out).toContain("The first 3 messages of this chat are summed up now, the last one stays as it is.");
+    // The person's messages are counted, not the eight rows of the chat.
     const block = out.slice(out.indexOf("Compacting"), out.indexOf("/history shows", out.indexOf("Compacting")));
-    expect(
-      block
-        .replace(ANTI_STALE_SUMMARY_FRAMING, "")
-        .replace("(Transcript messages only; status bar ctx% also counts system prompt & tools.)", ""),
-      block
-    ).not.toMatch(/messages?\b|message\(s\)/);
+    expect(block.match(/\d+ messages?\b/gu)).toEqual(["3 messages"]);
     const next = provider.turnRequests.at(-1)!.messages.map(text);
     expect(next.some((t) => t.startsWith(SUMMARY_ROW)), out).toBe(true);
   }, 60_000);

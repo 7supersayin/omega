@@ -9,7 +9,12 @@ import {
   type SandboxSearchProtection
 } from "@omega/core";
 import { registerHeldSecretValues } from "../connect/known-secret-values.js";
-import { chatSandboxPolicy, type ChatSandboxPolicyOptions } from "./sandbox-policy.js";
+import { SPAWN_OBSERVER, type ObservedCommand } from "../second-signal.js";
+import { keepingResult } from "./kept-result.js"; import { withWordsForModel } from "./refusal-words.js"; import { chatSandboxPolicy, type ChatSandboxPolicyOptions } from "./sandbox-policy.js";
+import { startToolWait } from "./tool-wait.js";
+import { saysLeftOut } from "./yes-kinds.js";
+import { withChangedRun } from "./changed-run.js";
+import { withOpenedFiles } from "./opened-files.js";
 import { hasYesToLine, withYesToLine } from "./unfinished-line.js";
 
 export interface ReadRootSandboxOptions {
@@ -39,7 +44,7 @@ export class ReadRootSandbox extends LocalSandbox {
       ...(options.policyOptions ?? {}),
       ...(options.containerFullAccess === true ? { containerFullAccess: true } : {})
     };
-    super(chatSandboxPolicy(primaryRoot, policyOptions));
+    super(chatSandboxPolicy(primaryRoot, { ...policyOptions, gitWork: true }));
     this.primaryRoot = primaryRoot;
     this.containerFullAccess = options.containerFullAccess === true;
     this.getExtraReadDirs = options.getExtraReadDirs ?? (() => []);
@@ -65,14 +70,26 @@ export class ReadRootSandbox extends LocalSandbox {
     const values = [...this.chatSecretEnv.values()];
     const stdout = command.onStdoutChunk === undefined ? undefined : createSecretChunkMasker(values, command.onStdoutChunk);
     const stderr = command.onStderrChunk === undefined ? undefined : createSecretChunkMasker(values, command.onStderrChunk);
-    const result = await withYesToLine(this, command, () => super.run({
-      ...command,
+    const other = Object.hasOwn(command, SPAWN_OBSERVER) ? (command as ObservedCommand)[SPAWN_OBSERVER] : undefined;
+    let endWait = startToolWait("not started yet: looking at the protected files in this folder");
+    const started = withChangedRun(this, command);
+    const observed: ObservedCommand = {
+      ...started,
       env: this.withChatSecrets(command.env),
       ...(stdout !== undefined ? { onStdoutChunk: stdout.push } : {}),
-      ...(stderr !== undefined ? { onStderrChunk: stderr.push } : {})
-    })).catch(throwWithWayToRead);
+      ...(stderr !== undefined ? { onStderrChunk: stderr.push } : {}),
+      [SPAWN_OBSERVER]: (spawn) => {
+        endWait();
+        if (spawn.exited === true) endWait = startToolWait("ended: checking that the protected files in this folder are unchanged");
+        other?.(spawn);
+      }
+    };
+    const result = await withYesToLine(this, command, () => keepingResult(() => withOpenedFiles(this, command, observed, (opened) => super.run(opened)))).catch(throwWithWayToRead).finally(() => endWait());
+    // Only what Omega itself put into the line keeps files out of a search. Beside the errors, so that the model and the step say the same.
+    const says = started === command ? undefined : saysLeftOut(this.primaryRoot, command.args?.at(-1) ?? "", command.cwd);
+    if (says !== undefined) stderr?.push(`${says}\n`);
     await Promise.all([stdout?.flush(), stderr?.flush()]);
-    return { ...result, stdout: maskSecretValues(result.stdout, values), stderr: maskSecretValues(result.stderr, values) };
+    return { ...result, stdout: maskSecretValues(result.stdout, values), stderr: maskSecretValues(says === undefined ? result.stderr : `${result.stderr}${result.stderr === "" || result.stderr.endsWith("\n") ? "" : "\n"}${says}\n`, values) };
   }
 
   private withChatSecrets(env: Readonly<Record<string, string>> | undefined): Record<string, string> {
@@ -99,6 +116,11 @@ export class ReadRootSandbox extends LocalSandbox {
    */
   protected override fileToolReadRoots(): readonly string[] {
     return [this.primaryRoot, ...this.extraReadRoots()];
+  }
+
+  /** Where the file tools can change files: the open folder, and what `/add-dir --write` added. */
+  fileToolWriteRoots(): readonly string[] {
+    return [this.primaryRoot, ...this.extraWritableRoots()];
   }
 
   /** The dynamic writable roots are explicit session grants, not the read-only `/add-dir` roots. */
@@ -264,6 +286,14 @@ export class ReadRootSandbox extends LocalSandbox {
    * dir is searched as `file_read` reads it, under that dir's own rules. A search never leaves the primary root.
    */
   override async searchProtection(searchPath: string): Promise<SandboxSearchProtection | undefined> {
+    return this.protectionOfSearch(searchPath).catch(throwWithWayToRead);
+  }
+
+  override async realPath(filePath: string): Promise<string> {
+    return super.realPath(filePath).catch(throwWithWayToRead);
+  }
+
+  private async protectionOfSearch(searchPath: string): Promise<SandboxSearchProtection | undefined> {
     const allowed = await this.allowedInsideWorkspace();
     if (allowed.length === 0) return super.searchProtection(searchPath);
     const allowedPath = async (filePath: string): Promise<boolean> => {
@@ -370,8 +400,10 @@ function withWayToRead(refusal: string): string {
 }
 
 function throwWithWayToRead(error: unknown): never {
-  if (error instanceof Error) error.message = withWayToRead(error.message);
-  throw error;
+  const said = error instanceof Error ? withWayToRead(error.message) : undefined;
+  // Written only where it changes: the error of a signal is a DOMException, and its message cannot be written.
+  if (error instanceof Error && said !== undefined && said !== error.message) error.message = said;
+  throw withWordsForModel(error);
 }
 
 function maskSecretValues(text: string, values: readonly string[]): string {

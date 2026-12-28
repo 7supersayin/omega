@@ -3,8 +3,8 @@ import { filterSlashEntries } from "./components/SlashMenu.js";
 import { allSlashCommandEntries, unlistedSlashTokens } from "./slash.js";
 import {
   SLASH_ENTER_GUARDED,
-  describeSlashArgEnter,
-  describeSlashMenuEnter,
+  markedSlashArg,
+  slashMenuEnterTakes, slashOpensACard,
   resolveSlashArgEnter,
   resolveSlashMenuEnter
 } from "./slash-menu-enter.js";
@@ -100,7 +100,6 @@ describe("slash menu Enter (OMEGA-QA-041)", () => {
       expect(resolveSlashMenuEnter({ typed: name, picked: { name }, fromEnter: true, navigated: false }))
         .toEqual({ kind: "run", text: name });
     }
-    expect(describeSlashMenuEnter({ typed: "/t", picked: { name: "/test" }, navigated: false })).toBe("⏎ fill /test");
   });
 
   it("from a partial query, Enter only fills /continue, which re-runs a turn the user cancelled", () => {
@@ -155,20 +154,35 @@ describe("slash menu Enter (OMEGA-QA-041)", () => {
       .toEqual({ kind: "run", text: "/status" });
   });
 
-  it("on a bare / nothing is typed: Enter fills the highlighted row unless the arrows chose it", () => {
-    expect(resolveSlashMenuEnter({ typed: "/", picked: { name: "/status", matchKind: "browse" }, fromEnter: true, navigated: false }))
-      .toEqual({ kind: "complete", name: "/status" });
-    expect(resolveSlashMenuEnter({ typed: "/", picked: { name: "/status", matchKind: "browse" }, fromEnter: true, navigated: true }))
-      .toEqual({ kind: "run", text: "/status" });
+  it("on a bare / Enter opens the marked command at once, as it does from a part of its name", () => {
+    const enter = (name: string, more: object = {}, navigated = false) =>
+      resolveSlashMenuEnter({ typed: "/", picked: { name, matchKind: "browse", source: "builtin", turnEffect: "command-only", ...more }, fromEnter: true, navigated });
+    for (const name of ["/model", "/login", "/resume", "/status"]) {
+      expect(enter(name), name).toEqual({ kind: "run", text: name });
+      expect(enter(name, {}, true), name).toEqual({ kind: "run", text: name });
+    }
+    // What ends or changes something, asks the AI or belongs to the person waits in the message box, unless the arrows chose it.
+    for (const [name, more] of [["/new", {}], ["/restart", {}], ["/review", { turnEffect: "model-turn" }], ["/mine", { source: "own" }], ["/deploy", { source: "project" }]] as const) {
+      expect(enter(name, more), name).toEqual({ kind: "complete", name });
+      expect(enter(name, more, true), name).toEqual({ kind: "run", text: name });
+    }
   });
 
-  it("names the outcome for the hint line in the same words", () => {
-    expect(describeSlashMenuEnter({ typed: "/mo", picked: { name: "/model" }, navigated: false })).toBe("⏎ run /model");
-    expect(describeSlashMenuEnter({ typed: "/ex", picked: { name: "/exit" }, navigated: false })).toBe("⏎ fill /exit");
-    expect(describeSlashMenuEnter({ typed: "/back", picked: { name: "/background" }, navigated: false, wantsArgument: true }))
-      .toBe("⏎ add arguments to /background");
-    expect(describeSlashMenuEnter({ typed: "/connectors", picked: { name: "/connect", matchKind: "semantic" }, navigated: false }))
-      .toBe("⏎ run typed");
+  it("a card of its own is opened, also where values can be typed; a person's own command under that name is theirs", () => {
+    for (const name of ["/mode", "/permissions", "/trust", "/theme", "/skin", "/indicator", "/keymap"]) {
+      expect(slashOpensACard({ name }), name).toBe(true);
+      expect(slashOpensACard({ name, source: "own" }), name).toBe(false);
+    }
+    expect(slashOpensACard({ name: "/omega:mode", builtinName: "/mode", source: "builtin" })).toBe(true);
+    for (const name of ["/verbose", "/add", "/model"]) expect(slashOpensACard({ name }), name).toBe(false);
+  });
+
+  it("a line is marked where Enter takes it, by running it or by filling it in, and not where Enter sends what is typed", () => {
+    expect(slashMenuEnterTakes({ typed: "/mo", picked: { name: "/model" }, navigated: false })).toBe(true);
+    expect(slashMenuEnterTakes({ typed: "/ex", picked: { name: "/exit" }, navigated: false })).toBe(true);
+    expect(slashMenuEnterTakes({ typed: "/back", picked: { name: "/background" }, navigated: false, wantsArgument: true })).toBe(true);
+    expect(slashMenuEnterTakes({ typed: "/connectors", picked: { name: "/connect", matchKind: "semantic" }, navigated: false })).toBe(false);
+    expect(slashMenuEnterTakes({ typed: "/connectors", picked: { name: "/connect", matchKind: "semantic" }, navigated: true })).toBe(true);
   });
 
   it("completes on Tab and on a 1-9 quick-pick, which are explicit picks rather than Enter", () => {
@@ -205,30 +219,39 @@ describe("value picker Enter (resolveSlashArgEnter)", () => {
   it("an untouched Enter runs the bare command — never the highlighted row 0", () => {
     expect(resolveSlashArgEnter({ ...base, partial: "", via: "enter" })).toEqual({ kind: "run", text: "/effort" });
   });
-  it("once part of a value is typed, Enter runs the highlighted value (the one the hint line names)", () => {
+  it("once part of a value is typed, Enter runs the highlighted value (the marked one)", () => {
     expect(resolveSlashArgEnter({ ...base, partial: "LOW", via: "enter" })).toEqual({ kind: "run", text: "/effort low" });
     expect(resolveSlashArgEnter({ ...base, partial: "lo", via: "enter" })).toEqual({ kind: "run", text: "/effort low" });
-    expect(describeSlashArgEnter({ ...base, partial: "lo" })).toBe("⏎ run /effort low");
-    expect(describeSlashArgEnter({ ...base, partial: "" })).toBe("⏎ run /effort");
+    const marked = { command: "/effort", values: [{ value: "low" }, { value: "medium" }], index: 0, navigated: false, openSet: false };
+    expect(markedSlashArg({ ...marked, partial: "lo" })).toBe(0);
+    expect(markedSlashArg({ ...marked, partial: "" })).toBe(-1);
+    expect(markedSlashArg({ ...marked, partial: "", index: 1, navigated: true })).toBe(1);
   });
   it("in an open list (`/model`), un-navigated Enter runs exactly what was typed; the arrows pick a listed value", () => {
     const model = { command: "/model", picked: "o3-mini", openSet: true } as const;
     expect(resolveSlashArgEnter({ ...model, partial: "o3", via: "enter", navigated: false })).toEqual({ kind: "run", text: "/model o3" });
     expect(resolveSlashArgEnter({ ...model, partial: "o3", via: "enter", navigated: true })).toEqual({ kind: "run", text: "/model o3-mini" });
     expect(resolveSlashArgEnter({ ...model, partial: "o3", via: "tab", navigated: false })).toEqual({ kind: "fill", text: "/model o3-mini" });
-    expect(describeSlashArgEnter({ ...model, partial: "o3", navigated: false })).toBe("⏎ run /model o3");
+    expect(markedSlashArg({ command: "/model", values: [{ value: "o3-mini" }], index: 0, openSet: true, partial: "o3", navigated: false })).toBe(-1);
   });
   it("a value that widens what Omega may do is filled first from a partial value, and runs once whole or chosen", () => {
     const mode = { command: "/mode", picked: "full-access", pickedFillFirst: true } as const;
     expect(resolveSlashArgEnter({ ...mode, partial: "f", via: "enter", navigated: false })).toEqual({ kind: "fill", text: "/mode full-access" });
     expect(resolveSlashArgEnter({ ...mode, partial: "full-access", via: "enter", navigated: false })).toEqual({ kind: "run", text: "/mode full-access" });
     expect(resolveSlashArgEnter({ ...mode, partial: "f", via: "enter", navigated: true })).toEqual({ kind: "run", text: "/mode full-access" });
+    expect(resolveSlashArgEnter({ ...mode, partial: "access", via: "enter", navigated: false })).toEqual({ kind: "fill", text: "/mode full-access" });
+  });
+
+  it("a misspelled value that widens what Omega may do runs as typed, so the command can name its values", () => {
+    const typo = { command: "/mode", picked: "full-access", pickedFillFirst: true, partial: "full-acess", navigated: false } as const;
+    expect(resolveSlashArgEnter({ ...typo, via: "enter" })).toEqual({ kind: "run", text: "/mode full-acess" });
+    expect(resolveSlashArgEnter({ ...typo, via: "tab" })).toEqual({ kind: "fill", text: "/mode full-access" });
   });
   it("a value that needs more after it is filled with a trailing space, never run half-formed", () => {
     const revoke = { command: "/permissions", picked: "revoke", navigated: false, pickedTakesMore: true } as const;
     expect(resolveSlashArgEnter({ ...revoke, partial: "rev", via: "enter" })).toEqual({ kind: "fill", text: "/permissions revoke " });
     expect(resolveSlashArgEnter({ ...revoke, partial: "", via: "tab" })).toEqual({ kind: "fill", text: "/permissions revoke " });
-    expect(describeSlashArgEnter({ ...revoke, partial: "rev" })).toBe("⏎ fill /permissions revoke");
+    expect(markedSlashArg({ command: "/permissions", values: [{ value: "revoke", takesMore: true }], index: 0, openSet: false, partial: "rev", navigated: false })).toBe(0);
   });
   it("a digit fills a value that widens what Omega may do or discards something; Enter then runs it", () => {
     const clear = { command: "/clear", picked: "context", navigated: false, pickedFillFirst: true } as const;

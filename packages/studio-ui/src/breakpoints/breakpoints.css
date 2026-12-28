@@ -3,8 +3,8 @@
    no hover-only affordance: a ring is always drawn, reachable with Tab, and set with a click, `b` or Shift+B. A set
    one is filled in the warning colour with a pause glyph, not the error red. The button around the 16 px ring (20 px once set) is
    30 × 30 px in graph units, so it stays at least 24 × 24 on screen at the map's 0.85 scale floor (calm rule 10). A
-   side where a pause could never fire draws nothing; its reason is its title. The ring's edge is the map's edge colour,
-   3:1 or more against the map and the card in both themes (WCAG 1.4.11: 3.2 and 3.4 light, 3.7 and 3.5 dark). A set
+   side where a pause could never fire draws nothing; its reason is its title. The ring's edge is the quiet text's colour,
+   3:1 or more against the map and the card in both themes (WCAG 1.4.11: 6.6 and 6.1 light, 7.9 and 7.2 dark). A set
    one also says so in words on the card's TOP edge, where every mark sits (§6.5), left of the before ring: "⏸ before",
    "⏸ after" or "⏸ before · after" (§6.10), one chip, so it stays clear of the marks at the top edge's left. */
 .bp-dot, .bp-spot {
@@ -15,11 +15,11 @@
 .bp-dot { border: 0; background: transparent; cursor: pointer; }
 .bp-dot::before {
   content: ""; position: absolute; left: 50%; top: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%;
-  border: 1.5px solid var(--edge); background: var(--surface); box-sizing: border-box;
+  border: 1.5px solid var(--text-2); background: var(--surface); box-sizing: border-box;
 }
-.bp-dot:hover::before { border-color: var(--warning); }
+.bp-dot:hover::before { border-color: var(--text); }
 .bp-dot[data-on="true"]::before {
-  width: 20px; height: 20px; margin: -10px 0 0 -10px; border-color: var(--warning); background: var(--warning);
+  width: 20px; height: 20px; margin: -10px 0 0 -10px; border-color: var(--text); background: var(--text);
 }
 /* The set ring's pause glyph: two bars in the surface colour. */
 .bp-dot[data-on="true"]::after {
@@ -32,8 +32,8 @@
 .bp-spot { pointer-events: none; }
 /* Across the card's top edge, clear of its first line of text and of the before ring. */
 .bp-word {
-  position: absolute; right: 40px; top: -13px; z-index: 2; font-size: 13px; font-weight: 600; line-height: 16px; padding: 0 6px; border-radius: 4px; white-space: nowrap;
-  background: var(--warning-soft); border: 1px solid var(--warning-line, var(--warning)); color: var(--warning); pointer-events: none;
+  position: absolute; right: 40px; top: -13px; z-index: 2; font-size: 13px; font-weight: 600; line-height: 16px; padding: 0 6px; border-radius: 0; white-space: nowrap;
+  background: var(--surface-2); border: 1px solid var(--border); color: var(--text); pointer-events: none;
 }
 .pause-note { font-size: 13px; color: var(--warning); white-space: nowrap; }
 
@@ -41,7 +41,7 @@
    .map-view column), drawn on the surface above the canvas, so neither line sits on a card at 390 or at 1440. */
 .bp-bar {
   flex: none; position: relative; z-index: 3; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 16px;
-  padding-top: 6px; padding-bottom: 6px; padding-left: 16px; padding-right: 16px; background: var(--surface); border-bottom: 1px solid var(--border); font-size: 13px; line-height: 18px;
+  padding-top: 6px; padding-bottom: 6px; padding-left: 16px; padding-right: 16px; background: var(--bg); border-bottom: 1px solid var(--border); font-size: 13px; line-height: 18px;
 }
 /* Nothing in the bar to see (no disclosure, no hint, and a status line that is empty or only the refused reason for a
    screen reader): no padding and no rule, so no blank strip above the map. */
@@ -71,5 +71,5 @@ details[data-testid="pause-points"]:not([open]):not(:focus-within) { opacity: 0;
 /* A caller whose role may not run this agent: the ring is drawn as it stands but off, in the one refused look (not-allowed
    cursor, no hover colour); the map's status line says the reason in words. */
 .bp-dot:disabled { cursor: not-allowed; }
-.bp-dot:disabled:hover::before { border-color: var(--edge); }
-.bp-dot[data-on="true"]:disabled:hover::before { border-color: var(--warning); }
+.bp-dot:disabled:hover::before { border-color: var(--text-2); }
+.bp-dot[data-on="true"]:disabled:hover::before { border-color: var(--text); }

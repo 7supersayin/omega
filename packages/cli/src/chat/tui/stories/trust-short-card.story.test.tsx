@@ -7,14 +7,16 @@
  * refusal that the serial App suite does not walk.
  */
 import { mkdtempSync, rmSync } from "node:fs";
+import { promptTakesEnter } from "../prompt-ready.test-helper.js";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "ink-testing-library";
 import { ChatApp } from "../App.js";
 import { createTrackedInkRenderer } from "../ink-test-renderer.test-helper.js";
-import { TRUST_TYPING_PAUSED, TrustPrompt } from "../components/TrustPrompt.js";
-import { buildTrustCeremony, resolveDirectoryTrust } from "../../directory-trust.js";
+import { TrustPrompt } from "../components/TrustPrompt.js";
+import { FOLDER_NOT_SAID } from "../../trust-answer-kept.js";
+import { buildTrustCeremony, resolveDirectoryTrust, savedDirectoryTrustDecision } from "../../directory-trust.js";
 import { defaultTuiTheme } from "../theme.js";
 import { createMockTuiController } from "../mock-controller.js";
 import { STORY_STATUS } from "./story-helpers.js";
@@ -45,11 +47,11 @@ describe("story: trust short-card", () => {
     const frame = lastFrame() ?? "";
     const lines = visibleLines(frame);
     expect(lines.length).toBeLessThan(16);
-    expect(frame).toMatch(/trust check/i);
-    expect(frame).toMatch(/Omega can read, edit and run files here/i);
+    expect(frame).toMatch(/do you trust the folder/i);
+    expect(frame).toContain("use the internet.");
     expect(frame).toMatch(/repository extends above/i);
-    expect(frame).toContain("run reduced");
-    expect(frame).toContain("trust this directory");
+    expect(frame).toContain("❯ Yes");
+    expect(frame).toContain("Not now, allow nothing more");
     expect(frame).not.toMatch(/\[t\]/);
     expect(frame).not.toMatch(/\[r\]/);
     expect(frame).not.toMatch(/threat model/i);
@@ -65,11 +67,10 @@ describe("story: trust short-card", () => {
     // 40-col wrap can add a line vs the wide card; still far short of the old 26-line wall.
     expect(lines.length).toBeLessThanOrEqual(16);
     expect(lines.length).toBeLessThan(26);
-    expect(frame).toContain("run reduced");
-    expect(frame).toContain("trust this directory");
+    expect(frame).toContain("❯ Yes");
+    expect(frame).toContain("Not now, allow nothing more");
     expect(lines.every((line) => line.length <= 40)).toBe(true);
-    expect(frame).toMatch(/Files here can steer the model/);
-    expect(frame).toMatch(/p preview/);
+    expect(frame.replace(/[│\s]+/gu, " ")).toContain("They can read and change all your files and use the internet.");
   });
 
   it("App gives the first-run trust card the 20x40 fullscreen viewport", async () => {
@@ -111,20 +112,23 @@ describe("story: trust short-card", () => {
       Object.defineProperty(stdout, "columns", { value: 40, configurable: true });
       rerender(element);
 
-      await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/trust check/i));
+      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ Yes"));
+      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Enter chooses · Esc back"), { timeout: 5_000 });
       const frame = lastFrame() ?? "";
-      expect(frame).toContain("run reduced");
-      expect(frame).toContain("trust this directory");
-      expect(frame).toContain("esc decide later"); // TUI-B08: Esc saves nothing; it used to record "reduced"
+      expect(frame).toContain("❯ Yes");
+      expect(frame).toMatch(/do you trust the folder/i);
+      expect(frame).toContain("Not now, allow nothing more");
+      expect(frame).toContain("Enter chooses · Esc back");
       expect(frame).not.toContain("managed · active");
       expect(frame.split("\n")).toHaveLength(20);
       expect(frame.split("\n").every((line) => line.length <= 40)).toBe(true);
 
+      await promptTakesEnter();
       stdin.write("\x1b");
-      await vi.waitFor(() => expect(lastFrame() ?? "").not.toMatch(/trust check/i));
+      await vi.waitFor(() => expect(lastFrame() ?? "").not.toMatch(/do you trust the folder/i));
       const compactFrame = lastFrame() ?? "";
       expect(compactFrame).toContain("managed · active");
-      expect(compactFrame).toContain("type a task, or /help");
+      expect(compactFrame).toContain("What should we do?");
       expect(compactFrame).not.toContain("plans · runs tools");
       expect(compactFrame).not.toContain("browser · Browser");
       expect(compactFrame).not.toContain("artifact · fixture-report.txt");
@@ -135,7 +139,7 @@ describe("story: trust short-card", () => {
     }
   });
 
-  it("App: typing a sentence then Enter refuses and records nothing", async () => {
+  it("App: a sentence and Enter open the chat, trust nothing and record nothing", async () => {
     const ws = mkdtempSync(path.join(tmpdir(), "omega-story-trust-"));
     try {
       const env = { OMEGA_HOME: path.join(ws, "omega-home") } as NodeJS.ProcessEnv;
@@ -151,13 +155,13 @@ describe("story: trust short-card", () => {
           env={env}
         />
       );
-      await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/trust check/i));
+      await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/do you trust the folder/i));
       stdin.write("stop, run the tests first");
       stdin.write("\r");
-      await vi.waitFor(() => expect(lastFrame() ?? "").toContain(TRUST_TYPING_PAUSED));
-      expect(lastFrame() ?? "").toMatch(/trust check/i);
+      await vi.waitFor(() => expect(lastFrame() ?? "").not.toMatch(/do you trust the folder/i));
+      expect((lastFrame() ?? "").replace(/\s+/gu, " ")).not.toContain(FOLDER_NOT_SAID);
       expect(resolveDirectoryTrust({ workspaceRoot: ws, env }).decision).not.toBe("trusted");
-      expect(resolveDirectoryTrust({ workspaceRoot: ws, env }).decision).not.toBe("reduced");
+      expect(savedDirectoryTrustDecision({ workspaceRoot: ws, env })).toBeUndefined();
     } finally {
       rmSync(ws, { recursive: true, force: true });
     }

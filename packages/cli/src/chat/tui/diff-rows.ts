@@ -1,0 +1,170 @@
+/** A diff as the person sees it: its files, each with its own part of the text, and the rows they take in a window. */
+import { nameOnScreen } from "../terminal-text-sanitizer.js";
+import {
+  annotateDiffLines,
+  summarizeDiff,
+  type DiffFileState,
+  type DiffFileSummary,
+  type DiffLineKind,
+} from "./markdown-format.js";
+import { countsInWords, plural, wrapped } from "./step-words.js";
+import type { TuiTheme } from "./theme.js";
+
+export interface ChangedFile extends DiffFileSummary {
+  /** This file's part of the diff. */
+  readonly text: string;
+}
+
+export interface DiffRow {
+  readonly kind: DiffLineKind;
+  /** The number of the line: in the new file, or in the old one for a line that goes. Blank where a long line goes on. */
+  readonly numbers: string;
+  readonly text: string;
+  /** The rest of a long line. */
+  readonly goesOn?: true;
+  /** The file is new, or it is gone. */
+  readonly isWholeFile?: true;
+}
+
+export function changedFiles(diff: string): readonly ChangedFile[] {
+  return diff
+    .split(/^(?=diff --git )/mu)
+    .filter((text) => text.trim() !== "")
+    .map((text) => {
+      const file = summarizeDiff(text).files[0] ?? nameless(text);
+      const from = file.oldPath === undefined ? {} : { oldPath: readable(file.oldPath) };
+      return { ...file, ...from, path: readable(file.path), text };
+    });
+}
+
+/** A file without changed lines whose name git quotes: only the first row says how it is called. */
+function nameless(text: string): DiffFileSummary {
+  const quoted = /^diff --git .* "b\/(.+)"$/mu.exec(text)?.[1];
+  const state = /^new file mode/mu.test(text)
+    ? "added"
+    : /^deleted file mode/mu.test(text)
+      ? "deleted"
+      : "edited";
+  return { path: quoted ?? "a file", state, added: 0, removed: 0 };
+}
+
+/** git writes the letters of most scripts as numbers: `\340\244\256`. */
+function readable(path: string): string {
+  return path.replace(/(?:\\[0-3][0-7]{2})+/gu, (bytes) =>
+    Buffer.from(
+      bytes
+        .split("\\")
+        .slice(1)
+        .map((byte) => Number.parseInt(byte, 8)),
+    ).toString("utf8"),
+  );
+}
+
+/** Every line of such a file comes or goes. */
+export const isWholeFile = (state: DiffFileState | undefined): boolean =>
+  state === "added" || state === "deleted";
+
+/** How many digits the largest line number of these files has. */
+function digitsOf(files: readonly ChangedFile[]): number {
+  let largest = 0;
+  for (const { text } of files) {
+    for (const [, from, , to, more] of text.matchAll(
+      /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gmu,
+    )) {
+      largest = Math.max(largest, Number(from), Number(to) + Number(more ?? 1));
+    }
+  }
+  return Math.max(2, String(largest).length);
+}
+
+/**
+ * Every changed line of the files, long ones broken at the edge. With more than one file each begins with its name.
+ * `withoutNumbers`: they are not those of the file as it is now, so none is said.
+ */
+export function diffRows(
+  files: readonly ChangedFile[],
+  width: number,
+  withoutNumbers = false,
+): readonly DiffRow[] {
+  const digits = withoutNumbers ? 0 : digitsOf(files);
+  const blank = " ".repeat(digits);
+  // Behind the number stands an empty cell, and the rest of a long line stands one cell further in, under its text.
+  const room = Math.max(8, width - digits - 2);
+  const number = (n: number | undefined): string => String(n ?? "").padStart(digits);
+  return files.flatMap((file) => {
+    const lines = annotateDiffLines(file.text.replace(/\n+$/u, "").split("\n")).filter(
+      ({ kind }) => kind !== "header" && kind !== "meta",
+    );
+    const whole = isWholeFile(file.state) ? { isWholeFile: true as const } : {};
+    const rows = lines.flatMap(({ kind, text, oldNo, newNo }): DiffRow[] =>
+      wrapped(text, room).map((part, index) =>
+        index === 0
+          ? { kind, numbers: withoutNumbers ? "" : number(newNo ?? oldNo), text: part, ...whole }
+          : { kind, numbers: blank, text: ` ${part}`, goesOn: true, ...whole },
+      ),
+    );
+    if (rows.length === 0) rows.push({ kind: "meta", numbers: blank, text: withoutLines(file) });
+    return files.length === 1
+      ? rows
+      : [{ kind: "file" as const, numbers: "", text: nameOnScreen(file.path) }, ...rows];
+  });
+}
+
+/** The same without the marks of a diff: the numbers say where a stretch stands, and one quiet row that lines lie between two. */
+export function plainRows(rows: readonly DiffRow[]): readonly DiffRow[] {
+  return rows
+    .filter(({ kind }, at) => kind !== "hunk" || (at > 0 && rows[at - 1]!.kind !== "file"))
+    .map((row) => (row.kind === "hunk" ? { ...row, text: "⋯" } : row));
+}
+
+function withoutLines(file: ChangedFile): string {
+  if (/^(?:Binary files |GIT binary patch)/mu.test(file.text)) return "This is not a text file.";
+  if (file.state === "renamed") return "Only the name is new.";
+  if (file.state !== "edited") return "The file is empty.";
+  const [, before, after] = /^old mode (\d+)\nnew mode (\d+)$/mu.exec(file.text) ?? [];
+  if (before === "100644" && after === "100755") return "Now it can be run as a program.";
+  if (before === "100755" && after === "100644") return "It can no longer be run as a program.";
+  return "Nothing in the text changed.";
+}
+
+export function stateColor(theme: TuiTheme, state: DiffFileState): string {
+  switch (state) {
+    case "added":
+      return theme.success;
+    case "deleted":
+      return theme.danger;
+    case "renamed":
+      return theme.accent;
+    default:
+      return theme.muted;
+  }
+}
+
+/** What is compared when nothing else was asked for. */
+const USUAL = "working tree";
+/** ` since the last commit`, or ` · staged` and ` · main` where the person has said what to compare. */
+export const comparedInWords = (label: string): string =>
+  label === USUAL ? " since the last commit" : ` · ${label}`;
+
+/** What stays in the chat of a diff that was shown over it. */
+export function changesInWords(diff: string, label: string): string {
+  const { files, totalAdded, totalRemoved } = summarizeDiff(diff);
+  return `${plural(files.length, "file")} changed${comparedInWords(label)}, ${countsInWords(totalAdded, totalRemoved)}`;
+}
+
+/** The longest diff that stands in the chat; the chat keeps no more of a tool's output. */
+const MOST_CHARS = 16_000;
+/** The card's border and its first rows. */
+const CARD_ROWS = 4;
+/** The command above the card, and the input line below it. */
+const OTHER_ROWS = 9;
+/** Border, padding and indent of the card. */
+export const CARD_SIDES = 6;
+
+/** Whether the whole diff can stand in the chat, in a window of this size. */
+export function fitsWindow(diff: string, columns: number, rows: number): boolean {
+  if (diff.length > MOST_CHARS) return false;
+  const files = changedFiles(diff);
+  const names = files.length > 1 ? files.length + 1 : files.length;
+  return CARD_ROWS + names + diffRows(files, columns - CARD_SIDES).length + OTHER_ROWS <= rows;
+}

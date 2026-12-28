@@ -6,7 +6,7 @@ import { Suspense, createElement, lazy, useEffect, useRef, useState, type CSSPro
 import type { StudioRunAnalytics } from "@omega/studio-protocol";
 import { STUDIO_RUN_ANALYTICS_MAX_GROUPS } from "@omega/studio-protocol/client";
 import { useModalFocus } from "../app/useModalFocus.js";
-import { useOptionalConnection } from "../connection/ConnectionProvider.js";
+import { useOptionalConnection } from "../connection/ConnectionProvider.js"; import { perPerson } from "../connection/account.js";
 import type { RunsDrill, RunsSheetProps } from "../runs/RunsSheet.js";
 import { BreakdownTable } from "./BreakdownTable.js";
 import { BucketRunActions } from "./BucketRunActions.js";
@@ -40,8 +40,8 @@ const RunsSheet = chunkOf<RunsSheetProps>(() => import("../runs/RunsSheet.js").t
 type Window = Omit<StudioRunAnalytics["window"], "zone"> & { readonly zone?: string | undefined };
 
 // Only filter preferences live past a close. A preset rolls forward; Custom keeps its dates.
-let monitorSession: { readonly query: MonitorQuery; readonly split: boolean; readonly preset: MonitorRange | undefined } | undefined;
-export function resetMonitorSession(): void { monitorSession = undefined; resetGroupColours(); }
+const lastMonitor = perPerson((): { session: { readonly query: MonitorQuery; readonly split: boolean; readonly preset: MonitorRange | undefined } | undefined } => ({ session: undefined }));
+export function resetMonitorSession(): void { lastMonitor().session = undefined; resetGroupColours(); }
 
 const BUCKET_WORDS: Readonly<Record<Window["bucket"], string>> = { "5m": "per 5 minutes", hour: "per hour", day: "per day" };
 const GROUP_WORDS: Readonly<Record<MonitorBy, string>> = { entry: "Entry", model: "Model", status: "Status" };
@@ -83,7 +83,7 @@ const statsStyle = (narrow: boolean): CSSProperties => ({ margin: 0, display: "g
   gridTemplateColumns: narrow ? "repeat(2, minmax(0, 1fr))" : "repeat(auto-fit, minmax(128px, 1fr))" });
 const chartGridStyle = (narrow: boolean): CSSProperties => ({ display: "grid", gap: 16, gridTemplateColumns: narrow
   ? "minmax(0, 1fr)" : "repeat(auto-fill, minmax(min(100%, max(380px, calc(50% - 8px))), 1fr))" });
-const secondaryText: CSSProperties = { margin: "2px 0 0", fontSize: 12, fontVariantNumeric: "tabular-nums", overflowWrap: "anywhere" };
+const secondaryText: CSSProperties = { margin: "2px 0 0", fontSize: 13, fontVariantNumeric: "tabular-nums", overflowWrap: "anywhere" };
 
 function Stat({ id, label, children, detail, extra, span = false }: {
   readonly id: string; readonly label: ReactNode; readonly children: ReactNode; readonly detail?: string | undefined;
@@ -91,7 +91,7 @@ function Stat({ id, label, children, detail, extra, span = false }: {
 }): ReactElement {
   return <div className="ds-metric" data-testid={`monitor-stat-${id}`}
     style={{ padding: "12px 14px", background: "var(--surface)", minWidth: 0, gridColumn: span ? "span 2" : undefined }}>
-    <dt className="muted" style={{ fontSize: 12, fontWeight: 500 }}>{label}</dt>
+    <dt className="muted" style={{ fontSize: 13, fontWeight: 500 }}>{label}</dt>
     <dd style={{ margin: "2px 0 0", fontSize: 22, lineHeight: "28px", fontWeight: 600, letterSpacing: "-0.01em", fontVariantNumeric: "tabular-nums", overflowWrap: "anywhere" }}>{children}</dd>
     {detail !== undefined && <dd className="muted" data-testid={`monitor-stat-${id}-detail`} style={secondaryText}>{detail}</dd>}
     {extra}
@@ -106,7 +106,7 @@ function CostStat({ cost, narrow }: { readonly cost: StudioRunAnalytics["total"]
     Cost <button type="button" className="button" data-variant="secondary" data-testid="monitor-cost-info" aria-label="About cost"
       aria-expanded={open} aria-controls="monitor-cost-details" onClick={() => setOpen(!open)}
       style={{ height: narrow ? 44 : 24, minHeight: narrow ? 44 : 24, width: narrow ? 44 : 24, padding: 0,
-        justifyContent: "center", borderRadius: "50%", fontSize: 12 }}>i</button>
+        justifyContent: "center", borderRadius: "50%", fontSize: 13 }}>i</button>
   </span>;
   return <Stat id="cost" label={label}
     detail={cost.unpricedCalls > 0 ? plural(cost.unpricedCalls, "unpriced call", "unpriced calls") : undefined}
@@ -119,7 +119,7 @@ function CostStat({ cost, narrow }: { readonly cost: StudioRunAnalytics["total"]
 }
 
 const statDuration = (ms: number | null): string => ms === null ? "—" : ms < 1000 ? `${ms.toFixed(1)} ms` : `${(ms / 1000).toFixed(1)} s`;
-const statLabel: CSSProperties = { fontSize: 12, fontWeight: 400 };
+const statLabel: CSSProperties = { fontSize: 13, fontWeight: 400 };
 function latencyWords(latency: StudioRunAnalytics["total"]["latency"]): ReactNode {
   return <span style={{ display: "flex", flexWrap: "wrap", gap: "4px 12px", marginTop: 2 }}>
     {(["p50", "p95", "p99"] as const).map((label) => <span key={label} style={{ display: "flex", flexDirection: "column", whiteSpace: "nowrap" }}>
@@ -229,7 +229,7 @@ function Report({ data, whole, by, view, setView, split, enableSplit, missingBuc
         onClick={(event) => onViewRuns(only, false, event?.currentTarget)}>
         {total.runs === 0 ? "View runs" : `View ${plural(total.runs, "run", "runs")}`}
       </button>
-      {missingBuckets > 0 && <p data-testid="monitor-focus-missing" className="muted" style={{ margin: 0, flexBasis: "100%", fontSize: 12 }}>
+      {missingBuckets > 0 && <p data-testid="monitor-focus-missing" className="muted" style={{ margin: 0, flexBasis: "100%", fontSize: 13 }}>
         {`In ${plural(missingBuckets, "bucket", "buckets")} the server kept only the groups with the most runs and ${label} was not among them, ` +
           `so ${missingBuckets === 1 ? "that bucket counts" : "those buckets count"} none of its runs.`}</p>}
     </div>}
@@ -247,8 +247,8 @@ function Report({ data, whole, by, view, setView, split, enableSplit, missingBuc
       <Stat id="tokens" label="Tokens">{formatCount(total.tokens.total)}</Stat>
       <CostStat cost={total.cost} narrow={narrow} />
     </dl>
-    {partialNote !== undefined && <p data-testid="monitor-partial" className="muted" style={{ margin: 0, fontSize: 12 }}>{partialNote}</p>}
-    {chosenFallback && <p data-testid="monitor-chosen-fallback" className="muted" style={{ margin: "0 0 -8px", fontSize: 12 }}>
+    {partialNote !== undefined && <p data-testid="monitor-partial" className="muted" style={{ margin: 0, fontSize: 13 }}>{partialNote}</p>}
+    {chosenFallback && <p data-testid="monitor-chosen-fallback" className="muted" style={{ margin: "0 0 -8px", fontSize: 13 }}>
       {groupsCutBuckets > 0 || whole.truncated ? "No chosen groups were returned in this range." : "None of your chosen groups have runs in this range."}
       {fallbackToTotals ? " Showing totals." : ` Showing the top ${MONITOR_SPLIT_LINES} by runs.`}</p>}
     {splitLines && <SplitLegend by={by} groups={groups.groups} more={groups.more} hidden={hidden} mode={view.mode} order={view.order}
@@ -279,15 +279,15 @@ export function MonitorSheet({ close, narrow = false }: { readonly close: () => 
   const deployment = info?.server?.name === "omega serve" ? info.deployment?.name : undefined;
   const [query, setQuery] = useState(() => {
     const at = new Date();
-    const saved = monitorSession;
+    const saved = lastMonitor().session;
     if (saved === undefined) return defaultMonitorQuery(at);
     return saved.preset === undefined ? saved.query : { ...monitorPresetQuery(saved.query, saved.preset, at), bucket: saved.query.bucket };
   });
-  const [split, setSplit] = useState(() => monitorSession?.split ?? false);
+  const [split, setSplit] = useState(() => lastMonitor().session?.split ?? false);
   useEffect(() => {
-    const saved = monitorSession;
+    const saved = lastMonitor().session;
     const sameWindow = saved?.query.since === query.since && saved.query.until === query.until && saved.query.zone === query.zone;
-    monitorSession = { query, split, preset: sameWindow ? saved.preset : activeMonitorRange(query, new Date())?.id };
+    lastMonitor().session = { query, split, preset: sameWindow ? saved.preset : activeMonitorRange(query, new Date())?.id };
   }, [query, split]);
   const [clockComparison, setClockComparison] = useState<{ readonly runs: number; readonly days: boolean } | null>(null);
   const [runs, setRuns] = useState<RunsDrill | null>(null);
@@ -367,7 +367,7 @@ export function MonitorSheet({ close, narrow = false }: { readonly close: () => 
   const chip = only === null ? undefined : <button type="button" className="button" data-variant="secondary" data-testid="monitor-focus-chip"
     aria-label={`Remove filter: ${GROUP_WORDS[by]}: ${only}`} onClick={showAll}
     style={{ ...tall, height: "auto", minWidth: 0, maxWidth: "100%", whiteSpace: "normal", overflowWrap: "anywhere", textAlign: "left",
-      borderRadius: 999, background: "var(--primary-soft)", color: "var(--primary-ink)" }}>
+      background: "var(--primary-soft)", color: "var(--primary-ink)" }}>
     <span style={{ minWidth: 0 }}>{`${GROUP_WORDS[by]}: ${only}`}</span><span aria-hidden="true">×</span>
   </button>;
   const changeQuery = (next: MonitorQuery) => {
@@ -423,7 +423,7 @@ export function MonitorSheet({ close, narrow = false }: { readonly close: () => 
           {previousRange !== undefined && <> <span id={RUN_LIST_LOADING_NOTE_ID}>{RUN_LIST_LOADING_REASON}</span></>}
         </span> : clockNote === undefined ? status : <>
           <span className="sr-only">{status} </span>
-          <span data-testid="monitor-clock-note" className="muted" style={{ fontSize: 12 }}>{clockNote}</span>
+          <span data-testid="monitor-clock-note" className="muted" style={{ fontSize: 13 }}>{clockNote}</span>
         </>}</p>
       {load.kind === "error" && <div data-testid="monitor-error" role="alert" className="problem" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
         <span>{load.message}</span>

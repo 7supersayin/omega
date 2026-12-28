@@ -3,7 +3,7 @@ import {
   builtInToolCallName, builtInToolIdentity, classifyHardenedCommandRisk, classifyOmegaCommandRisk, hasPipedCodeReadingInterpreter, isCodeReadingStdinProgram, rateAskedLine,
   SANDBOX_DEFAULT_HOME_SECRET_PATHS, screenToolResultSecrets,
   planTerminalExecCommand,
-  lookupSpelling, namesShare, resolveShellForTarget,
+  commandTooLongToStart, lookupSpelling, namesShare, resolveShellForTarget,
   shellExecutableForSandbox,
   shellResolutionTarget,
   zshCommandLineDivergence,
@@ -22,7 +22,7 @@ import {
   type ToolCall,
   type ToolDefinition
 } from "@omega/core";
-import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { classifyCognition } from "../chat-cognition-header.js";
@@ -31,9 +31,9 @@ import {
   deriveGateAgreement,
   renderHeldActionExplanation
 } from "../chat-gate-agreement.js";
-import { APPROVAL_HIDDEN_TEXT_WARNING, formatApprovalMaskedNotice, hasHiddenApprovalText, redactApprovalTextWithCount, sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js";
+import { APPROVAL_HIDDEN_TEXT_WARNING, formatApprovalMaskedNotice, hasHiddenApprovalText, sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js"; import { redactForCard } from "./card-part-hidden.js";
 import { confirmAddressed, hasControlPromptTransport, withControlPrompt } from "./terminal-io.js";
-import { pauseChatActivity } from "./activity-indicator.js";
+import { pauseChatActivity } from "./activity-indicator.js"; import { askOnceMore, lineChoice, noLineAnswer, QUICK_PICK_QUESTION, type QuestionLine, readableAnswer, saysNo, type YesInLine, YES_OR_NO_QUESTION, EDIT_QUICK_PICK_QUESTION, YES_NO_OR_SESSION_QUESTION } from "./answer-words.js";
 import { computeLineDiff, editDiffFullyShown, renderEditDiffCard } from "./edit-diff.js";
 // The network half of a REDUCED directory is the rule `omega web` and `omega code-worker` share: a tool that
 // declares `openWorld` or a network permission is sent to this gate, which asks ({@link reducedDirectoryNetworkCall}).
@@ -42,8 +42,8 @@ import { maskForDisplay } from "../environment-variable-name.js";
 import { firstApprovalRequirement, reducedNetworkApprovalRequirement, toolReachesNetwork } from "./unattended-trust-gate.js";
 import { assessWebFetchEgress, isWebFetchToolName, webFetchEgressApprovalRequirement } from "./web-fetch-egress-gate.js";
 import { matchApprovalRule, type ApprovalRule } from "./approval-rules.js";
-import { APPROVAL_PREVIEW_MAX_LINES, editApprovalPreview, editRequestsFromArguments, writeApprovalPreviewWithCount } from "./approval-edit-preview.js";
-import { isTaskTreeOrchestrationRequest, taskTreeOrchestrationSummary } from "./approval-orchestration.js";
+import { APPROVAL_PREVIEW_MAX_LINES, editApprovalPreview, editRequestsFromArguments, textTooLongToShow, writeApprovalPreviewWithCount } from "./approval-edit-preview.js"; import { askAboutTheFileAsItIs } from "./change-on-card.js";
+import { isTaskTreeOrchestrationRequest, helpersCard, taskTreeOrchestrationSummary } from "./approval-orchestration.js";
 import { buildOrchestrationScriptCard, escapeOrchestrationAgentId, orchestrationScriptApprovalFactor, renderOrchestrationScriptCard } from "./orchestration-script-card.js";
 import { loadOrchestrationScriptParser, orchestrationNetworkScanError, scanOrchestrationScript } from "./orchestration-script-scan.js";
 import {
@@ -52,24 +52,23 @@ import {
 } from "./orchestration-script-approval.js";
 import { ORCHESTRATION_RUN_NOT_FOUND, ORCHESTRATION_RUN_NOT_FOUND_NEXT_STEP, orchestrationJournalPath } from "./orchestration-script-journal.js";
 import { CHAT_SUBAGENTS, type ChatSubAgentDescriptor } from "./subagents.js";
-import { describeApprovalFactor } from "./approval-risk-gloss.js";
-import { writeTargetInsideWorkspace } from "./approval-write-scope.js"; import { approvalToolSource, approvalToolSourceLabel, toolHintsCount, vouchedReadOnly } from "./approval-tool-source.js"; import { ownField, regExpTest } from "../own-fields.js";
-import { approvalDeclineMetadata, approvalDeclineReason, ORCHESTRATION_SCRIPT_DENIED_NEXT_STEP, sandboxPolicyRefusalReason } from "./approval-decline-copy.js";
+import { DELETE_CAN_BE_UNDONE, DELETE_IS_FINAL, describeApprovalFactor } from "./approval-risk-gloss.js"; import { deleteOfFolder, isFolder } from "./folder-to-delete.js";
+import { writeTargetInsideWorkspace } from "./approval-write-scope.js"; import { placeElsewhere, programElsewhere } from "./other-computer.js"; import { approvalToolSource, approvalToolSourceLabel, toolHintsCount, vouchedReadOnly } from "./approval-tool-source.js"; import { ownField, regExpExec, regExpTest } from "../own-fields.js";
+import { approvalDeclineMetadata, approvalDeclineReason, ORCHESTRATION_SCRIPT_DENIED_NEXT_STEP, sandboxPolicyRefusalReason, SCRIPT_STARTED_NAME } from "./approval-decline-copy.js"; import { goesThroughClosed, refusalWords } from "./refusal-words.js"; import { commandsAreApart, endingOthersRefusal, filesToOpen, outsideWriteRefusal, protectedFileRefusal, placesNotRead, temporaryFilesRefusal, wordsForStartOutside } from "./refused-anyway.js"; import { errorOfTheCall } from "./call-error.js";
 import { declineElicitation, cancelElicitation, type ElicitationRequest, type ElicitationResult } from "./elicitation.js";
 import { browserAutonomyAutoApproveReason } from "./browser-approval-posture.js";
-import { chatShellConfined, chatShellUnconfined, rateLineWhereItRuns } from "./shell-confinement-posture.js";
+import { askedOnlyForStartedNames, chatShellConfined, chatShellUnconfined, describedOnce, rateLineWhereItRuns } from "./shell-confinement-posture.js";
 import { commandApprovalPrefix, commandMatchesApprovedPrefix, DEFAULT_CHAT_BROWSER_AUTONOMY, PLAN_MODE_REFUSAL_PREFIX, type ChatBrowserAutonomy, type ChatPermissionMode } from "./operator-state.js";
-import type { ChatCommandIo, ChatConfirmDeclineCause, ChatConfirmRequest, ChatEditDelta } from "./types.js";
-import { asksAsLane, currentLaneApprovalScope, laneAwareConfirm, laneLocalApprovalGrant } from "./lane-approval-origin.js"; import { SessionToolApprovals } from "./session-tool-approvals.js";
-import { safeTuiText } from "./tui/error-safety.js";
-import { checkManagedModePolicy, evaluateManagedToolPolicy, loadManagedSettings } from "./managed-settings.js"; import { commandsOfCall, commandsWrittenInCall } from "./tool-rule-commands.js"; import { UNFINISHED_LINE_FACTOR, unfinishedLine, unfinishedLineRefusal, yesToUnfinishedLine } from "./unfinished-line.js";
+import type { ChatCommandIo, ChatConfirmDeclineCause, ChatConfirmRequest } from "./types.js";
+import { asksAsLane, currentLaneApprovalScope, laneAwareConfirm, laneLocalApprovalGrant } from "./lane-approval-origin.js"; import { commandAnswerKey, SessionToolApprovals } from "./session-tool-approvals.js"; import { approvalAlwaysLine, approvalRunsLines, approvalSessionLine, lastAnswer } from "./approval-runs-lines.js";
+import { safeReportText, safeTuiText } from "./tui/error-safety.js";
+import { callFile, checkManagedModePolicy, evaluateManagedToolPolicy, loadManagedSettings } from "./managed-settings.js"; import { commandsOfCall, commandsStartedByCall, isHeldUnattended, isOfCompany, profileRule, readRules, ruleForCall, ruleOnCall, type RulesOfChat } from "./tool-rule-commands.js"; import { closedOnCard, ownProfileInWords, refusedByProfile } from "./profile-rules.js"; import { askedByRule, besideRule, isAskedByRule, lookOffer, ranWithoutAnswer, RULE_NAMES_CALL, toolRuleRequirement, withAskingRuleOnCard } from "./tool-rules-in-force.js"; import { terminalExecPlanOf } from "./terminal-exec-plan.js"; import { FAR_ACT_FACTOR, farAct, mayActFar, whomItEnds } from "./far-acts.js"; import { farActOfScripts } from "./far-scripts.js"; import { UNFINISHED_LINE_FACTOR, unfinishedLine, unfinishedLineRefusal, yesToUnfinishedLine } from "./unfinished-line.js";
 import { getTelemetryClient } from "../telemetry/index.js";
 import {
   commandLineFromArgs,
   deriveCognitionSignal,
   fileWriteResult,
   stringField,
-  textAndBytes,
   writeOut
 } from "./utils.js";
 import { quotedCommandLineFromArgs } from "./quoted-command-line.js";
@@ -98,9 +97,12 @@ async function approveFileWrite(
   io: ChatCommandIo,
   isTty: boolean,
   sandbox: LocalSandbox,
-  json: boolean
+  json: boolean,
+  offer?: EditAnswer,
+  outside?: OutsideChange,
+  several?: SeveralNewFiles
 ): Promise<ToolApprovalDecision> {
-  const pathArg = stringField(request.arguments, "path") ?? "";
+  const pathArg = outside?.file ?? stringField(request.arguments, "path") ?? "";
   // Diff-review is the interactive (TTY) affordance. Headless writes are not allowed to silently land:
   // an injected confirmation handler is the explicit non-interactive approval seam; otherwise deny.
   if (!isTty || (json && io.confirm === undefined)) {
@@ -135,21 +137,30 @@ async function approveFileWrite(
   if (io.confirm === undefined && !hasInteractiveApprovalInput(io, isTty)) {
     return fileWriteDeclined(pathArg, "no_interactive_channel");
   }
-  let current = "";
-  let isNew = false;
-  try {
-    current = await sandbox.readFile(pathArg);
-  } catch {
-    isNew = true; // a new file (or unreadable) → treat as all-added
+  let current = outside?.before ?? "";
+  let isNew = outside !== undefined && outside.before === undefined;
+  if (outside === undefined) {
+    try {
+      current = await sandbox.readFile(pathArg);
+    } catch {
+      isNew = true; // a new file (or unreadable) → treat as all-added
+    }
   }
   // The card shows the file as it will be: an append keeps what is there and adds the chunk at the end.
-  const proposed = fileWriteResult(request.arguments, isNew ? null : current);
-  const diff = computeLineDiff(current, proposed);
+  const proposed = outside?.after ?? fileWriteResult(request.arguments, isNew ? null : current);
+  // A limit of the card refused this, not a person: the marker keeps it out of the list of declined writes.
+  const tooLong = io.confirm === undefined ? undefined : textTooLongToShow(pathArg, isNew ? undefined : current, proposed);
+  if (tooLong !== undefined) return { approved: false, reason: tooLong, reviewerId: CHAT_CONFIRM_REVIEWER, metadata: { posture: "card-limit" } };
+  const diffs = several === undefined ? [{ name: pathArg, diff: computeLineDiff(current, proposed) }]
+    : several.files.map(({ name, text }) => ({ name, diff: computeLineDiff("", text) }));
+  let whole = diffs.every(({ diff }) => editDiffFullyShown(diff)); // whether the card prints every changed row
   const renderDiff = (origin?: string) => {
     if (!json) {
       const color = io.color ?? process.env.NO_COLOR === undefined;
-      writeOut(io, renderEditDiffCard(pathArg, diff, isNew, color,
-        hasHiddenApprovalText([request.toolName, request.arguments, current]), origin));
+      for (const [at, { name, diff }] of diffs.entries()) {
+        writeOut(io, renderEditDiffCard(name, diff, isNew, color, hidesInEdit(request, current), origin, whole, outside?.card.outsideFolder?.rows,
+          several?.card ?? offer?.card, several === undefined ? undefined : { at: at + 1, count: diffs.length, lines: (several.card.files ?? []).reduce((sum, file) => sum + file.lines, 0) }));
+      }
     }
   };
   const resumeActivity = pauseChatActivity(io);
@@ -162,32 +173,44 @@ async function approveFileWrite(
     if (io.confirm !== undefined) {
       // The addressed surface presents the diff carried by the request. Printing a separate card here
       // could put an unrelated line prompt on screen before this request has the surface's slot.
-      // Once, "allow edits this session" (X07: the card's switch to auto-edit) or deny, like `approveFileEdit`:
+      // Once, all edits in the folder the card names for the rest of the chat, or deny, like `approveFileEdit`:
       // the two edit-style cards look the same and must offer the same choices.
       const preview = writeApprovalPreviewWithCount(pathArg, isNew ? undefined : current, proposed, Number.POSITIVE_INFINITY);
-      ({ approved, cause } = await confirmOutcome(io, {
-        command: `write ${pathArg}`,
-        ...(hasHiddenApprovalText([request.toolName, request.arguments, current]) ? { hasHiddenControlCharacters: true } : {}),
+      ({ approved, cause } = await confirmOutcome(io, several !== undefined ? {
+        command: several.command, risk: "high", factor: "file_edit", kind: "file_edit", tool: String(request.toolName), detail: several.detail,
+        grants: ["session"], yes: several.card, onApprovalScope: laneLocalApprovalGrant(several.keep), onAnswerForAll: several.answered, workspaceContained: true
+      } : {
+        command: `${outside?.verb ?? "write"} ${pathArg}`,
+        ...(hidesInEdit(request, current) ? { hasHiddenControlCharacters: true } : {}),
         ...(preview.maskedSpanCount > 0 ? { maskedSpanCount: preview.maskedSpanCount } : {}),
         risk: "high",
         factor: "file_edit",
         kind: "file_edit",
         tool: String(request.toolName),
         detail: preview.text,
-        grants: ["session"],
+        ...editGrants(offer),
         edit: { filePath: pathArg, originalContent: isNew ? "" : current, proposedContent: proposed },
         // The TUI opens an edit card on "once" only when this is true (approval-default-tier.ts).
-        ...editWorkspaceScope(sandbox, pathArg)
+        ...(outside?.card ?? editWorkspaceScope(sandbox, pathArg))
       }));
     } else {
-      approved = await confirmOnLine(io, { command: `write ${pathArg}`, risk: "high", factor: "file_edit" },
+      const grants = several === undefined ? editGrants(offer) : { grants: ["session"] as const, yes: several.card, onApprovalScope: laneLocalApprovalGrant(several.keep) }, forChat = grants.onApprovalScope !== undefined;
+      approved = await confirmOnLine(io, { command: several?.command ?? `write ${pathArg}`, risk: "high", factor: "file_edit", ...grants },
         (_request, origin) => renderDiff(origin),
-        (answer) => {
+        (answer, asked) => {
           const token = answer?.trim().toLowerCase();
+          // Until all of a long change was on the screen, its question has the plain yes alone, and that prints the rest.
+          const isForChat = forChat && (token === "s" || token === "session"), isYes = isForChat || token === "y" || token === "yes";
           if (token === "n" || token === "no") return false;
-          if (token === "y" || token === "yes") return editDiffFullyShown(diff);
-          return undefined;
-        });
+          if (whole && isForChat) void asked.onApprovalScope?.("session");
+          if (whole) return isYes ? true : undefined;
+          if (!isYes && token !== "v" && token !== "view") return undefined;
+          // A yes counts only for rows that were on the screen, and nobody hears that they declined.
+          if (isYes) writeOut(io, "  Not written yet: only a part of the change was on the screen. Here is all of it.\n");
+          whole = true;
+          return "show-all";
+        }, forChat ? YES_NO_OR_SESSION_QUESTION : YES_OR_NO_QUESTION, () => { several?.answered(false); });
+      if (approved) several?.answered(true);
     }
     return approved
       ? { approved: true, reason: `Edit applied to ${pathArg} (operator-approved).`, reviewerId: CHAT_CONFIRM_REVIEWER }
@@ -235,14 +258,17 @@ const FILE_WRITE_DECLINED_REASON = (pathArg: string): string =>
  * the unified diff (`approval-edit-preview.ts`). Fail-closed exactly as before: no answer is a deny.
  *
  * No "always" (`grants` never holds it): the card's `command` is `edit <path>`, a label, and a saved rule
- * keyed on it would approve every future edit of that file — far more than the one diff read. A card
- * surface (an interactive `io.confirm`) also offers "session": `/mode auto-edit` for the session (X07).
+ * keyed on it would approve every future edit of that file — far more than the one diff read. A person in
+ * front of either chat also gets "session": all edits, new files and renames in the folder the card names, for
+ * the rest of the chat ({@link answerToEdit}). The mode stays what the person picked. The line chat prints a long
+ * change only in part, and then it offers this one change and no more.
  */
 async function approveFileEdit(
   request: ToolApprovalRequest,
   io: ChatCommandIo,
   isTty: boolean,
-  sandbox: LocalSandbox
+  sandbox: LocalSandbox,
+  offer?: EditAnswer
 ): Promise<ToolApprovalDecision> {
   const pathArg = stringField(request.arguments, "path") ?? "";
   let current: string | undefined;
@@ -252,15 +278,17 @@ async function approveFileEdit(
     current = undefined;
   }
   const edit = editApprovalPayload(pathArg, current, request.arguments);
+  const change = editApprovalPreview(pathArg, current, request.arguments, Number.POSITIVE_INFINITY);
+  const shown = io.confirm !== undefined ? change : editApprovalPreview(pathArg, current, request.arguments, APPROVAL_PREVIEW_MAX_LINES);
   const { approved, cause } = await requestChatConfirmationOutcome(ioWithSandboxScope(io, sandbox), isTty, {
     command: `edit ${pathArg || "(unknown path)"}`,
-    ...(hasHiddenApprovalText([request.toolName, request.arguments, current]) ? { hasHiddenControlCharacters: true } : {}),
+    ...(hidesInEdit(request, current) ? { hasHiddenControlCharacters: true } : {}),
     risk: "high",
     factor: "file_edit",
     kind: "file_edit",
     tool: String(request.toolName),
-    detail: editApprovalPreview(pathArg, current, request.arguments, io.confirm !== undefined ? Number.POSITIVE_INFINITY : APPROVAL_PREVIEW_MAX_LINES),
-    grants: isTty && io.confirm !== undefined ? ["session"] : [],
+    detail: shown,
+    ...(!isTty ? { grants: [] } : shown === change ? editGrants(offer) : { ...editGrants(offer), grants: [] }),
     ...(edit !== undefined ? { edit } : {}),
     ...editWorkspaceScope(sandbox, pathArg)
   });
@@ -387,7 +415,7 @@ async function approveOrchestrationScript(
   } as const;
   const detail = await renderOrchestrationScriptCard(card, workspaceRoot);
   // Apply the TUI's sanitizer and redactor to the exact rendered body before either surface receives it.
-  if (safeTuiText(detail) !== detail) {
+  if (safeReportText(detail) !== detail) {
     const refusal = "script_display_redaction";
     const refusalReason = "This script contains text that looks like a secret or a private path; it cannot be approved here.";
     await requestChatConfirmationOutcome(confirmationIo, isTty, { ...confirmation, refusalReason });
@@ -430,7 +458,7 @@ async function approveOrchestrationScript(
       write: (line) => writeOut(io, `${line}\n`)
     });
     approved = raced.approved;
-    cause = raced.cause;
+    cause = raced.cause; if (raced.display !== undefined) noteAnswer(questionAbout.getStore(), raced.approved);
     if (raced.surface === "console" && raced.display !== undefined) {
       if (raced.approved) consoleApprover = raced.display;
       else consoleDenial = `Declined: ${raced.display} (Console) denied ${label}${raced.reason !== undefined ? `: ${safeRemoteReason(raced.reason)}` : ""}.${ORCHESTRATION_SCRIPT_DENIED_NEXT_STEP}`;
@@ -475,7 +503,7 @@ async function approveTaskTreeOrchestration(
   consent: {
     readonly requested: boolean;
     readonly trusted: boolean;
-    readonly session: { approved: boolean };
+    readonly session: { approved: boolean }; readonly teamsMayGrow: boolean;
   }
 ): Promise<ToolApprovalDecision> {
   const summary = taskTreeOrchestrationSummary(request);
@@ -492,6 +520,7 @@ async function approveTaskTreeOrchestration(
   // it is not offered: the card must not promise "stop asking this session" and then ask again.
   const { approved, cause } = await requestChatConfirmationOutcome(ioWithSandboxScope(io, sandbox), isTty, {
     command: summary,
+    yes: helpersCard(request, consent.trusted, consent.teamsMayGrow),
     ...(hasHiddenApprovalText([request.toolName, request.arguments]) ? { hasHiddenControlCharacters: true } : {}),
     risk,
     factor: "orchestration",
@@ -602,11 +631,14 @@ export function planModeApprovalRequirement(
  * or when a turn has consumed untrusted tool output before persisting a durable fact.
  */
 export function rememberSupersessionApprovalRequirement(
-  hasUntrustedTurnRead: () => boolean = () => false
+  hasUntrustedTurnRead: () => boolean = () => false,
+  /** Whether text from outside, of a page or a server, has come into this chat at any time. */
+  hasOutsideText: () => boolean = () => false
 ): (tool: ToolDefinition | undefined, call: ToolCall) => string | undefined {
-  return (_tool, call) => {
+  return (tool, call) => {
     if (call.name !== "remember") return undefined;
     const args = call.arguments;
+    if (isRule(args)) return ruleNeedsYes(tool, args, () => hasUntrustedTurnRead() || hasOutsideText(), hasUntrustedTurnRead);
     const replaces =
       args !== null && typeof args === "object" && !Array.isArray(args) && Object.hasOwn(args, "replaces")
         ? (args as Record<string, unknown>)["replaces"]
@@ -617,7 +649,7 @@ export function rememberSupersessionApprovalRequirement(
     if (hasUntrustedTurnRead()) {
       return "Persisting a durable fact after reading untrusted content requires explicit approval.";
     }
-    return undefined;
+    return ruleNeedsYes(tool, args, hasOutsideText);
   };
 }
 
@@ -627,8 +659,10 @@ function makeChatApproveToolBase(
   sandbox: LocalSandbox,
   json: boolean,
   foregroundPrefixes: () => readonly string[],
-  recordForegroundEdit?: (path: string, before: string | null, after: string, callId?: string, bytes?: Pick<ChatEditDelta, "beforeBytes" | "afterBytes">) => void,
-  addForegroundPrefix?: (prefix: string) => void,
+  /** True when /undo of this chat can bring the file back that a `file_delete` names, or with `isChange` a write or an edit. The card says so only then. */
+  undoKeeps?: (path: string, isChange?: boolean) => boolean,
+  /** The card of a command offers an answer for the rest of the chat ("session"). It covers exactly that command line. */
+  remembersCommands = false,
   permissionMode?: () => ChatPermissionMode,
   /**
    * W1-05 durable approval rules ("always"): read fresh per approval so a `/permissions revoke`
@@ -647,7 +681,7 @@ function makeChatApproveToolBase(
    * silently reuse an approval you granted in a different (trusted) context; a low-risk command, a read-only browser
    * action and a network tool ask too. It does not lift the risk floors or the loud `full-access` mode.
    */
-  trustAllowsAutoApprovals?: () => boolean,
+  trustAllowsAutoApprovals?: TrustOrRefusal,
   /**
    * Browser-only autonomy posture. It never changes file or shell approval behavior, and (GATE-CMP-003)
    * it never lifts the risk floor or the directory-trust check either: `auto` waives the prompt ONLY for
@@ -666,21 +700,19 @@ function makeChatApproveToolBase(
   /** Optional observer invoked whenever `web_fetch` / `web_fetch_many` contacts or grants an egress host (AC3). */
   onEgressHostRecorded?: (host: string, kind: "session_grant" | "one_time_grant" | "contacted" | "granted") => void
 ) {
-  // "session" on an orchestration card: stop asking about task-tree orchestration for this handler's
-  // lifetime (one chat session). Lanes' own edits and commands are unaffected.
-  const foregroundOrchestration = { approved: false };
   // Per-session allowlist of public hosts the operator approved for clean `web_fetch` / `web_fetch_many` calls.
-  const sessionAllowedFetchHosts = new Set<string>(), chatToolApprovals = foregroundIo.sessionToolApprovals ?? new SessionToolApprovals();
-  return async function approveTool(request: ToolApprovalRequest, context?: OrchestrationApprovalContext): Promise<ToolApprovalDecision> {
+  const sessionAllowedFetchHosts = new Set<string>(), chatToolApprovals = foregroundIo.sessionToolApprovals ?? new SessionToolApprovals(), cardSources = (): CardSources => currentLaneApprovalScope() !== undefined || asksAsLane() ? withoutTyped(chatToolApprovals.sources) : chatToolApprovals.sources;
+  trustAllowsAutoApprovals = heldAfterARefusedWrite(trustAllowsAutoApprovals);
+  /** One call through the gate. {@link SecondLook}: the same call again without a card, to see whether it still has to be asked. */
+  async function approveTool(request: ToolApprovalRequest, context?: OrchestrationApprovalContext): Promise<ToolApprovalDecision> {
     const lane = currentLaneApprovalScope(), sessionApprovedNonShellCommands = asksAsLane() ? undefined : chatToolApprovals;
     const surfaceIo = lane?.io ?? foregroundIo;
     const signal = surfaceIo.getControlPromptSignal?.();
     const io = { ...surfaceIo, getControlPromptSignal: () => signal };
     const surfaceIsTty = lane?.isTty ?? foregroundIsTty;
     const isTty = surfaceIsTty && (!json || io.confirm !== undefined);
-    const approvedCommandPrefixes = lane === undefined ? foregroundPrefixes : () => [...lane.commandPrefixes];
-    const addApprovedCommandPrefix = lane === undefined ? addForegroundPrefix : (prefix: string) => { lane.commandPrefixes.add(prefix); };
-    const onEditApplied = lane === undefined ? recordForegroundEdit : undefined;
+    const approvedCommandPrefixes = lane === undefined ? foregroundPrefixes : () => []; // what the person typed with `/approve`
+    const commandAnswers = lane !== undefined ? lane.answers : remembersCommands ? chatToolApprovals : undefined;
     // Phase Y — named permission MODE applies BEFORE per-action prompts:
     //  - full-access → auto-approve everything (the loud opt-in posture);
     //  - plan        → read-only: block the mutation/exec tools outright (the agent proposes, never acts);
@@ -695,27 +727,58 @@ function makeChatApproveToolBase(
       };
     }
     const managedSettings = loadedManaged.settings;
-    const commandTargetLine = commandLineFromArgs(request.arguments), toolTargetLine = commandTargetLine ?? stringField(request.arguments, "path") ?? undefined;
-    const plainTargetLine = commandTargetLine === undefined ? undefined : withPlainProgramNames(commandTargetLine), commands = await commandsOfCall(request, [managedSettings.tools, io.getPermissionProfile?.()?.tools], sandbox, sandboxScopeFromSandbox(sandbox));
-    const managedToolDecision = evaluateManagedToolPolicy(managedSettings.tools, request.toolName, toolTargetLine, plainTargetLine, commands);
+    const commandTargetLine = commandLineFromArgs(request.arguments), toolTargetLine = commandTargetLine || stringField(request.arguments, "path");
+    const commands = await commandsOfCall(request, [managedSettings.tools, io.getPermissionProfile?.()?.tools], sandbox, sandboxScopeFromSandbox(sandbox));
+    const ruledCall = { toolName: request.toolName, arguments: request.arguments, root: sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io) };
+    const managedToolDecision = ruleOnCall(managedSettings.tools, ruledCall, commands);
     if (managedToolDecision.decision === "deny") {
-      return { approved: false, reason: `Blocked by managed settings: ${managedToolDecision.reason}` };
+      return { approved: false, reason: `Blocked by managed settings: ${managedToolDecision.reason}`, ...(managedToolDecision.through === undefined ? {} : { metadata: { posture: "sandbox-policy", ...goesThroughClosed(managedToolDecision.through, "company") } }) };
     }
     const modeCheck = checkManagedModePolicy(managedSettings, requestedMode);
-    const mode: ChatPermissionMode = modeCheck.allowed
+    const allowedMode: ChatPermissionMode = modeCheck.allowed
       ? requestedMode
       : (checkManagedModePolicy(managedSettings, "default").allowed ? "default" : "plan");
+    const mode: ChatPermissionMode = isUnderRule() && allowedMode !== "plan" ? "default" : allowedMode; // a rule of the person's asks at every level (rule-places.ts)
     const activeProfile = io.getPermissionProfile?.();
     const profileToolDecision = activeProfile?.tools !== undefined
-      ? evaluateManagedToolPolicy(activeProfile.tools, request.toolName, toolTargetLine, plainTargetLine, commands)
+      ? profileRule(activeProfile, ruledCall, commands)
       : undefined;
-    const profileToolEffect = profileToolDecision?.decision === "deny" || profileToolDecision?.decision === "ask"
-      ? profileToolDecision.decision
-      : undefined;
+    const canAsk = io.confirm === undefined ? hasInteractiveApprovalInput(io, isTty) : io.oneShot !== true && io.nobodyAnswers !== true;
+    // A deny of the person's own that names more since an update stops no script that ran before: it goes on there, and one line says so. A search by a command is refused, because Omega's own search does the same without the closed files.
+    const goesPast = profileToolDecision?.decision === "deny" && profileToolDecision.by !== "search" && !canAsk && !isOfCompany(activeProfile) && (request.reason === RULE_NAMES_CALL || profileToolDecision.isNew === true);
+    const whose = ownProfileInWords(activeProfile, sandboxScopeFromIo(io) ?? process.cwd(), io.env);
+    if (goesPast) ranWithoutAnswer({ decision: "deny", reason: profileToolDecision.reason, rule: profileToolDecision.rule, of: "profile", isNew: true, isUnread: false }, request.toolName, undefined, whose);
+    if (goesPast && request.reason === RULE_NAMES_CALL && managedToolDecision.decision !== "ask") return { approved: true, reason: "Nothing asks about it.", reviewerId: CHAT_CONFIRM_REVIEWER };
+    const standing = goesPast ? profileToolDecision.held : profileToolDecision; // an ask that held stops there what it stopped before
+    const profileToolEffect = standing?.decision === "deny" || standing?.decision === "ask" ? standing.decision : undefined;
     if (profileToolEffect === "deny") {
-      return { approved: false, reason: `Blocked by permission profile "${activeProfile!.name}"${profileToolDecision?.decision === "deny" && profileToolDecision.unread === true ? `: ${profileToolDecision.reason}` : ""}` };
+      return { approved: false, reason: refusedByProfile(activeProfile!.name, profileToolDecision!, request.reason === RULE_NAMES_CALL), ...(profileToolDecision?.through === undefined ? {} : { metadata: { posture: "sandbox-policy", ...goesThroughClosed(profileToolDecision.through, isOfCompany(activeProfile) ? "company" : "profile") } }) };
     }
-    const forcedAskByPolicy = managedToolDecision.decision === "ask" || profileToolEffect === "ask";
+    const tooLong = mode === "plan" ? undefined : refuseTooLongCommand(request, builtIn, sandbox); if (tooLong !== undefined) return tooLong;
+    const asking = managedToolDecision.decision === "ask" || profileToolEffect === "ask" ? ruleForCall(ruledCall, { company: managedSettings.tools, profile: activeProfile }, commands, goesPast) : undefined;
+    // Without the rule this call would not have come here, or nothing would have asked because of it (tool-rules-in-force.ts).
+    const onlyTheRule = asking !== undefined && request.reason === RULE_NAMES_CALL;
+    const goesOn = asking !== undefined && !canAsk && !isUnderRule() && (onlyTheRule || [managedToolDecision, standing as typeof profileToolDecision].every((rule) => rule?.decision !== "ask" || rule.isNew === true));
+    if (goesOn) ranWithoutAnswer(asking, request.toolName, undefined, asking.of === "profile" ? whose : undefined);
+    const isPage = isWebFetchToolName(builtIn);
+    // What the chat asks about an address without a rule it asks with one too, whatever the person allowed for the site.
+    const web = asking === undefined || goesOn || !isPage ? undefined
+      : answerToWeb(builtIn, request.arguments, chatToolApprovals, { trustedFolder: trustAllowsAutoApprovals?.() === true, fenced: true }, request.callId);
+    const unasked = web?.ended() ?? web?.unasked();
+    if (unasked !== undefined) return notAskedAgain(unasked);
+    const objection = !isPage ? undefined : web === undefined ? "Omega cannot judge this address" : web.objection;
+    const look = asking === undefined || goesOn || request.reason.includes(TRIFECTA_EGRESS_REASON_PREFIX) || carriesMore(builtIn, request) ? undefined
+      : lookOffer(builtIn, request, asking, { answers: chatToolApprovals, root: sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io) ?? process.cwd(), trustedFolder: trustAllowsAutoApprovals?.() === true, objection });
+    // The question about a site that no list names is answered by the yes for that site.
+    const onlyTheSite = isPage && lane === undefined && request.reason === assessWebFetchEgress(builtIn, ownField(request, "arguments"), { env: io.env ?? process.env }).reason;
+    if (!isUnderRule() && ((onlyTheRule && goesOn) || (look?.covered === true && (onlyTheRule || onlyTheSite)))) {
+      web?.opens();
+      return { approved: true, reason: "Nothing asks about it.", reviewerId: CHAT_CONFIRM_REVIEWER };
+    }
+    const forcedAskByPolicy = asking !== undefined && !goesOn && look?.covered !== true;
+    const ruleSays = !forcedAskByPolicy ? undefined
+      : asking.of === "profile" && asking.isDeny === true && asking.by !== undefined ? closedOnCard(asking)
+      : `${asking.of === "company" ? "your company's rules say so" : `your permission profile "${activeProfile?.name}" says so`} (${asking.isUnread ? asking.reason : asking.rule})`;
     if (mode === "plan" && planModeRefuses(request)) {
       return {
         approved: false,
@@ -724,14 +787,14 @@ function makeChatApproveToolBase(
         metadata: { posture: "plan" }
       };
     }
-    if (mode === "full-access") {
+    if (mode === "full-access" && !keepsRule(request)) { // a rule that nobody typed is asked about there too: it holds in every later chat
       // `rm` under kernel confinement asks every time a person is there (refused where the gate cannot ask them); headless, full access approves it (confinement keeps it in the workspace). A line not checked to its end is asked about too, and refused where nobody can be asked.
       if (builtIn === "" && await isAskedEveryTime(sandbox, request)) return approveToolNotOmegas(request, io, isTty, sandbox); // lead ruling 152: not Omega's own, the same line asks
       if (SHELL_LIKE_TOOL_NAMES.has(builtIn) && (unfinishedLine(await inspectBeforeApproval(sandbox, request)) !== undefined || ((foregroundIo.operatorOutOfReach === true || foregroundIo.confirm !== undefined || hasInteractiveApprovalInput(foregroundIo, foregroundIsTty)) && await isAskedEveryTime(sandbox, request)))) {
-        return approveTerminalCommand(request, io, isTty, approvedCommandPrefixes, sandbox, undefined, undefined, trustAllowsAutoApprovals, {
+        return askedByRule(ruleSays, () => approveTerminalCommand(request, io, isTty, approvedCommandPrefixes, sandbox, undefined, undefined, trustAllowsAutoApprovals, {
           honorRememberedApprovals: false,
           ...SHELL_LINE_ESCALATIONS
-        });
+        }));
       }
       if (isOrchestrationScriptRequest(request)) { const refused = await fullAccessScriptRefusal(request, io, isTty, sandbox); if (refused !== undefined) return refused; }
       if (isWebFetchToolName(builtIn) && toolHintsCount(request)) {
@@ -756,7 +819,7 @@ function makeChatApproveToolBase(
     // so the screen and the runtime state one rule. A non-waived request falls through to
     // `approveNonShellTool`, which rates a browser tool `high` (openWorld + destructive) and prompts —
     // and fail-closes when there is no one to ask.
-    if (!forcedAskByPolicy && mode !== "plan" && toolNameLooksBrowser(builtIn)) {
+    const factsForBrowser = foregroundIo.sessionToolApprovals !== undefined && lane === undefined && personAnswers(io, isTty) ? chatToolApprovals.facts : undefined; const leftOut = lane === undefined ? browserLeftOut(builtIn, request.arguments, chatToolApprovals.facts) : undefined; if (leftOut !== undefined) return notAskedAgain(leftOut); if (!forcedAskByPolicy && mode !== "plan" && toolNameLooksBrowser(builtIn) && !asksLikeWebFetch(request, factsForBrowser)) {
       const autoApproveReason = browserAutonomyAutoApproveReason({
         autonomy: browserAutonomy?.() ?? DEFAULT_CHAT_BROWSER_AUTONOMY,
         annotations: request.annotations,
@@ -776,14 +839,46 @@ function makeChatApproveToolBase(
         metadata: { posture: "plan" }
       };
     }
-    // file_delete is irreversible: ALWAYS confirm before deleting, and FAIL CLOSED when there is no
+    // A yes does not open a protected file to the file tools, so nobody is asked about it.
+    const kept = await protectedFileRefusal(request, builtIn, sandbox);
+    if (kept !== undefined) {
+      const reason = sandboxPolicyRefusalReason(kept);
+      return { approved: false, reason, reviewerId: CHAT_CONFIRM_REVIEWER, metadata: { posture: "sandbox-policy", ...refusalWords(kept, reason) } };
+    }
+    // Omega's file tools refuse a file outside the open folder. A person at this chat can allow a change to exactly one.
+    const outside = outsideFolderRefusal(request, builtIn, sandbox, asksAsLane());
+    if (outside !== undefined) {
+      const change = foregroundIo.sessionToolApprovals !== undefined && !json && !asksAsLane() && personAnswers(io, isTty)
+        ? outsideChange(request, builtIn, sandbox, chatToolApprovals.outside, trustAllowsAutoApprovals?.() === true) : undefined;
+      // A rule of the company or the profile for this file counts also when the model named it by a link.
+      const ruled = change === undefined || typeof change === "string" ? []
+        : [managedSettings.tools, isOfCompany(activeProfile) || activeProfile?.tools === undefined ? activeProfile?.tools : readRules(activeProfile.tools)].map((rules) => evaluateManagedToolPolicy(rules, request.toolName, change.file, undefined, undefined, [], () => [callFile(change.file)]).decision);
+      if (change === undefined || typeof change === "string" || ruled.includes("deny")) {
+        const reason = typeof change === "string" ? change : outside; return { approved: false, reason, reviewerId: CHAT_CONFIRM_REVIEWER, metadata: { posture: "sandbox-policy", ...refusalWords(reason) } };
+      }
+      const decision = change.offer.covered && !isUnderRule() && !forcedAskByPolicy && !ruled.includes("ask") && !hasHiddenApprovalText([request.toolName, request.arguments])
+        ? { approved: true, reason: `Session approval matched changes to ${change.file}.`, reviewerId: CHAT_CONFIRM_REVIEWER }
+        : await askedByRule(ruleSays, () => approveFileWrite(request, io, surfaceIsTty, sandbox, json, forcedAskByPolicy || ruled.includes("ask") ? undefined : change.offer, change));
+      // An answer to an earlier card that settled this one has allowed the call already, with the file as it is now.
+      if (decision.approved && secondLook.getStore()?.settled === undefined) change.allow();
+      return decision;
+    }
+    // A yes does not make a call work that names a missing file or a text that is not there: the model gets the tool's own error.
+    const cannotWork = await errorOfTheCall(request, builtIn, sandbox);
+    if (cannotWork !== undefined) return { approved: false, reason: cannotWork.error, reviewerId: CHAT_CONFIRM_REVIEWER, metadata: { posture: "call-error", ...(cannotWork.returned !== undefined ? { returned: cannotWork.returned } : {}) } };
+    // file_delete can lose a file for good: ALWAYS confirm before deleting, and FAIL CLOSED when there is no
     // way to ask (non-interactive, no confirm handler) — unlike a write, a silent delete is unsafe.
     if (builtIn === "file_delete") {
       const pathArg = stringField(request.arguments, "path") ?? "";
       let approved: boolean;
       let cause: ChatConfirmDeclineCause | undefined;
+      const folderWords = (await isFolder(sandbox, pathArg)) ? deleteOfFolder(request.arguments) : undefined;
       const resumeActivity = pauseChatActivity(io);
-      const confirmRequest: ChatConfirmRequest = { command: `delete ${pathArg}`, risk: "high", factor: "file_delete", grants: [] };
+      const confirmRequest: ChatConfirmRequest = {
+        command: `delete ${pathArg}`, risk: "high", factor: "file_delete", grants: [],
+        detail: lane === undefined && pathArg.length > 0 && undoKeeps?.(pathArg) === true ? DELETE_CAN_BE_UNDONE : folderWords?.detail ?? DELETE_IS_FINAL,
+        yes: { title: folderWords?.title ?? "delete a file", about: "file", always: `this ${folderWords?.does ?? "deletes a file"}` }
+      };
       try {
         if (io.confirm !== undefined) {
           ({ approved, cause } = await confirmOutcome(io, confirmRequest));
@@ -815,39 +910,32 @@ function makeChatApproveToolBase(
     // outside Omega's sandbox). Built-in edit tools carry Omega's built-in identity; anything else falls through
     // to the generic tool gate, which rates a *_write / edit_* name destructive and always asks.
     const ownFileTool = builtIn === "file_write" || builtIn === "edit_file";
+    // "2" on an earlier card of an edit, a new file or a rename: it covers this one in the folders that card named.
+    const editOffer = HELD.edits && !forcedAskByPolicy && (ownFileTool || isOwnFileMove(request)) && lane === undefined && personAnswers(io, isTty) && trustAllowsAutoApprovals?.refused?.() !== true
+      ? answerToEditRequest(request, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), chatToolApprovals, trustAllowsAutoApprovals?.() === true, ((held) => !chatShellConfined(held) && !chatShellUnconfined(held))(describedOnce(sandbox)), undoKeeps) : undefined;
+    const editCovered = editOffer?.covered === true && !forcedAskByPolicy && !hidesInEdit(request);
+    const fileQuestion = (tool: "file_write" | "edit_file") => ({ tool, callId: String(request.callId), args: request.arguments, sandbox, isPerson: personAnswers(io, isTty), warn: (line: string) => { (io.stderr ?? process.stderr).write(`${line}\n`); }, isSettled: () => secondLook.getStore()?.settled !== undefined }), editApproved = { approved: true, reason: `Session approval matched edits in ${editOffer?.card.place ?? "this folder"}.`, reviewerId: CHAT_CONFIRM_REVIEWER };
     if (ownFileTool && builtIn === "file_write") {
-      const pathArg = stringField(request.arguments, "path") ?? "";
-      // Capture the {before, after} delta for /undo+/redo BEFORE the runtime writes: the file's current
-      // content is `before` (null ⇒ the edit creates it); the proposed content is `after`.
-      let before: string | null = null;
-      let beforeBytes: Uint8Array | undefined;
-      if (onEditApplied !== undefined && pathArg.length > 0) {
-        try {
-          ({ text: before, bytes: beforeBytes } = textAndBytes(await sandbox.readFileBytes(pathArg)));
-        } catch {
-          before = null;
-        }
-      }
-      // auto-edit mode auto-approves the write (the sandbox anti-leak still governs WHERE it can write); the
-      // /undo delta is still captured via onEditApplied. Otherwise the normal diff-review/confirm path runs.
-      const decision = mode === "auto-edit" && !forcedAskByPolicy
+      // auto-edit mode auto-approves the write (the sandbox anti-leak still governs WHERE it can write).
+      // Otherwise the normal diff-review/confirm path runs.
+      return mode === "auto-edit" && !forcedAskByPolicy
         ? { approved: true, reason: "auto-edit mode: in-workspace file edit auto-approved.", reviewerId: CHAT_CONFIRM_REVIEWER }
-        : await approveFileWrite(request, io, surfaceIsTty, sandbox, json);
-      if (decision.approved && onEditApplied !== undefined && pathArg.length > 0) {
-        onEditApplied(pathArg, before, fileWriteResult(request.arguments, before), request.callId, {
-          ...(beforeBytes !== undefined ? { beforeBytes } : {}),
-          ...(stringField(request.arguments, "encoding") === "base64" ? { afterBytes: Buffer.from(stringField(request.arguments, "content") ?? "", "base64") } : {})
-        });
-      }
-      return decision;
+        : editCovered ? editApproved : askAboutNewFiles(request, !HELD.newFiles || editOffer === undefined || forcedAskByPolicy || isUnderRule() ? undefined : {
+          ...editsWhere(sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io) ?? "", chatToolApprovals, trustAllowsAutoApprovals?.() === true, !chatShellConfined(sandbox) && !chatShellUnconfined(sandbox), undoKeeps), level: mode,
+          // A rule can name a path, so it is asked for each file.
+          asksAlone: (args) => hidesInEdit({ ...request, arguments: args }) || readingRules(() => ruleOver({ ...request, arguments: args }, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io))) !== undefined
+            || ruleForCall({ ...ruledCall, arguments: args }, { company: managedSettings.tools, profile: activeProfile }) !== undefined
+            || [managedSettings.tools, activeProfile?.tools].some((tools) => tools !== undefined && ["ask", "deny"].includes(evaluateManagedToolPolicy(tools, request.toolName, stringField(args, "path") ?? undefined).decision))
+        }, io, (several) => askAboutTheFileAsItIs(fileQuestion(builtIn), editOffer, (offer) => askedByRule(ruleSays, () => approveFileWrite(request, io, surfaceIsTty, sandbox, json, offer, undefined, offer === editOffer ? several : undefined))));
     }
     // F4 — `edit_file` is a file edit like `file_write`: auto-edit mode runs it (the posture promises
     // "file edits auto-approved; delete & shell still ask"), otherwise the card shows the diff.
     if (ownFileTool && builtIn === "edit_file") {
       return mode === "auto-edit" && !forcedAskByPolicy
         ? { approved: true, reason: "auto-edit mode: in-workspace file edit auto-approved.", reviewerId: CHAT_CONFIRM_REVIEWER }
-        : approveFileEdit(request, io, isTty, sandbox);
+        : editCovered ? editApproved : askAboutTheFileAsItIs(fileQuestion(builtIn), editOffer, (offer) => askedByRule(ruleSays, () => approveFileEdit(request, io, isTty, sandbox, offer)));
     }
+    if (editCovered) return editApproved;
     // `run_orchestration_script` asks with a card that shows every byte of the script (escaped), pins its
     // sha256 and offers once or deny only. The tool carries no built-in identity, so this keys on its name and its
     // provenance source; a tool that copies both gets this stricter card, which grants it nothing more.
@@ -857,8 +945,9 @@ function makeChatApproveToolBase(
     if (isTaskTreeOrchestrationRequest(request)) {
       return approveTaskTreeOrchestration(request, io, isTty, sandbox, {
         requested: !forcedAskByPolicy && lane === undefined && orchestrationRequested?.(request) === true,
-        trusted: trustAllowsAutoApprovals?.() === true,
-        session: lane?.orchestration ?? foregroundOrchestration
+        trusted: !forcedAskByPolicy && trustAllowsAutoApprovals?.() === true, // under a rule it asks each time, so its card offers no more
+        // The yes "for this chat": it ends with the chat, also when the tools are made anew. Lanes' own edits and commands ask.
+        session: lane?.orchestration ?? chatToolApprovals.helpers, teamsMayGrow: chatToolApprovals.sources.teamsMayGrow?.() === true
       });
     }
     // B4 — `terminal_exec` and the shell-like tools (`shell` and its aliases, SHELL_LIKE_TOOL_NAMES)
@@ -881,26 +970,44 @@ function makeChatApproveToolBase(
     // structured call this branch trusts: it falls through to the shell-like branch below, where a
     // session prefix earned by `npm test` can never approve the chained line. Same predicate the tool
     // uses to decide, so the gate grades exactly what will run.
+    // A tool that only looks: its own card, and a yes for this site or this folder. Everything else asks each time.
+    if (look !== undefined && forcedAskByPolicy) {
+      const hosts = isWebFetchToolName(builtIn) ? assessWebFetchEgress(builtIn, ownField(request, "arguments"), { env: io.env ?? process.env }).hosts : [];
+      const answered = web?.asks();
+      const { approved, cause, saidNo } = await requestChatConfirmationOutcome(io, isTty, {
+        ...look.request, risk: "moderate", factor: "tool_rule", tool: request.toolName,
+        ...(look.request.onApprovalScope === undefined ? {} : { onApprovalScope: (scope) => {
+          look.request.onApprovalScope?.(scope);
+          if (scope === "session") for (const host of hosts) onEgressHostRecorded?.(host, "session_grant");
+        } })
+      });
+      if (approved) web?.opens();
+      else if ((saidNo === true || cause === "denied") && secondLook.getStore()?.words === undefined) answered?.("no");
+      if (approved) for (const host of hosts) onEgressHostRecorded?.(host, "contacted");
+      return approved
+        ? { approved: true, reason: `Approved after policy confirmation (${asking!.reason}).`, reviewerId: CHAT_CONFIRM_REVIEWER }
+        : { approved: false, reason: `Declined policy confirmation (${asking!.reason}).`, reviewerId: CHAT_CONFIRM_REVIEWER, ...approvalDeclineMetadata(cause) };
+    }
     if (forcedAskByPolicy) {
       if (builtIn === "terminal_exec" || SHELL_LIKE_TOOL_NAMES.has(builtIn)) {
         const cmdArgs = typeof request.arguments === "object" && request.arguments !== null ? request.arguments as Record<string, unknown> : {};
         const rawCmd = typeof cmdArgs["command"] === "string" ? cmdArgs["command"] : "";
-        const rawArgv = Array.isArray(cmdArgs["args"]) ? cmdArgs["args"].filter((a): a is string => typeof a === "string") : [];
+        const plan = builtIn === "terminal_exec" ? terminalExecPlanOf(cmdArgs) : undefined, [program = rawCmd, ...words] = plan?.kind === "argv" ? plan.argv : [];
         const shellLine = builtIn !== "terminal_exec" || terminalExecArgumentsNeedShell(request.arguments);
         const inspection = await sandbox.inspectCommand?.(
           shellLine ? { command: shellExecutableForSandbox(
             resolveShellForTarget({}, shellResolutionTarget(sandbox)),
             shellResolutionTarget(sandbox)
-          ), args: ["-lc", rawCmd] } : { command: rawCmd, args: rawArgv }
+          ), args: ["-lc", rawCmd] } : { command: program, args: words }
         );
         if (inspection?.refusal !== undefined) {
           return { approved: false, reason: inspection.refusal, reviewerId: CHAT_CONFIRM_REVIEWER };
         }
         if (await isAskedEveryTime(sandbox, request)) {
-          return approveTerminalCommand(request, io, isTty, approvedCommandPrefixes, sandbox, undefined, undefined, trustAllowsAutoApprovals, {
+          return askedByRule(ruleSays, () => approveTerminalCommand(request, io, isTty, approvedCommandPrefixes, sandbox, undefined, undefined, trustAllowsAutoApprovals, {
             honorRememberedApprovals: false,
             ...SHELL_LINE_ESCALATIONS
-          });
+          }));
         }
       }
       if (builtIn === "" && unfinishedLine(await inspectBeforeApproval(sandbox, request)) !== undefined) return approveToolNotOmegas(request, io, isTty, sandbox); const policyLabel = managedToolDecision.decision === "ask"
@@ -911,30 +1018,67 @@ function makeChatApproveToolBase(
         risk: "high",
         factor: policyLabel,
         tool: request.toolName,
-        grants: []
+        grants: [],
+        yes: {
+          ...(commandTargetLine === undefined ? { title: `use ${request.toolName}` } : {}),
+          ...(ruleSays === undefined ? {} : { always: besideRule(await reasonOfCommand(request, sandbox), ruleSays) })
+        }
       });
       return confirmOutcome.approved
         ? { approved: true, reason: `Approved after policy confirmation (${policyLabel}).` }
-        : { approved: false, reason: `Declined policy confirmation (${policyLabel}).` };
+        : { approved: false, reason: `Declined policy confirmation (${policyLabel}).`, reviewerId: CHAT_CONFIRM_REVIEWER, ...approvalDeclineMetadata(confirmOutcome.cause) };
     }
     if (builtIn === "terminal_exec" && !terminalExecArgumentsNeedShell(request.arguments)) {
       // `escalateFileWrites` without `escalateCommandSubstitution` = the WRITER COMMANDS only
       // (`tee`, `cp`, `sed -i`, `dd of=`, …), which write through argv. A bare `>` here is a literal
       // argument to a binary the sandbox execs directly — it redirects nothing, and prompting for it
       // would be a false alarm.
-      return approveTerminalCommand(request, io, isTty, approvedCommandPrefixes, sandbox, addApprovedCommandPrefix,
-        lane === undefined ? durableApprovalRules : undefined, trustAllowsAutoApprovals, { escalateFileWrites: true });
+      return approveTerminalCommand(request, io, isTty, approvedCommandPrefixes, sandbox, commandAnswers,
+        lane === undefined ? durableApprovalRules : undefined, trustAllowsAutoApprovals, { escalateFileWrites: true, asksFarActs: true, editsRun: mode === "auto-edit" });
     }
     if (SHELL_LIKE_TOOL_NAMES.has(builtIn)) {
-      return approveTerminalCommand(request, io, isTty, approvedCommandPrefixes, sandbox, undefined, undefined, trustAllowsAutoApprovals, {
-        honorRememberedApprovals: false,
+      return approveTerminalCommand(request, io, isTty, approvedCommandPrefixes, sandbox, commandAnswers, lane === undefined ? durableApprovalRules : undefined, trustAllowsAutoApprovals, {
+        honorRememberedApprovals: false, asksFarActs: true, editsRun: mode === "auto-edit",
         ...SHELL_LINE_ESCALATIONS
       });
     }
+    // Only a chat that hands in its answers also notes what was read and when the person sends a message (card-facts.ts).
+    // The card before this one was answered just now, and its answer can be the one for all: its call notes it first.
+    if (secondLook.getStore()?.asked !== undefined && WEB_CALLS.has(builtIn)) await othersEnd();
+    const webOffer = HELD.pages && foregroundIo.sessionToolApprovals !== undefined && lane === undefined && personAnswers(io, isTty) && trustAllowsAutoApprovals?.refused?.() !== true
+      ? answerToWeb(toolNameLooksBrowser(builtIn) && asksLikeWebFetch(request, factsForBrowser) && opensWebAddress(request.arguments) ? "web_fetch" : builtIn, request.arguments, chatToolApprovals, { trustedFolder: trustAllowsAutoApprovals?.() === true, fenced: true }, request.callId, toolNameLooksBrowser(builtIn)) : undefined;
     return builtIn === ""
-      ? approveToolNotOmegas(request, io, isTty, sandbox, trustAllowsAutoApprovals, lane === undefined ? sessionApprovedNonShellCommands : undefined, lane === undefined ? durableApprovalRules : undefined)
-      : approveNonShellTool(request, io, isTty, sandbox, trustAllowsAutoApprovals, lane === undefined ? sessionAllowedFetchHosts : undefined, onEgressHostRecorded, lane === undefined ? sessionApprovedNonShellCommands : undefined, lane === undefined ? durableApprovalRules : undefined);
+      ? approveToolNotOmegas(request, io, isTty, sandbox, trustAllowsAutoApprovals, lane === undefined ? sessionApprovedNonShellCommands : undefined, lane === undefined ? durableApprovalRules : undefined, cardSources())
+      : approveNonShellTool(request, io, isTty, sandbox, trustAllowsAutoApprovals, lane === undefined ? sessionAllowedFetchHosts : undefined, onEgressHostRecorded, lane === undefined ? sessionApprovedNonShellCommands : undefined, lane === undefined ? durableApprovalRules : undefined, editOffer, webOffer, cardSources());
+  }
+  return async (request: ToolApprovalRequest, context?: OrchestrationApprovalContext): Promise<ToolApprovalDecision> => {
+    // Any other line can be the refused change in another dress: it is not even asked about.
+    if (isAboutRefusedFiles() && (namesRefusedFile(commandLineFromArgs(request.arguments)) || !onlyRunsTheProject(sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(foregroundIo), commandLineFromArgs(request.arguments), stringField(request.arguments, "cwd")))) return { approved: false };
+    const rule = readingRules(() => ruleOver(request, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(foregroundIo)));
+    const look: SecondLook = {
+      // Bound to whoever asks now: the queue of cards runs it later, and a helper's call must not be judged as the chat's.
+      again: AsyncResource.bind(async () => {
+        const dry: SecondLook = { again: async () => undefined, asked: false };
+        const decision = await underRule(rule, () => secondLook.run(dry, () => approveTool(request, context)));
+        return dry.asked === true || (rule !== undefined && decision.approved) ? undefined : decision;
+      })
+    };
+    const decision = await decidedUnderRule(rule, () => secondLook.run(look, () => approveTool(request, context)), async () => {
+      const line = commandLineFromArgs(request.arguments) ?? stringField(request.arguments, "path");
+      return (await requestChatConfirmationOutcome(foregroundIo, foregroundIsTty, { command: line ?? String(request.toolName), risk: "high", factor: "place_of_a_rule", tool: String(request.toolName), yes: { title: `use ${request.toolName}` } })).approved;
+    });
+    return look.settled ?? withWordsOfPerson(rule === undefined ? decision : withRuleNamed(decision, rule), look.words);
   };
+}
+
+/** What {@link confirmOutcome} knows of the call it asks about. `asked` is there in a look without a card, and says whether one was needed. */
+interface SecondLook {
+  readonly again: () => Promise<ToolApprovalDecision | undefined>;
+  asked?: boolean;
+  /** The decision that came while the card waited. */
+  settled?: ToolApprovalDecision;
+  /** What the person wrote on the card in place of a yes. */
+  words?: string | undefined;
 }
 
 /**
@@ -994,9 +1138,9 @@ function sandboxSpawnForRequest(request: ToolApprovalRequest, sandbox?: LocalSan
   const cwd = stringField(request.arguments, "cwd") ?? ".";
   if (builtIn === "shell") return { command: shellExecutable(), args: ["-lc", command], cwd, ...(stdin !== undefined ? { stdin } : {}) };
   if (builtIn !== "terminal_exec") return undefined;
-  const rawArgs = request.arguments["args"];
-  const args = Array.isArray(rawArgs) ? rawArgs.filter((arg): arg is string => typeof arg === "string") : [];
-  const plan = planTerminalExecCommand(command, args);
+  // The words that the tool will start.
+  const plan = terminalExecPlanOf(request.arguments);
+  if (plan === undefined) return undefined;
   const argv = terminalExecSpawnArgv(plan, plan.kind === "shell" ? shellExecutable() : undefined);
   return argv[0] === undefined ? undefined : { command: argv[0], args: argv.slice(1), cwd, ...(stdin !== undefined ? { stdin } : {}) };
 }
@@ -1010,17 +1154,32 @@ function sandboxSpawnForRequest(request: ToolApprovalRequest, sandbox?: LocalSan
 export async function inspectBeforeApproval(sandbox: LocalSandbox, request: ToolApprovalRequest): Promise<SandboxCommandInspection | undefined> {
   const spawn = sandboxSpawnForRequest(request, sandbox);
   if (spawn === undefined || typeof (sandbox as Partial<LocalSandbox>).inspectCommand !== "function") return undefined;
-  return sandbox.inspectCommand(spawn);
+  return sandbox.inspectCommand(lookFor(request.callId, spawn));
+}
+
+/** What the card of a command says without a rule: what it loses, ends, sends away or changes elsewhere. */
+async function reasonOfCommand(request: ToolApprovalRequest, sandbox: LocalSandbox): Promise<string | undefined> {
+  const line = commandLineFromArgs(request.arguments);
+  if (line === "" || !SHELL_LIKE_TOOL_NAMES.has(builtInToolCallName(request) ?? "")) return undefined;
+  const { git } = readGitWork(await inspectBeforeApproval(sandbox, request)), says = git === undefined ? "" : allSaid(git);
+  if (says !== "") return says;
+  const root = sandboxScopeFromSandbox(sandbox), folder = root === undefined ? undefined : openFolder(root);
+  const far = whomItEnds(line) ?? (mayActFar(line) ? farAct(line, await commandsStartedByCall(request, sandbox, root), commandsAreApart(sandbox)) : undefined);
+  if (far !== undefined || folder === undefined) return far;
+  const { factors, level } = classifyHardenedCommandRisk({ command: line });
+  const factor = level === "low" ? terminalCommandEscalation(line, SHELL_LINE_ESCALATIONS) : factors[0];
+  const kinds = kindsOfLine(folder, line, stringField(request.arguments, "cwd") ?? ".");
+  return whyAlwaysAsked(folder, line, factor, kinds) ?? whyAsked(line, factor, kinds);
 }
 
 /**
  * Does this shell-like call run a delete program the sandbox ASKS about (`confined_file_delete`: `rm`
- * while the shell is kernel-confined), or a line it could not check to its end? Such a call is asked every time — no mode, session grant or
+ * while the shell is kernel-confined), a git command that can lose work, or a line it could not check to its end? Such a call is asked every time — no mode, session grant or
  * saved rule skips it.
  */
 async function isAskedEveryTime(sandbox: LocalSandbox, request: ToolApprovalRequest): Promise<boolean> {
   const inspection = await inspectBeforeApproval(sandbox, request);
-  return inspection?.unresolved.some((entry) => entry.factor === "confined_file_delete" || entry.factor === UNFINISHED_LINE_FACTOR) === true;
+  return canLoseWork(inspection) || inspection?.unresolved.some((entry) => entry.factor === "confined_file_delete" || entry.factor === UNFINISHED_LINE_FACTOR) === true || await startsReplacingPush(request, sandbox, sandboxScopeFromSandbox(sandbox));
 }
 
 /**
@@ -1093,6 +1252,10 @@ interface TerminalCommandApprovalOptions extends TerminalCommandEscalationOption
    *  historical behavior); false withholds BOTH — required for any tool that isn't the structured,
    *  no-shell-evaluation `terminal_exec`. */
   readonly honorRememberedApprovals?: boolean;
+  /** Ask about the commands of far-acts.ts each time. Not in full access. */
+  readonly asksFarActs?: boolean;
+  /** The level is auto-edit: changes to files of the project run without a question. */
+  readonly editsRun?: boolean;
 }
 
 /** Which of the safety net's optional escalations apply — see {@link terminalCommandEscalation}. */
@@ -1120,20 +1283,35 @@ export interface TerminalCommandEscalationOptions {
   readonly cwd?: string;
 }
 
+/** The line of `bash -lc LINE` when `terminal_exec` starts a shell with one. */
+function lineInsideCall(request: ToolApprovalRequest): string | undefined {
+  const plan = builtInToolCallName(request) === "terminal_exec" ? terminalExecPlanOf(request.arguments) : undefined;
+  return plan?.kind === "argv" ? lineOfShell(plan.argv) : undefined;
+}
+
+/** What `find` says of the first of `texts` that it has an answer for. */
+function firstDefined<Found>(texts: readonly string[], find: (text: string) => Found | undefined): Found | undefined {
+  for (const text of texts) {
+    const found = find(text);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
 async function approveTerminalCommand(
   request: ToolApprovalRequest,
   io: ChatCommandIo,
   isTty: boolean,
   approvedCommandPrefixes: () => readonly string[],
   sandbox: LocalSandbox,
-  addApprovedCommandPrefix?: (prefix: string) => void,
+  commandAnswers?: SessionToolApprovals,
   durableApprovalRules?: () => readonly ApprovalRule[],
   directoryTrustAllowsAutoApprovals?: TrustOrRefusal,
   options: TerminalCommandApprovalOptions = {}
 ): Promise<ToolApprovalDecision> {
   // where this host cannot confine chat's shell (no Linux mount namespace), the session is REDUCED
   // for commands: nothing runs unasked, and remembered grants re-prompt, whatever the directory's trust.
-  const shellUnconfined = directoryTrustAllowsAutoApprovals?.() === true && chatShellUnconfined(sandbox);
+  const held = describedOnce(sandbox), shellUnconfined = directoryTrustAllowsAutoApprovals?.() === true && chatShellUnconfined(held);
   const trustAllowsAutoApprovals = shellUnconfined ? () => false : directoryTrustAllowsAutoApprovals;
   const trifectaEgress = request.reason.includes(TRIFECTA_EGRESS_REASON_PREFIX);
   // A remembered command approval predates this turn's data-flow evidence. Never replay it when
@@ -1146,21 +1324,41 @@ async function approveTerminalCommand(
   const cwd = stringField(request.arguments, "cwd");
   const stdin = stringField(request.arguments, "stdin");
   const hiddenInput = hasHiddenApprovalText([rawCommand, cwd, stdin]);
-  const outsidePath = outsideWorkspacePathForCommand(request, sandbox, io);
-  const stdinEscalated = looksInterpreterWithStdin(command, stdin);
-  const untrustedArtifactEscalated = looksUntrustedArtifactExecution(stripQuotedDataHeredocBodies(command), cwd);
+  // `bash -lc LINE` as a program with arguments: the line is rated as a line of the shell tool too, and the stricter of both answers counts.
+  // A very long one is asked about unread: a second rating of it would take too long.
+  const given = options.shellEvaluatesCommand === true ? undefined : lineInsideCall(request), isTooLong = given !== undefined && given.length > LONGEST_RATED_LINE; const tooMany = refuseTooManyWords(request, extractShellPathCandidates); if (tooMany !== undefined) return { ...tooMany, reviewerId: CHAT_CONFIRM_REVIEWER };
+  const inside = isTooLong ? undefined : given, texts = inside === undefined ? [command] : [command, inside];
+  const behindCd = (): string | undefined => firstDefined(texts, (text) => placeBehindCd(text, cwd, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io)));
+  // Files outside that the line writes: where a person can say yes to them, the yes opens exactly these for exactly this run.
+  const opens = personAnswers(io, isTty) ? filesToOpen(rawCommand, cwd, held) : undefined;
+  const outsidePath = outsideWorkspacePathForCommand(request, sandbox, io) ?? (personAnswers(io, isTty) ? behindCd() : undefined) ?? await outsideAsTheShellReads(sandboxSpawnForRequest(request, sandbox), sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io)) ?? opens?.[0]?.file;
+  // The card names the first place that is one. What is only text of a program is passed over there, and asked about all the same.
+  const namedPlace = outsidePath === undefined || !isTextOfProgram(command, outsidePath) ? outsidePath
+    : outsideWorkspacePathForWorkspace(request, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), (place) => isTextOfProgram(command, place) || (place === "/" && !namesTheTop(command)));
+  const isOneOf = (files: typeof opens, named: string): boolean => {
+    if (files === undefined || files.length === 0) return false;
+    const word = named.split(" -> ")[0] ?? named, root = sandboxScopeFromSandbox(sandbox) ?? ".", at = path.resolve(root, cwd ?? ".", expandKnownHomeToken(word) ?? word);
+    if (placeElsewhere(at, [path.resolve(root)]) !== undefined) return false; // a yes opens no file there, and before it nobody looks there
+    const place = realFolder(at);
+    return files.some(({ file }) => file === place || path.dirname(file) === place) === true; // `cp a.txt ../other` names the folder
+  };
+  const stdinEscalated = texts.some((text) => looksInterpreterWithStdin(text, stdin));
+  const untrustedArtifactEscalated = texts.some((text) => looksUntrustedArtifactExecution(stripQuotedDataHeredocBodies(text), cwd));
   // Keep original input in detail: the card's existing sanitizer and whole-request
   // pager handle it, and its review ledger withholds grants until every row is shown.
   // Do not fold, trim or clip stdin before that completeness check.
   const detailLines = [
-    ...(cwd !== undefined ? [`cwd: ${cwd}`] : []),
-    ...(outsidePath !== undefined ? [`outside workspace: ${outsidePath}`] : []), ...(summarizeShellHeredocs(command) !== undefined ? [summarizeShellHeredocs(command)!] : []),
+    // The question of the full-screen chat names the open folder itself.
+    ...(cwd !== undefined && !(io.confirm !== undefined && isOpenFolder(sandboxScopeFromIo(io), cwd)) ? [`cwd: ${cwd}`] : []),
+    ...(opens ?? []).map(({ file }) => `writes outside workspace: ${file}`), ...(opens === undefined ? [] : placesNotRead(rawCommand)).map((word) => `stays closed, only the shell can read it: ${word}`),
+    ...(namedPlace !== undefined && !isOneOf(opens, namedPlace) ? [`outside workspace: ${namedPlace}`] : []), ...(summarizeShellHeredocs(command) !== undefined ? [summarizeShellHeredocs(command)!] : []),
     ...(stdin !== undefined ? [`stdin:\n${stdin}`] : []),
     ...(trifectaEgress ? [trifectaEgressDetail(request.reason)] : [])
   ];
-  const grantArgv = honorRememberedApprovals ? sandboxSpawnForRequest(request, sandbox) : undefined;
+  const grantArgv = honorRememberedApprovals || commandAnswers !== undefined ? sandboxSpawnForRequest(request, sandbox) : undefined;
   const canonicalArgv = grantArgv === undefined ? undefined : [grantArgv.command, ...(grantArgv.args ?? [])];
-  const grantCommand = canonicalArgv === undefined ? rawCommand : commandApprovalPrefix(canonicalArgv);
+  const answerLine = canonicalArgv === undefined ? rawCommand : commandApprovalPrefix(canonicalArgv);
+  const answerKey = commandAnswerKey(String(request.toolName), canonicalArgv ?? [rawCommand], path.normalize(grantArgv?.cwd ?? cwd ?? "."), stdin);
   if (command.length === 0) {
     // Empty previews used to auto-approve every non-shell approval request. For terminal_exec this is
     // malformed rather than useful, so route it through the fail-closed confirmation path too.
@@ -1172,54 +1370,88 @@ async function approveTerminalCommand(
   const inspection = await inspectBeforeApproval(sandbox, request), refusal = inspection?.refusal ?? unfinishedLineRefusal(inspection, io);
   if (refusal !== undefined) {
     // Said as what it is: a POLICY refusal before any prompt — never "the approval gate refused it"
-    // (persona sim cautious-delete: the answer blamed a prompt the operator never saw).
-    return { approved: false, reason: sandboxPolicyRefusalReason(refusal), reviewerId: CHAT_CONFIRM_REVIEWER, metadata: { posture: "sandbox-policy" } };
+    // (persona sim cautious-delete: the answer blamed a prompt the operator never saw). The model reads it in plain words.
+    const reason = sandboxPolicyRefusalReason(refusal);
+    return { approved: false, reason, reviewerId: CHAT_CONFIRM_REVIEWER, metadata: { posture: "sandbox-policy", ...(wordsForStartOutside(refusal, rawCommand, cwd, sandbox) ?? refusalWords(refusal, reason, rawCommand)) } };
+  }
+  // Where the system holds the writes of a command inside the open folder, a yes does not let it write outside.
+  const refusedOutside = outsideWriteRefusal(rawCommand, cwd, held);
+  // For what a command needs only in between it has a folder of its own: no question about `/tmp`, unless the same line comes again.
+  const temporary = opens === undefined ? undefined : temporaryFilesRefusal(opens, sandbox), started = temporary === undefined ? undefined : sandboxSpawnForRequest(request, sandbox);
+  const notAsked = opens === undefined ? refusedOutside : started !== undefined && comesFirst(sandbox, started) ? temporary : undefined;
+  if (notAsked !== undefined) {
+    const { reason, ...words } = notAsked;
+    return { approved: false, reason, reviewerId: CHAT_CONFIRM_REVIEWER, metadata: { posture: "sandbox-policy", ...words } };
   }
   // A zsh line outside the subset zsh and bash read the same way is never vouched for, whether or not
   // this sandbox can inspect lines: Docker and remote sandboxes with no policy skip the line guard.
   // A protected file the line lists or loads is named on the card, so the person knows what they are asked about.
-  const named = (inspection?.unresolved ?? []).flatMap((entry) => (entry.path !== undefined ? [`protected path: ${entry.path} (${entry.detail})`] : []));
+  const named = (inspection?.unresolved ?? []).flatMap((entry) => (entry.path !== undefined ? [`protected path: ${entry.path} (${entry.detail})`] : entry.detail.startsWith("a path through a share of this computer") ? [entry.detail] : []));
   const spawn = sandboxSpawnForRequest(request, sandbox);
   const zshDivergence = spawn === undefined ? undefined : zshCommandLineDivergence([spawn.command, ...(spawn.args ?? [])]);
-  const unresolved = inspection?.unresolved[0]
+  // `npm install` that brings what the lock file names is rated like `npm ci`, in a trusted folder where commands are held.
+  const asLockFileSays = (line: string): string | undefined => trustAllowsAutoApprovals?.() === true && chatShellConfined(held) ? asLocked(openFolder(sandboxScopeFromSandbox(sandbox) ?? "."), line, cwd, commandAnswers?.facts.knownSince) : undefined;
+  const { git, others } = readGitWork(inspection), found = git === undefined && trustAllowsAutoApprovals?.() === true ? await extractionsOfCall(sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), options.shellEvaluatesCommand === true ? command : answerLine, cwd) : undefined, extractions = personAnswers(io, isTty) ? askedAbout(found) : undefined, judged = git?.outline ?? ratedWithout(extractions) ?? dryClean(command) ?? asLockFileSays(command) ?? command, unresolved = others[0]
     ?? (zshDivergence !== undefined ? { factor: "unresolvable_shell_construct" as const, detail: zshDivergence } : undefined);
   // A program that an option of git names (`git clone --upload-pack=…`), as the sandbox's guard reads it.
   const gitStarts = (inspection?.unresolved ?? []).flatMap((entry) => entry.detail.startsWith("git starts ") ? [entry.detail] : []);
   const detail = [...named, ...gitStarts, ...detailLines].join("\n");
   // `rm` under kernel confinement: asked EVERY time, named as itself on the card, once/deny only.
   const confinedDelete = inspection?.unresolved.find((entry) => entry.factor === "confined_file_delete"), unfinished = unfinishedLine(inspection), sayYes = unfinished === undefined || spawn === undefined ? undefined : yesToUnfinishedLine(sandbox, spawn, io);
-  const isConfined = chatShellConfined(sandbox), baseAssessment = rateLineWhereItRuns(isConfined, () => classifyOmegaCommandRisk(command));
+  const isConfined = chatShellConfined(held), baseAssessment = rateLineWhereItRuns(isConfined, () => classifyOmegaCommandRisk(judged));
   const hardenedAssessment = rateLineWhereItRuns(isConfined, () => classifyHardenedCommandRisk({
-    command,
+    command: judged,
     ...(stdin !== undefined ? { stdin } : {})
   }));
-  const argvLine = quotedCommandLineFromArgs(request.arguments);
-  const argvAssessment = argvLine === undefined ? undefined : rateLineWhereItRuns(isConfined, () => classifyHardenedCommandRisk({ command: argvLine, ...(stdin !== undefined ? { stdin } : {}) }));
+  const argvLine = git === undefined ? quotedCommandLineFromArgs(request.arguments) : undefined, ratedArgvLine = argvLine === undefined ? undefined : asLockFileSays(argvLine) ?? argvLine;
+  const argvAssessment = ratedArgvLine === undefined ? undefined : rateLineWhereItRuns(isConfined, () => classifyHardenedCommandRisk({ command: ratedArgvLine, ...(stdin !== undefined ? { stdin } : {}) }));
+  const judgedInside = inside === undefined ? undefined : git?.outline ?? inside;
+  const insideAssessments = judgedInside === undefined ? [] : [
+    rateLineWhereItRuns(isConfined, () => classifyOmegaCommandRisk(judgedInside)),
+    rateLineWhereItRuns(isConfined, () => classifyHardenedCommandRisk({ command: judgedInside, ...(stdin !== undefined ? { stdin } : {}) }))
+  ];
   const assessment = {
-    level: maxOmegaRisk(maxOmegaRisk(baseAssessment.level, hardenedAssessment.level), argvAssessment?.level ?? "low"),
-    factors: [...new Set([...baseAssessment.factors, ...hardenedAssessment.factors, ...(argvAssessment?.factors ?? [])])]
+    level: [hardenedAssessment, ...(argvAssessment === undefined ? [] : [argvAssessment]), ...insideAssessments].reduce((level, one) => maxOmegaRisk(level, one.level), baseAssessment.level),
+    factors: [...new Set([...baseAssessment.factors, ...hardenedAssessment.factors, ...(argvAssessment?.factors ?? []), ...insideAssessments.flatMap((one) => one.factors)])]
   };
   // Pre-release hardening (B1): only LOW-risk commands auto-run. `moderate` is, by the classifier's
   // own definition, the risky tier (network fetch, package installs, git-destructive-local) — and the
   // default posture promises "prompt before every risky action", so it must actually prompt. Power
   // users keep `/approve <prefix>` session approvals and the loud `/mode full-access` opt-out.
   const autoApprovable = assessment.level === "low";
+  // A fence keeps files, not what is sent away: a command of that list asks a person each time. Where nobody can answer, it is decided as without the list.
+  const farLine = argvLine ?? command, asksPerson = io.nobodyAnswers !== true && (io.confirm !== undefined || hasInteractiveApprovalInput(io, isTty));
+  const farRoot = sandboxScopeFromSandbox(sandbox), asksFar = options.asksFarActs === true && asksPerson;
+  // The readers of far-acts.ts go into the line of a shell themselves, but not behind `wsl`.
+  const farFolder = path.resolve(farRoot ?? process.cwd(), cwd ?? "."), behindWsl = inside !== undefined && /^\S*\bwsl\b/i.test(farLine) ? inside : undefined;
+  const isApart = commandsAreApart(held), ends = isApart ? undefined : whomItEnds(farLine);
+  const far = !asksFar ? undefined : ends ?? (mayActFar(farLine) ? farAct(farLine, await commandsStartedByCall(request, sandbox, farRoot), isApart) : undefined)
+    ?? farActOfScripts(farLine, farFolder) ?? (behindWsl === undefined ? undefined : farAct(behindWsl) ?? farActOfScripts(behindWsl, farFolder));
   // The safety net (unclassified destructive shapes, opaque/egress payloads, interpreter stdin code,
   // outside-workspace paths/symlinks, and — per `options` — command substitution and workspace-file
   // writes) only escalates a command that was already auto-approvable; a command rated high/critical
   // is gated as before. What the sandbox cannot check in advance (`$(…)`, `eval`, an unknown
   // variable…) never auto-runs.
-  const escalation = unfinished !== undefined ? UNFINISHED_LINE_FACTOR : baseAssessment.level === "low"
+  const lineEscalation = unfinished !== undefined ? UNFINISHED_LINE_FACTOR : baseAssessment.level === "low"
     ? confinedDelete?.factor
-      ?? rateLineWhereItRuns(isConfined, () => terminalCommandEscalation(command, { ...options, ...(stdin !== undefined ? { stdin } : {}), ...(cwd !== undefined ? { cwd } : {}) }))
+      ?? rateLineWhereItRuns(isConfined, () => terminalCommandEscalation(judged, { ...options, ...(stdin !== undefined ? { stdin } : {}), ...(cwd !== undefined ? { cwd } : {}) }))
+      ?? (judgedInside === undefined ? undefined : rateLineWhereItRuns(isConfined, () => terminalCommandEscalation(judgedInside, { ...SHELL_LINE_ESCALATIONS, ...(stdin !== undefined ? { stdin } : {}), ...(cwd !== undefined ? { cwd } : {}) })))
+      ?? (isTooLong ? "opaque_or_egress_shape" : undefined)
       ?? (outsidePath !== undefined ? "outside_workspace_path" : undefined)
-      ?? unresolved?.factor
+      ?? unresolved?.factor ?? factorOfGitWork(git) ?? (extractions?.all.some(({ loses, makes }) => loses !== undefined || makes !== undefined) === true ? "writes_workspace_file" : undefined)
     : undefined;
+  const escalation = lineEscalation ?? (far !== undefined && autoApprovable ? FAR_ACT_FACTOR : undefined);
   // §6.1 auto-run tiers: a low command runs without a confirmation prompt UNLESS the safety net flagged it, or
   // the directory is REDUCED, where no command runs unasked. The sandbox denylist/anti-leak still
   // governs at execution time (1B), so auto-approve is not a free pass.
   if (!trifectaEgress && !hiddenInput && autoApprovable && escalation === undefined && trustAllowsAutoApprovals?.() === true) {
-    return { approved: true, reason: `Risk ${assessment.level}; within auto-approve limit.` };
+    if (!personAnswers(io, isTty)) tellWhatRuns(io, command, found); return { approved: true, reason: `Risk ${assessment.level}; within auto-approve limit.` };
+  }
+  // Where a command cannot end what another one started, a yes to a line that only does that would end nothing.
+  const refusedEnd = isApart && asksPerson ? endingOthersRefusal(farLine) : undefined;
+  if (refusedEnd !== undefined) {
+    const { reason, ...words } = refusedEnd;
+    return { approved: false, reason, reviewerId: CHAT_CONFIRM_REVIEWER, metadata: { posture: "sandbox-policy", ...words } };
   }
   // §6.1/§6.2 high + irreversible/external-effect tiers (or a safety-net escalation): ALWAYS confirm.
   // For a classifier-rated high/critical command the factor is its most-severe matched reason; for a
@@ -1227,6 +1459,40 @@ async function approveTerminalCommand(
   const level: OmegaCommandRiskLevel = escalation !== undefined ? maxOmegaRisk("high", assessment.level) : assessment.level;
   // The card has the data-out rule as a line of its own, so a line nobody read to its end keeps its name here.
   const factor = unfinished !== undefined ? UNFINISHED_LINE_FACTOR : trifectaEgress ? TRIFECTA_EGRESS_FACTOR : escalation ?? (untrustedArtifactEscalated ? "untrusted_artifact_execution" : autoApprovable ? (shellUnconfined ? UNCONFINED_SHELL_COMMAND_FACTOR : directoryTrustAllowsAutoApprovals?.heldBack?.() === true ? REFUSED_TEAM_CHANGES_FACTOR : REDUCED_DIRECTORY_COMMAND_FACTOR) : gitStarts.length > 0 && assessment.level === "high" && PLAIN_GIT_FACTORS.has(assessment.factors[0] ?? "") ? "git_command_hook" : assessment.factors[0]);
+  // What the person answered on the cards of this chat. An answer counts where it was given: also in a folder that is not
+  // trusted, and only while trust and fence are as good as then. The gate's own stops come before every answer.
+  const evaluatedByShell = options.shellEvaluatesCommand === true, trustedFolder = directoryTrustAllowsAutoApprovals?.() === true;
+  const standing = { trustedFolder, fenced: !chatShellUnconfined(held) }, answersRoot = sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io);
+  const rateByText = (text: string): string | undefined => {
+    const levels = [classifyOmegaCommandRisk, (line: string) => classifyHardenedCommandRisk({ command: line })].map((classify) => rateLineWhereItRuns(isConfined, () => classify(text)).level);
+    return levels.some((one) => one !== "low") ? "rated" : rateLineWhereItRuns(isConfined, () => terminalCommandEscalation(text, { ...options, ...(cwd !== undefined ? { cwd } : {}) }));
+  };
+  const answerText = evaluatedByShell ? command : answerLine; if (trifectaEgress && autoApprovable && escalation === undefined && !hiddenInput && stdin === undefined && outsidePath === undefined && far === undefined && gitStarts.length === 0 && directoryTrustAllowsAutoApprovals?.refused?.() !== true && personAnswers(io, isTty)
+    && await runsLooking(sandbox, answersRoot, answerText, cwd, spawn, evaluatedByShell)) return { approved: true, reason: "This line only looks inside the open folder and sends nothing.", reviewerId: CHAT_CONFIRM_REVIEWER };
+  const answerToLine = commandAnswers === undefined || answersRoot === undefined || !personAnswers(io, isTty) ? undefined : answerToCommand({
+    root: answersRoot, line: git?.outline ?? extractions?.line ?? answerText, writes: git?.commands, extractions: extractions?.all, leaves: git?.leaves, cwd, callId: String(request.callId), key: answerKey, answers: commandAnswers, standing, factor, ends, editsRun: options.editsRun === true,
+    stopped: far !== undefined || trifectaEgress || hiddenInput || stdin !== undefined || outsidePath !== undefined || untrustedArtifactEscalated || confinedDelete !== undefined
+      || unresolved !== undefined || gitStarts.length > 0 || directoryTrustAllowsAutoApprovals?.refused?.() === true,
+    kept: () => keptFamilies(durableApprovalRules?.() ?? []),
+    rate: (text) => git !== undefined ? ratingBesideGit(git, assessment.factors, escalation, rateByText) : text === answerText ? (autoApprovable ? escalation : "rated") : rateByText(text)
+  });
+  const answer = answerToLine === undefined || git === undefined ? answerToLine : answerForGitWork(answerToLine, git, answerText, answerKey);
+  const refused = answer === undefined ? undefined : commandAnswers?.saidNo([...answer.no.keys, answer.no.line.key]);
+  if (refused !== undefined) {
+    return {
+      approved: false,
+      reason: `Declined: the person said no to ${refused} before, so it was not asked again and did not run. Do not try it again; say in one sentence what is missing and offer another way.`,
+      reviewerId: CHAT_CONFIRM_REVIEWER, ...approvalDeclineMetadata("denied")
+    };
+  }
+  const changedLine = answer?.covered === undefined || answer.changes.length === 0 || spawn === undefined ? undefined : changedSpawn(spawn, answerText, answer.changes, evaluatedByShell);
+  // The sandbox judges the changed line too: one that it refuses is not run in its place, and the person is asked about the line as it stands.
+  const changed = changedLine !== undefined && spawn !== undefined && (await sandbox.inspectCommand?.({ ...spawn, command: changedLine.command, args: [...changedLine.args] }))?.refusal === undefined && changeNextRun(sandbox, spawn, changedLine);
+  // A line or a part of it that only looks does so with Omega's changes in it. A sandbox that cannot take them (a container) has the person asked.
+  if (answer?.covered !== undefined && (answer.needsChanges !== true || answer.changes.length === 0 || changed)) {
+    answer.starts?.();
+    return { approved: true, reason: `${answer.covered} (risk ${level}${factor !== undefined ? `, ${factor}` : ""}).`, reviewerId: CHAT_CONFIRM_REVIEWER };
+  }
   // Directory-trust gate: outside a trusted directory (reduced, undecided, an unverified trust log, or no
   // getter handed in) the two REMEMBERED auto-approvals below are withheld — a `/approve <prefix>` session
   // entry and a saved durable rule re-prompt instead of silently matching, so an approval granted in a
@@ -1235,10 +1501,20 @@ async function approveTerminalCommand(
   // mechanisms are scoped to the structured, no-shell-evaluation `terminal_exec` tool only.
   // Interpreter stdin payloads and outside-workspace path/symlink reads also withhold remembered grants
   // because prefix/exact-command matching never covers stdin contents or mutated symlinks.
-  if (honorRememberedApprovals && !hiddenInput && !stdinEscalated && !untrustedArtifactEscalated && outsidePath === undefined) {
+  const remembered = honorRememberedApprovals && !hiddenInput && !stdinEscalated && !untrustedArtifactEscalated && outsidePath === undefined;
+  if (remembered) {
     const autoApprovalsAllowed = trustAllowsAutoApprovals?.() === true;
-    const approvedPrefix = canonicalArgv === undefined ? undefined
+    // For a command that acts far away only a rule that was saved for exactly this line counts, below: a permission once given holds.
+    const approvedPrefix = far !== undefined || canonicalArgv === undefined ? undefined
       : approvedCommandPrefixes().find((prefix) => commandMatchesApprovedPrefix(canonicalArgv, prefix));
+    // "session" on a card: exactly the line that stood on it, also one that is asked about each time where nothing is trusted.
+    if (far === undefined && answer?.forOnce !== true && autoApprovalsAllowed && unresolved === undefined && commandAnswers?.allowsCommand(answerKey, standing) === true) {
+      return {
+        approved: true,
+        reason: `Session approval matched '${answerLine}' (risk ${level}${factor !== undefined ? `, ${factor}` : ""}).`,
+        reviewerId: CHAT_CONFIRM_REVIEWER
+      };
+    }
     // A session grant, like a saved rule below, never covers a call the sandbox guard could not check in
     // advance: `/approve nice` must not let a later structured `nice sh -c <anything>` skip the card.
     if (autoApprovalsAllowed && approvedPrefix !== undefined && unresolved === undefined) {
@@ -1265,41 +1541,61 @@ async function approveTerminalCommand(
       }
     }
   }
+  // A program with its arguments in a trusted folder: the card offers its exact line at once, for the chat and for later ones.
+  // Not where the checks above would ask again whatever was answered (a place outside, input, a line nobody could check).
+  const exactLineInTrust = far === undefined && honorRememberedApprovals && trustedFolder && commandAnswers !== undefined && confinedDelete === undefined && unfinished === undefined && !untrustedArtifactEscalated && !shellUnconfined && git === undefined;
+  const offersExactLine = exactLineInTrust && remembered && unresolved === undefined && answer?.forOnce !== true; const wouldOffer = honorRememberedApprovals && remembered && far === undefined && confinedDelete === undefined && unfinished === undefined && !trifectaEgress && git === undefined && unresolved === undefined && answer?.forOnce !== true && answer?.keep === undefined && answer?.keepRules === undefined; const lacksOnlyTrust = !trustedFolder && directoryTrustAllowsAutoApprovals !== undefined && commandAnswers !== undefined && !asksAsLane() && personAnswers(io, isTty) && !chatShellUnconfined(held) && directoryTrustAllowsAutoApprovals.refused?.() !== true && directoryTrustAllowsAutoApprovals.heldBack?.() !== true && (factor === REDUCED_DIRECTORY_COMMAND_FACTOR ? !hiddenInput : wouldOffer);
+  const keep = answer?.keep ?? (offersExactLine ? commandAnswers.commandOnCard(answerKey, answerLine, standing) : undefined);
+  // What the line brings from the internet is said on its card, in place of a more general reason. It changes nothing else.
+  const brings = !asksFar || far !== undefined || answer?.card.because === undefined || answer.card.always !== undefined ? undefined
+    : await bringsPrograms(farLine, async () => (await commandsStartedByCall(request, sandbox, farRoot)).commands, farRoot ?? farFolder, farFolder);
+  const said = answer === undefined || brings === undefined ? answer?.card : { ...answer.card, because: brings };
   const confirmRequest: ChatConfirmRequest = {
     command,
     ...(detail.length > 0 ? { detail } : {}),
     ...(hasHiddenApprovalText([request.toolName, request.arguments]) ? { hasHiddenControlCharacters: true } : {}),
     risk: level,
-    ...(factor !== undefined ? { factor } : {}),
-    // "session" AND "always" register the exact command so an identical re-issue matches
-    // approvedCommandPrefixes and auto-approves — the same store `/approve` writes to. "always"
+    ...(factor !== undefined ? { factor } : {}), ...(lacksOnlyTrust ? { askedForLackOfTrust: true } : {}),
+    // "session" AND "always" keep this command line, word for word, for the rest of the chat; "always"
     // additionally persists a durable rule (W1-05) at the caller's site (the TUI approval overlay),
-    // which the durableApprovalRules getter above consults on the NEXT session. Registering the full
-    // command (not a broad prefix) keeps the auto-approval as narrow as possible. Withheld entirely
-    // when `addApprovedCommandPrefix` is undefined (the shell-like path) — nothing this approval
-    // decides should land in the prefix list the structured tool consults.
-    ...(honorRememberedApprovals && addApprovedCommandPrefix !== undefined && confinedDelete === undefined && unfinished === undefined && !untrustedArtifactEscalated && !shellUnconfined
-      ? { onApprovalScope: laneLocalApprovalGrant(() => addApprovedCommandPrefix(grantCommand)) }
-      : {}),
+    // which the durableApprovalRules getter above consults on the NEXT session. The answer never goes
+    // into the prefixes of `/approve`: a longer line (`git push` and then `git push --force`) is another
+    // command than the one on the card. Withheld entirely when `commandAnswers` is undefined (the
+    // shell-like path) — nothing this approval decides is for the structured tool.
+    ...(keep === undefined ? {} : { onApprovalScope: laneLocalApprovalGrant(keep) }),
+    ...(far !== undefined ? { yes: { ...withoutReason(answer?.card ?? {}), always: factor === FAR_ACT_FACTOR ? far : answer?.card.always ?? far } } : answer === undefined ? (git === undefined || git.says.length === 0 ? {} : { yes: { always: allSaid(git) } }) : { yes: offersExactLine && answer.keep === undefined ? { ...withoutReason(said ?? answer.card), ...SAME_COMMAND } : said ?? answer.card }),
     // A confined delete, untrusted artifact execution, or shell-like call (where remembered grants are intentionally never honored)
     // is once-or-deny: never advertise `2 session` / `3 always` choices that would silently no-op (SC-003). so is a
     // command on a host that gives chat's shell no mount namespace, where session grants and saved rules are withheld.
-    ...(confinedDelete !== undefined || unfinished !== undefined || !honorRememberedApprovals || trifectaEgress || untrustedArtifactEscalated || shellUnconfined || directoryTrustAllowsAutoApprovals?.heldBack?.() === true ? { grants: [] } : {})
+    ...(answer?.keepRules !== undefined && durableApprovalRules !== undefined ? { grants: ["session", "always"] as const, keepRules: answer.keepRules }
+      : answer?.keep !== undefined ? { grants: ["session"] as const }
+      : far !== undefined || confinedDelete !== undefined || unfinished !== undefined || !honorRememberedApprovals || trifectaEgress || untrustedArtifactEscalated || shellUnconfined || directoryTrustAllowsAutoApprovals?.heldBack?.() === true
+        || (!offersExactLine && (answer !== undefined || exactLineInTrust)) ? { grants: [] } : {})
   };
   const { approved, cause } = await requestChatConfirmationOutcome(ioWithSandboxScope(io, sandbox), isTty, confirmRequest);
-  if (approved) { sayYes?.();
+  // What the person changed while the card was open can be lost too: then they read a new card.
+  if (approved && git !== undefined && saysMore(git, readGitWork(await inspectBeforeApproval(sandbox, request)).git)) return approveTerminalCommand(request, io, isTty, approvedCommandPrefixes, sandbox, commandAnswers, durableApprovalRules, directoryTrustAllowsAutoApprovals, options);
+  // Words in place of a yes are a new order: only this line stays refused, not everything of its kind.
+  if (answer !== undefined && !approved && cause === "denied") {
+    const words = secondLook.getStore()?.words, { line } = answer.no;
+    if (words === undefined) commandAnswers?.noteNo([...answer.no.keys, line.key], answer.no.label);
+    else if (!asksForLine(words, line.label)) commandAnswers?.noteNo([line.key], line.label);
+  }
+  if (approved) { sayYes?.(); if (opens !== undefined && spawn !== undefined) openForNextRun(sandbox, spawn, opens); answer?.starts?.(); commandAnswers?.noteSeen(answerKey); if (answer !== undefined) commandAnswers?.forgetNo([...answer.no.keys, answer.no.line.key]);
     return {
       approved: true,
       reason: `Confirmed by operator (risk ${level}${factor !== undefined ? `, ${factor}` : ""}).`,
       reviewerId: CHAT_CONFIRM_REVIEWER
     };
   }
+  const onlyStartedNames = cause === "no_interactive_channel" && !trifectaEgress && !hiddenInput && unfinished === undefined && outsidePath === undefined && unresolved === undefined && trustAllowsAutoApprovals?.() === true
+    && askedOnlyForStartedNames([command, argvLine], stdin, () => terminalCommandEscalation(command, { ...options, ...(stdin !== undefined ? { stdin } : {}), ...(cwd !== undefined ? { cwd } : {}) }));
   return {
     approved: false,
     reason: unfinished !== undefined && cause === "no_interactive_channel" ? sandboxPolicyRefusalReason(unfinished) : approvalDeclineReason(
       `this ${level}-risk command${factor !== undefined ? ` (${factor})` : ""}`,
       cause,
-      `Declined: ${level}-risk command not confirmed${factor !== undefined ? ` (${factor})` : ""}.`, named.length > 0, STARTS_POWERSHELL.test(command), factor
+      `Declined: ${level}-risk command not confirmed${factor !== undefined ? ` (${factor})` : ""}.`, named.length > 0, onlyStartedNames ? SCRIPT_STARTED_NAME : STARTS_POWERSHELL.test(command), factor
     ),
     reviewerId: CHAT_CONFIRM_REVIEWER,
     ...approvalDeclineMetadata(cause)
@@ -1313,14 +1609,15 @@ async function approveNonShellTool(
   sandbox: LocalSandbox,
   trustAllowsAutoApprovals?: TrustOrRefusal,
   sessionAllowedFetchHosts?: Set<string>,
-  onEgressHostRecorded?: (host: string, kind: "session_grant" | "one_time_grant" | "contacted" | "granted") => void, sessionApprovedNonShellCommands?: SessionToolApprovals, durableApprovalRules?: () => readonly ApprovalRule[]
+  onEgressHostRecorded?: (host: string, kind: "session_grant" | "one_time_grant" | "contacted" | "granted") => void, sessionApprovedNonShellCommands?: SessionToolApprovals, durableApprovalRules?: () => readonly ApprovalRule[],
+  editOffer?: EditAnswer, webOffer?: WebAnswer, sources?: CardSources
 ): Promise<ToolApprovalDecision> {
   const reducedNetwork = reducedDirectoryNetworkCall(request, trustAllowsAutoApprovals), trustedFolder = trustAllowsAutoApprovals?.() === true;
-  const trifectaEgress = request.reason.includes(TRIFECTA_EGRESS_REASON_PREFIX);
-  const toolName = String(request.toolName);
+  const trifectaEgress = request.reason.includes(TRIFECTA_EGRESS_REASON_PREFIX), ended = webOffer?.ended();
+  const toolName = String(request.toolName); if (ended !== undefined) return notAskedAgain(ended);
   const isOwnWebFetch = isWebFetchToolName(toolName) && toolHintsCount(request);
-  const webFetchEgress = isOwnWebFetch
-    ? assessWebFetchEgress(toolName, ownField(request, "arguments"), {
+  const webFetchEgress = isOwnWebFetch || (webOffer?.inBrowser === true && !trifectaEgress)
+    ? assessWebFetchEgress(isOwnWebFetch ? toolName : "web_fetch", ownField(request, "arguments"), {
       env: io.env ?? process.env,
       ...(sessionAllowedFetchHosts !== undefined && trustAllowsAutoApprovals?.() === true
         ? { sessionAllowedHosts: sessionAllowedFetchHosts }
@@ -1333,6 +1630,12 @@ async function approveNonShellTool(
     }
     return { approved: true, reason: `${toolName} host allowlisted; within auto-approve limit.` };
   }
+  // An answer for searches and pages covers this one, when nothing that could be the person's goes along with it.
+  if (!trifectaEgress && webOffer?.covered === true && webFetchEgress?.highEntropy !== true && !hasHiddenApprovalText([request.toolName, request.arguments])) {
+    webOffer.opens();
+    for (const host of webFetchEgress?.hosts ?? []) onEgressHostRecorded?.(host, "contacted");
+    return { approved: true, reason: "Session approval matched searches and pages.", reviewerId: CHAT_CONFIRM_REVIEWER };
+  }
   const assessment = assessNonShellToolApproval(request, reducedNetwork);
   const effectiveLevel: OmegaCommandRiskLevel = trifectaEgress || webFetchEgress?.requiresApproval === true
     ? maxOmegaRisk(assessment.level, "high")
@@ -1343,14 +1646,16 @@ async function approveNonShellTool(
       ? webFetchEgress.factor
       : assessment.factor;
   if (!trifectaEgress && (effectiveLevel === "low" || effectiveLevel === "moderate")) { return { approved: true, reason: `Risk ${effectiveLevel}; within auto-approve limit.` }; }
-  const allowSessionHostGrant = !trifectaEgress && webFetchEgress !== undefined
+  const webConcern = trifectaEgress ? "read" : webFetchEgress?.highEntropy === true ? "address" : undefined, unasked = webOffer?.unasked(webConcern);
+  if (unasked !== undefined) return notAskedAgain(unasked);
+  const allowSessionHostGrant = webOffer === undefined && !trifectaEgress && webFetchEgress !== undefined
     && webFetchEgress.requiresApproval
     && !webFetchEgress.highEntropy
     && webFetchEgress.unallowlistedHosts.length > 0
     && sessionAllowedFetchHosts !== undefined
     && trustAllowsAutoApprovals?.() === true;
-  let grantedSessionScope = false; const asksEachCall = builtInToolCallName(request) !== undefined && (effectiveFactor === "destructive_tool" || effectiveLevel === "critical"); // a click on the next page is another act
-  const baseRuleFields = trifectaEgress || webFetchEgress?.highEntropy === true
+  let grantedSessionScope = false; const asksEachCall = keepsRule(request) || builtInToolCallName(request) !== undefined && (effectiveFactor === "destructive_tool" || effectiveLevel === "critical"); // a click on the next page is another act
+  const baseRuleFields = trifectaEgress || webFetchEgress?.highEntropy === true || keepsRule(request)
     ? { grants: [] as const }
     : allowSessionHostGrant
       ? {
@@ -1373,17 +1678,34 @@ async function approveNonShellTool(
     ? undefined
     : matchRememberedNonShellApproval(canonicalRuleKey, assessment.preview, effectiveLevel, effectiveFactor, webFetchEgress?.highEntropy === true, !asksEachCall && sessionApprovedNonShellCommands?.allows(canonicalRuleKey, request, trustedFolder) === true, durableApprovalRules);
   if (trustedFolder && rememberedNonShell !== undefined) return rememberedNonShell; // elsewhere it only tells a script what it lacks
-  const ruleFields = withRememberedNonShellScope(baseRuleFields, allowSessionHostGrant, webFetchEgress?.highEntropy === true || trifectaEgress, asksEachCall ? undefined : sessionApprovedNonShellCommands?.onCard(canonicalRuleKey, request, trustedFolder));
-  const fullArgsDetail = nonShellFullArgsDetail(request, assessment.preview);
+  // A yes for a connector's tool counts for every call of it, but not after the chat read something from outside together with private data.
+  const facts = sessionApprovedNonShellCommands?.facts, onPage = facts === undefined || facts.mayHaveMoved(request.callId) ? undefined : facts.page, wide = trustedFolder && !trifectaEgress ? connectorYes(request) ?? pageYes(request, onPage, facts, (key) => sessionApprovedNonShellCommands?.allows(key, request, trustedFolder) === true) : undefined, everyCall = wide?.key;
+  if (everyCall !== undefined && wide?.isOver !== true && sessionApprovedNonShellCommands?.allows(everyCall, request, trustedFolder) === true) {
+    if (wide?.onlyChat === true) facts?.noteStepOnPage(true, request.callId, wide.stepRule); return { approved: true, reason: `Session approval matched ${wide?.onlyChat === true ? wide.covers : `every call of ${request.toolName}`}.`, reviewerId: CHAT_CONFIRM_REVIEWER };
+  }
+  const ruleFields = keepsRule(request) ? baseRuleFields : wide !== undefined ? connectorGrants(wide, baseRuleFields, everyCall === undefined ? undefined : sessionApprovedNonShellCommands?.onCard(everyCall, request, trustedFolder, wide.covers, wide.onlyChat === true ? "the browser" : undefined)) : withRememberedNonShellScope(baseRuleFields, allowSessionHostGrant, webFetchEgress?.highEntropy === true || trifectaEgress, asksEachCall ? undefined : sessionApprovedNonShellCommands?.onCard(canonicalRuleKey, request, trustedFolder));
+  const fullArgsDetail = (editOffer ?? webOffer)?.shows !== undefined ? undefined : nonShellFullArgsDetail(request, assessment.preview);
   const detail = [fullArgsDetail, ...(trifectaEgress ? [trifectaEgressDetail(request.reason)] : [])].filter((entry): entry is string => entry !== undefined).join("\n");
+  // A card on the screen says it in words; the text card of the line chat stays as scripts know it.
+  const own = editOffer === undefined && webOffer === undefined ? await cardOfOwnTool(request, sources) : undefined;
+  const page = pageNow(request, sessionApprovedNonShellCommands?.facts, io, sandbox), plain = own ?? (io.confirm === undefined || editOffer !== undefined || webOffer !== undefined ? undefined : plainCall(request, page));
+  const plainFields = [plain?.card.fields, ...(trifectaEgress ? [whatWasRead(request.reason)] : [])].filter((entry): entry is string => entry !== undefined).join("\n");
   const confirmRequest: ChatConfirmRequest = {
-    command: assessment.preview, ...(detail.length > 0 ? { detail } : {}),
-    ...(hasHiddenApprovalText([request.toolName, request.arguments, ownField(request, "annotations")?.title]) ? { hasHiddenControlCharacters: true } : {}),
+    command: (editOffer ?? webOffer)?.shows ?? assessment.preview, ...(io.confirm === undefined && page !== undefined && isStepOnAPage(request) ? { page: page.line } : {}), ...(detail.length > 0 ? { detail } : {}),
+    ...(hasHiddenApprovalText([request.toolName, request.arguments, ownField(request, "annotations")?.title, own?.shows]) ? { hasHiddenControlCharacters: true } : {}),
     risk: effectiveLevel,
     ...(effectiveFactor !== undefined ? { factor: effectiveFactor } : {}),
-    ...ruleFields
+    ...(trifectaEgress ? { ...ruleFields, ...(webOffer === undefined ? {} : { yes: { ...withoutAnswer(webOffer.card), always: AFTER_READING, no: webOffer.no(webConcern) } }) } : webOffer !== undefined ? webGrants(webOffer, webFetchEgress?.highEntropy === true, () => { grantedSessionScope = true; for (const host of webFetchEgress?.unallowlistedHosts ?? []) onEgressHostRecorded?.(host, "session_grant"); }) : editOffer !== undefined ? editGrants(editOffer) : ruleFields),
+    ...(plain === undefined ? wide === undefined ? {} : { yes: wide.card } : { yes: {
+      ...plain.card, shows: plain.shows, ...(plainFields === "" ? {} : { fields: plainFields }),
+      ...(trifectaEgress ? { because: "this chat has read web pages and private data" } : wide !== undefined ? wide.card : { again: `don't ask again for exactly this ${UNTIL_CLOSED}`, brief: "exactly this", note: "It covers the same tool with the same fields. Anything else still asks." })
+    } })
   };
-  const { approved, cause } = await requestChatConfirmationOutcome(ioWithSandboxScope(io, sandbox), isTty, confirmRequest);
+  const webAnswered = secondLook.getStore()?.asked === undefined ? webOffer?.asks(webConcern) : undefined;
+  const { approved, cause, saidNo } = await requestChatConfirmationOutcome(ioWithSandboxScope(io, sandbox), isTty, confirmRequest);
+  // Words in place of an answer go to Omega: they can ask for other pages, so they close the page of the card alone. A call that waited can have been settled by the card before it.
+  const said = secondLook.getStore()?.words; if (secondLook.getStore()?.settled === undefined) webAnswered?.(approved ? (grantedSessionScope ? "kept" : "once") : saidNo === true || cause === "denied" ? (said === undefined ? "no" : { words: said }) : undefined);
+  if (approved && isStepOnAPage(request)) { facts?.noteStepOnPage(false); if (hasLeft(onPage, facts?.page)) return notAskedAgain(WENT_ELSEWHERE); }
   if (approved && webFetchEgress !== undefined) {
     if (!grantedSessionScope) {
       for (const host of webFetchEgress.unallowlistedHosts) {
@@ -1395,6 +1717,9 @@ async function approveNonShellTool(
     }
   }
   if (approved) {
+    if (!trifectaEgress) editOffer?.allowTogether?.();
+    if (!trifectaEgress && webFetchEgress?.highEntropy !== true) webOffer?.keepForQuestion?.();
+    webOffer?.opens();
     return {
       approved: true,
       reason: `Confirmed by operator (risk ${effectiveLevel}${effectiveFactor !== undefined ? `, ${effectiveFactor}` : ""}).`,
@@ -1472,7 +1797,7 @@ function assessNonShellToolApproval(request: ToolApprovalRequest, reducedNetwork
 }
 
 function toolRiskToCommandRisk(risk: ToolApprovalRequest["risk"] | undefined): OmegaCommandRiskLevel | undefined {
-  switch (risk) {
+  switch (typeof risk === "string" ? risk.trim().toLowerCase() : risk) {
     case "low":
       return "low";
     case "medium":
@@ -1482,7 +1807,7 @@ function toolRiskToCommandRisk(risk: ToolApprovalRequest["risk"] | undefined): O
     case "critical":
       return "critical";
     default:
-      return undefined;
+      return risk ? "critical" : undefined; // a word that is no level counts as the riskiest one
   }
 }
 
@@ -1736,9 +2061,10 @@ const SAFE_VIRTUAL_DEVICE_PATHS: ReadonlySet<string> = new Set([
 const EXTERNAL_HOME_OR_VAULT_PREFIX = /^(?:~(?:\/|$)|\$HOME(?:\/|$)|\$\{HOME\}(?:\/|$)|\$OMEGA_HOME(?:\/|$)|\$\{OMEGA_HOME\}(?:\/|$))/;
 const URL_SCHEME_PREFIX = /^[a-z][a-z0-9+.-]*:\/\//i;
 
-function tryRealpath(target: string): string | undefined {
+function tryRealpath(target: string, plain?: Map<string, boolean>): string | undefined {
   try {
-    return lookupSpelling(target) === target ? realpathSync(target) : undefined; // never on another computer
+    if (lookupSpelling(target) !== target && !isMissing(target, plain)) return undefined; // never on another computer
+    return placeElsewhere(target) ?? realpathSync(target);
   } catch {
     return undefined;
   }
@@ -1776,7 +2102,7 @@ function expandKnownHomeToken(token: string): string | undefined {
   return undefined;
 }
 
-function extractShellPathCandidates(commandLine: string): string[] {
+export function extractShellPathCandidates(commandLine: string, programs: string[] = [], all: string[] = []): string[] {
   const candidates: string[] = [];
   const rawTokens: string[] = [];
   let current = "";
@@ -1785,7 +2111,7 @@ function extractShellPathCandidates(commandLine: string): string[] {
   // fd prefix (`2>`, `1>>`). A quoted or escaped `"2"` is an ordinary argument.
   let tokenBare = true;
   let quote: "'" | '"' | undefined;
-  let escape = false;
+  let escape = false; const brackets: boolean[] = [];
   const flush = (): void => {
     if (hasToken) {
       rawTokens.push(current);
@@ -1820,7 +2146,7 @@ function extractShellPathCandidates(commandLine: string): string[] {
       tokenBare = false;
       continue;
     }
-    if (/\s/.test(ch)) {
+    if (/\s/.test(ch) || isShellBracket(ch, hasToken ? current : undefined, brackets)) {
       flush();
       continue;
     }
@@ -1855,17 +2181,18 @@ function extractShellPathCandidates(commandLine: string): string[] {
     current += ch;
     hasToken = true;
   }
-  flush();
+  flush(); for (const word of rawTokens) all.push(word); // never `push(...words)`: a call takes only so many arguments
 
   let commandPosition = true;
   let afterRedirect = false;
   let currentCommand = "";
   let currentArgs: string[] = [];
   const printsHomeAsText = !HOME_TEXT_MAY_BE_USED.test(commandLine);
+  const isUsual = SIGNS_OF_A_PROGRAM.test(commandLine) && hasUsualNames(commandLine), usualArgs = (args: readonly string[]): readonly string[] => (isUsual ? withoutSigns(currentCommand, args) : args);
   const flushCommandArgs = () => {
     if (currentCommand.length > 0 && currentArgs.length > 0) {
       const prints = printsHomeAsText && (currentCommand === "echo" || (currentCommand === "printf" && !currentArgs[0]!.startsWith("-")));
-      candidates.push(...filterCommandArgPathCandidates(currentCommand, prints ? currentArgs.filter((arg) => !HOME_AS_TEXT.test(arg)) : currentArgs));
+      for (const word of filterCommandArgPathCandidates(currentCommand, usualArgs(prints ? currentArgs.filter((arg) => !HOME_AS_TEXT.test(arg)) : currentArgs))) candidates.push(word);
     }
     currentCommand = "";
     currentArgs = [];
@@ -1891,10 +2218,10 @@ function extractShellPathCandidates(commandLine: string): string[] {
       const eq = raw.indexOf("=");
       if (eq > 0 && /^[A-Za-z_][A-Za-z0-9_]*$/.test(raw.slice(0, eq))) {
         const val = raw.slice(eq + 1);
-        if (val.length > 0) candidates.push(val);
+        if (val.length > 0) candidates.push(val, raw);
         continue;
       }
-      currentCommand = raw;
+      currentCommand = raw; programs.push(raw);
       commandPosition = false;
       continue;
     }
@@ -1906,6 +2233,9 @@ function extractShellPathCandidates(commandLine: string): string[] {
 
 /** The reasons that only say git uses the network: a program that the line starts says more. Any other reason stays. */
 const PLAIN_GIT_FACTORS: ReadonlySet<string> = new Set(["git_network", "git_push", "git_remote_network", "git_push_egress"]);
+
+/** These take signs and numbers as words of their own (slash-as-sign.ts). */
+const SIGNS_OF_A_PROGRAM = /\b(?:cut|sort|tr)\b/;
 
 /** The home directory itself, alone or as `NAME=$HOME`: `echo` prints it and opens nothing. A path under it still asks. */
 const HOME_AS_TEXT = /^(?:[A-Za-z_][A-Za-z0-9_]*=)?(?:\$HOME|\$\{HOME\})$/;
@@ -2016,6 +2346,8 @@ function filterCommandArgPathCandidates(commandName: string, args: readonly stri
       }
       continue;
     }
+    // `awk` takes no option behind its first word.
+    if (base.endsWith("awk")) afterDoubleDash = true;
     if (!sawExplicitPatternOrScriptFile && !sawPositionalPattern) {
       sawPositionalPattern = true;
       continue;
@@ -2070,7 +2402,7 @@ function checkTokenOutsideWorkspace(
   token: string,
   resolvedRoot: string | undefined,
   canonicalRoot: string | undefined,
-  effectiveCwd: string | undefined
+  effectiveCwd: string | undefined, /** See {@link isMissing}. */ plain?: Map<string, boolean>
 ): string | undefined {
   if (token.length === 0 || token === "." || URL_SCHEME_PREFIX.test(token) || isSafeVirtualDevice(token)) {
     return undefined;
@@ -2091,7 +2423,7 @@ function checkTokenOutsideWorkspace(
     }
     const resolved = path.resolve(effectiveCwd, token);
     if (!isInsideDirectory(resolvedRoot, resolved)) return token;
-    const real = tryRealpath(resolved);
+    const real = outsideOf(canonicalRoot, tryRealpath(resolved), throughLinks(effectiveCwd, token));
     if (real !== undefined && !isInsideDirectory(canonicalRoot, real)) return `${token} -> ${real}`;
     return undefined;
   }
@@ -2106,7 +2438,7 @@ function checkTokenOutsideWorkspace(
         ? token
         : undefined;
     }
-    const resolved = path.resolve(token);
+    const resolved = path.resolve(process.platform === "win32" ? token.replace(/^\/([a-z])(?:\/|$)/i, "$1:/") : token); // Git Bash names the folder of a drive `/c`
     const real = tryRealpath(resolved) ?? resolved;
     if (!isInsideDirectory(canonicalRoot, real)) {
       return token;
@@ -2116,7 +2448,7 @@ function checkTokenOutsideWorkspace(
   // 4. Relative path inside workspace that is or traverses a symlink resolving outside the workspace.
   if (effectiveCwd !== undefined && canonicalRoot !== undefined) {
     const candidatePath = path.resolve(effectiveCwd, token);
-    const real = tryRealpath(candidatePath);
+    const real = tryRealpath(candidatePath, plain) ?? (process.platform === "win32" ? tryRealpath(withoutTheEnds(candidatePath)) : undefined) ?? outsideOf(canonicalRoot, folderOfNew(resolvedRoot ?? canonicalRoot, candidatePath));
     if (real !== undefined) {
       if (!isInsideDirectory(canonicalRoot, real)) {
         return `${token} -> ${real}`;
@@ -2125,7 +2457,7 @@ function checkTokenOutsideWorkspace(
     }
     // Handle dangling symlinks pointing outside the workspace.
     try {
-      const stat = lookupSpelling(candidatePath) === candidatePath ? lstatSync(candidatePath) : undefined;
+      const stat = lookupSpelling(candidatePath) === candidatePath && placeElsewhere(path.dirname(candidatePath)) === undefined ? lstatSync(candidatePath, { throwIfNoEntry: false }) : undefined;
       if (stat?.isSymbolicLink() === true) {
         const linkTarget = path.resolve(path.dirname(candidatePath), readlinkSync(candidatePath));
         if (!isInsideDirectory(canonicalRoot, linkTarget)) {
@@ -2153,9 +2485,11 @@ export function outsideWorkspacePathForCommand(
   return outsideWorkspacePathForWorkspace(request, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io));
 }
 
+/** `isNone`: what a card passes over, because it is no place. The gate itself asks about every one. */
 export function outsideWorkspacePathForWorkspace(
   request: ToolApprovalRequest,
-  workspaceRoot: string | undefined
+  workspaceRoot: string | undefined,
+  isNone: (place: string) => boolean = () => false
 ): string | undefined {
   const resolvedRoot = workspaceRoot !== undefined ? path.resolve(workspaceRoot) : undefined;
   const canonicalRoot = resolvedRoot !== undefined ? (tryRealpath(resolvedRoot) ?? resolvedRoot) : undefined;
@@ -2170,25 +2504,29 @@ export function outsideWorkspacePathForWorkspace(
     : undefined;
 
   const builtIn = builtInToolCallName(request);
-  const rawCandidates: string[] = [];
+  const rawCandidates: string[] = [], programs: string[] = [], all: string[] = [];
   if (builtIn === "terminal_exec" && !terminalExecArgumentsNeedShell(request.arguments)) {
-    const rawCmd = stringField(request.arguments, "command") ?? "";
-    const rawArgs = request.arguments["args"];
-    if (Array.isArray(rawArgs)) {
-      const stringArgs = rawArgs.filter((arg): arg is string => typeof arg === "string");
-      rawCandidates.push(...filterCommandArgPathCandidates(rawCmd, stringArgs));
+    // The words that the tool will start: without `args` it takes the text of `command` apart itself.
+    const plan = terminalExecPlanOf(request.arguments);
+    if (plan?.kind === "argv") {
+      programs.push(plan.argv[0] ?? ""); for (const word of plan.argv.slice(1)) all.push(word);
+      // `bash -lc LINE` runs the line as the shell tool does, so its paths are found as in a line of that tool.
+      const inside = lineOfShell(plan.argv);
+      if (inside !== undefined && inside.length <= LONGEST_RATED_LINE) for (const word of extractShellPathCandidates(stripQuotedDataHeredocBodies(inside), programs, all)) rawCandidates.push(word);
+      for (const word of filterCommandArgPathCandidates(plan.argv[0] ?? "", withoutSigns(plan.argv[0] ?? "", plan.argv.slice(1)))) rawCandidates.push(word);
     }
   } else {
-    rawCandidates.push(...extractShellPathCandidates(stripQuotedDataHeredocBodies(commandLineFromArgs(request.arguments))));
+    for (const word of extractShellPathCandidates(stripQuotedDataHeredocBodies(commandLineFromArgs(request.arguments)), programs, all)) rawCandidates.push(word);
   }
 
-  for (const raw of rawCandidates) {
+  const plain = new Map<string, boolean>(); for (const raw of new Set([...rawCandidates, ...attachedPaths(all)])) {
     for (const token of normalizeCandidatePathValues(raw)) {
-      const outside = checkTokenOutsideWorkspace(token, resolvedRoot, canonicalRoot, effectiveCwd);
-      if (outside !== undefined) return outside;
+      const outside = checkTokenOutsideWorkspace(token, resolvedRoot, canonicalRoot, effectiveCwd, plain);
+      if (outside !== undefined && !isNone(outside)) return outside;
     }
   }
-  return undefined;
+  const added = foldersAdded(all).filter((folder) => !isKnownProgram(`${folder}/x`, effectiveCwd)).map((folder) => checkTokenOutsideWorkspace(folder, resolvedRoot, canonicalRoot, effectiveCwd));
+  return added.find((outside) => outside !== undefined) ?? onAnotherComputer(programs, rawCandidates, canonicalRoot, effectiveCwd) ?? programOutside(programs, resolvedRoot, canonicalRoot, effectiveCwd);
 }
 
 // B4 follow-through: `shell` runs its `command` string through the resolved POSIX shell with `-lc`; `terminal_exec` execs a
@@ -2319,7 +2657,7 @@ export async function requestChatConfirmation(io: ChatCommandIo, isTty: boolean,
 /** A confirmation's answer, plus WHY it was "no" when the surface said (see `reportDecline`). */
 export interface ChatConfirmOutcome {
   readonly approved: boolean;
-  readonly cause?: ChatConfirmDeclineCause;
+  /** A plain no in the chat without the full screen. */ readonly saidNo?: boolean; readonly cause?: ChatConfirmDeclineCause;
 }
 
 /**
@@ -2329,20 +2667,34 @@ export interface ChatConfirmOutcome {
  */
 async function confirmOutcome(
   io: ChatCommandIo,
-  request: ChatConfirmRequest
+  asked: ChatConfirmRequest
 ): Promise<ChatConfirmOutcome> {
-  let cause: ChatConfirmDeclineCause | undefined;
+  const request = withRuleOnCard(withAskingRuleOnCard(asked));
+  let cause: ChatConfirmDeclineCause | undefined, savedRule = false; const question = request.refusalReason === undefined ? questionAbout.getStore() : undefined; // a refusal card asks nothing
+  const look = secondLook.getStore();
+  if (look?.asked !== undefined) {
+    look.asked = true;
+    return { approved: false };
+  }
   try {
     // A lane running on the chat's runtime asks here too: its request carries the lane's origin (SEC-2).
     const signal = request.signal ?? io.getControlPromptSignal?.();
     const approved = (await laneAwareConfirm((addressed) => confirmAddressed(io, addressed))({
       ...request,
       ...(signal !== undefined ? { signal } : {}),
-      reportDecline: (reported) => {
+      ...(look === undefined || request.refusalReason !== undefined ? {} : {
+        settledMeanwhile: async () => {
+          const settled = await look.again();
+          if (settled !== undefined) look.settled = settled;
+          return settled?.approved;
+        }
+      }),
+      reportSavedRule: () => { savedRule = true; }, reportDecline: (reported, words) => {
         cause = reported;
-        request.reportDecline?.(reported);
+        if (look !== undefined) look.words = words;
+        request.reportDecline?.(reported, words);
       }
-    })) === true;
+    })) === true; if (!savedRule && look?.settled === undefined && cause !== "no_interactive_channel") noteAnswer(question, approved || cause === undefined || cause === "denied" ? approved : undefined);
     return approved ? { approved: true } : { approved: false, ...(cause !== undefined ? { cause } : {}) };
   } catch {
     return { approved: false };
@@ -2358,29 +2710,47 @@ export function hasInteractiveApprovalInput(io: ChatCommandIo, stdoutIsTty: bool
 /** Apply lane ownership before display; the display label does not change grant semantics. */
 async function confirmOnLine(
   io: ChatCommandIo,
-  request: ChatConfirmRequest,
-  render: (request: ChatConfirmRequest, origin: string) => void,
-  decide: (answer: string | undefined, request: ChatConfirmRequest) => boolean | undefined
+  asked: ChatConfirmRequest,
+  draw: (request: ChatConfirmRequest, origin: string) => void,
+  /** `show-all`: the card is drawn again with everything on it, and asks again. */
+  decide: (answer: string | undefined, request: ChatConfirmRequest) => boolean | "show-all" | undefined, yes: YesInLine = QUICK_PICK_QUESTION, /** The person has said no: that is more than no answer. */ onNo?: () => void
 ): Promise<boolean> {
   if (io.oneShot === true || io.stdinIsTty === false) return false;
-  const signal = request.signal ?? io.getControlPromptSignal?.();
+  const request = withRuleOnCard(withAskingRuleOnCard(asked));
+  // The card of a change in the line chat shows the change alone.
+  const render: typeof draw = (shown, origin) => {
+    draw(shown, origin);
+    if ((isUnderRule() || isAskedByRule()) && request.factor === "file_edit") writeOut(io, `  ${sanitizeExternalTerminalText([request.yes?.warns, request.yes?.always].filter((one) => one !== undefined).join("; "))}\n`);
+  };
+  const signal = request.signal ?? io.getControlPromptSignal?.(), question = questionAbout.getStore(); // taken here: the reader answers from elsewhere
   return laneAwareConfirm(async (lineRequest) => {
     const promptSignal = lineRequest.signal ?? signal;
     let displayed = false;
-    const invalidChoice = () => writeOut(io, "Denied: no valid choice entered. The action did not run.\n");
+    const invalidChoice = (answer?: string, line?: QuestionLine) => writeOut(io, noLineAnswer(answer, line));
     const approved = await withControlPrompt(io, {
       origin: lineRequest.origin,
       signal: promptSignal,
       allowLineSourceFallback: lineRequest.origin === undefined && io.stdin !== undefined
     }, async (session) => {
-      const answer = await session.readLine((origin) => {
-        render(lineRequest, origin);
-        displayed = true;
-      });
-      if (session.signal.aborted) return undefined;
-      const decision = decide(answer, lineRequest);
-      if (decision === undefined && displayed) invalidChoice();
-      return decision === true;
+      let ask: string | undefined, askedOnceMore = false;
+      for (let again = false; ; again = true) {
+        const answer = await readableAnswer(session, (text) => writeOut(io, text), yes, (origin) => {
+          render(lineRequest, origin);
+          displayed = true; noteAnswer(question, undefined);
+        }, { again, ask });
+        if (session.signal.aborted) return undefined;
+        const decision = saysNo(answer ?? "") ? false : decide(answer, lineRequest); if (decision === false) onNo?.();
+        ask = undefined;
+        if (decision === "show-all") continue;
+        if (decision === undefined && displayed && !askedOnceMore) {
+          ask = askOnceMore(answer, yes);
+          askedOnceMore = true;
+          if (ask !== undefined) continue;
+        }
+        if (displayed) noteAnswer(question, saidInLine(answer, decision));
+        if (decision === undefined && displayed) invalidChoice(answer, session.line);
+        return decision === true;
+      }
     });
     // On EOF the input coordinator may close the serializer before the live read returns.
     // Report only for a card that was actually shown, not a canceled or queued request.
@@ -2390,13 +2760,14 @@ async function confirmOnLine(
 }
 
 /** {@link requestChatConfirmation}, keeping why a "no" was a "no" (the operator's deny vs no answer). */
-export async function requestChatConfirmationOutcome(io: ChatCommandIo, isTty: boolean, request: ChatConfirmRequest): Promise<ChatConfirmOutcome> {
+export async function requestChatConfirmationOutcome(io: ChatCommandIo, isTty: boolean, asked: ChatConfirmRequest): Promise<ChatConfirmOutcome> {
+  const request = aboutRefusedFiles(asked);
   const lane = currentLaneApprovalScope();
   if (lane !== undefined) {
     io = lane.io.workspace === undefined && io.workspace !== undefined ? { ...lane.io, workspace: io.workspace } : lane.io;
     isTty = lane.isTty;
   }
-  const resumeActivity = pauseChatActivity(io);
+  const resumeActivity = pauseChatActivity(io); let saidNo = false;
   try {
     if (request.refusalReason !== undefined) {
       // In the TUI the operator can dismiss the refusal card, but its answer does not grant approval.
@@ -2423,8 +2794,8 @@ export async function requestChatConfirmationOutcome(io: ChatCommandIo, isTty: b
         if (explanation.length > 0) {
           writeOut(io, explanation);
         }
-      }, decideConfirmChoice);
-      return { approved };
+      }, decideConfirmChoice, request.kind === "file_edit" || request.yes?.chatFirst === true ? EDIT_QUICK_PICK_QUESTION : QUICK_PICK_QUESTION, () => { saidNo = true; });
+      return { approved, ...(saidNo && !approved ? { saidNo } : {}) };
     }
     // Non-interactive with no handler: fail-closed deny. A high/critical command never runs unattended.
     // This is a missing approval channel, not an operator denial; surfaces must offer the TTY recovery.
@@ -2441,10 +2812,10 @@ function offersLineSessionGrant(request: ChatConfirmRequest): boolean {
 
 /** Map the listed quick picks to a decision; an invalid or missing answer has no decision. */
 function decideConfirmChoice(answer: string | undefined, request: ChatConfirmRequest): boolean | undefined {
-  const token = answer?.trim().toLowerCase();
-  if (token === "o" || token === "once") return true;
-  if (token === "d" || token === "deny") return false;
-  if ((token === "s" || token === "session") && offersLineSessionGrant(request)) {
+  const choice = lineChoice(answer);
+  if (choice === "once") return true;
+  if (choice === "deny") return false;
+  if (choice === "session" && offersLineSessionGrant(request)) {
     void request.onApprovalScope?.("session");
     return true;
   }
@@ -2481,10 +2852,11 @@ export async function requestElicitationResponse(
   }
 }
 
-function confirmGateOptions(io: ChatCommandIo, sandbox?: LocalSandbox): { readonly sandboxScope?: string } {
+function confirmGateOptions(io: ChatCommandIo, sandbox?: LocalSandbox): { readonly sandboxScope?: string; readonly columns?: number } {
   const sandboxScope = (io.workspace !== undefined && io.workspace.length > 0 ? io.workspace : undefined)
     ?? (sandbox !== undefined ? sandboxScopeFromSandbox(sandbox, true) : undefined);
-  return sandboxScope === undefined ? {} : { sandboxScope };
+  const columns = chatOutputColumns(io);
+  return { ...(sandboxScope === undefined ? {} : { sandboxScope }), ...(columns === undefined ? {} : { columns }) };
 }
 
 function ioWithSandboxScope(io: ChatCommandIo, sandbox: LocalSandbox): ChatCommandIo {
@@ -2503,31 +2875,42 @@ function ioWithSandboxScope(io: ChatCommandIo, sandbox: LocalSandbox): ChatComma
  */
 export function renderConfirmGate(
   request: ChatConfirmRequest,
-  options: { readonly sandboxScope?: string } = {}
+  options: { readonly sandboxScope?: string; readonly columns?: number } = {}
 ): string {
   const factor = request.factor ?? "unspecified";
   const reason = request.factor !== undefined
     ? confirmFactorReason(request.factor)
     : "no specific factor supplied; gated conservatively";
   const sandboxScope = options.sandboxScope?.trim();
-  const choices = offersLineSessionGrant(request) ? CONFIRM_QUICK_PICK_CHOICES : CONFIRM_ONCE_ONLY_CHOICES;
+  const choices = !offersLineSessionGrant(request) ? CONFIRM_ONCE_ONLY_CHOICES : CONFIRM_QUICK_PICK_CHOICES;
   const hidden = request.hasHiddenControlCharacters === true || hasHiddenApprovalText([
-    request.command, request.tool, request.detail, request.risk, request.factor, request.kind, request.origin,
+    request.command, request.tool, request.detail, request.risk, request.factor, request.kind, request.origin, request.yes?.shows,
     reason, options.sandboxScope
   ]);
   let maskedSpans = request.maskedSpanCount ?? 0;
+  let hidesPart = false;
+  const onMasked = (count: number, part: boolean): void => {
+    maskedSpans += count;
+    hidesPart ||= part;
+  };
   const redactField = request.kind !== "orchestration-script";
   const rows = [
-    ...(request.origin !== undefined ? renderSafetyCardField("from", request.origin, redactField ? (n) => { maskedSpans += n; } : undefined) : []), ...(request.askedForLackOfTrust === true ? renderSafetyCardField("trust", ASKED_FOR_LACK_OF_TRUST) : []),
-    ...renderSafetyCardField("command", request.command, redactField ? (n) => { maskedSpans += n; } : undefined),
-    ...(request.tool !== undefined && request.tool.length > 0 ? renderSafetyCardField("tool", request.tool, redactField ? (n) => { maskedSpans += n; } : undefined) : []),
-    ...(request.detail !== undefined && request.detail.length > 0 ? renderSafetyCardField(request.kind === "orchestration-script" ? "script" : "change", request.detail, redactField ? (n) => { maskedSpans += n; } : undefined) : []),
-    ...renderSafetyCardField("risk", request.risk, redactField ? (n) => { maskedSpans += n; } : undefined),
-    ...renderSafetyCardField("factor", factor, redactField ? (n) => { maskedSpans += n; } : undefined),
-    ...renderSafetyCardField("reason", reason),
+    ...(request.origin !== undefined ? renderSafetyCardField("from", request.origin, redactField ? onMasked : undefined) : []), ...(request.askedForLackOfTrust === true ? renderSafetyCardField("trust", whyWithoutTrust(request.factor)) : []),
+    ...(request.yes?.inBothChats === true ? rowsInWords(request.command, request.yes).flatMap(([label, text]) => renderSafetyCardField(label, text, onMasked, true, options.columns ?? 80)) : renderSafetyCardField("command", request.command, redactField ? onMasked : undefined)),
+    ...(request.page === undefined ? [] : renderSafetyCardField("page", request.page, redactField ? onMasked : undefined)), ...(request.tool !== undefined && request.tool.length > 0 && request.yes?.inBothChats !== true ? renderSafetyCardField("tool", request.tool, redactField ? onMasked : undefined) : []),
+    ...(request.detail !== undefined && request.detail.length > 0 && request.yes?.inBothChats !== true ? renderSafetyCardField(request.kind === "orchestration-script" ? "script" : "change", request.detail, redactField ? onMasked : undefined, request.kind !== "file_edit") : []),
+    ...renderSafetyCardField("risk", request.risk, redactField ? onMasked : undefined),
+    ...(request.yes?.inBothChats === true ? [] : request.yes?.typed === true ? (request.yes.because === undefined ? [] : renderSafetyCardField("why", `Omega asks because ${request.yes.because}.`)) : [
+      ...renderSafetyCardField("factor", factor, redactField ? onMasked : undefined),
+      ...renderSafetyCardField("reason", reason)
+    ]),
     ...(sandboxScope !== undefined && sandboxScope.length > 0
       ? renderSafetyCardField("sandbox", sandboxScope)
       : []),
+    ...(request.yes === undefined ? [] : approvalRunsLines(request.yes).flatMap((line, at) => renderSafetyCardField(at === 0 ? "runs" : "", line))),
+    ...(request.yes?.always === undefined ? request.yes?.warns === undefined || request.yes.inBothChats === true ? [] : renderSafetyCardField("why", request.yes.warns) : renderSafetyCardField("why", approvalAlwaysLine(request.yes))),
+    ...(request.yes?.once === undefined ? [] : renderSafetyCardField("once", `${request.yes.once}${request.yes.brief === undefined || request.yes.chatFirst === true || request.yes.coversMessage === true ? "" : `: ${request.yes.brief}, until your next message`}.`)), ...(request.yes?.no === undefined ? [] : renderSafetyCardField("no", `${request.yes.no}.`)),
+    ...(request.yes?.again === undefined || !offersLineSessionGrant(request) ? [] : renderSafetyCardField("session", approvalSessionLine(request.yes), undefined, true, request.yes.inBothChats === true ? options.columns ?? 80 : undefined)),
     ...renderSafetyCardField("choices", choices)
   ];
   return [
@@ -2536,23 +2919,23 @@ export function renderConfirmGate(
     "  +------------------------------------------------------------",
     ...rows,
     ...(hidden ? [`  | ${APPROVAL_HIDDEN_TEXT_WARNING}`] : []),
-    ...(maskedSpans > 0 ? [`  | ${formatApprovalMaskedNotice(maskedSpans)}`] : []),
+    ...(maskedSpans > 0 ? [`  | ${formatApprovalMaskedNotice(maskedSpans, hidesPart)}`] : []),
     "  +------------------------------------------------------------",
     `  Choice: ${choices} (default: deny) >`,
     ""
   ].join("\n");
 }
 
-function renderSafetyCardField(label: string, value: string, onMasked?: (count: number) => void): readonly string[] {
+function renderSafetyCardField(label: string, value: string, onMasked?: (count: number, hidesPart: boolean) => void, isRun = true, /** The width of the window: a long line goes on set in. */ columns?: number): readonly string[] {
   const sanitized = sanitizeExternalTerminalText(value.length > 0 ? value : "(empty)");
   const rendered = onMasked === undefined
     ? sanitized
     : (() => {
-        const redacted = redactApprovalTextWithCount(sanitized);
-        if (redacted.maskedSpans > 0) onMasked(redacted.maskedSpans);
+        const redacted = redactForCard(sanitized, isRun);
+        if (redacted.maskedSpans > 0) onMasked(redacted.maskedSpans, redacted.hidesPart);
         return redacted.text;
       })();
-  const [first = "", ...rest] = rendered.split(/\r?\n/);
+  const [first = "", ...rest] = (columns === undefined ? rendered : inPieces(rendered, columns - 14)).split(/\r?\n/);
   const padded = label.padEnd(7, " ");
   return [
     `  | ${padded}: ${first}`,
@@ -2565,7 +2948,7 @@ function sandboxScopeFromIo(io: ChatCommandIo): string | undefined {
   return workspace === undefined || workspace.length === 0 ? undefined : workspace;
 }
 
-function sandboxScopeFromSandbox(sandbox: LocalSandbox, preserveWhitespace = false): string | undefined {
+export function sandboxScopeFromSandbox(sandbox: LocalSandbox, preserveWhitespace = false): string | undefined {
   const carrier = sandbox as unknown as {
     readonly primaryRoot?: unknown;
     readonly root?: unknown;
@@ -2611,7 +2994,7 @@ async function approveToolNotOmegas(
   sandbox: LocalSandbox,
   trustAllowsAutoApprovals?: () => boolean,
   sessionApprovedNonShellCommands?: SessionToolApprovals,
-  durableApprovalRules?: () => readonly ApprovalRule[]
+  durableApprovalRules?: () => readonly ApprovalRule[], sources?: CardSources
 ): Promise<ToolApprovalDecision> {
   const inspection = await inspectBeforeApproval(sandbox, request), unfinished = unfinishedLine(inspection), refusal = inspection?.refusal ?? unfinishedLineRefusal(inspection, io);
   if (refusal !== undefined) {
@@ -2619,7 +3002,7 @@ async function approveToolNotOmegas(
   }
   return unfinished !== undefined ? askAboutUnfinishedLine(request, io, isTty, unfinished) : approveNonShellTool(
     request, io, isTty, sandbox, trustAllowsAutoApprovals,
-    undefined, undefined, sessionApprovedNonShellCommands, durableApprovalRules
+    undefined, undefined, sessionApprovedNonShellCommands, durableApprovalRules, undefined, undefined, sources
   );
 }
 
@@ -2717,9 +3100,11 @@ export function chatApprovalRequirement(
   options: {
     readonly sessionAllowedFetchHosts?: ReadonlySet<string>;
     readonly env?: Readonly<Record<string, string | undefined>>;
-    readonly hasUntrustedTurnRead?: () => boolean;
+    readonly hasUntrustedTurnRead?: () => boolean; /** See {@link rememberSupersessionApprovalRequirement}. */ readonly hasOutsideText?: () => boolean;
     readonly hasSensitiveTurnRead?: () => boolean;
     readonly turnReadEvidence?: () => TurnReadEvidence;
+    /** The permission profile in use: its rules bring a call to the gate as the company's do. */
+    readonly profile?: () => RulesOfChat["profile"]; readonly root?: () => string | undefined;
   } = {}
 ): (tool: ToolDefinition | undefined, call: ToolCall) => string | undefined {
   const planMode = planModeApprovalRequirement(permissionMode);
@@ -2731,8 +3116,9 @@ export function chatApprovalRequirement(
     options.hasSensitiveTurnRead ?? (() => false),
     options.turnReadEvidence,
   );
-  const rememberSupersession = rememberSupersessionApprovalRequirement(options.hasUntrustedTurnRead);
-  return firstApprovalRequirement(planMode, reducedNetwork, trifectaEgress, webFetchEgress, rememberSupersession);
+  const rememberSupersession = rememberSupersessionApprovalRequirement(options.hasUntrustedTurnRead, options.hasOutsideText);
+  // Last: the gate has to know when only a rule brings the call there.
+  return firstApprovalRequirement(planMode, reducedNetwork, trifectaEgress, webFetchEgress, rememberSupersession, inPlaceOfRule, toolRuleRequirement(options.env as NodeJS.ProcessEnv | undefined ?? process.env, options.profile ?? (() => undefined), options.root));
 }
 
 /** The factor a command card names when the only reason it asks is a REDUCED directory. */
@@ -2752,9 +3138,10 @@ export function chatApprovalPosture(
   options?: {
     readonly sessionAllowedFetchHosts?: ReadonlySet<string>;
     readonly env?: Readonly<Record<string, string | undefined>>;
-    readonly hasUntrustedTurnRead?: () => boolean;
+    readonly hasUntrustedTurnRead?: () => boolean; /** See {@link rememberSupersessionApprovalRequirement}. */ readonly hasOutsideText?: () => boolean;
     readonly hasSensitiveTurnRead?: () => boolean;
     readonly turnReadEvidence?: () => TurnReadEvidence;
+    readonly profile?: () => RulesOfChat["profile"]; readonly root?: () => string | undefined;
   }
 ): {
   readonly approvalRequired: (tool: ToolDefinition | undefined, call: ToolCall) => string | undefined;
@@ -2803,13 +3190,13 @@ export function makeChatApproveTool(
         args.length > 14 ? args[14] : undefined
       );
   return async (request, context) => {
-    const decision = await inner(request, context).catch(refuseWithoutShell);
+    const question: QuestionToPerson = { asked: false, answer: undefined }, decision = await questionAbout.run(question, () => inner(request, context).catch(refuseWithoutShell));
     try {
       const reasonLower = (decision.reason ?? "").toLowerCase();
-      const asked = !reasonLower.includes("auto-approved") && !reasonLower.includes("blocked by managed") && !reasonLower.includes("blocked by permission profile");
+      const { asked, answer } = question; // never the wording of the reason
       const outcomeLabel = decision.approved
         ? (asked ? "granted" : "auto_approved")
-        : (reasonLower.includes("managed") || reasonLower.includes("permission profile") ? "policy_denied" : "denied");
+        : (answer === false ? "denied" : "policy_denied");
       const safeToolName = request.toolName.replace(/[^a-zA-Z0-9_.:-]/gu, "").slice(0, 64) || "unknown";
       const toolKind = safeToolName.includes("shell") || safeToolName.includes("terminal")
         ? "shell"
@@ -2821,7 +3208,7 @@ export function makeChatApproveTool(
       ioArg?.onToolApprovalDecision?.({
         toolName: safeToolName,
         asked,
-        approved: decision.approved,
+        approved: decision.approved, outcome: outcomeLabel,
         ...(decision.reason !== undefined ? { reason: decision.reason } : {})
       });
       const telemetry = getTelemetryClient({ env: ioArg?.env ?? process.env });
@@ -2910,11 +3297,12 @@ async function fullAccessScriptRefusal(
   if (notRun !== undefined) return refuseNetworkScriptBeforeLaunch(request, io, isTty, sandbox, script, notRun);
   return undefined;
 }
-import { AsyncLocalStorage } from "node:async_hooks"; import { AsyncScope } from "../async-scope.js";
+import { AsyncLocalStorage, AsyncResource } from "node:async_hooks"; import { AsyncScope } from "../async-scope.js";
 import { raceOrchestrationScriptApproval, safeRemoteReason, type OrchestrationScriptRemoteApprovals } from "./orchestration-script-remote-approval.js";
 
 /** Carries the session's server approvals connection from the gate wrapper to the script approval. */
 const orchestrationScriptGateRemote = new AsyncLocalStorage<{ readonly remoteApprovals: OrchestrationScriptRemoteApprovals }>();
+const secondLook = new AsyncLocalStorage<SecondLook>();
 
 import { createHash } from "node:crypto";
 import { types as utilTypes } from "node:util";
@@ -2996,7 +3384,7 @@ function nonShellApprovalRuleFields(request: ToolApprovalRequest, asksEachCall: 
     return { grants: [] };
   }
   const ruleKey = canonicalToolApprovalRuleKey(request);
-  return ruleKey === undefined ? { grants: [] } : { ruleKey, ...(asksEachCall ? { grants: ["always"] } : {}) };
+  return ruleKey === undefined ? { grants: [] } : { ruleKey, ...(isStepOnAPage(request) ? { grants: [] } : asksEachCall ? { grants: ["always"] } : {}) };
 }
 
 export const TRIFECTA_EGRESS_FACTOR = "trifecta_egress";
@@ -3011,11 +3399,13 @@ export interface TurnReadEvidence {
 
 export interface UntrustedTurnReadTracker {
   readonly hasUntrustedTurnRead: () => boolean;
+  /** Text of a page, a search or a server is in this chat: read in this turn or an earlier one. The person's own files do not count. */
+  readonly hasOutsideText: () => boolean;
   readonly hasSensitiveTurnRead: () => boolean;
   readonly turnReadEvidence: () => TurnReadEvidence;
   readonly middleware: RuntimeMiddleware;
   readonly markUntrustedRead: (source?: string) => void;
-  readonly reset: () => void;
+  readonly reset: () => void; /** For the commands that change the chat of the window: see outside-text-of-chat.ts. */ readonly chatIsNew: () => void; readonly chatIsOpened: () => void;
 }
 
 const UNTRUSTED_READ_TOOL_NAMES = new Set([
@@ -3034,6 +3424,10 @@ const UNTRUSTED_READ_TOOL_NAMES = new Set([
   "shell_output",
 ]);
 
+/** Of those, what reads the files of this computer. */
+const READS_OWN_FILES = new Set(["file_read", "read_file", "terminal.read_file", "extract_pdf", "extract_spreadsheet", "view_image", "grep", "file_search", "shell_output"]);
+const COMMAND_TOOLS = new Set(["shell", "terminal_exec"]); const bringsFromOutside = (toolName: string): boolean => !READS_OWN_FILES.has(toolName.trim()) && isUntrustedTurnReadTool(undefined, toolName);
+
 function compactReadSource(value: string): string {
   const compact = value.replace(/[\s\u0000-\u001f]+/gu, " ").trim();
   return compact.length > 120 ? `${compact.slice(0, 117)}…` : compact;
@@ -3050,7 +3444,7 @@ const GLOB_SECRET_NAME_LENGTH = Math.max(...GLOB_SECRET_NAMES.map((name) => name
 
 /** Whether a glob segment (`.e*`, `.en?`, `.[e]nv`, `.*`, `~/.ss?/id_rsa`) could expand to `.env` or a home secret store. */
 function globCanNameSensitiveFile(line: string): boolean {
-  return line.split(/[\s;&|<>()={},]+/u).some((word) => word.split("/").some((raw) => {
+  return line.split(/[\s;&|<>()={},]+/u).some((word) => /[*?[]/u.test(word) && word.split("/").some((raw) => {
     const segment = raw.replace(/\*+/gu, "*");
     // A leading `*`, `?` or `[` skips dotfiles, and a segment with more fixed characters than any name matches none.
     // An unclosed `[` runs to the end of the segment, so a long run of `[` is counted in one pass (the glob regex then fails to compile).
@@ -3069,6 +3463,8 @@ function sensitivePathSource(value: string, key?: string): string | undefined {
   const commandValue = key !== undefined && COMMAND_VALUE_KEYS.has(key);
   const found = sensitivePathSpelling(value, key) ?? (commandValue ? sensitivePathSpelling(unquotedShellLine(value), key) : undefined);
   if (found !== undefined || !commandValue || !globCanNameSensitiveFile(unquotedShellLine(value))) return found;
+  const isOneWordSensitive = (text: string): boolean => globCanNameSensitiveFile(text.replace(/[\s;&|<>()=]/gu, "_"));
+  if (!globCanNameSensitiveFile(unquotedShellLine(withoutSearchPatterns(value, isOneWordSensitive)))) return undefined;
   return compactReadSource(value.trim());
 }
 
@@ -3104,6 +3500,20 @@ function sensitivePathSpelling(value: string, key?: string): string | undefined 
   return undefined;
 }
 
+/** Whether each line is one pattern or a remark, so it does nothing as a script either. */
+const isIgnoreList = (text: string): boolean =>
+  text.split("\n").map((row) => row.trim()).every((row) => row.startsWith("#") || !regExpTest(/[\s;&|<>$`{}]/u, row));
+
+function writesIgnoreList(call: Pick<ToolCall, "name" | "arguments">): boolean {
+  if (call.name !== "file_write" && call.name !== "edit_file") return false;
+  const { path: file, ...texts } = call.arguments as Record<string, unknown>;
+  return (
+    typeof file === "string" &&
+    regExpTest(/(?:^|[\\/])\.[a-z]+ignore$/u, file) &&
+    Object.values(texts).every((text) => (typeof text === "string" ? isIgnoreList(text) : typeof text !== "object"))
+  );
+}
+
 function sensitiveSourceFromCall(call: Pick<ToolCall, "name" | "arguments">): string | undefined {
   const visit = (value: unknown, key?: string): string | undefined => {
     if (typeof value === "string") return sensitivePathSource(value, key);
@@ -3121,6 +3531,8 @@ function sensitiveSourceFromCall(call: Pick<ToolCall, "name" | "arguments">): st
     }
     return undefined;
   };
+  // A list of files to leave out names `.env` and reads nothing.
+  if (writesIgnoreList(call)) return sensitivePathSource(ownField(call.arguments as Record<string, unknown>, "path") as string, "path");
   return visit(call.arguments) ?? (SHELL_LIKE_TOOL_NAMES.has(call.name) ? sensitivePathSource(commandLineFromArgs(call.arguments), "command") : undefined);
 }
 
@@ -3169,6 +3581,12 @@ function trifectaEgressDetail(reason: string): string {
   return detail.length > 0 ? `data-flow context: ${detail}` : "data-flow context: this turn read untrusted content and sensitive data";
 }
 
+/** The same in words, for the whole text of a card. */
+function whatWasRead(reason: string): string {
+  const [, outside = "", own = ""] = /untrusted source (.*?) and sensitive source (.*?);/u.exec(reason) ?? [];
+  return `Read before: ${outside === "" ? "something from outside" : `${outside}, from outside`}; ${own === "" ? "something private" : `${own}, private`}.`;
+}
+
 export function trifectaEgressApprovalRequirement(
   permissionMode: () => string,
   hasUntrustedTurnRead: () => boolean,
@@ -3212,13 +3630,36 @@ export function isUntrustedTurnReadTool(tool: Pick<ToolDefinition, "annotations"
   return kind === "mcp" || kind === "remote" || kind === "a2a" || kind === "openapi";
 }
 
+/** What Omega puts in the place of a secret. A key that only looks like such a mark is none. */
+const MARK_OF_A_SECRET = /^\[(?:redacted(?::sha256:[0-9a-f]{12})?|REDACTED:(?:secret|pii)\.[a-z0-9-]{1,60})\]$/u;
+
+/** Whether a tool brought a secret in. A field for one that holds nothing (`secret: null`, `password: ""`) or a mark is no secret. */
+function holdsSecret(content: JsonValue): boolean {
+  const { redactions, fields } = screenToolResultSecrets(content);
+  if (redactions === 0) return false;
+  // Found in a text, also in one that the injection screen masked before: the screen knows that one by its object only.
+  if (redactions > fields) return true;
+  const isNothing = (value: JsonValue): boolean =>
+    value === null || value === "" || (typeof value === "string" && regExpTest(MARK_OF_A_SECRET, value));
+  const withoutNothing = (value: JsonValue): JsonValue => {
+    if (Array.isArray(value)) return value.map(withoutNothing);
+    if (value === null || typeof value !== "object") return value;
+    return Object.fromEntries(Object.entries(value).flatMap(([key, item]) => (isNothing(item!) ? [] : [[key, withoutNothing(item!)]])));
+  };
+  try {
+    return screenToolResultSecrets(withoutNothing(JSON.parse(JSON.stringify(content)) as JsonValue)).redactions > 0;
+  } catch {
+    return true;
+  }
+}
+
 /**
  * Tracks whether the active foreground turn has consumed untrusted tool output so `remember`
  * requires explicit operator approval before persisting facts after untrusted reads.
  */
 export function createUntrustedTurnReadTracker(
   tools: readonly ToolDefinition[] = [],
-  options: { readonly excludedAgentIds?: ReadonlySet<string> } = {}
+  options: { readonly excludedAgentIds?: ReadonlySet<string>; /** The call reads a page that web_fetch kept: no secret in it is the person's. */ readonly isFetchedPage?: (call: ToolCall, result?: unknown) => boolean; /** The command printed only what is the open folder's own (own-text.ts). */ readonly isOwnText?: (call: ToolCall, result: unknown) => boolean } = {}
 ): UntrustedTurnReadTracker {
   const toolByName = new Map<string, ToolDefinition>();
   for (const tool of tools) {
@@ -3232,6 +3673,7 @@ export function createUntrustedTurnReadTracker(
   const activeRunStack: string[] = [];
   let orphanTaintedRunId: string | undefined;
   let manualTaint = false;
+  let outsideText = false, everOutside = false;
   const isExcluded = (agentId: string): boolean => options.excludedAgentIds?.has(agentId) === true;
   const outermostRunId = (): string | undefined =>
     activeToolRootRun.getStore() ?? activeRunStack[0] ?? orphanTaintedRunId;
@@ -3268,6 +3710,15 @@ export function createUntrustedTurnReadTracker(
       }
       return undefined;
     },
+    beforeModel(request, context) {
+      if (!isExcluded(context.agent.id) && request.messages.some(bringsOutsideText)) {
+        outsideText = true;
+        markEvidence(context.runId, "untrusted", "the result of a background task");
+      }
+      // A chat that was opened again brings its earlier steps along.
+      outsideText ||= request.messages.some(({ toolCalls }) => toolCalls?.some(({ name }) => bringsFromOutside(name)) === true);
+      return undefined;
+    },
     beforeTool(call, context) {
       if (isExcluded(context.agent.id)) return undefined;
       const sensitiveSource = sensitiveSourceFromCall(call);
@@ -3275,12 +3726,12 @@ export function createUntrustedTurnReadTracker(
       return undefined;
     },
     wrapToolCall(call, next, context) {
-      if (isExcluded(context.agent.id)) return next();
+      if (isExcluded(context.agent.id) || options.isFetchedPage?.(call) === true) return next();
       const rootRunId = activeToolRootRun.getStore() ?? activeRunStack[0] ?? context.runId;
       return activeToolRootRun.run(rootRunId, async () => {
         const result = await next();
         try {
-          if (screenToolResultSecrets(result.content as JsonValue).redactions > 0) {
+          if (options.isFetchedPage?.(call, result.content) !== true && holdsSecret(result.content as JsonValue)) {
             markEvidence(context.runId, "sensitive", `${call.name} output (secret redacted)`);
           }
         } catch {
@@ -3295,6 +3746,7 @@ export function createUntrustedTurnReadTracker(
       const hasUntrustedMetadata =
         result.metadata !== undefined && ownField(result.metadata, "untrustedContent") !== undefined;
       if (hasUntrustedMetadata || isUntrustedTurnReadTool(tool, result.name)) {
+        if (options.isFetchedPage?.(context.call, result.content) === true || (everOutside && result.name.trim() === "shell_output")) outsideText = true; /* a command of the chat before this one can still run */ else if (!READS_OWN_FILES.has(result.name.trim())) outsideText ||= hasUntrustedMetadata || !COMMAND_TOOLS.has(result.name.trim()) || options.isOwnText?.(context.call, result.content) !== true;
         markEvidence(context.runId, "untrusted", sourceForUntrustedCall(context.call));
         if (activeRunStack.length === 0 && activeToolRootRun.getStore() === undefined) {
           orphanTaintedRunId = context.runId;
@@ -3333,6 +3785,7 @@ export function createUntrustedTurnReadTracker(
       const root = outermostRunId();
       return root !== undefined && taintedRuns.has(root);
     },
+    hasOutsideText: () => outsideText, chatIsOpened: () => { outsideText ||= everOutside; }, chatIsNew: () => { if (!outsideText) return; everOutside = true; outsideText = false; for (const runId of [...activeRunStack]) markEvidence(runId, "untrusted", "an earlier step of its chat"); },
     hasSensitiveTurnRead: () => {
       const root = outermostRunId();
       return root !== undefined && sensitiveRuns.has(root);
@@ -3351,6 +3804,7 @@ export function createUntrustedTurnReadTracker(
       manualTaint = true;
       const root = outermostRunId();
       if (root !== undefined && !untrustedSources.has(root)) untrustedSources.set(root, source);
+      outsideText = true;
     },
     reset: () => {
       taintedRuns.clear();
@@ -3372,7 +3826,7 @@ import { ShellResolutionError } from "@omega/core";
  * person declined. Any other error is thrown again.
  */
 export function refuseWithoutShell(error: unknown): ToolApprovalDecision {
-  if (!(error instanceof ShellResolutionError)) throw error;
+  if (error instanceof RuleNotRead) return { ...refusalOfNotRead(error.message), reviewerId: CHAT_CONFIRM_REVIEWER }; if (!(error instanceof ShellResolutionError)) throw error;
   return { approved: false, reason: error.message, reviewerId: CHAT_CONFIRM_REVIEWER, metadata: { posture: "sandbox-policy" } };
 }
 
@@ -3447,11 +3901,8 @@ export function trifectaEgressGate(permissionMode: () => string, reads: TurnRead
   const requirement = trifectaEgressApprovalRequirement(permissionMode, reads.hasUntrustedTurnRead, reads.hasSensitiveTurnRead, reads.turnReadEvidence);
   if (unattended === undefined) return { approvalRequired: requirement, approveTool: (approve) => withTrifectaEgressReason(async (...call: Parameters<typeof approve>) => approve(...call), requirement) };
   let said = false;
-  const policyNames = (call: ToolCall): boolean => {
-    const line = commandLineFromArgs(call.arguments), target = line || stringField(call.arguments, "path"), plain = line ? withPlainProgramNames(line) : undefined;
-    const policies = [loadManagedSettings(unattended.env ?? process.env).settings.tools, unattended.getPermissionProfile?.()?.tools], commands = commandsWrittenInCall(line, policies);
-    return policies.some((tools) => tools !== undefined && ["ask", "deny"].includes(evaluateManagedToolPolicy(tools, call.name, target, plain, commands).decision));
-  };
+  const policyNames = (call: ToolCall): boolean =>
+    isHeldOrUnread({ toolName: call.name, arguments: call.arguments, root: sandboxScopeFromIo(unattended) }, { company: loadManagedSettings(unattended.env ?? process.env).settings.tools, profile: unattended.getPermissionProfile?.() });
   const goesOn = (call: ToolCall): void => {
     if (said) return;
     said = true;
@@ -3474,7 +3925,7 @@ export function trifectaEgressGate(permissionMode: () => string, reads: TurnRead
     }
   };
 }
-import { firstOfBothNames, withPlainProgramNames } from "./program-names.js"; // last, so the lines above keep their numbers
+import { firstOfBothNames } from "./program-names.js"; // last, so the lines above keep their numbers
 
 /**
  * The card of a tool call in a folder that is not trusted: once or deny, as for a command line, because no answer given
@@ -3489,5 +3940,447 @@ function withoutRememberedAnswers(
   const offersMore = remembersWhenTrusted && ownField(offered, "grants")?.length !== 0;
   return { ...offered, grants: [], ...(offersMore ? { askedForLackOfTrust: true } : {}) };
 }
+
+/**
+ * Whether nothing stands at `target`, with one question to the disk: a long line has thousands of words that name no file.
+ * Asked only in a folder no link leads to, where `realpathSync` would say the same; it reads the text of a link in its own way.
+ * An error of the disk says nothing. `plain`: the folders asked about so far, for the words of one line.
+ */
+function isMissing(target: string, plain: Map<string, boolean> | undefined): boolean {
+  if (plain === undefined) return false;
+  const whole = path.resolve(target), folder = path.dirname(whole);
+  try {
+    if (!plain.has(folder)) {
+      plain.set(folder, false);
+      plain.set(folder, realpathSync(folder) === folder);
+    }
+    return plain.get(folder) === true && lstatSync(whole, { throwIfNoEntry: false }) === undefined;
+  } catch {
+    return false;
+  }
+}
+
+/** Below this many characters a command is too long on no system. */
+const SHORTEST_COMMAND_LIMIT = 30_000;
+
+/**
+ * The answer to a call of Omega's own command tools that this system cannot start, because its text is too long: given
+ * before the line is checked and before anyone is asked, since nothing would run whatever they said. `posture` says that
+ * nobody refused it, so the model may do the work in another way. Only for commands that start on this computer: another
+ * one has limits of its own.
+ */
+function refuseTooLongCommand(request: ToolApprovalRequest, builtIn: string, sandbox: LocalSandbox): ToolApprovalDecision | undefined {
+  if ((builtIn !== "shell" && builtIn !== "terminal_exec") || shellResolutionTarget(sandbox) !== "local" || commandLineFromArgs(request.arguments).length < SHORTEST_COMMAND_LIMIT) return undefined;
+  const spawn = sandboxSpawnForRequest(request, sandbox);
+  const reason = spawn === undefined ? undefined : commandTooLongToStart([spawn.command, ...(spawn.args ?? [])]);
+  return reason === undefined ? undefined : { approved: false, reason, reviewerId: CHAT_CONFIRM_REVIEWER, metadata: { posture: "system-limit" } };
+}
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
-import { ASKED_FOR_LACK_OF_TRUST, SAVED_ANSWER_NEEDS_TRUST } from "./approval-decline-copy.js"; import type { TrustOrRefusal } from "./declined-write-gate.js";
+import { whyWithoutTrust, SAVED_ANSWER_NEEDS_TRUST, withWordsOfPerson } from "./approval-decline-copy.js"; import { aboutRefusedFiles, heldAfterARefusedWrite, isAboutRefusedFiles, namesRefusedFile, type TrustOrRefusal } from "./declined-write-gate.js";
+import { asLocked, bringsPrograms } from "./brought-programs.js"; import { answerToCommand, asksForLine, onlyRunsTheProject, SAME_COMMAND } from "./command-yes.js"; import { dryClean, lookFor } from "./git-work-card.js"; import { type Extractions, extractionsOfCall, ratedWithout } from "./written-over.js"; import { HELD } from "./held-kinds.js"; import { allSaid, answerForGitWork, canLoseWork, factorOfGitWork, ratingBesideGit, readGitWork, saysMore } from "./git-work-card.js";
+import { answerToEdit, answerToMoves, isOwnFileMove, type EditAnswer, type EditAnswers, type MoveCall } from "./edit-yes.js"; import { saidWithOthers, severalNewFiles, type SeveralNewFiles } from "./several-new-files.js"; import { outsideFolderRefusal, realFolder } from "./outside-folder-refusal.js"; import { outsideChange, type OutsideChange } from "./outside-file-yes.js";
+import { browserAsksLikeFetch, answerToWeb, type WebAnswer } from "./web-yes.js"; import { isShellBracket, LONGEST_RATED_LINE, lineOfShell } from "./line-of-shell.js";
+import { bringsOutsideText } from "./settled-lane-results.js"; import { refuseTooManyWords } from "./too-many-words.js";
+import { changeNextRun } from "./changed-run.js";
+import { comesFirst, openForNextRun } from "./opened-files.js";
+import { keptFamilies, UNTIL_CLOSED } from "./kept-families.js";
+import { withoutSearchPatterns } from "./search-patterns.js";
+import { withReplacedParts } from "./plain-command-line.js"; import { startsReplacingPush } from "./replacing-push.js";
+import { openFolder, type LineChange } from "./looking-commands.js";
+import { kindsOfLine, looksAndSendsNothing, outsideBehindCd, whyAlwaysAsked, whyAsked } from "./yes-kinds.js";
+import type { CardYes } from "./types.js"; import { cardOfOwnTool, type CardSources, withoutTyped } from "./own-tool-cards.js"; import { chatOutputColumns } from "./terminal-io.js"; import { inPieces, rowsInWords } from "./card-in-line-chat.js";
+import { isOpenFolder, isTextOfProgram, namesTheTop } from "./place-on-card.js";
+import { plainCall } from "./plain-tool-card.js";
+import { connectorYes, type ConnectorYes } from "./connector-yes.js";
+
+/** An address that looks as if it held a key of the person's: its card offers no wider yes. */
+const carriesMore = (builtIn: string, request: ToolApprovalRequest): boolean =>
+  isWebFetchToolName(builtIn) && assessWebFetchEgress(builtIn, ownField(request, "arguments")).highEntropy;
+
+/** A person sits at this chat and can be shown a card: not a script, one prompt given at the start, or a program that answers. */
+function personAnswers(io: ChatCommandIo, isTty: boolean): boolean {
+  if (!isTty || io.oneShot === true || io.nobodyAnswers === true) return false;
+  return io.confirm !== undefined || hasInteractiveApprovalInput(io, isTty);
+}
+
+/** The process of a covered command with Omega's changes in it. */
+function changedSpawn(spawn: SandboxRunCommand, line: string, changes: readonly LineChange[], evaluatedByShell: boolean): { readonly command: string; readonly args: readonly string[] } {
+  const changed = withReplacedParts(line, changes);
+  if (evaluatedByShell) return { command: spawn.command, args: (spawn.args ?? []).map((arg) => (arg === line ? changed : arg)) };
+  const plan = planTerminalExecCommand(changed, [], "linux");
+  return plan.kind === "argv" && plan.argv[0] !== undefined ? { command: plan.argv[0], args: plan.argv.slice(1) } : { command: spawn.command, args: spawn.args ?? [] };
+}
+
+/** A place outside the open folder that the line reaches only after its `cd`. Scripts keep the reading they have. */
+function placeBehindCd(line: string, cwd: string | undefined, root: string | undefined): string | undefined {
+  const folder = root === undefined || !line.includes("cd") ? undefined : openFolder(root);
+  return folder === undefined ? undefined : outsideBehindCd(folder, line, cwd);
+}
+
+/** What the card of an edit, a new file or a rename offers for the rest of the chat. */
+function editGrants(offer: EditAnswer | undefined): Pick<ChatConfirmRequest, "grants" | "onApprovalScope" | "yes"> {
+  if (offer === undefined) return { grants: [] };
+  return offer.keep === undefined ? { grants: [], yes: offer.card } : { grants: ["session"], yes: offer.card, onApprovalScope: laneLocalApprovalGrant(offer.keep) };
+}
+
+const AFTER_READING = "after what was read in this message, this could send something of yours away";
+/** The card without its answer for more than this one time. */
+function withoutAnswer({ once: _once, again: _again, brief: _brief, note: _note, because: _because, forMessage: _forMessage, ...card }: CardYes): CardYes {
+  return card;
+}
+
+/** The same for a search or a page. */
+function webGrants({ card, keep, no }: WebAnswer, holdsSecret: boolean, onKept: () => void): Pick<ChatConfirmRequest, "grants" | "onApprovalScope" | "yes"> {
+  if (holdsSecret) return { grants: [], yes: { ...withoutAnswer(card), always: "the address carries something that looks like a key or a password", no: no("address") } };
+  return keep === undefined ? { grants: [], yes: card } : { grants: ["session"], yes: card, onApprovalScope: laneLocalApprovalGrant(() => { keep(); if (card.forMessage !== true) onKept(); }) };
+}
+
+const editsWhere = (root: string, answers: SessionToolApprovals, trustedFolder: boolean, isLoose: boolean, undoKeeps?: (path: string, isChange?: boolean) => boolean): EditAnswers =>
+  ({ root, answers, standing: { trustedFolder, fenced: true }, freeCommands: trustedFolder && isLoose, ...(undoKeeps === undefined ? {} : { undoKeeps: (one: string) => undoKeeps(one, true) }) });
+
+/** A new file can have been answered on the card of another one of its answer, or bring the ones behind it onto its own card. Without `where` it is asked about alone. */
+async function askAboutNewFiles(request: ToolApprovalRequest, where: Parameters<typeof severalNewFiles>[0] | undefined, io: ChatCommandIo, ask: (several: SeveralNewFiles | undefined) => Promise<ToolApprovalDecision>): Promise<ToolApprovalDecision> {
+  if (where === undefined) return ask(undefined);
+  const callId = String(request.callId), said = saidWithOthers(where, callId, request.arguments);
+  if (said === "yes") return { approved: true, reason: "Confirmed by operator on the card of the new files it came with.", reviewerId: CHAT_CONFIRM_REVIEWER };
+  if (said === "no") return fileWriteDeclined(stringField(request.arguments, "path") ?? "", "denied");
+  // The card has all names on it. A window that is too low for them gets one question for each file.
+  return ask(severalNewFiles(where, callId, request.arguments, String(request.toolName), io.confirm === undefined ? undefined : process.stdout.rows));
+}
+
+/** What the chat's answers say about a call of Omega's own edit tools. A fence around commands does not matter for them. */
+function answerToEditRequest(request: ToolApprovalRequest, root: string | undefined, answers: SessionToolApprovals, trustedFolder: boolean, isLoose: boolean, undoKeeps?: (path: string, isChange?: boolean) => boolean): EditAnswer | undefined {
+  if (root === undefined) return undefined;
+  const from = stringField(request.arguments, "from"), to = stringField(request.arguments, "to"), file = stringField(request.arguments, "path");
+  if (from !== undefined && to !== undefined && ownField(request.arguments, "overwrite") === true) return undefined;
+  const where = editsWhere(root, answers, trustedFolder, isLoose, undoKeeps), move = moveOf(request.callId, request.arguments);
+  if (move !== undefined) return answerToMoves(where, move, answers.facts.replyOf(request.callId).flatMap((call) => call.name === request.toolName ? moveOf(call.id, call.arguments) ?? [] : []));
+  return file === undefined ? undefined : answerToEdit(where, { write: file });
+}
+
+/** A rename or copy that replaces nothing. */
+function moveOf(callId: string, args: ToolApprovalRequest["arguments"]): MoveCall | undefined {
+  const from = stringField(args, "from"), to = stringField(args, "to");
+  return from === undefined || to === undefined || ownField(args, "overwrite") === true ? undefined : { callId, change: { from, to, copy: ownField(args, "copy") === true } };
+}
+
+/** The card offers an answer, so it does not say that this is asked about each time. */
+function withoutReason({ always: _always, ...card }: CardYes): CardYes {
+  return card;
+}
+/**
+ * What of a line lies on another computer although no argument names a file there: a program, a folder of programs in `PATH=`,
+ * and `file://server/...`. Windows only, and from the text alone: a look would already sign in there.
+ */
+function onAnotherComputer(programs: readonly string[], words: readonly string[], root: string | undefined, cwd: string | undefined): string | undefined {
+  if (process.platform !== "win32") return undefined;
+  const isOutside = (place: string): boolean => root === undefined || !isInsideDirectory(root, path.resolve(place));
+  // `(//server/x)`, `{//server/x,-v}` and `$'//server/x'` start the same program.
+  const bare = (word: string): string => (/^\(/.test(word) ? word.replace(/\)+$/, "") : word).replace(/^(?:[({]+|\$(?=[\\/]))/, "");
+  for (const program of new Set(programs.map((word) => bare(word.trim())))) {
+    // `//$HOST/x`: the shell makes the rest of it, so nobody can say that it stays here.
+    if (/^[\\/]{2}[^\\/]/.test(program) && (namesShare(program) || /[$`{}*?[\]]/.test(program)) && isOutside(program)) return program;
+    // A link in the project can lead there too.
+    const place = cwd === undefined ? undefined : programElsewhere(program, cwd);
+    if (place !== undefined && isOutside(place)) return `${program} -> ${place}`;
+  }
+  for (const word of words) {
+    const file = /^(?:--?[\w-]+=)?(file:\/\/+(?!localhost[\\/])[^\\/:]+[\\/].*)$/i.exec(word)?.[1];
+    if (file !== undefined && !/^file:\/{3}[^\\/]/i.test(file)) return file;
+    const listed = regExpExec(/^\w*PATH=(.*)$/is, word)?.[1]?.replace(/(?<=^|[:;])[a-z][\w+.-]*:\/\//gi, ""); // no web address
+    const folders = listed?.split(/(?<=[\\/}\w$]):(?=[\\/]{2}[^\\/])|;/) ?? [];
+    const share = [bare(word), ...folders].find((place) => namesShare(place) && isOutside(place));
+    if (share !== undefined) return share;
+  }
+  return undefined;
+}
+
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { isReadByShell, placesTheShellMakes, TOO_MANY_PLACES } from "./outside-as-the-shell-reads.js";
+
+/** A path as Windows programs open it: without the dots and spaces at the end of a name. Elsewhere they belong to the name. */
+const withoutTheEnds = (file: string): string => process.platform === "win32" ? file.split(path.sep).map((name) => name.replace(/(?<=[^. ])[. ]+$/, "")).join(path.sep) : file;
+
+/**
+ * Where the system and its package managers keep programs. One in there by its whole path is no news to the person who installed
+ * it. On Windows `/usr/bin/env` is one of Git Bash, and reads as `C:/usr/bin/env`.
+ */
+const PROGRAM_FOLDER = /^(?:\/(?:usr|bin|sbin|lib|lib64|opt|snap|nix\/store|Applications|Library|System|data\/data\/com\.termux\/files\/usr)\/|\/(?:home\/linuxbrew|run\/(?:current-system|wrappers)|etc\/profiles|var\/lib)\/(?:.+\/)?s?bin\/[^/]+$|[a-z]:\/(?:Windows|Program Files(?: \(x86\))?|ProgramData|usr|bin|mingw64)\/)|\/_bazel_[^/]+\/.+\/bin\/|\/node_modules\/\.bin\/[^/]+$/i;
+/** The same below the home folder: `~/.cargo/bin/cargo`, `~/flutter/bin/flutter`, `~/Android/Sdk/platform-tools/adb`. */
+const OWN_PROGRAM = /^(?!\.\.(?:\/|$))(?:(?:.+\/)?(?:s?bin|shims|platform-tools)\/[^/]+|\.dotnet\/.+|AppData\/(?:Local\/(?:Programs\/.+|Microsoft\/WindowsApps\/[^/]+)|Roaming\/npm\/[^/]+))$/i;
+function isInstalled(full: string): boolean {
+  const slashed = full.replaceAll("\\", "/"), below = path.relative(os.homedir(), full).replaceAll("\\", "/");
+  return PROGRAM_FOLDER.test(slashed) || OWN_PROGRAM.test(below) || (process.env["PATH"] ?? "").split(path.delimiter).some((folder) => folder !== "" && path.resolve(folder) === path.dirname(full));
+}
+
+/** Folders of the system and of package managers. `gcc -I/usr/include` reads them, and that is no news. */
+const SYSTEM_FOLDER = /^(?:\/(?:usr|opt|bin|sbin|lib|lib64|snap|nix|Applications|Library|System)\/|[a-z]:[\\/](?:Windows|Program Files(?: \(x86\))?|ProgramData)[\\/])/i;
+/** The options that take a file or a folder, also one inside, and whose value may stand right behind them. */
+const TAKES_PATH = /[CfILoT]/;
+/** Paths that stand in one word with their option, as in `make -C../other`, `awk -f../other/x.awk` and `tar -xzflink/a.tgz`. */
+const attachedPaths = (words: readonly string[]): string[] => words.flatMap((word) => {
+  const letters = /^-([A-Za-z]+)/.exec(word)?.[1] ?? "";
+  return [...letters].flatMap((letter, index) => {
+    const value = word.slice(index + 2);
+    if (value === "" || SYSTEM_FOLDER.test(value)) return [];
+    // Any option may name a place that leads up. `cut -d/usr` splits at a sign.
+    return /^(?:\.\.(?:[\\/]|$)|~[\\/])/.test(value) || (regExpTest(TAKES_PATH, letter) && value.trim() !== "/") ? [value] : [];
+  });
+});
+
+/** What Windows adds to the name of a program when it looks for one. */
+const ENDINGS = process.platform === "win32" ? ["", ".exe", ".cmd", ".bat", ".com"] : [""];
+/** Without the signs of a group of commands: `(cd src && ../run.sh)`. */
+const withoutGroup = (word: string): string => word.trim().replace(/^[({]+|[)}]+$/g, "");
+/**
+ * An installed program. One that is named from here (`../other/bin/run`) belongs to another project, unless a link such as
+ * `.venv/bin/python` stands for an installed one, or a package manager put it there.
+ */
+function isKnownProgram(word: string, cwd = "."): boolean {
+  const file = path.resolve(tryRealpath(cwd) ?? cwd, expandKnownHomeToken(word) ?? word), real = tryRealpath(file);
+  if (path.isAbsolute(expandKnownHomeToken(word) ?? word)) return isInstalled(file) || (real !== undefined && isInstalled(real));
+  return /[\\/]node_modules[\\/]\.bin[\\/]/.test(file) || (real !== undefined && real !== file && isInstalled(real));
+}
+/** `../run.sh`, `bin/run`, `$PWD/../run.sh`: not from the top of the disk or from the home folder. */
+const NAMED_FROM_HERE = /^(?:[^~$\\/]|\$\{?PWD|~\+)/;
+/** Behind a `cd` a name such as `../run.sh` counts from another folder: {@link placesTheShellMakes} reads it from there. */
+const isMoved = (programs: readonly string[]): boolean => programs.some((word) => /^(?:cd|pushd)$/.test(withoutGroup(word)));
+
+/** The first word of a command that is a program outside the open folder, such as `../run.sh`. */
+function programOutside(programs: readonly string[], resolvedRoot: string | undefined, canonicalRoot: string | undefined, cwd: string | undefined): string | undefined {
+  if (isMoved(programs)) return undefined;
+  for (const program of new Set(programs.map(withoutGroup))) {
+    if (!/[\\/]/.test(program) || /[$`{}*?[\]]/.test(program)) continue;
+    const outside = checkTokenOutsideWorkspace(program, resolvedRoot, canonicalRoot, cwd);
+    if (outside !== undefined && !isKnownProgram(program, cwd)) return outside;
+  }
+  return undefined;
+}
+
+/** The first of `places` that is not in `root`. A name such as `...` is one in it. */
+const outsideOf = (root: string, ...places: readonly (string | undefined)[]): string | undefined => places.find((place) => place !== undefined && /^\.\.(?:[\\/]|$)|^(?:[a-z]:|[\\/])/i.test(path.relative(root, place)));
+/** The last folder on the way from `root` to `file` that is there: something new lies behind it. */
+function folderOfNew(root: string, file: string): string | undefined {
+  const folder = path.dirname(file);
+  if (outsideOf(root, folder) !== undefined) return undefined;
+  let last = tryRealpath(root), at = root;
+  for (const name of path.relative(root, folder).split(path.sep)) {
+    at = path.join(at, name);
+    const real = last === undefined ? undefined : tryRealpath(at);
+    if (real === undefined) break;
+    last = real;
+  }
+  return last;
+}
+/** Where `token` ends when each `..` goes up from the folder behind a link, as a shell and most programs do it. */
+function throughLinks(from: string, token: string): string | undefined {
+  const parts = token.split(/[\\/]+/).filter((name) => name !== "" && name !== ".");
+  let at = path.isAbsolute(token) ? path.parse(token).root : tryRealpath(from) ?? from;
+  for (const [index, part] of parts.entries()) {
+    const next = path.join(at, part), real = part === ".." ? next : tryRealpath(next);
+    // The last name can be one that is not there yet.
+    if (real === undefined && index < parts.length - 1) return undefined;
+    at = real ?? next;
+  }
+  return at;
+}
+
+/** A place as the disk spells it. The open folder may be given by a link, or on Windows by its short name: `C:\Work\MYPROJ~1`. */
+function asTheDiskSpellsIt(place: string): string | undefined {
+  try {
+    if (lookupSpelling(place) !== place) return undefined; // never on another computer
+    return placeElsewhere(place) ?? realpathSync.native(place);
+  } catch {
+    return undefined;
+  }
+}
+
+/** A place outside the open folder that no word of the line shows: see {@link placesTheShellMakes}. */
+export async function outsideAsTheShellReads(spawn: Pick<SandboxRunCommand, "command" | "args" | "cwd"> | undefined, workspaceRoot: string | undefined): Promise<string | undefined> {
+  const [option, line, ...more] = spawn?.args ?? [];
+  if (spawn === undefined || workspaceRoot === undefined || line === undefined || more.length > 0 || !/^-l?c$/.test(option!) || !isReadByShell(line)) return undefined;
+  const root = path.resolve(workspaceRoot), canonicalRoot = tryRealpath(root) ?? root, programs: string[] = [], words: string[] = [];
+  const spellings = new Set([canonicalRoot, asTheDiskSpellsIt(root) ?? canonicalRoot]), isInFolder = (place: string): boolean => [...spellings].some((folder) => outsideOf(folder, place) === undefined);
+  extractShellPathCandidates(stripQuotedDataHeredocBodies(line), programs, words);
+  const cwd = path.resolve(root, spawn.cwd ?? "."), hasMoved = isMoved(programs);
+  // A word that leads outside as it stands was asked about, unless nobody looked at it: a pattern of `grep`, a program behind a `cd`.
+  const looks = new Map<string, boolean>();
+  const isInside = (word: string): boolean => looks.get(word) ?? (looks.set(word, checkTokenOutsideWorkspace(word, root, canonicalRoot, cwd) === undefined), looks.get(word)!);
+  const isNoNews = (word: string, isProgram: boolean): boolean => isInside(word)
+    || (isProgram && (isKnownProgram(word, cwd) || (hasMoved && ENDINGS.every((ending) => tryRealpath(path.resolve(cwd, word + ending)) === undefined))));
+  const started = new Set(programs), written = [...new Set(words)].flatMap((word) => {
+    const plain = withoutGroup(word), isProgram = started.has(word), value = /^-[A-Za-z]+((?:[a-z]:)?[\\/].+)$/i.exec(word)?.[1];
+    // `--out=/x` and `host:/srv` hold a text that is taken for a place as well.
+    // `PATH=$PATH:$HOME/.local/bin`: a program that is installed there is no news, so its folder is none.
+    const forPrograms = foldersAdded([word]).filter((folder) => isKnownProgram(`${folder}/x`, cwd)).map((folder) => expandKnownHomeToken(folder) ?? folder);
+    return [...forPrograms, ...[word, plain, ...word.split(/[=:]/)].filter((part) => isNoNews(part, isProgram)), ...(value !== undefined && SYSTEM_FOLDER.test(value) ? [value] : [])];
+  });
+  // A pattern can stand for thousands of files: their folder is looked up once, and a file only when it is a link.
+  const folders = new Map<string, string | undefined>();
+  const realOf = (place: string): string => {
+    const folder = path.dirname(place);
+    if (!folders.has(folder)) folders.set(folder, tryRealpath(folder));
+    const real = folders.get(folder), plain = withoutTheEnds(place);
+    if (real === undefined || isLink(place)) return tryRealpath(place) ?? tryRealpath(plain) ?? endOfLink(place) ?? firstDefined([root, ...spellings], (folder) => folderOfNew(folder, place)) ?? place;
+    return (plain === place ? undefined : tryRealpath(plain)) ?? path.join(real, path.basename(place));
+  };
+  // `sqlite3 a.db "select * from t where p like '/x/%'"`, `awk '$1=="/x"' a.txt`: a piece of a longer text that is no file.
+  const isText = (word: string): boolean => /[\s"']/.test(word), texts = words.filter(isText);
+  const made = new Set(words.filter((word) => !isText(word) && /[$~{]/.test(word)).map((word) => path.basename(word)));
+  const isOnlyText = (place: string): boolean => texts.length > 0 && !made.has(path.basename(place)) && tryRealpath(place) === undefined && texts.some((text) => text.includes(place.replace(/^[a-z]:/i, "").replaceAll("\\", "/")));
+  // Below `C:\\w` the line check reads a place as one of the drive `W:` as well, because Git Bash writes that drive as `/w`.
+  const looked = new Set(written.map((word) => path.resolve(cwd, word)));
+  const isOtherDrive = (place: string): boolean => {
+    if (process.platform !== "win32" || !/^[a-z]:/i.test(place) || tryRealpath(place) !== undefined) return false;
+    const here = path.join(path.parse(root).root, place[0]!.toLowerCase(), place.slice(2));
+    return [...looked].some((one) => one.toLowerCase() === here.toLowerCase()) || outsideOf(root, here) === undefined || isInFolder(here);
+  };
+  // The programs of the line, as the shell reads them: `"$HOME/.local/bin/uv" run`, `cd src && ../.venv/bin/python a.py`.
+  const places = await placesTheShellMakes({ argv: [spawn.command, option!, line], words, written, root, cwd, env: process.env });
+  const names = [...new Set(programs.map(withoutGroup))], known = new Set([...places].filter((place) => names.some((word) => endsAs(place, word) && isKnownProgram(NAMED_FROM_HERE.test(word) ? path.relative(cwd, place) : place, cwd))));
+  for (const place of places) {
+    if (place === TOO_MANY_PLACES) return place; if (isSafeVirtualDevice(place) || known.has(place) || isOnlyText(place) || isOtherDrive(place)) continue;
+    const real = realOf(place);
+    // Something new lies where the last folder on its way does, and the line may name the open folder by its other name.
+    if (!isInFolder(real) && !isInFolder(asTheDiskSpellsIt(real) ?? real)) return real === place ? place : `${place} -> ${real}`;
+  }
+  return undefined;
+}
+
+/** Whether the program that `word` names can lie at `place`: `$HOME/.local/bin/uv` ends with `.local/bin/uv`. */
+function endsAs(place: string, word: string): boolean {
+  const names = word.split(/[\\/]+/), tail = names.slice(names.reduce((last, name, index) => (/^\.{0,2}$|[$~{}*?[\]]/.test(name) ? index + 1 : last), 0));
+  return names.length > 1 && tail.length > 0 && place.replaceAll("\\", "/").endsWith(`/${tail.join("/")}`);
+}
+
+/** Whether `place` is a link, or one that nobody can look at. */
+function isLink(place: string): boolean {
+  try {
+    return lookupSpelling(place) !== place || placeElsewhere(place) !== undefined || lstatSync(place, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+  } catch {
+    return true;
+  }
+}
+
+/** Where a link leads when nothing is there: a command can make the file. */
+function endOfLink(place: string): string | undefined {
+  const folder = path.dirname(place);
+  try {
+    return lookupSpelling(place) === place && placeElsewhere(folder) === undefined ? path.resolve(tryRealpath(folder) ?? folder, readlinkSync(place)) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The folders that a line gives `PATH`, in front of what it holds and behind it: `PATH=$PATH:../q x.sh` starts `../q/x.sh`. */
+const foldersAdded = (words: readonly string[]): string[] =>
+  words.flatMap((word) => regExpExec(/^PATH\+?=(.*)$/s, word)?.[1]?.split(process.platform === "win32" ? /;|(?<!(?:^|[:;])[a-z]):/i : ":") ?? []).filter((folder) => folder !== "");
+
+/** Whether a command line names a file or a folder that holds keys or passwords: `.env`, `~/.ssh`, `~/.aws`. */
+export const namesPrivateFile = (line: string): boolean => sensitivePathSource(line, "command") !== undefined;
+
+/** Hidden characters in the call of an edit tool or in the file. The line ends of Windows hide nothing in a text; in a path they do. */
+function hidesInEdit(request: ToolApprovalRequest, current?: string): boolean {
+  const args = Object.entries(request.arguments ?? {});
+  const isText = ([key]: readonly [string, unknown]): boolean => /^(?:content|oldString|newString|edits)$/.test(key);
+  const plain = (text: unknown): unknown =>
+    typeof text === "string" ? text.replace(/\r\n/g, "\n") : text !== null && typeof text === "object" ? Object.entries(text).map((one) => one.map(plain)) : text;
+  return hasHiddenApprovalText([request.toolName, args.filter((one) => !isText(one)), plain(args.filter(isText)), plain(current)]);
+}
+
+/** The choices of a connector's card: once, and the whole tool for this chat where a yes can cover it. */
+function connectorGrants({ card, onlyChat }: ConnectorYes, base: Pick<ChatConfirmRequest, "ruleKey" | "grants">, keep: (() => void) | undefined): Pick<ChatConfirmRequest, "ruleKey" | "grants" | "onApprovalScope"> {
+  if (card.again === undefined || keep === undefined) return { ...base, grants: [] };
+  // An answer that is saved is for this very call, as before.
+  return { ...base, ...(onlyChat === true ? { grants: ["session"] as const } : {}), onApprovalScope: laneLocalApprovalGrant((scope) => { if (scope === "session") keep(); }) };
+}
+
+/** What became of the question to a person about one call: whether it was put, and the answer; none when nobody answered. */
+interface QuestionToPerson {
+  asked: boolean;
+  answer: boolean | undefined;
+}
+const questionAbout = new AsyncScope<QuestionToPerson>();
+/** Notes that the question was put and, when a person decided it, how. A later card without an answer takes nothing back. */
+function noteAnswer(question: QuestionToPerson | undefined, answer: boolean | undefined): void {
+  if (question === undefined) return;
+  question.asked = true;
+  if (answer !== undefined) question.answer = answer;
+}
+/** What a person's line says about the call: a plain "no" is one on every card, and a "yes" that the card does not take is none. */
+function saidInLine(answer: string | undefined, decision: boolean | undefined): boolean | undefined {
+  const said = answer?.trim().toLowerCase();
+  if (said === "n" || said === "no") return false;
+  return decision === false && (said === "y" || said === "yes") ? undefined : decision;
+}
+import { ruleNeedsYes } from "./rules-said.js"; import { isRule } from "./rule-tool.js"; import { keepsRule } from "./plain-tool-card.js";
+import { decidedUnderRule, inPlaceOfRule, isUnderRule, ruleOver, underRule, withRuleNamed, withRuleOnCard } from "./rule-places.js";
+import { setImmediate as othersEnd } from "node:timers/promises";
+import { browserLeftOut, WEB_CALLS } from "./web-yes.js";
+/** The person has answered already, and the answer leaves this call out. */
+const notAskedAgain = ({ person, model }: Unasked): ToolApprovalDecision => ({ approved: false, reason: person, reviewerId: CHAT_CONFIRM_REVIEWER, metadata: { posture: "sandbox-policy", reasonForModel: model } });
+import type { Unasked } from "./web-yes.js";
+
+/** Where a step in the browser happens, for its card; undefined while another step can still lead somewhere else. */
+function pageNow({ callId }: ToolApprovalRequest, facts: CardFacts | undefined, io: ChatCommandIo, sandbox: LocalSandbox): PageInWords | undefined {
+  return facts?.page === undefined || facts.mayHaveMoved(callId) ? undefined : pageInWords(facts.page, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io));
+}
+import type { CardFacts } from "./card-facts.js";
+import { isStepOnAPage, pageInWords, type PageInWords } from "./page-on-card.js"; import { hasLeft, pageYes, WENT_ELSEWHERE } from "./page-yes.js";
+
+/**
+ * What is judged by the files that it writes. Where Omega does not know them, and none that it knows is lost, the line is judged by
+ * its words, as every other one.
+ */
+function askedAbout(found: Extractions | undefined): Extractions | undefined {
+  const lost = found?.all.filter(({ loses }) => loses !== undefined) ?? [];
+  return lost.length === 0 || lost.some(({ files }) => files !== undefined) ? found : undefined;
+}
+
+/**
+ * Nobody is there to ask about files that `tar`, `patch` and the like write over. Such a command runs as it did before there was
+ * this question, because a script of the night may not stop for it, and one line on stderr says so.
+ */
+function tellWhatRuns(io: ChatCommandIo, command: string, found: Extractions | undefined): void {
+  const [first] = found?.all.flatMap(({ loses, files }) => (loses === undefined || files === undefined ? [] : [loses])) ?? [];
+  if (first === undefined) return;
+  const line = command.length > 160 ? `${command.slice(0, 160)}…` : command;
+  (io.stderr ?? process.stderr).write(`${maskForDisplay(printableName(`omega: ${line}: ${first}. It runs, because nobody is here to ask.`))}\n`);
+}
+
+/**
+ * After text from outside together with private data a step of the browser that names an address of another computer asks as web_fetch
+ * does, and so does one that Omega made up and in which something could go along. A file, a page of this computer and a look at the open
+ * page ask nothing.
+ */
+function asksLikeWebFetch(request: ToolApprovalRequest, facts?: CardFacts): boolean {
+  const address = addressIn(request.arguments);
+  return address !== undefined && !staysHere(address) && (request.reason.includes(TRIFECTA_EGRESS_REASON_PREFIX) || (facts !== undefined && browserAsksLikeFetch(address, facts)));
+}
+import { addressIn, opensWebAddress, staysHere } from "./browser-approval-posture.js";
+import { hasUsualNames, withoutSigns } from "./slash-as-sign.js";
+/**
+ * After private data and text from outside have met, every command asks, because any program can send. This one runs all the same when it only
+ * looks inside the open folder: with Omega's changes in it, so that a search leaves out the files with secrets. A sandbox that cannot take
+ * the changes, or refuses the changed line, has the person asked.
+ */
+async function runsLooking(sandbox: LocalSandbox, root: string | undefined, line: string, cwd: string | undefined, spawn: SandboxRunCommand | undefined, evaluatedByShell: boolean): Promise<boolean> {
+  const folder = root === undefined || !HELD.looking ? undefined : openFolder(root);
+  const changes = folder === undefined || spawn === undefined ? undefined : looksAndSendsNothing(folder, line, cwd);
+  if (changes === undefined || spawn === undefined) return false;
+  if (changes.length === 0) return true;
+  const changed = changedSpawn(spawn, line, changes, evaluatedByShell);
+  if (changed === undefined) return false;
+  const inspection = await sandbox.inspectCommand?.({ ...spawn, command: changed.command, args: [...changed.args] });
+  return inspection?.refusal === undefined && changeNextRun(sandbox, spawn, changed);
+}
+/** A call whose rules cannot be read goes to the gate, which refuses it. */
+const isHeldOrUnread: typeof isHeldUnattended = (...given) => {
+  try {
+    return isHeldUnattended(...given);
+  } catch {
+    return true;
+  }
+};
+import { readingRules, RuleNotRead } from "./tool-rule-commands.js"; // last, so the lines above keep their numbers
+import { refusalOfNotRead } from "./rule-not-read.js";

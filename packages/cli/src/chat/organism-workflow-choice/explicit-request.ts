@@ -1,9 +1,10 @@
+import { regExpReplace, regExpReplacer } from "../../own-fields.js";
 import { hasAny } from "./patterns.js";
 
 /**
- * An explicit request is the user asking for Omega's orchestration machinery by name. In the default
- * `/workflow auto` route it is the ONLY way a chat turn reaches the governed task tree, so it must stay
- * narrow. A mention counts when all of these hold:
+ * An explicit request is the user asking for Omega's orchestration machinery by name. In a script on the
+ * default `/workflow auto` route it reaches the governed task tree, so it must stay narrow; where a person
+ * types, the model decides (`modelDecides`). A mention counts when all of these hold:
  *
  * - an orchestration noun sits next to an orchestration verb or preposition ("use the task tree",
  *   "put this in background lanes", "split this across agents", "use the society");
@@ -26,8 +27,9 @@ export type ExplicitOrganismRequestKind = "task_tree" | "team";
 const GAP = String.raw`[^.!?;\n]{0,20}?`;
 /** "the use of", "a run of", "each split": the verb spelled as a noun is not a request. */
 const NOT_A_NOUN = String.raw`(?<!\b(?:the|a|an|its|their|our|his|her|my|your|no|any|each|every|this|that|of)\s+)`;
-const VERB = NOT_A_NOUN +
-  String.raw`\b(?:use(?![- ]cases?\b)|using|run|execute|do|start|launch|spawn|delegate|dispatch|split|distribute|fan\s+out|parallel(?:ize|ise)|engage|create|spin\s+up|kick\s+off|drive)\b`;
+const VERB_WORD = String.raw`(?:use(?![- ]cases?\b)|using|run|execute|do|start|launch|spawn|delegate|dispatch|split|distribute|fan\s+out|parallel(?:ize|ise)|engage|create|spin\s+up|kick\s+off|drive)\b`;
+/** The verb first: what stands in front of it is only looked at where one stands. */
+const VERB = String.raw`\b(?=${VERB_WORD})${NOT_A_NOUN}${VERB_WORD}`;
 /** Unambiguous names for Omega's orchestration machinery. */
 const STRONG_NOUN = String.raw`(?:full\s+omega|omega\s+organism|full\s+organism|organism(?:\s+workflow)?|task[- ]?tree|run_task_tree|task\s+(?:distribution|distirbution)|sub[- ]?agents?|background\s+(?:lanes?|agents?)|parallel\s+(?:lanes?|agents?)|(?:three|3)[- ]?lanes?|(?:all\s+)?(?:three|3)\s+(?:based\s+)?(?:breakdown|breadkdown|lanes?))`;
 /**
@@ -45,7 +47,7 @@ const TEAM_NOUN = String.raw`(?:(?:elastic|fixed|agent|parallel|multiple|several
 const CODE_WORD = String.raw`(?:tests?|specs?|suites?|code|modules?|files?|bugs?|views?|components?|ui|types?|schemas?|source|implementation|packages?|folders?|director(?:y|ies)|docs?|readme|regex(?:es)?|parser|classifier|receipts?|drive|driver|handler|runner|tool|command|logic|function|class|method|config(?:uration)?|script|fixtures?|mocks?|snapshots?|helpers?|utils?|nodes?|panel|screen|renderer|reducer|hooks?|router|controller|protocol|interface|api|endpoint|service|table|pool|thread|queue|server|process|pages?|members?|settings|webhook|channel|ids?|names?|admin|dashboard|profile|permissions?|roles?|notifications?|integration|app|bot|lead|status|layout|account|invites?|models?|entit(?:y|ies)|records?|objects?|structs?|enums?|columns?|fields?|query|resolvers?|mutations?)`;
 /** Words that end a noun phrase, so a code word after them belongs to a different phrase. */
 const PHRASE_BREAK = String.raw`(?:to|for|and|or|with|in|on|of|at|by|from|the|a|an|then|so|that|which|while|when|across|over|into|through|via|this|it|me|us|please|now|here|instead|as|if|but|until|before|after|is|are|be|fix|add|run|review|check|write|update|refactor|implement|build|make|find|look|audit|do|use)`;
-const NOT_CODE = String.raw`(?![\w/-]*\.[a-z]{1,4}\b)(?!(?:['’]s)?(?:\s+(?!${PHRASE_BREAK}\b)[\w'-]+){0,3}?\s+${CODE_WORD}\b)`;
+const NOT_CODE = String.raw`(?![\w/-]{0,200}\.[a-z]{1,4}\b)(?!(?:['’]s)?(?:\s+(?!${PHRASE_BREAK}\b)[\w'-]+){0,3}?\s+${CODE_WORD}\b)`;
 
 const TASK_TREE_BY_VERB = new RegExp(String.raw`${VERB}${GAP}\b${STRONG_NOUN}\b${NOT_CODE}`, "giu");
 const TASK_TREE_BY_PREPOSITION = new RegExp(
@@ -55,7 +57,8 @@ const TASK_TREE_BY_PREPOSITION = new RegExp(
 const ACROSS_AGENTS = /\b(?:across|among|between)\s+(?:the\s+|multiple\s+|several\s+|many\s+|\d+\s+|two\s+|three\s+|four\s+|five\s+|parallel\s+|sub[- ]?)?agents?\b/giu;
 const DELEGATE_TO = String.raw`delegate(?:\s+[\w-]+){0,3}?\s+to`;
 const WEAK_BY_VERB = new RegExp(
-  NOT_A_NOUN +
+  String.raw`\b(?=[udrslk]\w)` +
+    NOT_A_NOUN +
     String.raw`\b(?:(?:use|using|${DELEGATE_TO})\s+(?:the\s+|some\s+)?${WEAK_WORKER_NOUN}` +
     String.raw`|(?:use|using|run|start|launch|spawn|spin\s+up|kick\s+off|${DELEGATE_TO})\s+(?:the\s+|some\s+)?${COUNTED_AGENTS})\b${NOT_CODE}`,
   "giu",
@@ -67,7 +70,7 @@ const WEAK_BY_PREPOSITION = new RegExp(
 // Adjacent only: "use the team", "delegate this to the society", "run it through the elastic society".
 // "assign the ticket to the team", "use the data from the team" and "run it by the team" do not count.
 const TEAM_REQUEST = new RegExp(
-  String.raw`(?:${NOT_A_NOUN}\b(?:use|using|engage|employ|spin\s+up|bring\s+in|delegate(?:\s+(?:it|this|that|these|them|the\s+[\w-]+))?\s+to|hand\s+(?:it|this|that)\s+(?:off\s+)?to|run\s+(?:it|this|that|these|them)\s+(?:through|via|past|with))|\b(?:through|via))` +
+  String.raw`(?:\b(?=[uesbdhr]\w)${NOT_A_NOUN}(?:use|using|engage|employ|spin\s+up|bring\s+in|delegate(?:\s+(?:it|this|that|these|them|the\s+[\w-]+))?\s+to|hand\s+(?:it|this|that)\s+(?:off\s+)?to|run\s+(?:it|this|that|these|them)\s+(?:through|via|past|with))|\b(?:through|via))` +
     String.raw`\s+(?:the\s+|a\s+|an\s+|your\s+|omega'?s\s+)?${TEAM_NOUN}\b(?!['’]s\b)${NOT_CODE}`,
   "giu",
 );
@@ -107,10 +110,12 @@ const CODE_COMPONENT_USES = new RegExp(
   "giu",
 );
 
+const withoutEndSigns = regExpReplacer(/(?<![.,;:!?)"'`\]])[.,;:!?)"'`\]]+$/gu, "");
+
 /** Replace code references (paths, "tests for the task tree") so they cannot read as requests. */
 function maskCodeReferences(text: string): string {
-  const pathsMasked = text.replace(/\S+/gu, (token) => {
-    const core = token.replace(/[.,;:!?)"'`\]]+$/u, "");
+  const pathsMasked = regExpReplace(text, /\S+/gu, (token) => {
+    const core = withoutEndSigns(token);
     return core.length > 0 && CODE_PATH_TOKEN.test(core) ? `codepath${token.slice(core.length)}` : token;
   });
   return pathsMasked.replace(CODE_SUBJECT, "coderef").replace(CODE_COMPONENT_USES, "coderef");
@@ -119,14 +124,52 @@ function maskCodeReferences(text: string): string {
 const CLAUSE_BREAK = /[.,;:!?\n—–()]/u;
 const SENTENCE_BREAK = /[.!?\n]/u;
 
+/** What was found out about the text that is read now. Many matches can stand in one long sentence. */
+interface Read {
+  readonly text: string;
+  readonly breaks: Map<RegExp, readonly number[]>;
+  readonly has: Map<string, boolean>;
+  readonly ends: Map<string, Ends>;
+}
+/** The first and the last match in a piece of a text, each from its beginning to its end. */
+type Ends = readonly [first: readonly [number, number], last: readonly [number, number]] | undefined;
+let read: Read | undefined;
+function readOf(text: string): Read {
+  if (read?.text !== text) read = { text, breaks: new Map(), has: new Map(), ends: new Map() };
+  return read;
+}
+
+/** How many places in `text` where it breaks stand in front of `index`, and all of them. */
+function breaksBefore(text: string, index: number, pattern: RegExp): readonly [number, readonly number[]] {
+  const { breaks } = readOf(text);
+  const places = breaks.get(pattern) ?? Array.from(text.matchAll(new RegExp(pattern, "gu")), (one) => one.index);
+  breaks.set(pattern, places);
+  let [low, high] = [0, places.length];
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (places[middle]! < index) low = middle + 1;
+    else high = middle;
+  }
+  return [low, places];
+}
+
 function lastBreakBefore(text: string, index: number, pattern: RegExp): number {
-  for (let i = index - 1; i >= 0; i -= 1) if (pattern.test(text[i]!)) return i + 1;
-  return 0;
+  const [count, places] = breaksBefore(text, index, pattern);
+  return count === 0 ? 0 : places[count - 1]! + 1;
 }
 
 function firstBreakAt(text: string, index: number, pattern: RegExp): number {
-  for (let i = index; i < text.length; i += 1) if (pattern.test(text[i]!)) return i + 1;
-  return text.length;
+  const [count, places] = breaksBefore(text, index, pattern);
+  return count === places.length ? text.length : places[count]! + 1;
+}
+
+/** Whether `pattern` stands in `text` between these two places, asked once. */
+function hasBetween(text: string, from: number, to: number, pattern: RegExp): boolean {
+  const { has } = readOf(text);
+  const key = `${from} ${to} ${pattern.source}`;
+  const known = has.get(key) ?? hasAny(text.slice(from, to), pattern);
+  has.set(key, known);
+  return known;
 }
 
 const NEGATION = /\b(?:don'?t|dont|do\s+not|does\s+not|doesn'?t|never|without|no|not|instead\s+of|rather\s+than|avoid(?:ing)?|skip(?:ping)?|stop\s+using|no\s+need\s+to)\b/iu;
@@ -175,9 +218,32 @@ function sentenceAround(text: string, start: number, end: number): string {
   return text.slice(lastBreakBefore(text, start, SENTENCE_BREAK), firstBreakAt(text, end, SENTENCE_BREAK));
 }
 
-/** The clause around a match, without the match itself (so "background workers" is not its own context). */
-function clauseContext(text: string, start: number, end: number): string {
-  return `${text.slice(lastBreakBefore(text, start, CLAUSE_BREAK), start)} ${text.slice(end, firstBreakAt(text, end, CLAUSE_BREAK))}`;
+/** The first and the last match of `pattern` in `text` between these two places, looked for once. */
+function endsBetween(text: string, from: number, to: number, pattern: RegExp): Ends {
+  const { ends } = readOf(text);
+  const key = `${from} ${to} ${pattern.source}`;
+  if (ends.has(key)) return ends.get(key);
+  const found = Array.from(text.slice(from, to).matchAll(new RegExp(pattern, "giu")), (one) => {
+    const at = from + one.index;
+    return [at, at + one[0].length] as const;
+  });
+  const known: Ends = found.length === 0 ? undefined : [found[0]!, found.at(-1)!];
+  ends.set(key, known);
+  return known;
+}
+
+/** Whether `pattern` stands in the clause around a match, beside the match itself ("background workers" is not its own context). */
+function hasInClause(text: string, start: number, end: number, pattern: RegExp): boolean {
+  const from = lastBreakBefore(text, start, CLAUSE_BREAK);
+  const ends = endsBetween(text, from, firstBreakAt(text, end, CLAUSE_BREAK), pattern);
+  if (ends === undefined) return false;
+  const [first, last] = ends;
+  if (first[1] <= start || last[0] >= end) return true;
+  // They reach into the match itself: then only the part beside it counts.
+  return (
+    (first[0] < start && hasAny(text.slice(first[0], start), pattern)) ||
+    (last[1] > end && hasAny(text.slice(end, last[1]), pattern))
+  );
 }
 
 /** "how do I use the task tree?", "is it possible to run background lanes here?", "can you use subagents?" */
@@ -195,16 +261,16 @@ interface RequestArm {
 }
 
 const needsWorkVerb = (text: string, start: number, end: number): boolean =>
-  hasAny(sentenceAround(text, start, end), WORK_VERB);
+  hasBetween(text, lastBreakBefore(text, start, SENTENCE_BREAK), firstBreakAt(text, end, SENTENCE_BREAK), WORK_VERB);
 const outsideConcurrencyContext = (text: string, start: number, end: number): boolean =>
-  !hasAny(clauseContext(text, start, end), CONCURRENCY_CONTEXT);
+  !hasInClause(text, start, end, CONCURRENCY_CONTEXT);
 
 const TASK_TREE_ARMS: readonly RequestArm[] = [
   { pattern: TASK_TREE_BY_VERB },
   { pattern: TASK_TREE_BY_PREPOSITION, accepts: needsWorkVerb },
   {
     pattern: ACROSS_AGENTS,
-    accepts: (text, start, end) => !hasAny(clauseContext(text, start, end), ACROSS_AGENTS_DOMAIN),
+    accepts: (text, start, end) => !hasInClause(text, start, end, ACROSS_AGENTS_DOMAIN),
   },
   { pattern: WEAK_BY_VERB, accepts: outsideConcurrencyContext },
   {
@@ -213,7 +279,8 @@ const TASK_TREE_ARMS: readonly RequestArm[] = [
   },
   {
     pattern: BARE_BACKGROUND,
-    accepts: (text) => hasAny(text, BACKGROUND_WORK_VERB) && !hasAny(text, SHELL_BACKGROUND_JOB),
+    accepts: (text) =>
+      hasBetween(text, 0, text.length, BACKGROUND_WORK_VERB) && !hasBetween(text, 0, text.length, SHELL_BACKGROUND_JOB),
   },
 ];
 
@@ -232,11 +299,23 @@ function anyArmRequests(text: string, arms: readonly RequestArm[]): boolean {
   return false;
 }
 
+/**
+ * One of these stands in every name of the machinery above: a message without any asks for none of it. The patterns are
+ * dear, 15 to 30 ms for a short message, and no key is read meanwhile. A new name without such a word adds one here.
+ */
+const A_WORD_OF_THE_NAMES =
+  /omega|organism|tree|distribution|distirbution|agent|background|lane|breakdown|breadkdown|worker|team|societ|socity/iu;
+
 export function explicitOrganismRequestKind(text: string): ExplicitOrganismRequestKind | undefined {
+  if (!hasAny(text, A_WORD_OF_THE_NAMES)) return undefined;
   const masked = maskCodeReferences(text);
-  if (anyArmRequests(masked, TASK_TREE_ARMS)) return "task_tree";
-  if (anyArmRequests(masked, TEAM_ARMS)) return "team";
-  return undefined;
+  try {
+    if (anyArmRequests(masked, TASK_TREE_ARMS)) return "task_tree";
+    if (anyArmRequests(masked, TEAM_ARMS)) return "team";
+    return undefined;
+  } finally {
+    read = undefined; // no message stays here
+  }
 }
 
 /**

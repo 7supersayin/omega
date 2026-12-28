@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { render } from "ink-testing-library";
-import { MessageLine, truncateBlock, TOOL_OUTPUT_MAX } from "./MessageLine.js";
-import { defaultTuiTheme } from "../theme.js";
+import { MessageLine, type MessageLineProps, truncateBlock, TOOL_OUTPUT_MAX } from "./MessageLine.js";
+import type { TuiMessage } from "../types.js";
+import { insideMargins } from "../page.js";
+import { defaultTuiTheme, plainTuiTheme } from "../theme.js";
 import { previewToolResult } from "../tool-output-preview.js";
 import { summarizeToolResult } from "../tool-result-summary.js";
 import { deriveToolResultState } from "../tool-result-status.js";
@@ -211,7 +213,8 @@ describe("MessageLine — tool card (ST2b/ST2c)", () => {
     expect(frame).not.toContain("edit_file"); // UXC-1: humanized to "Edit"
     expect(frame).toContain("-const a = 1");
     expect(frame).toContain("+const a = 2");
-    expect(frame).toContain("@@ -1,2 +1,2 @@");
+    expect(frame).toMatch(/ 1 -const a = 1 *\n/u); // the number says where the line stands, not a raw header
+    expect(frame).not.toContain("@@");
   });
 
   it("ST12: clean diff card — drops git-meta noise, shows the file-state header (no raw --- / +++ rows)", () => {
@@ -254,7 +257,7 @@ describe("MessageLine — tool card (ST2b/ST2c)", () => {
     expect(lastFrame() ?? "").toContain("on remote workspace https://workspace.example");
   });
 
-  it("renders status-organ JSON as a readable capability board instead of raw payload", () => {
+  it("with /verbose, renders status-organ JSON as a readable capability board instead of raw payload", () => {
     const output = JSON.stringify({
       organism: {
         fullCapabilityVisible: true,
@@ -279,6 +282,7 @@ describe("MessageLine — tool card (ST2b/ST2c)", () => {
     const { lastFrame } = render(
       <MessageLine
         theme={defaultTuiTheme}
+        outputMax={1000}
         message={{ id: "status-1", role: "tool", text: "", tool: { name: "organism_status", state: "ok", output } }}
       />
     );
@@ -331,14 +335,68 @@ describe("MessageLine — tool card (ST2b/ST2c)", () => {
 });
 
 describe("MessageLine (Ink)", () => {
-  it("renders a user message with a `you` label and plain text", () => {
-    const { lastFrame, unmount } = render(
-      <MessageLine theme={defaultTuiTheme} message={{ id: "u1", role: "user", text: "hello there" }} />
-    );
-    const frame = lastFrame() ?? "";
-    expect(frame).toContain("you");
-    expect(frame).toContain("hello there");
-    unmount();
+  const linesOf = (message: TuiMessage, more: Partial<MessageLineProps> = {}): readonly string[] =>
+    (render(<MessageLine theme={defaultTuiTheme} message={message} {...more} />).lastFrame() ?? "").split("\n").map((line) => line.trimEnd());
+
+  /** The upper and the lower edge of a block in a window of 80 columns. */
+  const EDGES = ["▄", "▀"].map((half) => ` ${half.repeat(78)}`);
+  it("what the person said stands with their name, and no time beside it", () => {
+    const at = new Date().setHours(9, 5);
+    expect(linesOf({ id: "u1", role: "user", text: "hello there\nand more of it", at })).toEqual(["", EDGES[0], "    You  hello there", "         and more of it", EDGES[1]]);
+    expect(linesOf({ id: "u1", role: "user", text: "hello there" })).toEqual(["", EDGES[0], "    You  hello there", EDGES[1]]);
+    expect(linesOf({ id: "u1", role: "user", text: "hello there" }, { isLow: true })).toEqual(["", "    You  hello there"]);
+  });
+
+  it("puts nothing in front of a line of Omega's words, so that they can be copied", () => {
+    const text = "One line of an answer that is long enough to be broken.\n\n```sh\nnpm test\n```";
+    expect(linesOf({ id: "a1", role: "assistant", text }, { columns: 30 })).toEqual([
+      "", "One line of an answer that is", "long enough to be broken.", "", "▄".repeat(30), "npm test", "▀".repeat(30),
+    ]);
+  });
+
+  it("is as wide as the page in a wide window, and a line of code is one line for the terminal", () => {
+    const code = `curl ${"https://example.com/a/long/address/".repeat(8)}`;
+    const [, ...rows] = linesOf({ id: "a1", role: "assistant", text: `${"word ".repeat(60)}\n\n\`\`\`\n${code}\n\`\`\`` }, { columns: 240 });
+    expect(Math.max(...rows.filter((row) => /^ +word/u.test(row)).map((row) => row.trim().length))).toBeLessThanOrEqual(insideMargins(240));
+    expect(rows).toContain(code); // from the first column of the window, so that it is marked and copied in one piece
+    // In a screen of its own, where the terminal breaks nothing, it is broken here.
+    expect(linesOf({ id: "a1", role: "assistant", text: `\`\`\`\n${code}\n\`\`\`` }, { columns: 60, fullscreen: true }).every((row) => row.length <= 60)).toBe(true);
+  });
+
+  it("all words begin in one column, the person's band two columns before it", () => {
+    expect(linesOf({ id: "a1", role: "assistant", text: "word ".repeat(40) }, { columns: 80 }).slice(1).every((row) => /^ {4}word/u.test(row) && row.length <= 76)).toBe(true);
+    const band = render(<MessageLine theme={defaultTuiTheme} message={{ id: "u1", role: "user", text: "hello" }} columns={80} />).lastFrame() ?? "";
+    expect(band.split("\n")[3]!.replace(/\x1b\[[\d;]*m/gu, "").trimEnd()).toBe(EDGES[1]);
+    expect(band.split("\n")[2]!.replace(/\x1b\[[\d;]*m/gu, "").trimEnd()).toBe("    You  hello");
+    expect(linesOf({ id: "a1", role: "assistant", text: "hello" }, { columns: 60 })).toEqual(["", "   hello"]);
+    expect(linesOf({ id: "a1", role: "assistant", text: "hello" }, { columns: 39 })).toEqual(["", "hello"]);
+  });
+
+  it("puts the end of a turn directly under its answer", () => {
+    const end: TuiMessage = { id: "run-closed-1", role: "system", text: "✓ Read 3 files in 9s" };
+    expect(linesOf(end, { underAnswer: true })).toEqual(["", "Read 3 files in 9s"]);
+    expect(linesOf(end)).toEqual(["", "Read 3 files in 9s"]);
+  });
+
+  it("says who speaks for a screen reader", () => {
+    expect(linesOf({ id: "u1", role: "user", text: "hello" }, { saysWho: true })).toEqual(["", "    You: hello"]);
+    expect(linesOf({ id: "u1", role: "user", text: "hello" }, { saysWho: true, theme: plainTuiTheme })).toEqual(["", "    You: hello"]);
+    expect(linesOf({ id: "a1", role: "assistant", text: "Hi." }, { saysWho: true })).toEqual(["", "Omega:", "Hi."]);
+  });
+
+  it("draws the safety line right under the header", () => {
+    const line: TuiMessage = { id: "start-safety-1", role: "system", text: "It asks before it changes anything." };
+    expect(linesOf(line, { underHeader: true })).toEqual([line.text]);
+    // Between a question and its answer it is not said again; what the rows at the bottom do not say is.
+    expect(linesOf(line)).toEqual([""]);
+    expect(linesOf({ ...line, text: "Omega asks before it edits files and before most commands that change or send something. Commands can also change files outside this folder. AGENTS.md is not used until you trust this folder: /trust" }, { columns: 200 }).join(" ").replace(/\s+/gu, " "))
+      .toBe(" Commands can also change files outside this folder. AGENTS.md is not used until you trust this folder: /trust");
+  });
+
+  it("draws a step without a frame", () => {
+    const rows = linesOf({ id: "t1", role: "tool", text: "", tool: { name: "terminal_exec", state: "failed", detail: "npm test", output: "one\ntwo" } }, { columns: 60 });
+    expect(rows.join("\n")).not.toMatch(/[╭╮╰╯│─]/u);
+    expect(rows.slice(2)).toEqual(["     one", "     two"]);
   });
 
   it("renders mixed RTL user and markdown text in visual order", () => {
@@ -351,12 +409,11 @@ describe("MessageLine (Ink)", () => {
     vi.unstubAllEnvs();
   });
 
-  it("renders an assistant message with an `omega` label and markdown body", () => {
+  it("renders an assistant message as markdown", () => {
     const { lastFrame, unmount } = render(
       <MessageLine theme={defaultTuiTheme} message={{ id: "a1", role: "assistant", text: "**done**" }} />
     );
     const frame = lastFrame() ?? "";
-    expect(frame).toContain("omega");
     expect(frame).toContain("done");
     // Assistant body is markdown — markers stripped.
     expect(frame).not.toContain("**");
@@ -375,7 +432,7 @@ describe("MessageLine (Ink)", () => {
     unmount();
   });
 
-  it("renders a whole-message JSON assistant reply as a json card, not a pipe table", () => {
+  it("renders a whole-message JSON assistant reply as code, not a pipe table", () => {
     const { lastFrame, unmount } = render(
       <MessageLine
         theme={defaultTuiTheme}
@@ -384,8 +441,6 @@ describe("MessageLine (Ink)", () => {
       />
     );
     const frame = lastFrame() ?? "";
-    expect(frame).toContain("omega");
-    expect(frame).toContain("json");
     expect(frame).toContain('"name"');
     expect(frame).not.toContain("| Name |");
     unmount();

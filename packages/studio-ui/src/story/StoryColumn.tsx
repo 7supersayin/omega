@@ -6,12 +6,13 @@
 // scrolled to its end. Its last line is a slot of its own, held open, where a reload is said ("Code reloaded"): what
 // it shows comes and goes there without moving anything, wherever the reader is.
 
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactElement, type ReactNode } from "react";
-import type { StudioCheckpoint, StudioGraphDocument, StudioInterrupt } from "@omega/studio-protocol/client";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactElement, type ReactNode } from "react"; import { lazyPart } from "../app/lazy-part.js";
+import { keysReach } from "../app/modal-stack.js";
+import type { StudioCheckpoint, StudioGraphDocument, StudioInterrupt, StudioRunView } from "@omega/studio-protocol/client";
 import { useMediaQuery } from "../app/hooks.js";
 import { useConnection } from "../connection/ConnectionProvider.js";
 import { useDevState } from "../drift/DevEvents.js";
-import { interruptionCause } from "../drift/interruption.js";
+import { interruption } from "../drift/interruption.js";
 import { ReloadLine } from "../drift/ReloadLine.js";
 import { chatTurnMessage } from "../chat/chat-turn.js";
 import { noCheckpointsSaved } from "../run-options/NoCheckpointsNote.js";
@@ -23,19 +24,21 @@ import { composerShape, messageInput, PLAIN_MESSAGE_SHAPE, type InputSchema } fr
 import { useAgentLastInput } from "../input/useAgentLastInput.js";
 import { composerRefusal } from "../input/composer-refusal.js";
 import { readerLine } from "../chat/viewer-words.js";
-import { occurrenceStep, recordOccurrence } from "../node-panel/node-record.js";
-import type { GraphRoute } from "../router/routes.js";
-import { routeHash } from "../router/routes.js";
+import { occurrenceStep, recordOccurrence } from "../node-panel/node-record.js"; import { graphPass } from "../run/graph-steps.js";
+import { routeHash, STEP_TABS, type GraphRoute } from "../router/routes.js";
 import { stepCheckpoints, type RunModel } from "../run/run-model.js";
+import { startsAgainWords } from "../run/continue-words.js";
 import { awaitsBridgeAnswer, isRunExecuting } from "../run/status.js";
+import { cutOffSteps, stepNames } from "../run/cut-off.js";
 import { bridgedPause, pausedWhere } from "../interrupts/paused-nodes.js";
 import type { Json } from "../state/json-patch.js";
 import { pageStatusRunId } from "./page-status.js";
 import { conversationLine } from "./run-line.js";
-import { activeDecision, isOpenDecision, storyPrimary } from "./primary.js";
+import { askedNow } from "../interrupts/kept-drafts.js";
+import { activeDecision, isOpenDecision, shownDecisions, storyPrimary } from "./primary.js";
 import { LEVEL_WORD, nextLevel, useReadingLevel } from "./reading-level.js";
 import { NewStepsPill } from "./NewStepsPill.js";
-import { nodeTitle, stepCount, turnRows, whyStep } from "./step-rows.js";
+import { nodeTitle, stepCount, stepsSoFar, turnRows, whyStep } from "./step-rows.js";
 import { selectedRowKey } from "./StepsGroup.js";
 import { findVersion, storyPlan, type StoryPlan, type Turn } from "./turn-model.js";
 import { repeatedTurns } from "./repeated-turns.js";
@@ -55,7 +58,7 @@ import type { TurnAction } from "./turn-actions.js";
 import "./story.css";
 
 // What reviewers said about the run loads on demand, so it adds nothing to the page's first load.
-const ReviewSummary = lazy(() => import("../annotation-queues/ReviewSummary.js").then((found) => ({ default: found.ReviewSummary })));
+const ReviewSummary = lazyPart("What reviewers said", () => import("../annotation-queues/ReviewSummary.js").then((found) => found.ReviewSummary));
 
 /** The map's own message box's way to send (MapHead): off (`busy`) while the composer's Send is. */
 export interface MapSend { readonly send: (message: string) => void; readonly busy: boolean }
@@ -98,7 +101,7 @@ export interface StoryColumnProps {
   readonly onCancel: (runId: string) => void;
   /** Stops a running native LangGraph thread turn and deletes it (Stop and undo); absent where it cannot. */
   readonly onStopAndUndo?: ((runId: string) => void | Promise<void>) | undefined;
-  readonly onContinue: (runId: string) => void; readonly continuingRuns?: ReadonlySet<string> | undefined; readonly isContinuing?: ((runId: string) => boolean) | undefined;
+  readonly onContinue: (runId: string, view?: StudioRunView | undefined) => void; readonly continuingRuns?: ReadonlySet<string> | undefined; readonly isContinuing?: ((runId: string) => boolean) | undefined;
   /**
    * Continues a waiting run paused at a bridged LangGraph static breakpoint by deciding that breakpoint's row (the bar's
    * Continue there): the run's own continue route refuses a waiting run.
@@ -134,6 +137,8 @@ export interface StoryColumnProps {
   readonly onOriginal?: (runId: string | undefined) => void;
   /** The run whose Continue the bar under the turns holds (a paused last turn), else undefined: a step view offers its own otherwise. */
   readonly onBarRun?: (runId: string | undefined) => void;
+  /** The question whose card a person opened here: the address names it, so the same row of the waiting list opens its own again. */
+  readonly onAsk?: ((interruptId: string) => void) | undefined;
   /** Filled with how [ ] Home End move along the selected turn's step rows (the page's keys call it). */
   readonly stepper?: MutableRefObject<((move: StepMove) => void) | undefined>;
   /** Send starts a turn that keeps no conversation ("Send without a conversation", in Run settings): the composer says so while it is on. */
@@ -170,7 +175,7 @@ export type StepMove = "previous" | "next" | "first" | "last";
 
 /** The route's step (1-based) a selection in the story goes to; undefined for the newest point. */
 export interface StepAt {
-  readonly step: number | undefined;
+  readonly step: number | undefined; /** The run of its node, where no step shows it (routes.ts `pass`). */ readonly pass?: number | undefined;
 }
 
 /** The strip's steps of a turn's run, as the page numbers them: the live model's checkpoints, else its record's. */
@@ -184,7 +189,7 @@ export const readyLine = (agent: string, message: boolean): string => message ? 
 /** Where a step row's own run of its node is: the step that shows it, none for the node's newest run (node-record.ts). */
 function occurrenceAt(record: ConversationRunRecord, nodeId: string, occurrence: number): StepAt {
   const index = occurrenceStep(record.view, stripOf(record), nodeId, occurrence);
-  return { step: index === undefined ? undefined : index + 1 };
+  return index === undefined ? { step: undefined, pass: graphPass(record.view, nodeId, occurrence) } : { step: index + 1 };
 }
 
 /**
@@ -192,8 +197,8 @@ function occurrenceAt(record: ConversationRunRecord, nodeId: string, occurrence:
  * no step is selected, so its newest.
  */
 function routeOccurrence(record: ConversationRunRecord, route: GraphRoute): number | undefined {
-  if (record.runId !== route.runId || route.nodeId === undefined || route.step === undefined) return undefined;
-  const checkpoint = stripOf(record)[route.step - 1];
+  if (record.runId !== route.runId || route.nodeId === undefined || (route.step === undefined && route.pass === undefined)) return undefined;
+  const checkpoint = route.step === undefined ? undefined : stripOf(record)[route.step - 1]; if (route.pass !== undefined) return route.pass;
   return checkpoint === undefined ? undefined : recordOccurrence(record.view, route.nodeId, checkpoint) ?? 0;
 }
 
@@ -205,10 +210,9 @@ export function movedStep(count: number, at: number | undefined, move: StepMove)
   return Math.max(0, Math.min(count - 1, next));
 }
 
-/** The step an interrupted turn was running: the one its last checkpoint was about to run. */
-function interruptedDuring(record: ConversationRunRecord, title: (nodeId: string) => string): string | undefined {
-  const next = record.view?.checkpoints.at(-1)?.nextNodeIds[0];
-  return next === undefined ? undefined : title(next);
+/** The steps an interrupted turn was at (run/cut-off.ts): what the server closed as interrupted, or its last checkpoint was about to run. */
+function interruptedDuring(record: ConversationRunRecord, graph: StudioGraphDocument | undefined): string | undefined {
+  return stepNames(cutOffSteps(record.view, graph)) || undefined;
 }
 
 /** Where a paused turn stopped: the run's own pause record, else (before it is read) the step its last checkpoint was about to run. */
@@ -270,7 +274,7 @@ export function StoryColumn(props: StoryColumnProps): ReactElement {
 
   // Why an interrupted turn stopped, from what omega dev said about its worker (never "omega dev stopped" after a reload).
   const dev = useDevState();
-  const causeOf = (record: ConversationRunRecord) => interruptionCause(record.view?.status === "interrupted" ? record.view.interruptedAt : undefined, dev);
+  const whyOf = (record: ConversationRunRecord) => interruption(record.view?.status === "interrupted" ? record.view.interruptedAt : undefined, dev);
   // A bridged LangGraph static breakpoint keeps its run waiting with no card (TurnView shows none for a breakpoint): the bar
   // reads it as the pause it is, and its Continue decides that breakpoint's row. Once that decision is taken, the row reads
   // as decided while the run still says it waits: through the run's continuing window the bar keeps the pause, Continue busy.
@@ -282,7 +286,7 @@ export function StoryColumn(props: StoryColumnProps): ReactElement {
   const bridged = pausedRow ?? (lastContinuing && lastRecord?.status === "waiting" && keptBridge.current?.runId === last?.version.runId
     && !lastRecord.decisions.some(isOpenDecision) ? keptBridge.current : undefined);
   const bridgedAt = bridged === undefined ? undefined : pausedWhere(bridged, graph);
-  const phase: ComposerPhase = plan.branch !== undefined
+  const phase: ComposerPhase = plan.branch !== undefined && plan.branch.inChat !== true
     ? { kind: "elsewhere", note: `Turn ${plan.branch.turnNumber} continues Branch ${plan.branch.continued.number}. Open that branch to send a message.` }
     : lastRecord === undefined ? { kind: "idle" }
       : isRunExecuting(lastRecord.status) ? { kind: "running" }
@@ -293,8 +297,8 @@ export function StoryColumn(props: StoryColumnProps): ReactElement {
             // Cut off before it saved a checkpoint (Run options: saved only when a run stops), it has nothing to continue
             // from: the turn says so, and the composer sends again.
             : lastRecord.status === "interrupted" && !noCheckpointsSaved(lastRecord.view)
-              ? { kind: "interrupted", during: interruptedDuring(lastRecord, title), cause: causeOf(lastRecord),
-                ...(awaitsBridgeAnswer(lastRecord.view) ? { answerPending: true } : {}) }
+              ? { kind: "interrupted", during: interruptedDuring(lastRecord, graph), cause: whyOf(lastRecord)?.cause, files: whyOf(lastRecord)?.files,
+                startsAgain: startsAgainWords(lastRecord.view, title), ...(awaitsBridgeAnswer(lastRecord.view, lastRecord.decisions) ? { answerPending: true } : {}) }
               : { kind: "idle" };
   const barRunId = canRun && phase.kind === "paused" ? last?.version.runId : undefined;
   // While the breakpoint's Continue is in flight, the bar keeps the pause with Continue busy.
@@ -306,7 +310,14 @@ export function StoryColumn(props: StoryColumnProps): ReactElement {
   const lastInput = chatTurnMessage(lastRead) ?? lastRead;
 
   // The conversation's one filled button (calm rule 2), decided once here and read by every card and the composer.
-  const [chosenDecision, setChosenDecision] = useState<string | undefined>();
+  // A "Decide" pressed here counts until the address names another question, as a row of the waiting list does.
+  // One place says which question's card is open: the address, where the page keeps it (`onAsk`), else this column. Two could
+  // differ, and the person would approve another question than the one whose row was opened.
+  const [chosenHere, setChosenHere] = useState<string | undefined>();
+  const chosenCard = props.onAsk === undefined ? chosenHere ?? route.ask : route.ask;
+  const open = plan.shown.flatMap(({ version }) => conversation.runs.get(version.runId)?.decisions ?? []).filter(isOpenDecision);
+  const chosenDecision = askedNow(chosenCard, open);
+  const setChosenDecision = props.onAsk ?? setChosenHere;
   const [refusedRetries, setRefusedRetries] = useState<ReadonlySet<string>>(new Set());
   const onRetryPlan = useCallback((runId: string, refused: boolean) => setRefusedRetries((set) => {
     if (set.has(runId) === refused) return set;
@@ -314,28 +325,37 @@ export function StoryColumn(props: StoryColumnProps): ReactElement {
     if (refused) next.add(runId); else next.delete(runId);
     return next;
   }), []);
-  const decision = activeDecision(plan.shown.map(({ version }) => conversation.runs.get(version.runId)?.decisions ?? []), chosenDecision,
+  // The card that is open stays, also when its question is asked anew: one that came between could be approved in its place.
+  const lastCard = useRef<string | undefined>(undefined);
+  const openCard = askedNow(lastCard.current, open);
+  const decision = activeDecision(plan.shown.map(({ version }) => shownDecisions(conversation.runs.get(version.runId), [chosenDecision, openCard], route.tab === "decision")), chosenDecision,
     plan.shown.map(({ version }) => {
       const record = conversation.runs.get(version.runId);
-      return record === undefined ? [] : turnRows(record, graph).map((row) => row.nodeId);
-    }));
+      if (record === undefined) return [];
+      // A run that takes long to read: the graph says which of its steps comes first, where the questions only say who asked first.
+      return record.view === undefined && graph !== undefined ? graph.nodes.map((node) => node.id) : turnRows(record, graph).map((row) => row.nodeId);
+    }), openCard);
+  useEffect(() => { if (decision !== undefined) lastCard.current = decision; }, [decision]);
   const primary = storyPrimary({
-    elsewhere: props.sendSecondary === true, decision, anyRunning, branch: plan.branch !== undefined,
+    elsewhere: props.sendSecondary === true, decision, anyRunning, branch: plan.branch !== undefined && plan.branch.inChat !== true,
     last: last === undefined || lastRecord === undefined ? undefined : { runId: last.version.runId, status: lastRecord.status },
     canRetryLast: canRetry && last !== undefined && !refusedRetries.has(last.version.runId)
   });
 
   // Keys of the story: d (reading level), / (composer), w (Why? on the last answer). Never while typing.
   const scroller = useRef<HTMLDivElement>(null);
-  const lastRef = useRef({ last, lastRecord, onWhy: props.onWhy });
-  lastRef.current = { last, lastRecord, onWhy: props.onWhy };
+  const stateShown = route.nodeId === undefined && route.tab !== undefined && STEP_TABS.has(route.tab);
+  const lastRef = useRef({ last, lastRecord, onWhy: props.onWhy, stateShown });
+  lastRef.current = { last, lastRecord, onWhy: props.onWhy, stateShown };
   const graphRef = useRef(graph);
   graphRef.current = graph;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || !keysReach()) return;
       const target = event.target as HTMLElement | null;
       if (target !== null && target.closest("input, textarea, select, [contenteditable=true], [role=dialog]") !== null) return;
+      // With State and Diff open, d is theirs (state/PanelTabs.tsx).
+      if (event.key === "d" && lastRef.current.stateShown) return;
       if (event.key === "d") { event.preventDefault(); setLevel(nextLevel(level)); }
       else if (event.key === "/") { event.preventDefault(); scroller.current?.parentElement?.querySelector<HTMLElement>(".composer textarea, .composer input")?.focus(); }
       else if (event.key === "w") {
@@ -351,7 +371,7 @@ export function StoryColumn(props: StoryColumnProps): ReactElement {
 
   // [ ] Home End: along the selected turn's step rows, selecting each as a click does (the row, its run of its node,
   // its panel).
-  const stepAt = useRef<{ readonly runId: string; readonly index: number; readonly step: number | undefined } | undefined>(undefined);
+  const stepAt = useRef<{ readonly runId: string; readonly index: number; readonly step: number | undefined; readonly pass: number | undefined } | undefined>(undefined);
   const stepState = useRef({ shown: plan.shown, runs: conversation.runs, route, onSelectNode: props.onSelectNode });
   stepState.current = { shown: plan.shown, runs: conversation.runs, route, onSelectNode: props.onSelectNode };
   const { stepper } = props;
@@ -368,36 +388,41 @@ export function StoryColumn(props: StoryColumnProps): ReactElement {
       // run of it with no checkpoint of its own has no step to tell it apart), else the row the route selects: the
       // selected node's run at the selected step, else its newest row.
       const last = stepAt.current;
-      const kept = last?.runId === runId && rows[last.index]?.nodeId === now.nodeId && last.step === now.step ? last.index : undefined;
+      const kept = last?.runId === runId && rows[last.index]?.nodeId === now.nodeId && last.step === now.step && last.pass === now.pass ? last.index : undefined;
       const key = selectedRowKey(rows, now.nodeId, routeOccurrence(record, now));
       const selected = kept ?? rows.findIndex((row) => row.key === key);
       const index = movedStep(rows.length, selected < 0 ? undefined : selected, move);
       if (index === undefined) return;
       const row = rows[index]!;
       const at = occurrenceAt(record, row.nodeId, row.occurrence);
-      stepAt.current = { runId, index, step: at.step };
+      stepAt.current = { runId, index, step: at.step, pass: at.pass };
       onSelectNode(runId, row.nodeId, at);
     };
     return () => { stepper.current = undefined; };
   }, [stepper]);
 
   // Follow new content while the reader is at the story's end (useStoryFollow): only their own scroll stops it, and the
-  // pill above the composer then counts the steps that arrived below since (a running turn's).
-  const steps = plan.shown.reduce((sum, { version }) => {
-    const record = conversation.runs.get(version.runId);
-    return record === undefined ? sum : sum + stepCount(turnRows(record, graph));
-  }, 0);
+  // pill above the composer then counts the steps that arrived below since (a running turn's). A step the newest turn is
+  // paused before is drawn already, but has not run: it is counted apart.
+  let steps = 0, held = 0;
+  for (const { version } of plan.shown) {
+    const record = conversation.runs.get(version.runId), rows = record === undefined ? [] : turnRows(record, graph);
+    held = stepCount(rows) - stepsSoFar(rows);
+    steps += stepCount(rows);
+  }
+  steps -= held;
   const shownKey = plan.shown.map(({ version }) => version.runId).join("|");
-  const { onScroll, follow, newSteps, following, holdAt } = useStoryFollow(scroller, steps, shownKey, plan.shown.length, anyRunning);
+  const { onScroll, follow, newSteps, waiting, following, holdAt } = useStoryFollow(scroller, steps, held, shownKey, plan.shown.length, anyRunning);
   // The turn picked (the route's run) is shown, and marked (TurnView); the newest one by following the end again.
   const picked = route.runId !== undefined && plan.shown.some(({ version }) => version.runId === route.runId) ? route.runId : undefined;
   useShowPicked(scroller, picked, holdAt, picked !== undefined && picked === last?.version.runId, follow);
   // Back to following from the pill: a decision that waits there takes focus then, so `a` and `r` work on what is seen.
+  // The pill that says it waits is asked for that card, so it takes focus from a message being written too (its text stays).
   const followFromPill = () => {
     follow();
     const box = scroller.current;
     const active = document.activeElement;
-    if (box !== null && (active === null || active === document.body || !active.closest("input, textarea, select, [contenteditable=true]"))) {
+    if (box !== null && (waiting || active === null || active === document.body || !active.closest("input, textarea, select, [contenteditable=true]"))) {
       waitingCard(box)?.focus({ preventScroll: true });
     }
   };
@@ -437,6 +462,8 @@ export function StoryColumn(props: StoryColumnProps): ReactElement {
   // can read instead, and offers no example chip (each one sends).
   const reader = composerRefusal(connection.info, threadId === undefined && props.stateless !== true) !== null;
   const examples = shape.kind === "message" && !reader ? shape.examples : [];
+  // Before the first answer there is no ⋯ yet: the agent's settings, tests and evaluators are one quiet link each, when they exist.
+  const restActions = (props.turnActions ?? []).filter((item) => (item.id === "settings" || item.id === "tests" || item.id === "evaluators") && !Object.hasOwn(item, "menuOnly"));
   const empty = conversation.ready && plan.shown.length === 0 && route.runId === undefined;
   const statusRunId = pageStatusRunId(route.runId, last?.version.runId, live?.runId);
   // The step view takes the turns' place and gives it back where the reader was (the scroll is kept while it is out of sight).
@@ -485,10 +512,9 @@ export function StoryColumn(props: StoryColumnProps): ReactElement {
                 ))}
               </div>
             )}
-            {/* Before the first answer there is no ⋯ yet: the agent's settings and tests are one quiet link each, when they exist. */}
-            {canRun && (props.turnActions ?? []).some((item) => item.id === "settings" || item.id === "tests" || item.id === "evaluators") && (
+            {canRun && restActions.length > 0 && (
               <p className="story-empty-actions">
-                {(props.turnActions ?? []).filter((item) => item.id === "settings" || item.id === "tests" || item.id === "evaluators").map((item) => (
+                {restActions.map((item) => (
                   <button key={item.id} type="button" className="text-button" data-testid={`story-action-${item.id}`} onClick={() => item.select("")}>
                     {item.label}
                   </button>
@@ -523,7 +549,7 @@ export function StoryColumn(props: StoryColumnProps): ReactElement {
               onSelectNode={(runId, nodeId, occurrence) => props.onSelectNode(runId, nodeId, occurrence === undefined ? { step: undefined } : occurrenceAt(record, nodeId, occurrence))}
               onWhy={props.onWhy} onPickVersion={props.onShowRun} onRetried={props.onShowRun} onDecided={props.onRunChanged}
               primary={primary} activeDecision={decision} onChooseDecision={setChosenDecision} onRetryPlan={onRetryPlan}
-              interruptedCause={record.status === "interrupted" ? causeOf(record) : undefined} following={following} blockedFile={blockedFile}
+              interruptedCause={record.status === "interrupted" ? whyOf(record)?.cause : undefined} interruptedFiles={record.status === "interrupted" ? whyOf(record)?.files : undefined} following={following} blockedFile={blockedFile}
               caller={connection.info?.caller} {...(repeatOf === undefined ? {} : { repeatOf })} />
           );
         })}
@@ -541,7 +567,7 @@ export function StoryColumn(props: StoryColumnProps): ReactElement {
             coming or going it moves nothing, for a reader at the end or one scrolled up (§6.4 "Reloading"). */}
         <div className="story-end" data-testid="story-end" role="status" aria-live="polite"><ReloadLine /></div>
       </div>
-      {!replacing && <NewStepsPill count={newSteps} onFollow={followFromPill} />}
+      {!replacing && <NewStepsPill count={newSteps} waiting={waiting} onFollow={followFromPill} />}
       {/* The composer is absent when the agent cannot run here (calm rule 5), and its place says why: never a silent gap. */}
       {!canRun && props.agentReading !== true && (loadProblem !== undefined || plan.shown.length > 0) && (
         <CannotRunBar load={loadProblem} reason={props.cannotRunReason} hadTurns={plan.shown.length > 0}
@@ -549,7 +575,7 @@ export function StoryColumn(props: StoryColumnProps): ReactElement {
       )}
       {threadId !== undefined && <StopAllTurns threadId={threadId} executing={executing} onStopped={props.onRunChanged} />}
       {canRun && (
-        <Composer entryId={entryId} agent={agent} schema={schema} lastInput={composerLast} example={props.inputExample} where={props.inputWhere} phase={phase} busy={props.busy || bridgedBusy} problem={props.problem}
+        <Composer entryId={entryId} thread={threadId} agent={agent} schema={schema} lastInput={composerLast} example={props.inputExample} where={props.inputWhere} phase={phase} busy={props.busy || bridgedBusy} problem={props.problem}
           secondary={primary.kind !== "composer"} stateless={props.stateless === true} runNote={props.runNote}
           onRunSettings={foldRunSettings ? undefined : onRunSettings} onRunMany={foldRunSettings ? undefined : onRunMany} extra={props.composerExtra} earlierMessages={props.earlierMessages} messageAgent={props.messageAgent} startsFresh={props.startsFresh} inspecting={replacing || props.timing === true}
           startsConversation={threadId === undefined && props.stateless !== true}
@@ -558,7 +584,7 @@ export function StoryColumn(props: StoryColumnProps): ReactElement {
           onEditStateAndFork={props.onEditStateAndFork === undefined || last === undefined ? undefined : () => props.onEditStateAndFork?.(last.version.runId)}
           onContinue={() => {
             if (last === undefined) return;
-            if (bridged !== undefined) props.onContinueBreakpoint?.(last.version.runId, bridged.id); else props.onContinue(last.version.runId);
+            if (bridged !== undefined) props.onContinueBreakpoint?.(last.version.runId, bridged.id); else props.onContinue(last.version.runId, lastRecord?.view);
           }} />
       )}
     </section>

@@ -21,9 +21,12 @@ const PLACES: Record<
 > = {
   "chat/background-best-of-n.ts": { made: 1, answers: "nobody" },
   "chat/background-runtime.ts": { made: 2, answers: "asks" },
+  "chat/cd-network.ts": { made: 1, answers: "asks" }, // runs no command: /cd only sees whether the start there could make it
   "chat/compile-cache-guard.ts": { made: 1, answers: "asks" }, // names the class: it wraps a sandbox made elsewhere
   "chat/forge-sandbox.ts": { made: 1, answers: "nobody" },
+  "chat/lane-compose.ts": { made: 1, answers: "asks" }, // names the class: it wraps the lane's sandbox, made in background-runtime.ts
   "chat/plugin-confinement.ts": { made: 1, answers: "nobody" },
+  "chat/project-files.ts": { made: 1, answers: "off" }, // runs no command: it only asks which paths are closed
   "chat/read-root-sandbox.ts": { made: 5, answers: "asks" },
   "chat/sandbox-policy.ts": { made: 3, answers: "asks" },
   "chat/tool-runtime.ts": { made: 2, answers: "asks" },
@@ -31,13 +34,14 @@ const PLACES: Record<
   "chat/tui/mock-controller.ts": { made: 1, answers: "asks" },
   "chat/tui/workspace-diff.ts": { made: 1, answers: "asks" },
   "cli-main.ts": { made: 2, answers: "off" },
-  "code-worker-chat-runtime.ts": { made: 2, answers: "nobody" },
+  "code-worker-chat-runtime.ts": { made: 4, answers: "nobody" }, // two of them only for the company's rules, with the same policy
   "delegated-work-command-runner.ts": { made: 2, answers: "off" },
   "delegated-work-mailbox-control.ts": { made: 1, answers: "off" },
   "setup-command.ts": { made: 1, answers: "asks" },
   "society-run-command.ts": { made: 1, answers: "nobody" },
   "society/execution-verifier.ts": { made: 2, answers: "nobody" },
   "society/member-copies-runtime.ts": { made: 1, answers: "asks" },
+  "society/no-tools-route.ts": { made: 1, answers: "nobody" }, // runs no command: it reads the files that the goal names
   "society/share-tools-sandbox.ts": { made: 1, answers: "off" },
   "subagent-env-policy.ts": { made: 2, answers: "off" },
   "web-command.ts": { made: 1, answers: "nobody" },

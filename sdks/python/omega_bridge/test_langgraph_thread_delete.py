@@ -46,7 +46,7 @@ def main():
     output.parent.mkdir(parents=True, exist_ok=True)
     tempfile.tempdir = str(output.parent)
     helper = Path(__file__).with_name("test_langgraph_selection.py")
-    if hashlib.sha256(helper.read_bytes()).hexdigest() != "b3887e43bd6873d04f4665d22331948b4aba21923b443639e8695bc80f940d58":
+    if hashlib.sha256(helper.read_bytes()).hexdigest() != "0664f471cb7c3dd71c3c188614efb0e22ab212d2f80fcd90d0b4337b22ac7282":
         raise RuntimeError("selection_helper_binding_failed")
     spec = importlib.util.spec_from_file_location("_delete_selection", helper)
     S = importlib.util.module_from_spec(spec)

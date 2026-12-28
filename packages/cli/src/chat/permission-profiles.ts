@@ -87,9 +87,13 @@ export function projectPermissionProfilesPath(workspaceRoot: string): string {
   return path.join(path.resolve(workspaceRoot), ".omega", "permission-profiles.json");
 }
 
-function readProfilesFile(filePath: string, source: "user" | "project"): PermissionProfile[] {
+function readProfilesFile(
+  filePath: string,
+  source: "user" | "project",
+  most?: number,
+): PermissionProfile[] {
   try {
-    const raw = readTextFileSync(filePath);
+    const raw = readPlainTextSync(filePath, most);
     const parsed: unknown = JSON.parse(raw, (key, value: unknown) =>
       FORBIDDEN_KEYS.has(key) ? undefined : value,
     );
@@ -160,6 +164,14 @@ function readProfilesFile(filePath: string, source: "user" | "project"): Permiss
   }
 }
 
+/** The profiles in the project's own file, whether the folder is trusted or not. A file that cannot be read has none. */
+export function projectPermissionProfiles(
+  workspaceRoot: string,
+  most?: number,
+): readonly PermissionProfile[] {
+  return readProfilesFile(projectPermissionProfilesPath(workspaceRoot), "project", most);
+}
+
 /** List all available permission profiles merged in precedence order (managed > project > user > builtin). */
 export function listPermissionProfiles(
   workspaceRoot: string,
@@ -194,7 +206,8 @@ export function listPermissionProfiles(
 
 export type ResolvePermissionProfileResult =
   | { readonly ok: true; readonly profile: PermissionProfile }
-  | { readonly ok: false; readonly reason: string };
+  /** `unknown`: no profile has the name. */
+  | { readonly ok: false; readonly reason: string; readonly unknown?: true };
 
 /** Resolve a named profile and verify it does not violate managed mode locks. */
 export function resolvePermissionProfile(
@@ -213,14 +226,20 @@ export function resolvePermissionProfile(
   if (found === undefined) {
     return {
       ok: false,
-      reason: `Unknown permission profile "${trimmed}". Available profiles: ${profiles.map((p) => p.name).join(", ")}.`,
+      // A project's file names its own profiles: a name cannot add a line, or move the cursor.
+      reason: printableLine(
+        `Unknown permission profile "${trimmed}". Available profiles: ${profiles.map((p) => p.name).join(", ")}.`,
+      ),
+      unknown: true,
     };
   }
   const modeCheck = checkManagedModePolicy(managed, found.mode);
   if (!modeCheck.allowed) {
     return {
       ok: false,
-      reason: `Permission profile "${found.name}" cannot be activated: ${modeCheck.reason}`,
+      reason: printableLine(
+        `Permission profile "${found.name}" cannot be activated: ${modeCheck.reason}`,
+      ),
     };
   }
   return { ok: true, profile: found };
@@ -258,9 +277,11 @@ export function saveUserPermissionProfile(
     encoding: "utf8",
     mode: 0o600,
   });
-  replaceFileSync(tmpPath, filePath);
+  replaceFileOnDiskSync(tmpPath, filePath);
   return filePath;
 }
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
-import { replaceFileSync } from "../replace-file.js";
+import { replaceFileOnDiskSync } from "../replace-file.js";
+import { readPlainTextSync } from "../plain-file.js";
 import { readTextFileSync } from "../json-file.js";
+import { printableLine } from "./terminal-text-sanitizer.js";

@@ -454,10 +454,13 @@ export function applyVimKey(
   return { kind: "swallow" };
 }
 
-/** The composer hint-row tag while vim mode is enabled. */
+/** The keys that work while the letters are commands: what brings the letters back, then the others. The answer of `/vim` names them. */
+export const VIM_KEYS = "i a A I o O · h j k l w b e 0 $ gg G · f/t · d c y · v · p/P · u/⌃R · Enter sends";
+
+/** At the right end of the last row of the box, while vim mode is on: what the letters do now. */
 export function vimModeHint(vim: VimState): string {
-  if (vim.mode === "insert") return "-- INSERT --";
-  if (vim.visualAnchor !== undefined) return "-- VISUAL --";
-  if (vim.pendingOp !== undefined) return `-- NORMAL (${vim.pendingOp}…) --`;
-  return "-- NORMAL --";
+  if (vim.mode === "insert") return "vim: writing";
+  if (vim.visualAnchor !== undefined) return "vim: marking";
+  if (vim.pendingOp !== undefined) return `vim: commands, ${vim.pendingOp}…`;
+  return "vim: commands";
 }

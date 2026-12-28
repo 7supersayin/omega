@@ -5,7 +5,7 @@
     "docs/developer-guide/05-harness.md": {
       "packages/agent-harness/src/agent/contract.ts:1-7": [{ "text": "// The seam between the composed agent and the benchmark harness.", "sha": "62bbfbd68779" }],
       "packages/agent-harness/src/agent/contract.ts:109-140": [{ "text": "export interface AgentTaskResult {", "sha": "958e1d411f93" }],
-      "packages/agent-harness/src/agent/contract.ts:245": [{ "text": "export type AgentRunner = (task: AgentTaskInput) => Promise<AgentTaskResult>;", "sha": "2e7fe20b926c" }],
+      "packages/agent-harness/src/agent/contract.ts:247": [{ "text": "export type AgentRunner = (task: AgentTaskInput) => Promise<AgentTaskResult>;", "sha": "2e7fe20b926c" }],
       "packages/agent-harness/src/bench/adapters/smoke/adapter.ts:77-87": [{ "text": "function gradeOutput(result: AgentTaskResult, expected: string): TaskScore {", "sha": "31452682e548" }],
       "packages/agent-harness/src/bench/adapters/tb2/adapter.ts:91-98": [{ "text": "async listTasks(options?: ListTasksOptions): Promise<readonly BenchTaskDescriptor[]> {", "sha": "fa59309edb66" }],
       "packages/agent-harness/src/bench/normalize.ts:106-107": [{ "text": "createdAt: new Date(attempt.result.startedAtMs).toISOString(),", "sha": "441ee8fb404d" }],

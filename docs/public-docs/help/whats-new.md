@@ -13,10 +13,10 @@ List supported extensions in `OMEGA_A2A_EXTENSIONS` or the front server's `a2aEx
 
 Source:
 
-- `packages/agent-server/src/serve/front-server.ts:280-282`
+- `packages/agent-server/src/serve/front-server.ts:281-283`
 - `packages/agent-server/src/serve/mounts/a2a-card.ts:285-319`
-- `packages/agent-server/src/serve/mounts/a2a.ts:905-906`
-- `packages/agent-server/src/serve/mounts/a2a.ts:988-998`
+- `packages/agent-server/src/serve/mounts/a2a.ts:914-915`
+- `packages/agent-server/src/serve/mounts/a2a.ts:997-1007`
 - `packages/agent-server/src/serve/mounts/a2a-rest.ts:93-93`
 - `packages/agent-server/src/serve/origin-policy.ts:24-25`
 
@@ -68,7 +68,7 @@ Source:
 - `packages/cli/src/gateway/gateway-turn-policy.ts:91-107`
 - `packages/cli/src/gateway/gateway-turn-policy.ts:126-148`
 - `packages/cli/src/gateway/gateway-command.ts:61-83`
-- `packages/cli/src/gateway/gateway-command.ts:115-141`
+- `packages/cli/src/gateway/gateway-command.ts:115-142`
 
 </details>
 
@@ -112,8 +112,8 @@ Source:
 
 - `packages/browser-tools-provider/src/consequential-action.ts:11-14`
 - `packages/browser-tools-provider/src/consequential-action.ts:86-114`
-- `packages/browser-tools-provider/src/index.ts:9948-9988`
-- `packages/cli/src/agent-platform-tools.ts:259-259`
+- `packages/browser-tools-provider/src/index.ts:10072-10112`
+- `packages/cli/src/agent-platform-tools.ts:263-263`
 - `packages/agent-harness/src/agents/browser.ts:374-394`
 
 </details>
@@ -126,9 +126,9 @@ Set `deniedOrigins` to block exact http(s) origins or `*.example.com` subdomain 
 
 Source:
 
-- `packages/browser-tools-provider/src/index.ts:446-462`
-- `packages/browser-tools-provider/src/index.ts:7732-7756`
-- `packages/browser-tools-provider/src/index.ts:8059-8075`
+- `packages/browser-tools-provider/src/index.ts:448-464`
+- `packages/browser-tools-provider/src/index.ts:7856-7880`
+- `packages/browser-tools-provider/src/index.ts:8183-8199`
 - `packages/agent-harness/src/agents/browser.ts:45-57`
 
 </details>
@@ -147,8 +147,8 @@ Source:
 - `sdks/python/omega_bridge/store_migrate.py:36-45`
 - `sdks/python/omega_bridge/store_migrate.py:108-119`
 - `sdks/python/omega_bridge/store_migrate.py:150-151`
-- `sdks/python/omega_bridge/bootstrap.py:121-123`
-- `sdks/python/omega_bridge/bootstrap.py:267-270`
+- `sdks/python/omega_bridge/bootstrap.py:124-126`
+- `sdks/python/omega_bridge/bootstrap.py:274-277`
 
 </details>
 
@@ -163,7 +163,7 @@ The Anthropic provider sends `strict: true` on each function tool whose schema t
 Source:
 
 - `packages/core/src/models.ts:5329-5338`
-- `packages/core/src/models.ts:10430-10435`
+- `packages/core/src/models.ts:10442-10447`
 - `packages/core/src/structured-output-native.ts:137-158`
 
 </details>
@@ -236,10 +236,10 @@ Studio keeps named annotation queues of stored runs for people to review. A revi
 
 Source:
 
-- `packages/studio/src/annotation-queues/store.ts:150-176`
-- `packages/studio/src/annotation-queues/routes.ts:113-163`
+- `packages/studio/src/annotation-queues/store.ts:230-256`
+- `packages/studio/src/annotation-queues/routes.ts:116-159`
 - `packages/studio-protocol/src/annotation-queue.ts:6-16`
-- `packages/studio/src/annotation-queues/routes.ts:149-150`
+- `packages/studio/src/annotation-queues/routes.ts:151-152`
 
 </details>
 
@@ -252,7 +252,7 @@ Studio records a run's subagent events and shows them as a tree grouped by paren
 Source:
 
 - `packages/studio-protocol/src/subagents.ts:121-161`
-- `packages/core/src/subagents.ts:2835-2852`
+- `packages/core/src/subagents.ts:2861-2878`
 - `packages/studio-ui/src/subagents/subagents-menu.ts:31-33`
 - `packages/studio-ui/src/subagents/subagent-keys.ts:5-5`
 
@@ -270,7 +270,7 @@ Source:
 
 - `packages/cli/src/society-run-command.ts:1-24`
 - `packages/cli/src/society-run-command.ts:46-55`
-- `packages/cli/src/society-run-command.ts:242-377`
+- `packages/cli/src/society-run-command.ts:242-380`
 
 </details>
 
@@ -284,7 +284,7 @@ Source:
 
 - `packages/cli/src/serve-token-command.ts:13-45`
 - `packages/cli/src/serve-token-command.ts:110-144`
-- `packages/cli/src/cli-main.ts:1507`
+- `packages/cli/src/cli-main.ts:1510`
 
 </details>
 
@@ -296,7 +296,7 @@ In the full-screen terminal chat, a local PNG, JPEG, GIF or WebP image you attac
 
 Source:
 
-- `packages/cli/src/agent-platform-tools.ts:329-368`
+- `packages/cli/src/agent-platform-tools.ts:334-375`
 - `packages/cli/src/chat/browser-upload-attachments.ts:206-233`
 - `packages/cli/src/chat/browser-upload-attachments.ts:84-100`
 - `packages/cli/src/chat/browser-upload-attachments.ts:173-199`
@@ -313,9 +313,9 @@ A local sandbox gives its commands a private temp directory by default and point
 
 Source:
 
-- `packages/core/src/sandbox.ts:603-620`
-- `packages/core/src/sandbox.ts:770-780`
-- `packages/core/src/sandbox-temp-directory.ts:20-29`
+- `packages/core/src/sandbox.ts:604-621`
+- `packages/core/src/sandbox.ts:771-784`
+- `packages/core/src/sandbox-temp-directory.ts:20-30`
 
 </details>
 
@@ -339,7 +339,7 @@ In local and Docker sandboxes, `commandAllowlist` is checked against every progr
 
 Source:
 
-- `packages/core/src/sandbox.ts:7115-7189`
+- `packages/core/src/sandbox.ts:7183-7257`
 
 </details>
 

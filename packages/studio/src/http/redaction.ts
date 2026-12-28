@@ -3,7 +3,7 @@
 // Ordinary manifest values keep core's 8-character floor; explicit inline LangGraph values use a 4-character floor.
 
 import { REDACTED_PLACEHOLDER, redactSecretsInText } from "@omega/core";
-import { ownField, regExpReplace, regExpReplacer } from "../own-fields.js";
+import { ownField, regExpExec, regExpReplace, regExpReplacer } from "../own-fields.js";
 
 /** The shortest manifest env value Studio replaces in what it sends; `omega dev --help` states the same floor. */
 export const STUDIO_MIN_REDACTED_LENGTH = 8;
@@ -19,11 +19,38 @@ export type StudioRedactor = ((text: string) => string) & {
 
 const PROTOCOL_DISCRIMINANTS = new Set(["kind", "type", "status", "phase", "mode", "protocol"]);
 
+/**
+ * How one value is met in a text. A value of several lines is the same one where the lines stand in one, as in a title or
+ * a box of one line (each line break a space, all white space one space, or none), and without the line break at its end.
+ */
+function shapesOf(value: string): string[] {
+  if (!value.includes("\n") && !value.includes("\r")) return [value];
+  const lines = regExpReplace(value, /\r\n?/g, "\n").trim();
+  return [value, lines, regExpReplace(lines, /\n/g, " "), regExpReplace(lines, /\s+/g, " "), regExpReplace(lines, /\n/g, "")];
+}
+
 /** Raw and JSON-escaped forms, longest first. Empty values are never replacement patterns. */
 export function secretForms(values: readonly string[], minimumLength = STUDIO_MIN_REDACTED_LENGTH): string[] {
-  return [...new Set(values.filter((value) => value.length >= Math.max(1, minimumLength))
+  return [...new Set(values.flatMap(shapesOf).filter((value) => value.length >= Math.max(1, minimumLength))
     .flatMap((value) => [value, JSON.stringify(value).slice(1, -1)]))]
     .sort((a, b) => b.length - a.length);
+}
+
+/** The end of a text that was cut to its room; a copied conversation says so behind it. */
+const CUT_END = /…(?: \(copy\))*$/u;
+
+/** A text that was cut can end inside a value: from `STUDIO_MIN_REDACTED_LENGTH` characters of one on, that piece is masked too. */
+function maskCutEnd(text: string, forms: readonly string[]): string {
+  const end = text.includes("…") ? regExpExec(CUT_END, text)?.index : undefined;
+  if (end === undefined) return text;
+  let from = end;
+  for (const form of forms) {
+    const head = form.slice(0, STUDIO_MIN_REDACTED_LENGTH);
+    for (let at = text.indexOf(head, Math.max(0, end - form.length + 1)); at !== -1 && at < from; at = text.indexOf(head, at + 1)) {
+      if (form.startsWith(text.slice(at, end))) { from = at; break; }
+    }
+  }
+  return from === end ? text : text.slice(0, from) + REDACTED_PLACEHOLDER + text.slice(end);
 }
 
 function redactorForForms(forms: readonly string[]): StudioRedactor {
@@ -31,7 +58,8 @@ function redactorForForms(forms: readonly string[]): StudioRedactor {
   // One pass: a short inline value such as "red" must not replace text inside a placeholder we just emitted.
   const alternatives = [...new Set([REDACTED_PLACEHOLDER, ...forms])].sort((a, b) => b.length - a.length)
     .map((form) => regExpReplace(form, /[.*+?^${}()|[\]\\]/g, "\\$&"));
-  return regExpReplacer(new RegExp(alternatives.join("|"), "g"), () => REDACTED_PLACEHOLDER);
+  const whole = regExpReplacer(new RegExp(alternatives.join("|"), "g"), () => REDACTED_PLACEHOLDER);
+  return (text) => maskCutEnd(whole(text), forms);
 }
 
 export function createExactValueRedactor(values: readonly string[]): StudioRedactor {

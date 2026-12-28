@@ -48,12 +48,12 @@ describe("turnFailureDisposition", () => {
 describe("formatTuiTurnFailure", () => {
   it("names a host refusal as a withheld draft, with the reason and one next step", () => {
     const card = formatTuiTurnFailure(
-      new HostRejectedAnswerError("An exact deterministic answer cannot settle without successful local-executor evidence."),
+      new HostRejectedAnswerError("An exact answer comes only from a calculation that ran, and none did."),
     );
     const lines = card.split("\n");
     expect(lines).toHaveLength(4);
     expect(lines[0]).toContain("withheld");
-    expect(lines[1]).toBe("Why: An exact deterministic answer cannot settle without successful local-executor evidence.");
+    expect(lines[1]).toBe("Why: An exact answer comes only from a calculation that ran, and none did.");
     expect(card).toContain("[TUI-TURN-001]");
     expect(card).not.toContain("HostRejectedAnswerError");
     // The OSC-9 headline strips the shared prefix exactly as it does for every other turn failure.
@@ -116,6 +116,21 @@ describe("a model that took longer than Omega waits", () => {
     expect(turnFailureHeadline(whole)).toBe("the model call took longer than its time limit.");
     expect(whole).toContain("set OMEGA_MODEL_TOTAL_TIMEOUT_MS");
     expect(whole).not.toContain("/model");
+  });
+
+  it("a provider that only held the request open is not taken for a slow answer, and the card says how to go on", () => {
+    const limit = "600000 ms (totalTimeoutMs, the wall-clock limit), and the provider only held the request open";
+    const end = "To let it run longer, pass a larger totalTimeoutMs, or 0 to turn this limit off.";
+    const card = (words: string): string =>
+      formatTuiTurnFailure(new Error(`The operation was aborted due to timeout: the model call ${words}. ${end}`), { elapsedMs: 600_500, retries: 0 });
+    const held = card(`ran for ${limit}, without a word of an answer`);
+    expect(turnFailureHeadline(held)).toBe("the provider did not answer.");
+    const stopped = card(`got no more of its answer for ${limit}`);
+    expect(turnFailureHeadline(stopped)).toBe("the provider stopped in the middle of its answer.");
+    for (const text of [held, stopped]) {
+      expect(text).toContain("type /retry to try again, or /model to pick another model.");
+      expect(text).toContain("set OMEGA_MODEL_TOTAL_TIMEOUT_MS");
+    }
   });
 
   it("the chat's own limit of 5 minutes for a provider on the internet is named too", () => {

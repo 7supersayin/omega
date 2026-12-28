@@ -26,6 +26,12 @@ const BY_SCATTERED_LETTERS: Readonly<Record<string, string>> = {
   "/voi": "run /voice",
 };
 
+/** Their words went to the model as the next message: Enter now waits for them behind the name (slash-menu-enter.ts). */
+const WAITS_FOR_WORDS: Readonly<Record<string, string>> = {
+  "/bug": "fill /bug",
+  "/feedback": "fill /feedback",
+};
+
 let entries: readonly TuiSlashCommandInfo[];
 let known: ReadonlySet<string>;
 beforeAll(async () => {
@@ -40,7 +46,6 @@ const menusOf = (value: string): SlashMenus =>
     commandEntries: entries,
     knownCommandTokens: known,
     menuDismissed: false,
-    slashCategory: undefined,
     slashArgDismissed: false,
   });
 
@@ -70,7 +75,7 @@ describe("a short form of a command keeps its meaning", () => {
     for (const [form, before] of forms) {
       if (before === "nothing" || SLASH_NAMES_THAT_RAN_ANOTHER.has(form)) continue;
       const now = enterOn(form);
-      if (now !== (BY_SCATTERED_LETTERS[form] ?? before))
+      if (now !== (BY_SCATTERED_LETTERS[form] ?? WAITS_FOR_WORDS[form] ?? before))
         changed.push(`${form}: ${before} -> ${now}`);
     }
     expect(changed, "a new command goes into SLASH_LISTED_AFTER_1_9_0").toEqual([]);

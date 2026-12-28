@@ -9,6 +9,8 @@ import {
   deriveRunRecord, studioShownRunStatus, type RunRecordControl, type RunRecordInterrupt, type RunRecordV1, type StudioRunListItem, type StudioRunView
 } from "@omega/studio-protocol";
 import type { StudioServerState } from "../routes/route.js";
+import { redactStudioValue } from "../http/redaction.js";
+import { listWithoutBulk } from "../runs/event-read.js";
 import { readRunView } from "../threads/run-views.js";
 import { isToolWaitRow, readRunInterruptRows } from "../calls/tool-waits.js";
 import { publicInterruptStatus } from "../interrupts/interrupt-store.js";
@@ -17,13 +19,21 @@ import { publicInterruptStatus } from "../interrupts/interrupt-store.js";
 const LIST_READS_AT_ONCE = 8;
 
 async function eventsOf(state: StudioServerState, runId: string): Promise<ReadonlyArray<{ readonly seq: number; readonly event: JsonObject }>> {
-  const logged = await state.devStore.runStore.events.list(runId);
+  const logged = await listWithoutBulk(state.devStore.runStore.events, runId);
   if (logged.length > 0) return logged;
   const record = (await state.devStore.runs.get(runId)) ?? (await state.reads.legacy?.get(runId));
   return (record?.streamEvents ?? []).map((event, index) => ({ seq: index + 1, event }));
 }
 
-/** The record of the run this view shows. */
+/** The steps with the values of the project's env masked in the input the title is made of: a title is cut to one line, and part of a value is in no mask. */
+function forTitle(steps: StudioRunView["steps"], secrets: StudioServerState["secrets"]): StudioRunView["steps"] {
+  const at = Math.max(0, steps.findIndex((step) => step.kind === "input")), asked = steps[at];
+  if (asked === undefined) return steps;
+  const input = redactStudioValue(asked.input, secrets);
+  return input === asked.input ? steps : steps.map((step, index) => index === at ? { ...step, input } : step);
+}
+
+/** The record of the run this view shows; it uses none of the view's checkpoints. */
 export async function studioRunRecord(state: StudioServerState, view: StudioRunView): Promise<RunRecordV1> {
   const rows = await readRunInterruptRows(state.controls?.interrupts, view.id);
   const status = studioShownRunStatus(view.status, rows.some(isToolWaitRow));
@@ -34,7 +44,7 @@ export async function studioRunRecord(state: StudioServerState, view: StudioRunV
   }));
   const turn = view.threadId === null ? -1 : (await state.devStore.records.threads.runsOf(view.threadId)).indexOf(view.id);
   const { runRecord: _previous, ...run } = view;
-  const control = view.status === "cancelled" ? await stoppedByOf(state, view.id) : undefined; return deriveRunRecord({ ...run, status }, await eventsOf(state, view.id), { interrupts, ...(turn < 0 ? {} : { turnIndex: turn + 1 }), ...(control === undefined ? {} : { control }) });
+  const control = view.status === "cancelled" ? await stoppedByOf(state, view.id) : undefined; return deriveRunRecord({ ...run, status, steps: forTitle(run.steps, state.secrets) }, await eventsOf(state, view.id), { interrupts, ...(turn < 0 ? {} : { turnIndex: turn + 1 }), ...(control === undefined ? {} : { control }) });
 }
 
 /**
@@ -43,6 +53,7 @@ export async function studioRunRecord(state: StudioServerState, view: StudioRunV
  */
 export async function withStudioRunRecord<V extends StudioRunView>(state: StudioServerState, view: V): Promise<V> {
   try {
+    await state.masks?.fresh(); // as a reply does: a title is cut here, before the reply masks the rest
     return { ...view, runRecord: await studioRunRecord(state, view) };
   } catch {
     return view;
@@ -54,15 +65,16 @@ export async function readRunViewWithRecord(state: StudioServerState, runId: str
   return await withStudioRunRecord(state, await readRunView(state, runId));
 }
 
-/** One list page's rows, each with its run's record (the same one the run's detail carries), read a few at a time. */
+/** One list page's rows, each with its run's record (the same one the run's detail carries), read a few at a time and not whole. */
 export async function withStudioRunRecords<R extends StudioRunListItem>(state: StudioServerState, rows: readonly R[]): Promise<R[]> {
+  try { await state.masks?.fresh(); } catch { return [...rows]; } // the reply says that it could not
   const out: R[] = new Array(rows.length);
   let next = 0;
   const work = async () => {
     for (let index = next++; index < rows.length; index = next++) {
       const row = rows[index]!;
       try {
-        out[index] = { ...row, runRecord: await studioRunRecord(state, await readRunView(state, row.id)) };
+        out[index] = { ...row, runRecord: await studioRunRecord(state, await readRunView(state, row.id, "public", "listed")) };
       } catch {
         out[index] = row;
       }

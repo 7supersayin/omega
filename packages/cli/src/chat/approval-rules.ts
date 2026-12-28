@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from "node:crypto";
+import { createHmac, createSecretKey, randomBytes, type KeyObject } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { ensurePrivateOmegaDir } from "./config.js";
 import path from "node:path";
@@ -44,7 +44,8 @@ const GENESIS_HASH = "genesis";
 
 /**
  * `exact-command` is what "always" saves today (whitespace-normalized full-command equality).
- * `command-prefix` is the pre-exact legacy kind: still parseable/listable, matched exactly too
+ * `command-prefix` holds a script or tool of the project in one folder (`familyRule` in kept-families.ts), which an
+ * earlier release compares as a whole line and so asks about. The legacy rules of this kind are matched exactly too
  * (tightening), but legacy stores predate the keyed chain so they never verify or auto-run.
  */
 export type ApprovalRuleKind = "exact-command" | "command-prefix";
@@ -122,7 +123,7 @@ function loadOrCreateApprovalRulesKey(env: NodeJS.ProcessEnv): Buffer {
   return key;
 }
 
-function ruleHash(key: Buffer, workspaceRoot: string, entry: Omit<ApprovalRule, "hash">, protocol = APPROVAL_RULES_PROTOCOL): string {
+function ruleHash(key: Buffer | KeyObject, workspaceRoot: string, entry: Omit<ApprovalRule, "hash">, protocol = APPROVAL_RULES_PROTOCOL): string {
   return createHmac("sha256", key)
     .update([
       protocol,
@@ -151,9 +152,10 @@ export function verifyApprovalRuleChain(rules: readonly ApprovalRule[], workspac
   if (key === undefined) {
     return false;
   }
+  const secret = createSecretKey(key); // once for the whole chain, see directory-trust.ts
   let prev = GENESIS_HASH;
   for (const rule of rules) {
-    if (rule.prevHash !== prev || ruleHash(key, workspaceRoot, rule, protocol) !== rule.hash) {
+    if (rule.prevHash !== prev || ruleHash(secret, workspaceRoot, rule, protocol) !== rule.hash) {
       return false;
     }
     prev = rule.hash;
@@ -199,9 +201,9 @@ export function loadApprovalRules(workspaceRoot: string, env: NodeJS.ProcessEnv 
   const file = approvalRulesPath(workspaceRoot);
   let raw: string;
   try {
-    raw = readFileSync(file, "utf8");
-  } catch {
-    return { rules: [], chainOk: true };
+    raw = readPlainFileSync(file).toString("utf8");
+  } catch (error) {
+    return { rules: [], chainOk: !(error instanceof PlainFileError) };
   }
   let parsed: unknown;
   try {
@@ -320,6 +322,8 @@ function isApprovalRuleShape(value: unknown): value is ApprovalRule {
 export interface SaveApprovalRuleInput {
   readonly workspaceRoot: string;
   readonly pattern: string;
+  /** `exact-command` when absent. */
+  readonly kind?: ApprovalRuleKind;
   readonly sessionId: string;
   readonly now?: () => Date;
   readonly env?: NodeJS.ProcessEnv;
@@ -348,6 +352,22 @@ export interface SaveApprovalRuleResult {
  * Behind a link to a folder that keeps its own rules there, nothing is written: `ApprovalRulesOfOtherFolderError`.
  */
 export function saveApprovalRule(input: SaveApprovalRuleInput): SaveApprovalRuleResult {
+  return whileAlone(input.workspaceRoot, () => saveApprovalRuleAlone(input));
+}
+
+/** Two windows of Omega that save at the same moment keep both answers: one reads and writes the store after the other. */
+function whileAlone<T>(workspaceRoot: string, write: () => T): T {
+  const file = approvalRulesPath(workspaceRoot);
+  try {
+    ensurePrivateOmegaDir(path.dirname(file));
+    accessSync(path.dirname(file), constants.W_OK);
+  } catch {
+    return write(); // no folder for a lock: the write itself says what is wrong
+  }
+  return withFileLock(`${file}.lock`, write);
+}
+
+function saveApprovalRuleAlone(input: SaveApprovalRuleInput): SaveApprovalRuleResult {
   const pattern = normalizeWhitespace(input.pattern);
   if (pattern.length === 0) {
     throw new Error("approval rule pattern is empty");
@@ -356,7 +376,8 @@ export function saveApprovalRule(input: SaveApprovalRuleInput): SaveApprovalRule
   const now = input.now ?? (() => new Date());
   const snapshot = loadApprovalRules(input.workspaceRoot, env);
   const base = snapshot.chainOk ? [...snapshot.rules] : [];
-  const existing = base.find((rule) => rule.pattern === pattern);
+  const kind = input.kind ?? "exact-command";
+  const existing = base.find((rule) => rule.pattern === pattern && (rule.kind === kind || input.kind === undefined));
   if (existing !== undefined) {
     return { rule: existing, created: false };
   }
@@ -376,7 +397,7 @@ export function saveApprovalRule(input: SaveApprovalRuleInput): SaveApprovalRule
   const id = base.reduce((max, rule) => Math.max(max, rule.id), 0) + 1;
   const unhashed = {
     id,
-    kind: "exact-command" as const,
+    kind,
     pattern,
     createdAt: now().toISOString(),
     sessionId: input.sessionId,
@@ -436,6 +457,10 @@ export interface RevokeApprovalRuleResult {
  * An answer from before 1.10 that is asked for again can be removed too; see `revokeAskedAgain`.
  */
 export function revokeApprovalRule(workspaceRoot: string, id: number, env: NodeJS.ProcessEnv = process.env): RevokeApprovalRuleResult {
+  return existsSync(approvalRulesPath(workspaceRoot)) ? whileAlone(workspaceRoot, () => revokeApprovalRuleAlone(workspaceRoot, id, env)) : revokeApprovalRuleAlone(workspaceRoot, id, env);
+}
+
+function revokeApprovalRuleAlone(workspaceRoot: string, id: number, env: NodeJS.ProcessEnv): RevokeApprovalRuleResult {
   const snapshot = loadApprovalRules(workspaceRoot, env);
   const ofOtherFolder = holdsNoRule(snapshot) ? undefined : rulesOfOtherFolder(workspaceRoot, snapshot, env);
   if (!snapshot.chainOk || ofOtherFolder !== undefined) {
@@ -489,14 +514,16 @@ function writeFileAtomic(file: string, content: string): void {
   } catch {
     // best-effort: the write itself succeeded; permissions stay whatever the platform allows
   }
-  replaceFileSync(tmp, file);
+  replaceFileOnDiskSync(tmp, file);
 }
 // P-POLL B2 close-out (R57-1): the key check above calls the RegExp method own-fields.ts captured at load.
 import { regExpTest } from "../own-fields.js";
 import { earlierReleaseEnd, unchangedSinceEarlierRelease } from "../first-start.js";
 import { gitMayTrack, linkedFile, type LinkHold } from "../project-data-gate.js";
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
-import { replaceFileSync } from "../replace-file.js";
+import { PlainFileError, readPlainFileSync } from "../plain-file.js"; import { replaceFileOnDiskSync } from "../replace-file.js";
+import { accessSync, constants } from "node:fs";
+import { withFileLock } from "./directory-trust-lock.js";
 import { printableLine } from "./terminal-text-sanitizer.js";
 
 /** The key of this machine for what a person approved here; undefined when there is none yet. `make`: it is made then. */

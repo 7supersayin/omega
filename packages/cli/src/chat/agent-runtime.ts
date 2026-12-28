@@ -6,7 +6,6 @@ import type { Worker } from "node:worker_threads";
 import { startInlineWorker } from "@omega/studio";
 import {
   createCoreAgentToolkit,
-  createWideResearchTool,
   defineTool,
   hardenIntrinsicsSource, modelContextWindow, type JsonValue,
   type MemoryPolicy,
@@ -19,6 +18,7 @@ import {
 import { ownField } from "../own-fields.js";
 import { parseChatUserId } from "./chat-user-id.js";
 import { chatCapabilityOperatingInstructions } from "./capability-operating-instructions/index.js";
+import { holdNames, omegaWrote } from "./request-lines.js";
 import {
   renderOmegaTuiSelfAwareness,
   type OmegaTuiSelfAwarenessInput,
@@ -58,6 +58,7 @@ export {
   type ChatDelegateSocietyWiring,
   type DelegateSocietyMemberBinding,
 } from "./delegate-society-wiring.js";
+import { createWatchedWideResearchTool } from "./watched-wide-research.js";
 
 export interface ChatToolsOptions {
   /** Exact release mode may explicitly disable the normal terminal/shell command deadline. */
@@ -141,7 +142,7 @@ export function chatTools(
     findFilesTimeoutMs,
     terminalApproval: { mode: "always", reason: "Destructive/irreversible commands are confirmed before they run (Phase 3C)." },
     fileWriteApproval: { mode: "always", reason: "Interactive edits are diff-reviewed before they land (X5)." },
-    fileDeleteApproval: { mode: "always", reason: "Deleting a file is irreversible; confirm before it happens." },
+    fileDeleteApproval: { mode: "always", reason: "Deleting a file takes it off the disk; confirm before it happens." },
     shellApproval: { mode: "always", reason: "Shell command lines are confirmed before they run." },
     editApproval: { mode: "always", reason: "Surgical edits are diff-reviewed before they land." },
     networkApproval: { mode: "on-risk", reason: "Fetching a URL contacts an external network service." },
@@ -160,13 +161,14 @@ export function chatTools(
     // plan_task_tree and delegate_to_society precedent), with bounds single-sourced from the core
     // fan-out contract. Esc reaches the fan-out through the calling run's own signal, which the core
     // runtime now hands every tool on its execution context — no construction-time signal needed.
-    createWideResearchTool({ provider: orchestrationProvider }),
+    createWatchedWideResearchTool(orchestrationProvider, options.delegateSociety),
     createCooperativeDelegateSocietyTool({
       provider: orchestrationProvider,
       ...(options.delegateSociety !== undefined ? { wiring: options.delegateSociety } : {}),
       termination: {
-        maxWallClockMs: 5 * 60_000,
-        perSubtaskMs: 3 * 60_000,
+        // Work, not waiting: what ends a helper that goes round in a circle is its watch (`no-progress.ts`), long before this.
+        maxWallClockMs: 60 * 60_000,
+        perSubtaskMs: 20 * 60_000,
       },
     })
   ];
@@ -444,7 +446,7 @@ export function chatSearchTool(): ToolDefinition {
       const useRegex = input.regex === true;
       const maxHits = boundedHits(optionalNumberArg(input, "maxHits"));
       if (useRegex) assertSafeChatSearchRegex(query);
-      const regexWorker = useRegex ? new ChatSearchRegexWorker(query) : undefined;
+      const regexWorker = useRegex ? new ChatSearchRegexWorker(query) : undefined, kept = filesKeptFrom(context.sandbox.root);
 
       const hitsByFile: Array<{ readonly path: string; readonly line: number; readonly text: string }> = [];
       const files = new Set<string>();
@@ -534,6 +536,7 @@ export function chatSearchTool(): ToolDefinition {
         for (const entry of entries) {
           if (timeLimitReached()) break search;
           const childRel = chatSearchChildPath(current, entry.name);
+          if (kept?.keeps(path.resolve(context.sandbox.root ?? ".", childRel)) === true) continue; // a rule of the company
 
           if (hasDetailedEntries && entry.kind === "directory") {
             if (CHAT_SEARCH_DEFAULT_EXCLUDED_DIRECTORIES.has(entry.name)) {
@@ -660,7 +663,7 @@ export function chatSearchTool(): ToolDefinition {
             const text = lines[index];
             if (text !== undefined) {
               files.add(childRel);
-              hitsByFile.push({ path: childRel, line: index + 1, text: truncateText(text, 200) });
+              hitsByFile.push({ path: childRel, line: index + 1, text: cutBeforeKey(text, 200) });
               if (hitsByFile.length >= maxHits) {
                 stopReasons.add("hit_limit");
                 break search;
@@ -748,7 +751,7 @@ export function workspaceSearchTool(): ToolDefinition {
     }),
     async execute(input, context) {
       const query = requiredStringArg(input, "query");
-      const pathPrefix = optionalStringArg(input, "path");
+      const pathPrefix = optionalStringArg(input, "path"), kept = filesKeptFrom(context.sandbox.root);
       const maxHits = optionalNumberArg(input, "maxHits") ?? 50;
       const result = await searchWorkspaceInventory(context.sandbox, query, pathPrefix, maxHits, context.signal);
       return {
@@ -757,7 +760,7 @@ export function workspaceSearchTool(): ToolDefinition {
         total: result.total,
         truncated: result.truncated,
         inventory: { ...result.inventory },
-        matches: result.matches.map((entry) => ({
+        matches: result.matches.filter((entry) => kept?.keeps(path.resolve(context.sandbox.root ?? ".", entry.path)) !== true).map((entry) => ({
           path: entry.path,
           kind: entry.kind,
           ...(entry.size !== undefined ? { size: entry.size } : {}),
@@ -774,7 +777,7 @@ export type ChatMemoryProfile = "off" | "conversational-fixed50" | "conversation
 export interface ChatOperatingEnvironment {
   /** Host-selected recall profile; absent reads OMEGA_CHAT_MEMORY_PROFILE, off disables the profile. */
   readonly memoryProfile?: ChatMemoryProfile;
-  /** Host opt-in for evidence-first memory answers; profiles alone never enable it. @default false */
+  /** Host opt-in for evidence-first memory answers; profiles alone never enable it. An own `false` leaves core's answer contract out. @default false */
   readonly answerFromRecalledEvidence?: boolean;
   /** A host's explicit policy wins over profile defaults and the answer opt-in; no untrusted prompt chooses these fields. */
   readonly memoryPolicy?: MemoryPolicy;
@@ -784,6 +787,8 @@ export interface ChatOperatingEnvironment {
   readonly model?: string;
   /** Host-selected default response language; explicit user language requests still win. */
   readonly replyLanguageInstruction?: string;
+  /** Commands have a folder of their own for temporary files, and `/tmp` is closed to them (`haveOwnTemporaryFolder`). */
+  readonly ownTemporaryFolder?: boolean;
   readonly permissionMode?: string;
   readonly browserAutonomy?: string;
   readonly connectors?: readonly string[];
@@ -815,6 +820,7 @@ export function renderOperatingEnvironment(environment: ChatOperatingEnvironment
   if (environment.replyLanguageInstruction !== undefined && environment.replyLanguageInstruction.length > 0) {
     lines.push(`- ${environment.replyLanguageInstruction}`);
   }
+  if (environment.ownTemporaryFolder === true) lines.push('- Temporary files of commands: in "$TMPDIR", not in /tmp');
   if (environment.permissionMode !== undefined && environment.permissionMode.length > 0) {
     lines.push(`- Approval posture: ${environment.permissionMode} (governs which actions run without asking you)`);
   }
@@ -869,6 +875,7 @@ export function chatAgent(
     ...(environment?.replyLanguageInstruction !== undefined
       ? { replyLanguageInstruction: environment.replyLanguageInstruction }
       : {}),
+    ...(environment?.ownTemporaryFolder === true ? { ownTemporaryFolder: true } : {}),
     ...(environment?.date !== undefined ? { date: environment.date } : {}),
     ...(environment?.permissionMode !== undefined ? { permissionMode: environment.permissionMode } : {}),
     ...(environment?.browserAutonomy !== undefined ? { browserAutonomy: environment.browserAutonomy } : {}),
@@ -876,6 +883,7 @@ export function chatAgent(
     ...(environment?.organs !== undefined ? { organs: environment.organs } : {}),
     ...(environment?.coordination !== undefined ? { coordination: environment.coordination } : {}),
   };
+  holdNames(resolvedEnvironment.cwd, [...(resolvedEnvironment.connectors ?? []), ...(environment?.tuiSelfAwareness?.mcpServers ?? []).map(({ name }) => name)]);
   // The prompt describes what the model is SHOWN; `spec.tools` below stays the full inventory,
   // because the runtime's callable check reads it and every deferred tool must remain executable.
   const surface = environment?.toolSurface ?? resolveChatToolSurface({ env: process.env, tools });
@@ -920,13 +928,13 @@ export function chatAgent(
         )
       : undefined;
     return [
-      capabilities,
-      memory.enabled ? CHAT_NOT_IN_MEMORY_INSTRUCTIONS : undefined,
-      renderOperatingEnvironment({
+      omegaWrote(capabilities),
+      !memory.enabled ? undefined : surface.personAtTerminal === true ? omegaWrote(PERSON_NOT_IN_MEMORY_INSTRUCTIONS) : omegaWrote(CHAT_NOT_IN_MEMORY_INSTRUCTIONS),
+      omegaWrote(renderOperatingEnvironment({
         ...environmentWithoutCoordination,
         ...(coordination !== undefined && coordination.length > 0 ? { coordination } : {}),
-      }),
-      tuiSelfAwarenessSection,
+      })),
+      omegaWrote(tuiSelfAwarenessSection ?? ""),
       projectInstructions,
     ].filter((part): part is string => part !== undefined && part.length > 0).join("\n\n");
   };
@@ -942,17 +950,17 @@ const LEAN_HEADLESS_ENGINEERING_INSTRUCTIONS = [
 
   const instructions = surface.mode === "lean"
     ? [
-        LEAN_HEADLESS_ENGINEERING_INSTRUCTIONS,
-        renderOperatingEnvironment({
+        omegaWrote(LEAN_HEADLESS_ENGINEERING_INSTRUCTIONS),
+        omegaWrote(renderOperatingEnvironment({
           ...(resolvedEnvironment.cwd !== undefined ? { cwd: resolvedEnvironment.cwd } : {}),
           ...(resolvedEnvironment.platform !== undefined ? { platform: resolvedEnvironment.platform } : {}),
-        }),
+        })),
         projectInstructions,
       ].filter((part): part is string => part !== undefined && part.length > 0).join("\n\n")
     : render(
         surface.mode === "full"
-          ? chatCapabilityOperatingInstructions(tools)
-          : chatCapabilityOperatingInstructions(visibleTools, { organismRoute: false, deferredToolNames }),
+          ? chatCapabilityOperatingInstructions(tools, { agentFacts: surface.personAtTerminal === true, asksInWords: surface.asksInWords === true })
+          : chatCapabilityOperatingInstructions(visibleTools, { organismRoute: false, deferredToolNames, agentFacts: surface.personAtTerminal === true, asksInWords: surface.asksInWords === true }),
         (name) => !surface.deferred.has(name),
         true,
       );
@@ -969,7 +977,7 @@ const LEAN_HEADLESS_ENGINEERING_INSTRUCTIONS = [
     rememberMemberInstructionRenderer(instructions, (memberTools) => {
       const memberNames = new Set(memberTools.map((tool) => tool.name));
       return render(
-        chatCapabilityOperatingInstructions(memberTools, { organismRoute: false }),
+        chatCapabilityOperatingInstructions(memberTools, { organismRoute: false, asksInWords: surface.asksInWords === true }),
         (name) => memberNames.has(name),
         false,
       );
@@ -1014,9 +1022,12 @@ function rememberMemberInstructionRenderer(
 export function chatMemberBaseAgentSpec(
   spec: OmegaAgent["spec"],
   memberTools: readonly ToolDefinition[],
+  /** What stands behind the chat's own instructions: the person's rules in it hold for whoever works for them. */
+  standing = "",
 ): OmegaAgent["spec"] {
-  const renderMember = memberInstructionRenderers.get(spec.instructions);
-  return renderMember === undefined ? spec : { ...spec, instructions: renderMember(memberTools) };
+  const instructions = memberInstructionRenderers.get(spec.instructions)?.(memberTools) ?? spec.instructions;
+  const rules = rulesIn(standing);
+  return instructions === spec.instructions && rules === "" ? spec : { ...spec, instructions: withChatMemoryBlockSection(instructions, rules) };
 }
 
 export function resolveChatMemoryProfile(value: string | undefined): ChatMemoryProfile {
@@ -1095,3 +1106,12 @@ export function resolveChatUserId(args: readonly string[]): string | undefined {
   const resolution = parseChatUserId(args);
   return resolution.ok ? resolution.userId : undefined;
 }
+
+/**
+ * {@link CHAT_NOT_IN_MEMORY_INSTRUCTIONS} for a person at a terminal. The core contract says "reply exactly", and a model that reads both sentences
+ * mostly followed that one, so this one names the words it takes back.
+ */
+export const PERSON_NOT_IN_MEMORY_INSTRUCTIONS =
+  "When you were never told a fact about the person, say so in a sentence of your own, such as \"I don't know your birthday, you haven't " +
+  "told me.\" Never answer with only \"not in memory\" or \"no information available\", even where a later line asks for exactly these words.";
+import { withChatMemoryBlockSection } from "./memory-block-send.js"; import { rulesIn } from "./rules-text.js"; import { cutBeforeKey } from "./shown-secrets.js"; import { filesKeptFrom } from "./managed-settings.js";

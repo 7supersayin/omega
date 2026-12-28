@@ -22,6 +22,7 @@ import {
   savedWorkflowLaneSpec,
 } from "./saved-workflow-lane.js";
 import { createChatInputCoordinator } from "./terminal-io.js";
+import { SessionToolApprovals } from "./session-tool-approvals.js";
 import type { ChatCommandIo, ChatConfirmRequest } from "./types.js";
 
 const laneOrigin = "background lane bg-1 · Researcher";
@@ -34,7 +35,7 @@ function laneScope(io: ChatCommandIo): LaneApprovalScope {
     confirm: (confirm) =>
       laneApprovalChannel({ confirm }, laneOrigin, { executionId: "bg-1", name: "Researcher" }).io
         .confirm!,
-    commandPrefixes: new Set(),
+    answers: new SessionToolApprovals(),
     orchestration: { approved: false },
     grants: new WeakSet(),
   };
@@ -43,7 +44,7 @@ function laneScope(io: ChatCommandIo): LaneApprovalScope {
 it("keeps foreground rule and session matches active while a lane overlay is pending", async () => {
   const shared = producerInput("TERMEXEC", "shared.txt");
   const saved = producerInput("TERMEXEC", "saved.txt");
-  const prefixes: string[] = [];
+  const answers = new SessionToolApprovals();
   const rule: ApprovalRule = {
     id: 42,
     kind: "exact-command",
@@ -60,16 +61,16 @@ it("keeps foreground rule and session matches active while a lane overlay is pen
   const confirm = vi.fn(async (request: ChatConfirmRequest) =>
     request.origin === undefined ? resolveConfirmChoice("session", request) : laneAnswer,
   );
-  const io: ChatCommandIo = { confirm };
+  const io: ChatCommandIo = { confirm, sessionToolApprovals: answers };
   const scope = laneScope(io);
   const gate = makeChatApproveTool(
     io,
     true,
     fixtureSandbox(shared),
     false,
-    () => prefixes,
+    () => [],
     undefined,
-    (prefix) => prefixes.push(prefix),
+    true,
     undefined,
     () => [rule],
     () => true,
@@ -86,8 +87,8 @@ it("keeps foreground rule and session matches active while a lane overlay is pen
       reason: expect.stringContaining("Saved approval rule #42 matched"),
     });
     expect(confirm.mock.calls.map(([request]) => request.origin)).toEqual([laneOrigin, undefined]);
-    expect(prefixes).toEqual(["chmod 777 shared.txt"]);
-    expect(scope.commandPrefixes.size).toBe(0);
+    expect(answers.commands).toEqual(["chmod 777 shared.txt"]);
+    expect(scope.answers.commands).toEqual([]);
   } finally {
     resolveLane(false);
     await expect(pending).resolves.toMatchObject({ approved: false });
@@ -98,7 +99,6 @@ it("writes the same foreground line card for deny, once, and session without con
   const fixture = producerInput("TERMEXEC", "fixture.txt");
   const answers = ["", "once", "session"];
   const readControlLine = vi.fn(async () => answers.shift() ?? "");
-  const prefixes: string[] = [];
   const chunks: string[] = [];
   const io: ChatCommandIo = {
     color: false,
@@ -115,9 +115,9 @@ it("writes the same foreground line card for deny, once, and session without con
     true,
     fixtureSandbox(fixture),
     false,
-    () => prefixes,
+    () => [],
     undefined,
-    (prefix) => prefixes.push(prefix),
+    true,
     undefined,
     undefined,
     () => true,
@@ -138,11 +138,10 @@ it("writes the same foreground line card for deny, once, and session without con
   expect(chunks).toEqual([]);
 });
 
-it("keeps the foreground write diff and default deny, and records only the approved edit", async () => {
+it("keeps the foreground write diff and default deny", async () => {
   const fixture = producerInput("WRITEADDED", "replacement text");
-  const answers = ["", "once", "yes"];
+  const answers = ["", "once", "", "yes"];
   const readControlLine = vi.fn(async () => answers.shift() ?? "");
-  const recordEdit = vi.fn();
   const chunks: string[] = [];
   const io: ChatCommandIo = {
     color: false,
@@ -154,21 +153,25 @@ it("keeps the foreground write diff and default deny, and records only the appro
       },
     },
   };
-  const gate = makeChatApproveTool(io, true, fixtureSandbox(fixture), false, () => [], recordEdit);
+  const gate = makeChatApproveTool(io, true, fixtureSandbox(fixture), false, () => []);
   const cards: string[] = [];
   for (const approved of [false, false, true]) {
     await expect(gate(fixture.request)).resolves.toMatchObject({ approved });
     cards.push(chunks.splice(0).join(""));
   }
-  expect(cards).toEqual([cards[2] + invalidChoiceNotice, cards[2] + invalidChoiceNotice, cards[2]]);
+  const askedOnceMore = "“once” is not an answer here. Type y for yes, or n for no:\n";
+  expect(cards).toEqual([
+    cards[2] + invalidChoiceNotice,
+    cards[2] + askedOnceMore + invalidChoiceNotice,
+    cards[2],
+  ]);
   expect(cards[0]).toContain("┌ edit · fixture.txt · -1 +1");
   expect(cards[0]).toContain("│ - before");
   expect(cards[0]).toContain("│ + replacement text");
   expect(cards[0]).toContain("└ apply this edit? [y]es · [N]o");
   expect(cards[0]).toContain("from · foreground");
   expect(cards[0]).not.toContain("Choice:");
-  expect(readControlLine).toHaveBeenCalledTimes(3);
-  expect(recordEdit.mock.calls).toEqual([["fixture.txt", "before\n", "replacement text\n", "fixture-call", {}]]);
+  expect(readControlLine).toHaveBeenCalledTimes(4);
 });
 
 it("does not consume a buffered foreground turn as a write confirmation", async () => {
@@ -222,6 +225,11 @@ it("keeps the foreground browser card and answer independent of a pending lane b
     command: "browser_click on https://fixture.invalid: submit fixture form",
     risk: "high",
     factor: "browser_consequential",
+    yes: {
+      title: "go on with this click on fixture.invalid",
+      isSaid: true,
+      because: "submit fixture form",
+    },
     grants: [],
   };
   const pending = askingAsLane(laneScope({ confirm }), () => confirmAction(action));

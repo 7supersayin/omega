@@ -6,6 +6,8 @@ import {
 } from "@omega/core";
 import type { ChatLearnedRecord } from "./types.js";
 import { hasFlag, valueAfter } from "./utils.js";
+import { SAID_BY_NOBODY, unfilteredChatMemory } from "./chat-user-memory.js";
+import { ownField } from "../own-fields.js";
 
 /** A captured correction/convention plus the prompt the model should see this turn. */
 export interface DetectedCorrection {
@@ -18,6 +20,8 @@ export interface LearnConventionInput {
   readonly memory: MemoryStore;
   readonly agentId: string;
   readonly projectId: string;
+  /** The chat's user (`--user <id>`): a line the chat keeps by itself is this user's. `/correct` and `/learn` save for the project. */
+  readonly userId?: string;
   readonly sessionId: string;
   readonly runId: string;
   readonly correction: DetectedCorrection;
@@ -69,6 +73,24 @@ export function detectCorrection(line: string): DetectedCorrection | undefined {
   return undefined;
 }
 
+/** What makes two records with the same words one: the fields that the store compares too. The turn a line was said in has other ones. */
+const placeOf = (record: object): string =>
+  JSON.stringify(["scope", "kind", "orgId", "workspaceId", "ownerId", "agentId", "sessionId"].map((field) => ownField(record, field) ?? null));
+
+/**
+ * Keeps a convention once. A line without a name that this chat may not read can be an equal one of somebody else: the store would give that
+ * one back, so the new line is compared with the conventions the chat may read, and stands beside the other.
+ */
+async function keepOnce(memory: MemoryStore, record: Omit<MemoryRecord, "id" | "createdAt" | "updatedAt">): Promise<MemoryRecord> {
+  const isBeside = (one: MemoryRecord): boolean => placeOf(one) === placeOf(record);
+  const readable = await memory.list(), ids = new Set(readable.map(({ id }) => id));
+  if ((await unfilteredChatMemory(memory).list()).some((one) => isBeside(one) && !ids.has(one.id))) {
+    const plain = (text: string): string => text.replace(/\s+/gu, " ").replace(/[.!]+$/u, "").trim().toLowerCase();
+    return readable.find((one) => isBeside(one) && plain(one.content) === plain(record.content)) ?? await memory.put(record);
+  }
+  return await memory.put(record, { deduplicate: true });
+}
+
 export async function learnConvention(input: LearnConventionInput): Promise<ChatLearnedRecord | undefined> {
   const taskId = `apply-convention:${conventionKey(input.correction.convention)}`;
   const baseline: Record<string, OmegaHoldoutResult> = { [taskId]: { passed: false } };
@@ -88,10 +110,13 @@ export async function learnConvention(input: LearnConventionInput): Promise<Chat
     return undefined;
   }
 
+  const userId = ownField(input, "userId"), owner = input.correction.via === "lead-in" && userId !== undefined
+    ? { scope: "user", ownerId: userId } as const
+    : { scope: "workspace" } as const;
   let record: MemoryRecord;
   try {
-    record = await input.memory.put({
-      scope: "workspace",
+    record = await keepOnce(input.memory, {
+      ...owner,
       kind: "procedural",
       agentId: input.agentId,
       workspaceId: input.projectId,
@@ -101,6 +126,7 @@ export async function learnConvention(input: LearnConventionInput): Promise<Chat
       metadata: {
         learned: true,
         via: input.correction.via,
+        ...(input.correction.via === "lead-in" && userId === undefined ? { saidBy: SAID_BY_NOBODY } : {}),
         projectId: input.projectId,
         sessionId: input.sessionId,
         sourceRunId: input.runId,
@@ -109,7 +135,7 @@ export async function learnConvention(input: LearnConventionInput): Promise<Chat
         gateDecision: gate.decision,
         gateProtocol: gate.protocol
       }
-    }, { deduplicate: true });
+    });
   } catch (error) {
     if (isPoisonMemoryWriteBlocked(error)) {
       input.onRefusal?.(CHAT_MEMORY_POISON_REFUSAL);
@@ -119,7 +145,7 @@ export async function learnConvention(input: LearnConventionInput): Promise<Chat
 
   const learned: ChatLearnedRecord = {
     convention: input.correction.convention,
-    scope: "workspace",
+    ...owner,
     projectId: input.projectId,
     decision: gate.decision,
     gateFingerprint: gate.fingerprint,
@@ -139,9 +165,14 @@ export function learnedConventionRecord(learned: ChatLearnedRecord): MemoryRecor
   return learnedRecords.get(learned);
 }
 
-export function renderLearnedCard(learned: ChatLearnedRecord): string {
+/** For a `person` only what was remembered; the gate and the record's id are for `/verbose` and scripts. */
+export function renderLearnedCard(learned: ChatLearnedRecord, person = false): string {
+  if (person) return `\n  \u2713 saved to project memory: ${learned.convention}\n`;
+  const ownerId = ownField(learned, "ownerId"), saved = ownerId === undefined
+    ? `\n  \u2713 saved to project memory (project: ${learned.projectId}) \u2014 convention: ${learned.convention}`
+    : `\n  \u2713 saved to the memory of ${ownerId} (project: ${learned.projectId}) \u2014 convention: ${learned.convention}`;
   return (
-    `\n  \u2713 saved to project memory (project: ${learned.projectId}) \u2014 convention: ${learned.convention}` +
+    saved +
     `\n     governed: gate ${learned.decision} \u00b7 ${learned.gateFingerprint.slice(0, 12)} \u00b7 record ${learned.recordId}\n`
   );
 }

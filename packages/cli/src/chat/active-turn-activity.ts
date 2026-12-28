@@ -28,9 +28,13 @@ export interface ChatActiveTurnActivityUpdate {
   readonly detail?: string;
   /** Tool phase only: a progress chip shown as the activity label (see describeChatActivity). */
   readonly progress?: string;
+  /** Retrying phase only: read at each paint and shown as the label, for a wait that counts down. */
+  readonly wait?: () => string;
 }
 
 export interface ChatActiveTurnActivity {
+  /** Whether the line is on the screen at all. */
+  readonly shown?: boolean;
   readonly refresh: (snapshot?: ChatActiveTurnQueueSnapshot) => void;
   readonly set: (next: ChatActiveTurnActivityUpdate) => void;
   readonly start: () => void;
@@ -45,6 +49,7 @@ export function createChatActiveTurnActivity(input: ChatActiveTurnActivityInput)
   let currentToolCount: number | undefined;
   let currentDetail: string | undefined;
   let currentProgress: string | undefined;
+  let currentWait: (() => string) | undefined;
 
   const describeCurrent = (snapshot?: ChatActiveTurnQueueSnapshot) => {
     const queue = queueActivityCounts(snapshot ?? input.getQueueSnapshot());
@@ -73,7 +78,8 @@ export function createChatActiveTurnActivity(input: ChatActiveTurnActivityInput)
     state: initial.state,
     hint: initial.hint,
     labelNow: () => {
-      const waitingFor = currentPhase === "waiting" || currentPhase === "thinking" ? localModelWait(input.model) : undefined;
+      if (currentWait !== undefined) return currentWait();
+      const waitingFor = currentPhase === "waiting" || currentPhase === "thinking" ? localModelWait(input.model) ?? answerCheckWait() ?? lateAnswerWords() : undefined;
       return waitingFor === undefined ? undefined : `turn ${input.turn} ${waitingFor}`;
     },
     ...(input.maxWidth !== undefined ? { maxWidth: input.maxWidth } : {})
@@ -81,11 +87,12 @@ export function createChatActiveTurnActivity(input: ChatActiveTurnActivityInput)
 
   const refresh = (snapshot?: ChatActiveTurnQueueSnapshot): void => {
     const next = describeCurrent(snapshot);
-    indicator.setLabel(next.label, next.hint, next.state);
+    indicator.setLabel(next.label, currentWait === undefined ? next.hint : input.interruptHint, next.state);
     indicator.start();
   };
 
   return {
+    shown: input.enabled,
     refresh,
     set(next): void {
       currentPhase = next.phase;
@@ -95,6 +102,7 @@ export function createChatActiveTurnActivity(input: ChatActiveTurnActivityInput)
       currentToolCount = next.toolCount;
       currentDetail = next.detail;
       currentProgress = next.progress;
+      currentWait = next.wait;
       refresh();
     },
     start(): void {
@@ -116,3 +124,14 @@ export function queueActivityCounts(snapshot: ChatActiveTurnQueueSnapshot): {
   };
 }
 import { localModelWait } from "../connect/local-model-wait.js";
+import { answerCheckWait } from "./answer-check-wait.js";
+import { LONGEST_PAUSE_MS, modelSigns, unansweredRequest } from "./held-request.js"; import { ownWait } from "./own-wait.js";
+
+/** What the first word of the answer waits for, once that is long; the line itself says since when the turn runs. */
+function lateAnswerWords(now = Date.now()): string | undefined {
+  const own = ownWait(), wait = own ?? unansweredRequest(), sign = modelSigns();
+  // This line has no row below it that could say when the last sign came.
+  if (own === undefined && sign?.thinks === true && now - (sign.lastAt ?? now) > LONGEST_PAUSE_MS) return `nothing more comes from ${sign.from ?? "the model"}`;
+  return wait !== undefined && now - wait.since >= LATE_ANSWER_MS ? wait.text : undefined;
+}
+const LATE_ANSWER_MS = 5_000;

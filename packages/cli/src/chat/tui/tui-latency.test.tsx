@@ -175,7 +175,8 @@ describe("TUI render isolation & latency budgets", () => {
       handlers?.onStreamDelta?.(`token${i} `);
       await new Promise((r) => setTimeout(r, 20));
     }
-    await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("token19"));
+    // The row that is full stands there; the one that is being written comes when it is full, or with the end.
+    await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("token10"));
     expect(chatAppRenders - rendersBeforeStream).toBe(0);
     expect(streamDurations.length - chunksBefore).toBeGreaterThan(0);
 

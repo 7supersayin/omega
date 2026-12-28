@@ -220,6 +220,26 @@ describe.skipIf(process.platform === "win32").each(["git", "plain"])(
       }
     });
 
+    it.each([15, 2_500])(
+      "removes a new file on a disk whose clock is %s ms behind, also when a tool edited it again",
+      async (behind) => {
+        const w = setUp(kind);
+        await w.turn();
+        // The checkpoint begins later than the date that the disk gives the file.
+        const now = Date.now;
+        Date.now = () => now() + behind;
+        try {
+          await w.create("new.txt");
+          await w.edit("new.txt");
+        } finally {
+          Date.now = now;
+        }
+        const result = await w.rewind(1);
+        expect(result.diff?.deleted).toEqual(["new.txt"]);
+        expect(w.files()).toEqual({ "a.txt": "one\n", "b.txt": "two\n" });
+      },
+    );
+
     it("names --include-unscoped to a person only where it still works", async () => {
       const w = setUp(kind);
       await w.turn();
@@ -324,43 +344,40 @@ describe.skipIf(process.platform === "win32").each(["git", "plain"])(
       },
     );
 
-    // One case per reader and mode: each sets up its own git workspace (about 1 s on a busy runner), so four or six of
-    // them in one test ran past the 5 s timeout.
-    it.each([
-      [true, "--files"],
-      [true, "--both"],
-      [false, "--files"],
-      [false, "--both"],
-    ])("names /redo, and the option after --files, which keeps the checkpoint (person: %s, %s)", async (isPerson, mode) => {
+    it("names /redo, and the option after --files, which keeps the checkpoint", async () => {
       const redo = "/redo puts back the files this /rewind modified or removed.";
-      const w = setUp(kind);
-      await w.turn();
-      await w.shell("rm a.txt");
-      await w.edit("b.txt");
-      const [out, err]: [string[], string[]] = [[], []];
-      const command = createRewindSlashCommand<void>({
-        io: {
-          stdout: { write: (text: string) => out.push(text) > 0 },
-          stderr: { write: (text: string) => err.push(text) > 0 },
-          personTyped: isPerson,
-        },
-        json: false,
-        workspaceRoot: w.dir,
-        checkpointStore: w.store,
-        getHistory: () => [{ role: "user", content: "remove it" }],
-        afterRewind: async () => undefined,
-      });
-      await command.run(`/rewind 1 ${mode} --yes`, undefined as never);
-      expect(out[0]?.includes(redo)).toBe(isPerson);
-      expect(err).toEqual(isPerson ? [] : [`${redo}\n`]);
-      // A script reads the list as before.
-      expect(out[0]?.includes("--include-unscoped reverts them too): a.txt")).toBe(
-        !isPerson || mode === "--files",
-      );
-      if (mode === "--both") return;
-      await command.run("/rewind 1 --files --include-unscoped --yes", undefined as never);
-      expect(w.files()).toEqual({ "a.txt": "one\n", "b.txt": "two\n" });
-    });
+      for (const isPerson of [true, false]) {
+        for (const mode of ["--files", "--both"]) {
+          const w = setUp(kind);
+          await w.turn();
+          await w.shell("rm a.txt");
+          await w.edit("b.txt");
+          const [out, err]: [string[], string[]] = [[], []];
+          const command = createRewindSlashCommand<void>({
+            io: {
+              stdout: { write: (text: string) => out.push(text) > 0 },
+              stderr: { write: (text: string) => err.push(text) > 0 },
+              personTyped: isPerson,
+            },
+            json: false,
+            workspaceRoot: w.dir,
+            checkpointStore: w.store,
+            getHistory: () => [{ role: "user", content: "remove it" }],
+            afterRewind: async () => undefined,
+          });
+          await command.run(`/rewind 1 ${mode} --yes`, undefined as never);
+          expect(out[0]?.includes(redo)).toBe(isPerson);
+          expect(err).toEqual(isPerson ? [] : [`${redo}\n`]);
+          // A script reads the list as before.
+          expect(out[0]?.includes("--include-unscoped reverts them too): a.txt")).toBe(
+            !isPerson || mode === "--files",
+          );
+          if (mode === "--both") continue;
+          await command.run("/rewind 1 --files --include-unscoped --yes", undefined as never);
+          expect(w.files()).toEqual({ "a.txt": "one\n", "b.txt": "two\n" });
+        }
+      }
+    }, 30_000); // four cases with git
 
     it.each([
       ["mv a.txt c.txt; mv n.txt a.txt", "b.txt", "n.txt"],
@@ -380,54 +397,56 @@ describe.skipIf(process.platform === "win32").each(["git", "plain"])(
         expect(texts).toContain("my notes\n");
     });
 
-    it.each(
-      ["person", "script", "json"].flatMap((reader) => ["--files", "--both"].map((mode) => [reader, mode])),
-    )("says so on every surface, and a script with --yes is not asked (%s, %s)", async (reader, mode) => {
-      const w = setUp(kind);
-      await w.turn();
-      await w.shell("mv a.txt c.txt");
-      await w.edit("c.txt");
-      await w.edit("b.txt");
-      const [out, err]: [string[], string[]] = [[], []];
-      const command = createRewindSlashCommand<void>({
-        io: {
-          stdout: { write: (text: string) => out.push(text) > 0 },
-          stderr: { write: (text: string) => err.push(text) > 0 },
-          personTyped: reader === "person",
-        },
-        json: reader === "json",
-        workspaceRoot: w.dir,
-        checkpointStore: w.store,
-        getHistory: () => [{ role: "user", content: "move it" }],
-        afterRewind: async () => undefined,
-      });
-      await command.run(`/rewind 1 ${mode} --yes`, undefined as never);
-      const redo = "/redo puts back the files this /rewind modified or removed.";
-      const line =
-        "Not removed (1; already on disk when Omega's file tools first used it, and not in the checkpoint): c.txt";
-      expect(out).toHaveLength(1);
-      expect(out[0]).not.toContain("needs-confirmation");
-      expect(out[0]?.includes(line)).toBe(reader === "person");
-      expect(err).toEqual(reader === "script" ? [`${line}\n`, `${redo}\n`] : []);
-      if (reader === "json")
-        expect(JSON.parse(out[0] ?? "").rewind.diff).toMatchObject({
-          keptNotInCheckpoint: ["c.txt"],
-          notRestoredByDefault: ["a.txt"],
-        });
-      else
-        expect(out[0]).toMatch(
-          reader === "person" && mode === "--both"
-            ? /Not restored \(1; these may be your own edits\): a\.txt/
-            : /Not restored by default \(1;.*--include-unscoped reverts them too\): a\.txt/,
-        );
-      if (mode === "--both") return;
-      // What a script reads there holds after --files, which keeps the checkpoint.
-      await command.run("/rewind 1 --files --include-unscoped --yes", undefined as never);
-      expect(w.files()).toEqual({
-        "a.txt": "one\n",
-        "b.txt": "two\n",
-        "c.txt": "one\nedited\n",
-      });
-    });
+    it("says so on every surface, and a script with --yes is not asked", async () => {
+      for (const reader of ["person", "script", "json"]) {
+        for (const mode of ["--files", "--both"]) {
+          const w = setUp(kind);
+          await w.turn();
+          await w.shell("mv a.txt c.txt");
+          await w.edit("c.txt");
+          await w.edit("b.txt");
+          const [out, err]: [string[], string[]] = [[], []];
+          const command = createRewindSlashCommand<void>({
+            io: {
+              stdout: { write: (text: string) => out.push(text) > 0 },
+              stderr: { write: (text: string) => err.push(text) > 0 },
+              personTyped: reader === "person",
+            },
+            json: reader === "json",
+            workspaceRoot: w.dir,
+            checkpointStore: w.store,
+            getHistory: () => [{ role: "user", content: "move it" }],
+            afterRewind: async () => undefined,
+          });
+          await command.run(`/rewind 1 ${mode} --yes`, undefined as never);
+          const redo = "/redo puts back the files this /rewind modified or removed.";
+          const line =
+            "Not removed (1; already on disk when Omega's file tools first used it, and not in the checkpoint): c.txt";
+          expect(out).toHaveLength(1);
+          expect(out[0]).not.toContain("needs-confirmation");
+          expect(out[0]?.includes(line)).toBe(reader === "person");
+          expect(err).toEqual(reader === "script" ? [`${line}\n`, `${redo}\n`] : []);
+          if (reader === "json")
+            expect(JSON.parse(out[0] ?? "").rewind.diff).toMatchObject({
+              keptNotInCheckpoint: ["c.txt"],
+              notRestoredByDefault: ["a.txt"],
+            });
+          else
+            expect(out[0]).toMatch(
+              reader === "person" && mode === "--both"
+                ? /Not restored \(1; these may be your own edits\): a\.txt/
+                : /Not restored by default \(1;.*--include-unscoped reverts them too\): a\.txt/,
+            );
+          if (mode === "--both") continue;
+          // What a script reads there holds after --files, which keeps the checkpoint.
+          await command.run("/rewind 1 --files --include-unscoped --yes", undefined as never);
+          expect(w.files()).toEqual({
+            "a.txt": "one\n",
+            "b.txt": "two\n",
+            "c.txt": "one\nedited\n",
+          });
+        }
+      }
+    }, 30_000); // six cases with git
   },
 );

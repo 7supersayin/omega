@@ -1,4 +1,5 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "../own-programs.js";
+import { repositoryByText } from "./other-computer.js";
 import { NO_GIT_FETCH, NO_GIT_PROGRAMS } from "./git-programs.js";
 
 /**
@@ -30,6 +31,8 @@ function defaultNow(): number {
 }
 
 function readBranch(workspaceRoot: string): string | undefined {
+  const byText = repositoryByText(workspaceRoot);
+  if (byText !== undefined) return byText.branch;
   try {
     const out = execFileSync("git", [...NO_GIT_PROGRAMS, "rev-parse", "--abbrev-ref", "HEAD"], {
       cwd: workspaceRoot,
@@ -77,6 +80,8 @@ function runGitAsync(workspaceRoot: string, args: readonly string[]): Promise<st
 }
 
 async function readBranchAsync(workspaceRoot: string): Promise<string | undefined> {
+  const byText = repositoryByText(workspaceRoot);
+  if (byText !== undefined) return byText.branch;
   try {
     const out = await runGitAsync(workspaceRoot, ["rev-parse", "--abbrev-ref", "HEAD"]);
     if (out === undefined || out.length === 0) return undefined;
@@ -89,6 +94,15 @@ async function readBranchAsync(workspaceRoot: string): Promise<string | undefine
   } catch {
     return undefined;
   }
+}
+
+/** The branch and the last commit of the project in `workspaceRoot`, to see whether it has moved on; undefined without one. */
+export async function projectState(workspaceRoot: string): Promise<string | undefined> {
+  const [branch, commit] = await Promise.all([
+    readBranchAsync(workspaceRoot),
+    runGitAsync(workspaceRoot, ["rev-parse", "--verify", "--quiet", "HEAD"]),
+  ]);
+  return branch === undefined && commit === undefined ? undefined : `${branch ?? ""} ${commit ?? ""}`;
 }
 
 /**

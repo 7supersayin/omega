@@ -22,7 +22,8 @@
  * that route serves the Codex model list (connect/codex-models.ts), which the picker reads from the Codex
  * CLI's own cache each time it opens. A Claude sign-in token is never used; Anthropic lists only with an
  * API key. When OPENAI_BASE_URL or ANTHROPIC_BASE_URL sends the key to another host, that provider's
- * listing is skipped rather than sending the key to a host the chat does not use.
+ * listing is skipped rather than sending the key to a host the chat does not use. So is the listing of a provider whose
+ * key the managed settings do not permit.
  *
  * "New": a model id a refresh adds to a list that source has answered before. The first answer from
  * each source is a baseline (a provider's endpoint also lists years-old ids, and the bundled snapshot is
@@ -32,7 +33,8 @@
  */
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { ModelLimits } from "@omega/core";
+import { type ModelLimits, normalizeOpenAIBaseUrl } from "@omega/core";
+import { hasUnfilledPart } from "./configured-endpoint.js";
 import { readProviderKeyFile } from "./key-file.js";
 import { probeLocalServer } from "./local-server-probe.js";
 import {
@@ -57,6 +59,7 @@ import {
   type ConnectVendor,
 } from "./store.js";
 import { VENDOR_PROFILES, anthropicBaseUrlFromEnv, vendorEnvApiKey } from "./vendor-metadata.js";
+import { companyKeyRefusal } from "../model-policy.js";
 import { onlySharedKeySet } from "../startup-fast-path.js";
 
 /** A refresh at full-screen chat launch runs at most this often (6 hours). */
@@ -414,7 +417,10 @@ async function planProviderListings(
   for (const vendor of PROVIDER_LIST_VENDORS) {
     const home = keyHomeOf(vendor, homes); // the key that a chat sends to this provider asks for its list too
     const plan = await planProviderListing(vendor, env, home, configs.get(home), trigger);
-    if (plan.kind !== "absent") out.push({ vendor, plan });
+    const reason =
+      plan.kind === "list" && plan.key !== undefined ? companyKeyRefusal(env, vendor) : undefined;
+    if (reason !== undefined) out.push({ vendor, plan: { kind: "skip", reason } });
+    else if (plan.kind !== "absent") out.push({ vendor, plan });
   }
   return out;
 }
@@ -578,6 +584,36 @@ export async function listProviderModels(
     return { ok: false, reason: failureReason(error) };
   }
 }
+
+/** The models a provider lists for `key`, asked at the address the chat sends its messages to. */
+export async function modelsForKey(
+  { vendor, baseUrl, key }: { readonly vendor: ConnectVendor; readonly baseUrl: string; readonly key: string },
+  env: NodeJS.ProcessEnv,
+  fetchImpl: typeof fetch,
+): Promise<readonly string[] | undefined> {
+  if (modelListOffline(env)) return undefined;
+  if (vendor === "gitlab" || vendor === "sarvam" || vendor === "github-copilot") return undefined; // they take no key as a bearer token
+  if (vendor === "anthropic" && anthropicBaseUrlFromEnv(env) !== undefined) return undefined; // the key is for another server
+  const other = vendor === "openai" ? env.OPENAI_BASE_URL?.trim() || undefined : undefined;
+  const listing = other === undefined ? PROVIDER_LIST_VENDORS.find((name) => name === vendor) : undefined;
+  if (listing !== undefined) {
+    const settled = await listProviderModels(listing, key, env, fetchImpl, KEY_MODELS_TIMEOUT_MS);
+    return settled.ok ? settled.models : undefined;
+  }
+  const address = other ?? baseUrl;
+  if (address === "" || hasUnfilledPart(address)) return undefined;
+  const body = await getJson(
+    fetchImpl,
+    `${normalizeOpenAIBaseUrl(address)}/models`,
+    { authorization: `Bearer ${key}` },
+    KEY_MODELS_TIMEOUT_MS,
+  );
+  const listed = body.ok ? modelsFrom(dataModels(body.value)) : body;
+  return listed.ok ? listed.models : undefined;
+}
+
+/** A person waits for this answer. */
+const KEY_MODELS_TIMEOUT_MS = 2500;
 
 /** GET a JSON body with a timeout, refusing redirects (a key never follows one to another host). */
 async function getJson(
@@ -824,33 +860,4 @@ export function formatModelListRefresh(result: ModelListRefreshResult): string {
   return lines.join("\n");
 }
 
-/** `omega models refresh [--json]`: refresh now and print the result. Exit 0, 1 when every source failed, 2 on a usage error. */
-export async function modelsRefreshCommand(
-  args: readonly string[],
-  io: {
-    readonly stdout?: { write(chunk: string): void };
-    readonly stderr?: { write(chunk: string): void };
-    readonly env?: Readonly<Record<string, string | undefined>>;
-  } = {},
-): Promise<number> {
-  const unknown = args.filter((arg) => arg !== "--json");
-  if (unknown.length > 0) {
-    (io.stderr ?? process.stderr).write(
-      `omega models refresh: unknown argument ${unknown[0]}. Usage: omega models refresh [--json]\n`,
-    );
-    return 2;
-  }
-  const { dropRefusedEnvKeys } = await import("../chat/unnamed-model.js");
-  await dropRefusedEnvKeys((io.env as NodeJS.ProcessEnv | undefined) ?? process.env);
-  const result = await refreshModelList({
-    trigger: "manual",
-    ...(io.env !== undefined ? { env: io.env as NodeJS.ProcessEnv } : {}),
-  });
-  (io.stdout ?? process.stdout).write(
-    args.includes("--json")
-      ? `${JSON.stringify(result, null, 2)}\n`
-      : `${formatModelListRefresh(result)}\n`,
-  );
-  return result.status === "failed" ? 1 : 0;
-}
 import { keyHomeOf, keyHomes } from "../chat/key-homes.js";

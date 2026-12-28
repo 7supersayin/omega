@@ -899,18 +899,18 @@ export function createAskAgentTools(options: AskAgentToolOptions): ToolDefinitio
 
   /** Runs the asked agent; settles with the ask's result, never rejects (an approval suspension excepted). */
   const dispatch = async (caller: AskAgentCaller, askId: string, target: AskAgentTarget, request: string,
-    context: AskAgentContextInput | undefined, parentSignal: AbortSignal | undefined, resume: JsonObject | undefined, sent: number | undefined, callId: string | undefined): Promise<AskAgentResult> => {
+    context: AskAgentContextInput | undefined, parentSignal: AbortSignal | undefined, resume: JsonObject | undefined, sent: number | undefined, callId: string | undefined, canWait: boolean): Promise<AskAgentResult> => {
     const agent = peerOf(target);
     const linked = runSignal(parentSignal, limits.maxRunMs);
     const root = frameFor(caller.agentId, caller.runId).root;
     root.live += 1;
     try {
-      const outcome = await directory.run(target, {
+      const run: AskAgentRunRequest = {
         askId, caller, request, signal: linked.signal,
         ...(callId === undefined ? {} : { callId }),
         ...(context !== undefined ? { context } : {}),
         ...(resume !== undefined ? { resume } : {})
-      });
+      }; const outcome = await directory.run(target, canWait ? askThatCanWait(run) : run);
       const answer = ownField(outcome, "answer");
       const artifacts = ownField(outcome, "artifacts");
       const runId = ownField(outcome, "runId");
@@ -1007,7 +1007,7 @@ export function createAskAgentTools(options: AskAgentToolOptions): ToolDefinitio
         const savedSent = ownField(suspended, "sent");
         const resumedSent = typeof savedSent === "number" ? savedSent : undefined;
         try {
-          return resultJson(await finish(caller, await dispatch(caller, askId, target, "", undefined, ownField(context, "signal"), resume, resumedSent, callIdOf(context))));
+          return resultJson(await finish(caller, await dispatch(caller, askId, target, "", undefined, ownField(context, "signal"), resume, resumedSent, callIdOf(context), journaled(context))));
         } catch (error) {
           if (!(error instanceof AskAgentApprovalPending)) throw error;
           if (journaled(context)) return suspend(askId, target, error, resumedSent);
@@ -1069,7 +1069,7 @@ export function createAskAgentTools(options: AskAgentToolOptions): ToolDefinitio
       const sent = noteAskRunMade(caller.runId);
       const asked: AskStart = { at: new Date().toISOString(), callId: callIdOf(context) };
       const signal = ownField(context, "signal");
-      const settled = dispatch(caller, askId, target, read.request, read.context, signal, undefined, sent, asked.callId);
+      const settled = dispatch(caller, askId, target, read.request, read.context, signal, undefined, sent, asked.callId, scope === undefined && journaled(context));
       if (scope !== undefined) {
         const tracked = settled.then((result) => finish(caller, result), (error: unknown) => finish(caller, {
           askId, status: "failed", agent, code: "ask_target_failed",
@@ -1232,5 +1232,8 @@ export function createAskAgentTools(options: AskAgentToolOptions): ToolDefinitio
   Object.defineProperty(askTool, "askLimits", {
     value: Object.freeze({ timeoutMs: limits.timeoutMs, maxPerRun: limits.maxPerRun }), enumerable: true, writable: false, configurable: false
   });
-  return [askTool, resultTool];
+  return [helperTool(askTool), resultTool];
 }
+
+// Declared last so the line numbers above stay put.
+import { askThatCanWait, helperTool } from "./paused-turn-calls.js";

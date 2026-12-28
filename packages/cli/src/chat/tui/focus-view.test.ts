@@ -71,6 +71,26 @@ describe("focus view", () => {
     ).toEqual(["u1", "a1"]);
   });
 
+  it("with closed steps the closing rows say what failed and what was changed", () => {
+    const closed = (id: number, text: string): TuiMessage =>
+      message(`run-closed-${id}`, "system", text);
+    const messages: TuiMessage[] = [
+      message("u1", "user", "first question"),
+      closed(1, "✓ 4m 02s · changed a.ts, b.ts, c.ts · tests pass"),
+      message("a1", "assistant", "first answer"),
+      message("u2", "user", "run the tests"),
+      message("run-time-1", "system", "12:03  1,020 steps, 6 files changed."),
+      closed(2, "✗ npm test failed · 1 of 214 tests"),
+      message("a2", "assistant", "One test fails."),
+    ];
+    expect(focusMessages(messages).map((item) => item.text)).toEqual([
+      "earlier 1 · you: first question · omega: first answer · ✓ 4m 02s · changed a.ts, b.ts, c.ts · tests pass",
+      "run the tests",
+      "✗ npm test failed · 1 of 214 tests",
+      "One test fails.",
+    ]);
+  });
+
   it("routes /focus as a local toggle with explicit setters", () => {
     expect(resolveTuiSlash("/focus")).toEqual({ kind: "focus", mode: "toggle" });
     expect(resolveTuiSlash("/focus on")).toEqual({ kind: "focus", mode: "on" });

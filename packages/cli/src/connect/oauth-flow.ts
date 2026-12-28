@@ -200,6 +200,7 @@ export interface RunOAuthLoginOptions {
    * listener that a forwarded port still reaches. The first answer counts, and the wait has no time limit.
    */
   readonly paste?: Pick<RunCodePasteLoginOptions, "prompt" | "closePrompt">;
+  readonly card?: SignInCard | undefined;
 }
 
 export interface DevicePromptInfo {
@@ -220,6 +221,7 @@ export interface RunDeviceCodeLoginOptions {
   readonly timeoutMs?: number;
   /** Stops a waiting device login: polling and the wait between polls end, and the login rejects with {@link OAuthLoginCancelledError}. */
   readonly signal?: AbortSignal;
+  readonly card?: SignInCard | undefined;
 }
 
 export interface RunCodePasteLoginOptions {
@@ -230,6 +232,9 @@ export interface RunCodePasteLoginOptions {
   readonly fetch?: typeof fetch;
   readonly now?: () => number;
   readonly log?: (line: string) => void;
+  /** Ends the listener beside a paste. Who asks for the paste ends that: an empty answer is none. */
+  readonly signal?: AbortSignal;
+  readonly card?: SignInCard | undefined;
 }
 
 /** PKCE material for one login attempt. */
@@ -615,7 +620,10 @@ export async function runOAuthLogin(options: RunOAuthLoginOptions): Promise<OAut
 
     // Always open the browser + print the paste-fallback URL first (the smooth path). The
     // `autoCallback` test seam then drives the callback directly instead of waiting on a real browser.
-    log(
+    const showsLink = options.paste === undefined ? options.card?.browser : undefined; // it stands on a screen of its own, not in the chat
+    if (options.card !== undefined && options.paste !== undefined) options.card.page(authorizeUrl);
+    else if (showsLink !== undefined) showsLink(authorizeUrl, true);
+    else log(
       options.paste === undefined
         ? `Opening your browser to authorize. If it doesn't open, paste this URL:\n  ${authorizeUrl}\n`
         : `To sign in with ${options.provider.label ?? options.provider.vendor} from a browser on any computer:\n` +
@@ -635,7 +643,8 @@ export async function runOAuthLogin(options: RunOAuthLoginOptions): Promise<OAut
     } catch {
       browserNotOpened = true;
     }
-    if (browserNotOpened) {
+    if (browserNotOpened && showsLink !== undefined) showsLink(authorizeUrl, false);
+    else if (browserNotOpened) {
       log(
         `Note: could not open a browser automatically. Open the URL above in your browser${hasDeviceFlow ? ", or cancel and retry with --device" : ""}.\n`
       );
@@ -660,7 +669,7 @@ export async function runOAuthLogin(options: RunOAuthLoginOptions): Promise<OAut
       const callback = options.autoCallback
         ? options.autoCallback(authorizeUrl, redirectUri)
         : options.paste !== undefined
-          ? await Promise.race([callbackPromise!, pastedImplicitToken(options.paste, pkce.state, log)]).finally(options.paste.closePrompt)
+          ? await Promise.race([callbackPromise!, pastedImplicitToken(options.paste, pkce.state, log, options.card)]).finally(options.paste.closePrompt)
           : await awaitCallback(callbackPromise!);
       const accessToken = "accessToken" in callback ? callback.accessToken : undefined;
       const state = callback.state;
@@ -692,7 +701,7 @@ export async function runOAuthLogin(options: RunOAuthLoginOptions): Promise<OAut
     if (!state || !safeStateEqual(state, pkce.state)) {
       throw new OAuthError("state mismatch — possible CSRF; aborting.");
     }
-    return await exchangeCodeForTokens({
+    return await whileOffline(options, async () => await exchangeCodeForTokens({
       provider: options.provider,
       code,
       verifier: pkce.verifier,
@@ -702,7 +711,7 @@ export async function runOAuthLogin(options: RunOAuthLoginOptions): Promise<OAut
       ...(dynamic.nonce !== undefined ? { expectedNonce: dynamic.nonce } : {}),
       fetch: fetchImpl,
       now
-    });
+    }));
   } finally {
     for (const s of servers) {
       s.close();
@@ -754,12 +763,12 @@ export async function runDeviceCodeLogin(options: RunDeviceCodeLoginOptions): Pr
           ...(scopeStr !== undefined ? { scope: scopeStr } : {}),
           ...(devicePkce !== undefined ? { code_challenge: devicePkce.challenge, code_challenge_method: "S256" } : {})
         }).toString();
-  const startResp = await untilCancelled(fetchImpl(deviceUrl, {
+  const startResp = await untilCancelled(whileOffline(options, async () => await fetchImpl(deviceUrl, {
     method: "POST",
     headers: requestHeaders,
     body: startBody,
     ...fetchSignal
-  }));
+  })));
   if (!startResp.ok) {
     const detail = await safeText(startResp, []);
     throw new OAuthError(`device authorization failed: ${startResp.status} ${detail}`, startResp.status, undefined, vendorSays(detail));
@@ -814,6 +823,7 @@ export async function runDeviceCodeLogin(options: RunDeviceCodeLoginOptions): Pr
     expiresIn
   };
   await options.onDevicePrompt?.(promptInfo);
+  options.card?.code(promptInfo);
 
   const lines = [
     `To sign in with ${options.provider.label ?? options.provider.vendor} (headless / device flow):`,
@@ -821,7 +831,7 @@ export async function runDeviceCodeLogin(options: RunDeviceCodeLoginOptions): Pr
     `  2. Enter code: ${userCode}`,
     `Waiting for authorization (expires in ${Math.round(expiresIn / 60)} min)...\n`
   ];
-  log(lines.join("\n"));
+  if (options.card === undefined) log(lines.join("\n"));
 
   let intervalMs = options.pollIntervalMs ?? Math.max(50, rawInterval * 1000);
   const deadline = now() + (options.timeoutMs ?? expiresIn * 1000);
@@ -974,6 +984,8 @@ export async function runCodePasteLogin(options: RunCodePasteLoginOptions): Prom
     return await runOAuthLogin({
       provider: options.provider,
       paste: options,
+      card: options.card,
+      ...(options.signal !== undefined ? { signal: options.signal } : {}),
       ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
       ...(options.now !== undefined ? { now: options.now } : {}),
       ...(options.log !== undefined ? { log: options.log } : {})
@@ -995,41 +1007,63 @@ export async function runCodePasteLogin(options: RunCodePasteLoginOptions): Prom
     { ...dynamic.params, ...(options.provider.headlessExtraAuthorizeParams ?? {}) }
   );
 
-  log(
+  const { card } = options;
+  if (card !== undefined) card.page(authorizeUrl);
+  else log(
     `To sign in with ${options.provider.label ?? options.provider.vendor} (headless / code-paste flow):\n` +
       `  1. Open this URL in any browser:\n  ${authorizeUrl}\n` +
       `  2. Complete sign-in and paste the authorization code (or full redirect URL) below.\n`
   );
 
-  let answer = parsePastedOAuthCode(await options.prompt("Paste the authorization code (or redirect URL): "));
-  for (let again = 0; again < 2 && answer.state !== undefined && !safeStateEqual(answer.state, pkce.state); again += 1) {
-    log(PASTED_OLD_SIGN_IN);
-    answer = parsePastedOAuthCode(await options.prompt("Paste the authorization code (or redirect URL): "));
+  /** The next answer that can be this sign-in's: with a card until the person stops, else after three tries. */
+  const ask = async (): Promise<ReturnType<typeof parsePastedOAuthCode>> => {
+    for (let again = 0; ; again += 1) {
+      const pasted = await options.prompt("Paste the authorization code (or redirect URL): ");
+      const said = parsePastedOAuthCode(pasted);
+      const isOld = said.state !== undefined && !safeStateEqual(said.state, pkce.state);
+      const isPart = !isOld && card !== undefined && pasted.trim() !== "" && !said.code && said.error === undefined;
+      if (!isPart && (!isOld || (card === undefined && again >= 2))) return said;
+      if (card === undefined) log(PASTED_OLD_SIGN_IN);
+      else card.again(isOld ? "old" : "not-whole");
+    }
+  };
+  /** The company does not know this code: a letter is missing, or it was used already. Another one can still be pasted. */
+  const isUnknownCode = (error: unknown): boolean =>
+    error instanceof OAuthError &&
+    (ownField(error, "status") === 400 || error.vendor?.code === "invalid_grant" || (ownField(error, "status") === 403 && options.provider.vendor === "openrouter"));
+  const takeCode = async ({ code, state, clientId, ...answer }: ReturnType<typeof parsePastedOAuthCode>): Promise<OAuthTokenResult> => {
+    if (state !== undefined && !safeStateEqual(state, pkce.state)) {
+      throw new OAuthError("the pasted address belongs to another sign-in (state mismatch).", undefined, "not_completed");
+    }
+    if (answer.error !== undefined) {
+      throw new OAuthError(`authorization failed: ${answer.error}`, 403, "refused_by_vendor", { code: answer.error });
+    }
+    if (!code) {
+      throw new OAuthError("authorization was not completed (no code pasted).", undefined, "not_completed");
+    }
+    if (options.provider.vendor === "openai-chatgpt" && clientId === undefined) {
+      throw new OAuthError("OpenAI ChatGPT sign-in did not return the issued client ID.");
+    }
+    return await whileOffline(options, async () => await exchangeCodeForTokens({
+      provider: options.provider,
+      code,
+      verifier: pkce.verifier,
+      redirectUri,
+      ...(state !== undefined ? { state } : { state: pkce.state }),
+      ...(clientId !== undefined ? { clientId } : {}),
+      ...(dynamic.nonce !== undefined ? { expectedNonce: dynamic.nonce } : {}),
+      fetch: fetchImpl,
+      now
+    }));
+  };
+  for (;;) {
+    try {
+      return await takeCode(await ask());
+    } catch (error) {
+      if (card === undefined || !isUnknownCode(error)) throw error;
+      card.again("refused");
+    }
   }
-  const { code, state, clientId } = answer;
-  if (state !== undefined && !safeStateEqual(state, pkce.state)) {
-    throw new OAuthError("the pasted address belongs to another sign-in (state mismatch).", undefined, "not_completed");
-  }
-  if (answer.error !== undefined) {
-    throw new OAuthError(`authorization failed: ${answer.error}`, 403, "refused_by_vendor", { code: answer.error });
-  }
-  if (!code) {
-    throw new OAuthError("authorization was not completed (no code pasted).", undefined, "not_completed");
-  }
-  if (options.provider.vendor === "openai-chatgpt" && clientId === undefined) {
-    throw new OAuthError("OpenAI ChatGPT sign-in did not return the issued client ID.");
-  }
-  return await exchangeCodeForTokens({
-    provider: options.provider,
-    code,
-    verifier: pkce.verifier,
-    redirectUri,
-    ...(state !== undefined ? { state } : { state: pkce.state }),
-    ...(clientId !== undefined ? { clientId } : {}),
-    ...(dynamic.nonce !== undefined ? { expectedNonce: dynamic.nonce } : {}),
-    fetch: fetchImpl,
-    now
-  });
 }
 
 /** Error carrying an optional HTTP status (e.g. 403 region-gate or 408 timeout). */
@@ -1233,9 +1267,9 @@ function waitForCallback(servers: readonly Server[], timeoutMs: number, callback
       signal?.removeEventListener("abort", onAbort);
     };
     const onRequest: RequestListener = (req, res) => {
-      const url = new URL(req.url ?? "/", "http://127.0.0.1");
-      if (url.pathname !== callbackPath) {
-        res.writeHead(404, { connection: "close" });
+      const url = URL.parse(req.url ?? "/", "http://127.0.0.1");
+      if (url?.pathname !== callbackPath) {
+        res.writeHead(url === null ? 400 : 404, { connection: "close" });
         res.end();
         return;
       }
@@ -1462,6 +1496,7 @@ function validateOpenAiChatGptIdToken(idToken: string | undefined, expectedNonce
 import { tokenRequestFetch } from "./token-request-fetch.js";
 import { screenedTokenErrorText, screenTokenErrorBody, TOKEN_ERROR_BODY_UNREADABLE, tokenResponseJson } from "./token-error-body.js";
 import { askDeviceServer, DEVICE_POLL_CODES, devicePollPause, isNoAnswer } from "./device-poll.js";
+import type { SignInCard } from "./sign-in-card.js";
 import { ANSWER_RECEIVED_PAGE, callbackPage, NOT_SIGNED_IN_PAGE, OLD_SIGN_IN_PAGE } from "./callback-pages.js";
 
 const PASTED_OLD_SIGN_IN = "That address belongs to another sign-in, so it was not used. Open the address above, sign in there, and paste the address it ends on.\n";
@@ -1477,7 +1512,8 @@ function withoutQuotes(pasted: string): string {
 async function pastedImplicitToken(
   paste: Pick<RunCodePasteLoginOptions, "prompt">,
   expectedState: string,
-  log: (line: string) => void
+  log: (line: string) => void,
+  card?: SignInCard
 ): Promise<{ accessToken: string; state: string; expiresIn?: number }> {
   for (let left = 2; ; left -= 1) {
     const pasted = withoutQuotes(await paste.prompt("Paste the address the browser ended on (input hidden): ", { masked: true }));
@@ -1488,6 +1524,10 @@ async function pastedImplicitToken(
     if (answer.kind === "token") return answer.token;
     if (answer.kind === "refused") throw answer.error;
     const old = ownField(fields, "state") !== undefined;
+    if (card !== undefined) {
+      card.again(old ? "old" : "not-whole");
+      continue;
+    }
     if (left === 0) throw new OAuthError(old ? "the pasted address belongs to another sign-in (state mismatch)." : "no whole address was pasted.", undefined, "not_completed");
     log(old ? PASTED_OLD_SIGN_IN : PASTED_NOT_AN_ADDRESS);
   }
@@ -1529,3 +1569,10 @@ function vendorSays(body: string): { readonly code?: string; readonly message?: 
     ...(typeof message === "string" && message.trim().length > 0 ? { message } : {})
   };
 }
+import { onceOnline } from "./once-online.js";
+
+/** A step that goes on by itself when the network is back, for somebody who shows that on a screen; a command at a terminal says it and ends. */
+const whileOffline = async <T>(
+  { card, signal }: { readonly card?: SignInCard | undefined; readonly signal?: AbortSignal | undefined },
+  ask: () => Promise<T>
+): Promise<T> => (card?.offline === undefined ? await ask() : await onceOnline(ask, { waits: card.offline, signal }));

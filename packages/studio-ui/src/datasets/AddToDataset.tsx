@@ -7,8 +7,8 @@
 
 import { useEffect, useState, type FormEvent, type ReactElement } from "react";
 import { STUDIO_DATASET_NAME_PATTERN, type StudioDatasetRowPreview, type StudioDatasetRowRequest } from "@omega/studio-protocol/client";
-import { useConnection } from "../connection/ConnectionProvider.js";
-import { agentDatasets } from "./test-words.js";
+import { useConnection } from "../connection/ConnectionProvider.js"; import { personKey } from "../connection/account.js";
+import { agentDatasets, NAME_PROBLEM, newSetName } from "./test-words.js";
 import { readTestRow, sameJson, testRowText, TestRowEditor, type TestRowText } from "./TestRowEditor.js";
 import { refusedProps, useDatasetList, useDatasetRefusal, useDatasetWrite } from "./useDatasets.js";
 import { RefusedNote } from "../connection/RefusedNote.js";
@@ -21,14 +21,14 @@ export interface AddToDatasetProps {
   readonly superstep: number;
 }
 
-const LAST_KEY = "omega-studio-dataset";
+const lastKey = () => `omega-studio-dataset${personKey()}`;
 
 /** The row the step would make, for the step it was read for (the panel stays mounted when another node is chosen). */
 type Turn = { readonly step: string } & ({ readonly row: StudioDatasetRowPreview } | { readonly problem: string });
 
 export function AddToDataset({ entryId, runId, nodeId, superstep }: AddToDatasetProps): ReactElement {
   const [open, setOpen] = useState(false);
-  const [name, setName] = useState(() => lastName() ?? defaultName(entryId));
+  const [name, setName] = useState(() => lastName() ?? newSetName(entryId));
   // What was added, for the step it was added from (the panel stays mounted when another node is chosen).
   const step = `${runId}:${nodeId}:${superstep}`;
   const [added, setAdded] = useState<{ readonly step: string; readonly text: string } | undefined>();
@@ -101,7 +101,7 @@ export function AddToDataset({ entryId, runId, nodeId, superstep }: AddToDataset
         ? <span className="quiet" role="status">Keeping…</span>
         : valid && value !== undefined && <button type="submit" className="button" data-variant="secondary" data-testid="dataset-add-save">Keep</button>}
       <button type="button" className="link-button" onClick={() => setOpen(false)}>Cancel</button>
-      {!valid && <p className="form-problem dataset-add-note">Letters, digits, _ and - only (it is the file name).</p>}
+      {!valid && <p className="form-problem dataset-add-note">{NAME_PROBLEM}</p>}
       {shown === undefined && <p className="quiet dataset-add-note" role="status" data-testid="dataset-add-reading">Reading the turn…</p>}
       {shown !== undefined && "problem" in shown && (
         <p className="form-problem dataset-add-note" role="alert">
@@ -121,12 +121,10 @@ export function AddToDataset({ entryId, runId, nodeId, superstep }: AddToDataset
   );
 }
 
-const defaultName = (entryId: string) => (STUDIO_DATASET_NAME_PATTERN.test(entryId) ? entryId : "dataset");
-
 function lastName(): string | undefined {
-  try { return window.localStorage.getItem(LAST_KEY) ?? undefined; } catch { return undefined; }
+  try { return window.localStorage.getItem(lastKey()) ?? undefined; } catch { return undefined; }
 }
 
 function remember(name: string): void {
-  try { window.localStorage.setItem(LAST_KEY, name); } catch { /* a per-viewer convenience; fine without */ }
+  try { window.localStorage.setItem(lastKey(), name); } catch { /* a per-viewer convenience; fine without */ }
 }

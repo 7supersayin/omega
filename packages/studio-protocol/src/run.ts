@@ -32,6 +32,11 @@ export { parseStudioBreakpoints, type StudioBreakpoints };
 /** The pause a run stopped at a breakpoint carries (core's `output.waiting`). */
 export type StudioBreakpointPause = WorkflowBreakpointPause;
 
+/**
+ * What starts a run. Under `omega serve` a signed-in caller may send a `userId` or `workspaceId` that the sign-in returns or that the caller
+ * used before, and any other one only where the project allows it (`actsForUsers`); another `sessionId` than the thread's stands for a session
+ * of that caller.
+ */
 export interface StudioRunRequest extends Omit<AgentWorkflowRunInput, "signal" | "input" | "orgId"> {
   readonly input: JsonValue | ContentPart[];
   /** Pause the run before or after these nodes; Continue resumes it. */

@@ -9,11 +9,12 @@
  * one process; a lock older than {@link FLUSH_LOCK_STALE_MS} (a flusher that was killed) is taken over. The flusher
  * claims the queue by renaming it, so events added while it sends are never deleted with the sent batch.
  */
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "../own-programs.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
+  maySendTelemetry,
   omegaHomeDirectory,
   resolveTelemetryConfig,
   type ResolvedTelemetryConfig,
@@ -157,11 +158,12 @@ export async function spawnDetachedFlush(options: SpawnDetachedFlushOptions): Pr
 
 /** POST one batch to PostHog's `/batch/` endpoint. True on a 2xx reply; false on any error or timeout. */
 export async function postTelemetryBatch(
-  cfg: Pick<ResolvedTelemetryConfig, "host" | "apiKey">,
+  cfg: Pick<ResolvedTelemetryConfig, "host" | "apiKey" | "enabled" | "noticeShown">,
   batch: readonly QueuedTelemetryEvent[],
   timeoutMs: number,
   fetchImpl: typeof fetch = globalThis.fetch,
 ): Promise<boolean> {
+  if (!maySendTelemetry(cfg)) return false; // every way out ends here
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   if (typeof timer.unref === "function") timer.unref();
@@ -199,7 +201,7 @@ export async function runTelemetryFlushChild(options: TelemetryFlushChildOptions
   try {
     const resolveOptions = { allowInTest: options.allowInTest ?? false };
     const cfg = resolveTelemetryConfig(env, resolveOptions);
-    if (!cfg.enabled || !cfg.apiKey) return 0;
+    if (!maySendTelemetry(cfg)) return 0;
     for (const orphan of claimedTelemetryQueues(env)) {
       returnClaimedTelemetryQueue(orphan, env, now());
     }
@@ -244,4 +246,22 @@ export async function telemetryFlushChildMain(): Promise<void> {
   } catch {
     // Telemetry never reports its own failures.
   }
+}
+
+/** `fetchImpl` until `stop` is aborted: from then on a send fails at once, also one that is under way. */
+export function fetchUntil(stop: AbortSignal, fetchImpl: typeof fetch): typeof fetch {
+  return async (input, init) => {
+    const signal = init?.signal ? AbortSignal.any([init.signal, stop]) : stop;
+    signal.throwIfAborted();
+    let end = (): void => undefined;
+    const ended = new Promise<never>((_, reject) => {
+      end = () => reject(signal.reason);
+      signal.addEventListener("abort", end, { once: true });
+    });
+    try {
+      return await Promise.race([fetchImpl(input, { ...init, signal }), ended]);
+    } finally {
+      signal.removeEventListener("abort", end);
+    }
+  };
 }

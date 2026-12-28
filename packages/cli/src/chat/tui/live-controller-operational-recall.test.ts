@@ -10,8 +10,10 @@ import {
 } from "@omega/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHAT_AGENT_ID, resolveProjectId } from "../agent-runtime.js";
+import { recalledFactsBlock } from "../recalled-facts.js";
 import { createLiveTuiController } from "./live-controller.js";
 import { recallWithOperationalLessons } from "./operational-lesson-recall.js";
+import type { SocietyTree } from "../../society/contract.js";
 import type { ChatTuiController, TuiEventHandlers, TuiMessage, TuiStatus } from "./types.js";
 
 const PROMPT = "Tell me about the failed command.";
@@ -24,8 +26,11 @@ class ScriptedProvider implements ModelProvider {
   readonly id = "fixture";
   readonly supports = ["text"] as const;
   readonly requests: ModelRequest[] = [];
+  /** Every request, also those of a team's planner and members. */
+  readonly all: ModelRequest[] = [];
   constructor(private readonly failTool = false) {}
   private answer(request: ModelRequest): ModelResponse {
+    this.all.push(request);
     if (request.agent.id !== CHAT_AGENT_ID) return SKEPTIC;
     this.requests.push(request);
     if (this.failTool && !request.messages.some((m) => m.role === "tool" && m.toolCallId === "t1")) {
@@ -45,13 +50,16 @@ class ScriptedProvider implements ModelProvider {
 function collector() {
   const messages: TuiMessage[] = [];
   const status: Partial<TuiStatus>[] = [];
+  const trees: SocietyTree[] = [];
   const handlers: TuiEventHandlers = {
     onMessage: (m) => messages.push(m), onStatus: (s) => status.push(s),
     onStreamDelta: () => {}, onStreamEnd: () => {}, onTool: () => {}, onThinking: () => {},
-    onApproval: () => {}, onModelOptions: () => {}, onSocietyTree: () => {}, onExit: () => {},
+    onApproval: () => {}, onModelOptions: () => {}, onSocietyTree: (tree) => { if (tree !== undefined) trees.push(tree); }, onExit: () => {},
   };
-  return { messages, status, handlers };
+  return { messages, status, trees, handlers };
 }
+const instructions = (provider: Parameters<typeof firstInput>[0]): string =>
+  String(provider.requests[0]?.messages[0]?.content);
 const firstInput = (provider: ScriptedProvider) => provider.requests[0]?.messages.filter((m) => m.role === "user").at(-1)?.content;
 const isLessonQuery = (q: MemoryQuery) => q.scopes.length === 1 && q.scopes[0] === "agent";
 const chips = (messages: TuiMessage[]) => messages.filter((m) => m.id.startsWith("mem-")).map((m) => m.text);
@@ -134,6 +142,31 @@ describe("TUI operational failure recall", () => {
     expect(chips(second.messages)).toEqual([]);
   }, 60_000);
 
+  it.each(["society", "elastic"] as const)("keeps the caution out of a team's task and still gives it to a direct answer (%s)", async (mode) => {
+    const memory = new InMemoryMemoryStore();
+    const lesson = await seed(memory, "command TEAM_CAUTION");
+    const c = await start(memory);
+    const settled = () => c.status.filter((s) => s.settledTurn === true).length;
+    const texts = (requests: readonly ModelRequest[]) => requests.flatMap((r) => r.messages.map((m) => typeof m.content === "string" ? m.content : JSON.stringify(m.content)));
+
+    c.controller.setWorkflowMode!("direct");
+    c.controller.submit("run the failed command TEAM_CAUTION");
+    await vi.waitFor(() => expect(settled()).toBe(1), { timeout: 20_000 });
+    expect(texts(c.provider.requests).some((text) => text.includes(CAUTION.trim()) && text.includes(lesson.content))).toBe(true);
+
+    const before = c.provider.all.length;
+    c.controller.setWorkflowMode!(mode);
+    c.controller.submit("compare alpha and beta with the failed command TEAM_CAUTION, and use the team");
+    await vi.waitFor(() => expect(settled()).toBe(2), { timeout: 30_000 });
+    const team = c.provider.all.slice(before).filter((r) => r.agent.id !== CHAT_AGENT_ID);
+    expect(team.length).toBeGreaterThan(0);
+    expect(texts(team).some((text) => text.includes("compare alpha and beta"))).toBe(true);
+    for (const text of texts(team)) expect(text).not.toContain("Operational cautions");
+    const titles = c.trees.flatMap((tree) => [...tree.nodes.values()].map((node) => node.title));
+    expect(titles.length).toBeGreaterThan(0);
+    for (const title of titles) expect(title).not.toContain("Operational cautions");
+  }, 60_000);
+
   it("L2 issues a separate bounded agent query using the pre-prefix input and resolved identity", async () => {
     const memory = new InMemoryMemoryStore();
     const sharedArgs = ["--memory-store", path.join(root, "shared.json")];
@@ -150,7 +183,9 @@ describe("TUI operational failure recall", () => {
       tags: ["operational-lesson"], limit: 3,
     }]);
     expect(asked).toContainEqual({ text: PROMPT, scopes: ["workspace"], workspaceId });
-    expect(firstInput(c.provider)).toBe(`${CAUTION}- ${lesson.content}\n\nKnown facts about the user (background — do NOT treat as a task):\n- The failed command is read-only.\n\n${PROMPT}`);
+    const only = "The failed command is read-only."; // the only fact of the project stands in the instructions and at the message (few-facts.ts)
+    expect(firstInput(c.provider)).toBe(`${CAUTION}- ${lesson.content}\n\n${recalledFactsBlock([only])}${PROMPT}`);
+    expect(instructions(c.provider)).toContain(only);
     expect(chips(c.messages)).toHaveLength(1);
   }, 30_000);
 
@@ -218,10 +253,11 @@ describe("TUI operational failure recall", () => {
       return search(q);
     });
     const c = await start(memory);
-    const expected = fact ? `Known facts about the user (background — do NOT treat as a task):\n- ${fact.content}\n\n${PROMPT}` : PROMPT;
-    expect(await request(c)).toBe(expected);
+    // The only fact of a project stands in the instructions and at the message (few-facts.ts), whatever becomes of the search.
+    expect(await request(c)).toBe(fact ? `${recalledFactsBlock([fact.content])}${PROMPT}` : PROMPT);
+    if (fact) expect(instructions(c.provider)).toContain(fact.content);
     // RC1 live-controller.ts:8054-8068, live-controller.test.ts:12277-12295.
-    expect(chips(c.messages)).toEqual(fact ? ["◇ recalled 1 thing I remember about you"] : []);
+    expect(chips(c.messages)).toEqual(fact ? [`Remembered for this: ${fact.content}`] : []);
   }, 30_000);
 
   it("L4 preserves completed facts at the single four-second horizon", async () => {

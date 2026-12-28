@@ -906,6 +906,10 @@
             "outputTruncation": {
               "$ref": "#/components/schemas/StudioChatOutputTruncation"
             },
+            "noProgress": {
+              "type": "string",
+              "minLength": 1
+            },
             "steers": {
               "type": "array",
               "items": {

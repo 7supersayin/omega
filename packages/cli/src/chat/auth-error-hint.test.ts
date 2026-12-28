@@ -1,3 +1,4 @@
+import { atMoment, untilMoment } from "./asked-wait.js";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -87,7 +88,7 @@ describe("a rate limit is not an empty account, and an empty account is not a ra
   ])("%s: a limit that passes after a short wait", (_vendor, reply) => {
     expect(isQuotaError(reply)).toBe(false);
     expect(isRateLimitError(reply)).toBe(true);
-    expect(decorateTurnError(`Model provider m failed: ${reply}`)).toContain("wait a minute and resend");
+    expect(decorateTurnError(`Model provider m failed: ${reply}`)).toContain("wait a minute, then /retry");
   });
   it.each([
     ["xAI, new team", '403 {"code":"permission-denied","error":"Your newly created team doesn\'t have any credits or licenses yet. You can purchase those on https://console.x.ai/team/t1."}'],
@@ -99,12 +100,19 @@ describe("a rate limit is not an empty account, and an empty account is not a ra
     ["Google, prepaid credits spent", '429 [{"error":{"code":429,"message":"Your prepayment credits are depleted. Please go to AI Studio to manage your project and billing.","status":"RESOURCE_EXHAUSTED"}}]'],
     ["Google, a model the free tier does not have", `429 [{"error":{"code":429,"message":"${GOOGLE_QUOTA}, limit: 0, model: gemini-3.1-pro Please retry in 34.07s.","status":"RESOURCE_EXHAUSTED"}}]`],
     ["Google, the same with a long wait", `429 [{"error":{"code":429,"message":"${GOOGLE_QUOTA}, limit: 0, model: gemini-3.1-pro Please retry in 5h10m10s.","status":"RESOURCE_EXHAUSTED"}}]`],
-    ["Google, a daily limit", `429 [{"error":{"code":429,"message":"${GOOGLE_QUOTA}, limit: 20, model: gemini-3.5-flash Please retry in 5h10m11.4s.","status":"RESOURCE_EXHAUSTED"}}]`],
-    ["Google, a daily limit shortly before it starts again", `429 [{"error":{"code":429,"message":"${GOOGLE_QUOTA}, limit: 20, model: gemini-3.5-flash Please retry in 45m10s.","status":"RESOURCE_EXHAUSTED"}}]`],
     ["Google, a daily limit that names a short wait", `429 [{"error":{"code":429,"message":"${GOOGLE_QUOTA}, limit: 20, model: gemini-3.5-flash Please retry in 34.07s.","status":"RESOURCE_EXHAUSTED","details":[{"violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}}]`]
   ])("%s: an account without credit", (_vendor, reply) => {
     expect(isQuotaError(reply)).toBe(true);
     expect(decorateTurnError(`Model provider m failed: ${reply}`)).toContain("out of credit");
+  });
+  it.each([
+    ["Google, a daily limit", `429 [{"error":{"code":429,"message":"${GOOGLE_QUOTA}, limit: 20, model: gemini-3.5-flash Please retry in 5h10m11.4s.","status":"RESOURCE_EXHAUSTED"}}]`],
+    ["Google, a daily limit shortly before it starts again", `429 [{"error":{"code":429,"message":"${GOOGLE_QUOTA}, limit: 20, model: gemini-3.5-flash Please retry in 45m10s.","status":"RESOURCE_EXHAUSTED"}}]`]
+  ])("%s: the time from which it works again", (_vendor, reply) => {
+    expect(isQuotaError(reply)).toBe(true);
+    const told = decorateTurnError(`Model provider m failed: ${reply}`);
+    expect(told).toMatch(/used up until .*\d\d:\d\d/u);
+    expect(told).not.toContain("out of credit");
   });
 });
 
@@ -252,34 +260,75 @@ describe("decorateTurnError", () => {
   });
 
   it("shows reset time and the provider's short message while withholding the full body", () => {
-    const now = Date.parse("2026-10-08T10:00:00Z");
+    const now = Date.now();
     const error = '429 {"error":{"type":"usage_limit_reached","message":"The usage limit has been reached","resets_in_seconds":6029}}';
     const out = decorateTurnError(error, providerUsageStatusFromError(error, now));
     expect(out).toContain("Provider: The usage limit has been reached");
-    expect(out).toContain("reset at 2026-10-08T11:40:29.000Z");
+    expect(out).toContain(`is used up ${untilMoment(now + 6_029_000)}.`);
     expect(out).toContain("Details withheld.");
     expect(out).not.toContain("resets_in_seconds");
   });
 
   it("shows request and token allowance from typed provider headers", () => {
+    const resetAtMs = Date.now() + 120_000;
     const out = decorateTurnError("429 Too Many Requests", {
       limitRequests: 100,
       remainingRequests: 7,
       limitTokens: 10000,
       remainingTokens: 250,
-      resetAtMs: Date.parse("2026-10-08T10:02:00Z")
+      resetAtMs
     });
     expect(out).toContain("7 of 100 requests remaining");
     expect(out).toContain("250 of 10000 tokens remaining");
-    expect(out).toContain("reset at 2026-10-08T10:02:00.000Z");
+    expect(out).not.toContain("free again"); // the time is the one of a limit that has room left
   });
 
   it("gives usage-window exhaustion a reset-or-switch fix without calling it a burst rate limit", () => {
-    const out = decorateTurnError('429 {"error":{"type":"usage_limit_reached","message":"The usage limit has been reached","resets_in_seconds":6029}}');
+    const out = decorateTurnError('429 {"error":{"type":"usage_limit_reached","message":"The usage limit has been reached"}}');
     expect(out).toContain("Message failed: your provider plan's usage limit has been reached.");
     expect(out).toContain("wait for the provider's usage window to reset");
     expect(out).toContain("switch providers with /login");
     expect(out).not.toContain("wait a minute");
+  });
+
+  it("takes the time of the limit that is used up, not of another one that has room left", () => {
+    const refused = (words: string): string => `Model provider openai failed: HTTP 429 {"error":{"message":"Rate limit reached. ${words}","type":"requests","code":"rate_limit_exceeded"}}`;
+    const inSevenMinutes = Date.now() + 432_000;
+    // The tokens of a minute are used up, and the first reset in the headers is the one of the day's requests.
+    const roomLeft = { remainingRequests: 9_950, limitRequests: 10_000, remainingTokens: 0, resetAtMs: inSevenMinutes };
+    for (const words of ["Please try again in 20s.", ""]) {
+      const out = decorateTurnError(refused(words), roomLeft);
+      expect(out).toContain("wait a minute");
+      expect(out).not.toMatch(/used up until|free again/u);
+    }
+    expect(decorateTurnError(refused(""), { remainingRequests: 0, limitRequests: 200, remainingTokens: 190_000, resetAtMs: inSevenMinutes })).toMatch(/used up until \d\d:\d\d\./u);
+    for (const words of ["Please try again in 7m12s.", "Try again in 2 hours and 5 minutes."])
+      expect(decorateTurnError(refused(words), roomLeft)).toContain("the limit of openai is used up until ");
+    expect(decorateTurnError(refused("Try again in 5 requests."), roomLeft)).not.toContain("used up until");
+  });
+
+  it("says until when a limit is used up, in the person's own time, and never with a minute beside it", () => {
+    const clock = (at: number): string => new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+    const noon = new Date();
+    noon.setHours(12, 0, 0, 0);
+    vi.useFakeTimers({ now: noon });
+    try {
+      const inTwoHours = noon.getTime() + 7_200_000;
+      for (const error of ['{"error":{"type":"usage_limit_reached","message":"x","resets_in_seconds":7200}}', '{"error":{"message":"Too Many Requests","resets_in_seconds":7200}}']) {
+        const out = decorateTurnError(`Model provider gpt-5.5 failed: 429 ${error}`);
+        expect(out.split("\n").slice(0, 2)).toEqual([
+          error.includes("usage_limit") ? "Message failed: your provider plan's usage limit has been reached." : "Message failed: the limit of your provider account is used up.",
+          `Fix: the limit of gpt-5.5 is used up until ${clock(inTwoHours)}. Choose another model with /model, or send it again then.`,
+        ]);
+        expect(out).not.toMatch(/wait a minute|\d{4}-\d\d-\d\dT|free again/u);
+      }
+      const inTwoDays = decorateTurnError('429 {"error":{"type":"usage_limit_reached","message":"x","resets_in_seconds":172800}}');
+      const day = new Date(noon.getTime() + 172_800_000).toLocaleDateString("en-GB", { weekday: "long" });
+      expect(inTwoDays).toContain(`the limit of your plan or key is used up until ${day} at 12:00.`);
+      expect(decorateTurnError('429 {"error":{"message":"Too Many Requests","resets_in_seconds":30}}')).toContain("Fix: wait a minute, then /retry");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("gives a model the account cannot use a pick-another-model fix, not a wait-a-minute one", () => {
@@ -293,7 +342,7 @@ describe("decorateTurnError", () => {
   it("gives rate-limit/overload failures a wait-or-switch fix", () => {
     const out = decorateTurnError("429 Too Many Requests");
     expect(out).toContain("Message failed: the AI provider is rate-limiting or overloaded right now.");
-    expect(out).toContain("Fix: wait a minute and resend, or switch models with /model.");
+    expect(out).toContain("Fix: wait a minute, then /retry, or switch models with /model.");
   });
 
   it("gives network failures a check-connection fix", () => {
@@ -422,12 +471,13 @@ describe("provider text in a turn error", () => {
   });
 
   it("shows no provider text when the credential was rejected or revoked, and keeps the allowance", () => {
+    const end = Date.now() + 86_400_000;
     for (const code of ["invalid_api_key", "token_revoked"]) {
-      const body = JSON.stringify({ error: { message: "Fixture provider wording", code, resets_at: "2030-01-02T03:04:05.000Z" } });
+      const body = JSON.stringify({ error: { message: "Fixture provider wording", code, resets_at: new Date(end).toISOString() } });
       const out = decorateTurnError(`Model provider fixture failed: 401 ${body}`);
       expect(out).not.toContain("Provider:");
       expect(out).not.toContain("Fixture provider wording");
-      expect(out).toContain("Allowance: reset at 2030-01-02T03:04:05.000Z");
+      expect(out).toContain(`Allowance: free again ${atMoment(end)}`);
       expect(out.split("\n").at(-1)).toBe("Details withheld.");
     }
   });

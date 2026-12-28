@@ -8,6 +8,7 @@ import { RedactedSecret } from "../../connect/redacted-secret.js";
 import { OmegaConnectStore } from "../../connect/store.js";
 import { settleProfileName } from "../../profile-name.js";
 import { ChatApp } from "./App.js";
+import { promptTakesEnter } from "./prompt-ready.test-helper.js";
 import type { ChatTuiController, TuiStatus } from "./types.js";
 
 const folders: string[] = [];
@@ -106,14 +107,19 @@ describe("a chat that goes on without an invalid OMEGA_PROFILE", () => {
     inst.unmount();
   });
 
-  it("names the home in the question of /logout, before y, and in its answer", async () => {
+  it("names the home in the question of /logout, before the yes, and in its answer", async () => {
     const { inst, last, seen, home, store } = await chat("my.work", true, "/logout");
     await vi.waitFor(() => {
-      expect(last()).toContain("Confirmsign-out");
+      expect(last()).toContain("Removethekey?");
+      expect(last()).toContain(packed("Omega deletes from this computer: the OpenAI key."));
       expect(last()).toContain(packed(`This deletes from the home ${home}, ${BECAUSE}`));
     }, waits);
     expect((await store.load()).credentials.openai).toBeDefined();
-    inst.stdin.write("y");
+    await promptTakesEnter();
+    inst.stdin.write("\u001b[B"); // the no stands first
+    await vi.waitFor(() => expect(last()).toContain("❯Yes,removeit"), waits);
+    await promptTakesEnter();
+    inst.stdin.write("\r");
     await vi.waitFor(
       () => expect(seen()).toContain(packed(`Deleted from the home ${home}, ${BECAUSE}`)),
       waits,
@@ -124,7 +130,7 @@ describe("a chat that goes on without an invalid OMEGA_PROFILE", () => {
 
   it.each([undefined, "work"])("says nothing of it with OMEGA_PROFILE %s", async (profile) => {
     const { inst, last, seen } = await chat(profile, true, "/logout");
-    await vi.waitFor(() => expect(last()).toContain("Confirmsign-out"), waits);
+    await vi.waitFor(() => expect(last()).toContain("Removethekey?"), waits);
     expect(seen()).not.toContain("notavalidprofilename");
     expect(seen()).not.toContain("Thisdeletesfrom");
     inst.unmount();

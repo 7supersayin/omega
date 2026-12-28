@@ -47,3 +47,15 @@ test("the same input gives the same fingerprint; the output's recall list raises
   // An adapter that did not fail scores 0.40.
   assert.equal(attributeRun({ output, skillAdapterUses: [{ eventId: "e3", name: "x" }] }).candidates[0]?.score, 0.4);
 });
+
+test("rankTiesByAnswer puts the record the answer was made from first, and changes no score", () => {
+  const memoriesRecalled = [{ id: "mem-1", content: "The staging database is reset every Sunday." }, { id: "mem-2", content: "On-call is called the pager." }];
+  const memoryReads = memoriesRecalled.map(({ id }) => ({ eventId: `e-${id}`, memoryBlockId: id, scope: "workspace", retrievalScore: 1 }));
+  const ranked = (content: string, rankTiesByAnswer?: true) =>
+    attributeRun({ output: { id: "run-1", traceId: "trace-1", content, memoriesRecalled } as unknown as RunOutput, memoryReads, ...(rankTiesByAnswer ? { rankTiesByAnswer } : {}) }).candidates;
+  assert.equal(ranked("We call it the pager.", true)[0]?.artifactId, "mem-2");
+  assert.equal(ranked("It is reset on Sunday.", true)[0]?.artifactId, "mem-1");
+  assert.deepEqual(ranked("We call it the pager.", true).map((c) => c.score), [1, 1]);
+  // Omitted, ties go by id, whatever the answer says.
+  assert.deepEqual(ranked("We call it the pager."), ranked("It is reset on Sunday."));
+});

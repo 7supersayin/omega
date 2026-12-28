@@ -24,19 +24,26 @@ const request: ModelRequest = {
     { role: "system", content: "Be short." },
     { role: "user", content: "hi" },
   ],
-  tools: [],
+  tools: [
+    { name: "read", description: "Reads", inputSchema: { type: "object", properties: {} } },
+  ] as never,
   modalities: ["text"],
 };
 
 /** One turn with `--model openai/my-model`; `responses` answers on /responses. */
-async function turn(address: string | undefined, responses: () => Response): Promise<string> {
+async function turn(
+  address: string | undefined,
+  responses: () => Response,
+  ref = { providerId: "openai", modelId: "my-model" },
+): Promise<string> {
   const env = {
     OMEGA_HOME: home,
     OPENAI_API_KEY: "made-up",
+    APERTIS_API_KEY: "made-up",
     ...(address !== undefined ? { OPENAI_BASE_URL: address } : {}),
   } as NodeJS.ProcessEnv;
   const resolved = await resolveModelSelection({
-    selection: { ref: { providerId: "openai", modelId: "my-model" } },
+    selection: { ref },
     registry: builtinModelRegistry(),
     store: new OmegaProviderStore({ env }),
     env,
@@ -90,4 +97,29 @@ describe("--model openai/<name> against a server of one's own", () => {
       expect(sent).toHaveLength(1);
     },
   );
+});
+
+describe("--model apertis/<name>", () => {
+  const APERTIS = "https://api.apertis.ai/v1";
+  const luna = { providerId: "apertis", modelId: "gpt-6-luna" };
+  it("asks the Responses API for OpenAI's newer models, as without a named model", async () => {
+    expect(await turn(OWN, answered, luna)).toBe("from responses");
+    expect(sent.map(({ url }) => url)).toEqual([`${APERTIS}/responses`]);
+    expect(sent[0]?.body).toMatchObject({ model: "gpt-6-luna" });
+    expect(sent[0]?.body).not.toHaveProperty("temperature");
+  });
+  it("goes on over Chat Completions without reasoning when that API is missing", async () => {
+    expect(await turn(undefined, absent, luna)).toBe("from chat");
+    expect(sent.map(({ url }) => url)).toEqual([
+      `${APERTIS}/responses`,
+      `${APERTIS}/chat/completions`,
+    ]);
+    expect(sent[1]?.body).toMatchObject({ model: "gpt-6-luna", reasoning_effort: "none" });
+  });
+  it("asks for every other model over Chat Completions, once", async () => {
+    expect(await turn(undefined, answered, { ...luna, modelId: "claude-sonnet-5-6" })).toBe(
+      "from chat",
+    );
+    expect(sent.map(({ url }) => url)).toEqual([`${APERTIS}/chat/completions`]);
+  });
 });

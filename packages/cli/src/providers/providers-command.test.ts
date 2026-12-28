@@ -253,6 +253,11 @@ describe("omega providers capabilities", () => {
     expect(text).toContain("input=922000");
   });
 
+  it("shows the limits that ship with Omega for a model its own list does not know", async () => {
+    expect(await providersCommand(["capabilities", "openai/api/gpt-5.6", "--json"], io())).toBe(0);
+    expect(JSON.parse(out.join(""))).toMatchObject({ limits: { outputTokens: { value: 128_000, source: "inferred" } } });
+  });
+
   it("refuses a bare model id, because a capability answer needs a route", async () => {
     expect(await providersCommand(["capabilities", "gpt-4o"], io())).toBe(1);
     expect(err.join("")).toContain("Qualify it");

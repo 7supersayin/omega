@@ -69,9 +69,13 @@ const PLACES: Readonly<Record<string, Place>> = {
   "web-command.ts > resolveWebProvider": [2, "checked"],
   "web-agent-spec.ts > resolveWebVertexProvider": [1, "passes"],
   // Chat: the launch and each switch are checked, by the functions that call these resolvers.
-  "chat-command.ts > runChatCommand": [3, "checked"], // the third, after a sign-out, asks in rebindLineProvider
+  "chat-command.ts > runChatCommand": [4, "checked"], // the third, after a sign-out, and the fourth, with a key saved in the line chat, ask in rebindLineProvider
   "chat-command/startup.ts > resolveChatCommandStartup": [3, "passes"], // the third, for a local server the person said yes to
   "chat/startup-runtime.ts > resolveChatStartupRuntime": [1, "passes"],
+  // A chat that is opened again starts where it was.
+  "chat/reopened-session-route.ts > resolveStartOfChat": [2, "passes"],
+  "chat/reopened-session-route.ts > startWhereItRan": [3, "passes"],
+  "chat/reopened-session-route.ts > startOnItsRoute": [1, "passes"],
   "chat/tui/live-controller.ts > createLiveTuiController": [7, "checked"],
   "chat/tui/provider-rebind.ts > resolveTuiProviderRebind": [6, "passes"],
   "chat/tui/provider-rebind.ts > resolveTuiClaudeCodeProviderRebind": [1, "passes"],
@@ -95,13 +99,16 @@ const PLACES: Readonly<Record<string, Place>> = {
   "chat/claude-code-backend.ts > resolveClaudeCodeChatBackend": [1, "passes"],
   "chat/custom-providers/resolve.ts > resolveCustomProviderBackend": [5, "passes"], // the last two only ask which kind was built
   "chat/gateway-billed-cost.ts > createGatewayChatProvider": [3, "passes"],
-  "chat/previous-default-model.ts > resolveDefaultConnectBackend": [3, "passes"],
+  "chat/previous-default-model.ts > resolveDefaultConnectBackend": [2, "passes"], // the start, and withModelInPlan
+  "chat/previous-default-model.ts > withModelInPlan": [1, "passes"], // Omega's own model, when the plan does not have the saved one
+  "chat/previous-default-model.ts > resolveUnnamedStart": [5, "passes"], // also the model a person took on a local server, and the start at an own address
+  "chat/previous-default-model.ts > withModelAtOwnAddress": [1, "passes"], // after a refusal at an own address; it asks about that model first
   "chat/previous-default-model.ts > withNextChatGptModels": [1, "passes"], // it asks about each of its own models too
   "chat/vertex-backend.ts > resolveVertexChatBackend": [2, "passes"],
   "connect/backend.ts > buildProvider": [9, "passes"],
   "connect/backend.ts > resolveConnectBackend": [3, "passes"],
   "connect/configured-endpoint.ts > azureApiKeyProvider": [1, "passes"],
-  "providers/resolve-selection.ts > buildTransport": [3, "passes"],
+  "providers/resolve-selection.ts > buildTransport": [4, "passes"],
   "providers/resolve-selection.ts > responsesTransport": [2, "passes"],
   "providers/resolve-selection.ts > resolveModelSelection": [2, "passes"],
   // Sends the same, already checked model to another address of the same server.

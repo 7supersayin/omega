@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { youPrompt } from "./who-speaks-in-lines.js"; import { spawnSyncForPerson as spawnSync } from "../own-programs.js";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +10,8 @@ import {
   completeSlashCommand,
   type ChatCompletionSource
 } from "./input-completion.js";
-import { attachPasteInput, insertPaste, submitEditedLine } from "./pasted-input.js";
+import { askAgainAfterStop } from "../after-stop.js"; import { hideKeysOnLine, holdsHiddenKey } from "./hidden-on-line.js";
+import { attachPasteInput, insertPaste, submitEditedLine } from "./pasted-input.js"; import { readSharedStore } from "../output-mask-stream.js"; import { nameOnScreen } from "./terminal-text-sanitizer.js";
 import type { ChatCommandIo } from "./types.js";
 
 export function lineSource(
@@ -57,6 +58,12 @@ function withBufferedQueue(source: AsyncIterable<string>, queue: ChatBufferedLin
   };
 }
 
+/** What a person does at the line editor: the line they have begun, and when they sent the last one. */
+export interface ChatTyping {
+  readonly begun: string;
+  readonly sentAt?: number | undefined;
+}
+
 export interface ChatLineSourceOptions {
   readonly history?: readonly string[];
   readonly multiline?: boolean;
@@ -70,6 +77,8 @@ export interface ChatLineSourceOptions {
   readonly onInterrupt?: () => boolean;
   /** A message that was not sent, to put back on the input line when the next one is asked for. */
   readonly takeDraft?: () => string | undefined;
+  /** Is handed a function that tells what the person has begun and not sent, and when they sent their last line. */
+  readonly watchTyping?: (read: () => ChatTyping) => void;
   /** Every line read here answers a question, so pasted lines are refused instead of being composed into a prompt. */
   readonly answersOnly?: boolean;
   /**
@@ -267,6 +276,8 @@ function interactiveLineSource(
   const input = process.stdin;
   let editGeneration = 0;
   let parkedDraft: { line: string; cursor: number } | undefined;
+  /** What stood in the composer when the question came, without what was pasted at the question. */
+  let begunLine = "";
   const completer: AsyncCompleter = (line, callback) => {
     if (parkedDraft !== undefined) { callback(null, [[], line]); return; }
     const generation = editGeneration;
@@ -276,19 +287,22 @@ function interactiveLineSource(
       else callback(error, result);
     });
   };
-  const rl = createInterface({ input, output: process.stdout, terminal: true, historySize: 1000, completer }); endWithClosedTerminal(rl);
+  readSharedStore(); // the output mask holds the last word of every write until it knows the saved keys, and typed text is such a word
+  const rl = createInterface({ input, output: process.stdout, terminal: true, historySize: 1000, completer }); endWithClosedTerminal(rl); hideKeysOnLine(rl);
   const editor = rl as Pick<EditableReadline, "line" | "cursor">;
-  const initialHistory = readlineHistoryFromInputs(options.history ?? [], 1000);
+  const initialHistory = readlineHistoryFromInputs(options.history ?? [], 1000).filter((line) => !holdsHiddenKey(line));
   if (initialHistory.length > 0) {
     (rl as typeof rl & { history: string[] }).history = initialHistory;
   }
-  rl.setPrompt("▸ ");
+  rl.setPrompt(youPrompt());
   const queue = options.bufferedLineQueue ?? createChatBufferedLineQueueController();
   let pending: ((result: IteratorResult<string>) => void) | null = null;
   let closed = false;
   // Pastes in the line being edited (or in the draft a question parked), so an interrupt can drop them.
   let draftPastes: string[] = [];
+  let sentAt: number | undefined;
   const submit = (line: string): void => {
+    sentAt = Date.now();
     const pasted = draftPastes.some((text) => line.includes(text));
     if (parkedDraft === undefined) draftPastes = [];
     const result: IteratorYieldResult<string> = { value: line, done: false };
@@ -307,6 +321,7 @@ function interactiveLineSource(
       queue.enqueue(line, pasted);
     }
   };
+  options.watchTyping?.(() => ({ begun: parkedDraft?.line ?? editor.line, sentAt }));
   rl.on("line", (line) => {
     // Readline also emits a line for an unsubmitted draft when the stream ends.
     if (!input.readableEnded) submit(line);
@@ -362,8 +377,13 @@ function interactiveLineSource(
       resolve({ value: undefined as unknown as string, done: true });
     }
   });
+  let drawQuestion: (() => void) | undefined;
+  askAgainAfterStop(rl, () => (question === undefined || pending === null ? undefined : drawQuestion));
   type InteractiveIterator = AsyncIterator<string> & {
+    drawsAgain(draw: () => void): void;
     beginControlLine(): () => void;
+    begunLine(): string;
+    addToParkedLine(text: string): void;
     cancelPendingRead(): void;
   };
   return {
@@ -377,6 +397,7 @@ function interactiveLineSource(
             return Promise.resolve({ value: undefined as unknown as string, done: true });
           }
           paste.refresh();
+          if (question === undefined && editor.line === "") process.stdout.write("\n"); // air between Omega's part and the person's
           rl.prompt(true);
           const draft = question === undefined ? options.takeDraft?.() : undefined;
           if (draft !== undefined && editor.line === "") insertPaste(rl, draft);
@@ -384,8 +405,12 @@ function interactiveLineSource(
             pending = resolve;
           });
         },
+        drawsAgain(draw): void {
+          drawQuestion = draw;
+        },
         beginControlLine(): () => void {
           const { line, cursor } = editor;
+          if (parkedDraft === undefined) begunLine = line;
           const parked = parkedDraft ??= { line, cursor };
           editGeneration += 1;
           question = {};
@@ -402,6 +427,12 @@ function interactiveLineSource(
             editor.line = parked.line;
             editor.cursor = parked.cursor;
           };
+        },
+        begunLine: () => (parkedDraft === undefined ? "" : begunLine),
+        addToParkedLine(text): void {
+          if (parkedDraft === undefined || text.length === 0) return;
+          parkedDraft.line += text;
+          parkedDraft.cursor = parkedDraft.line.length;
         },
         cancelPendingRead(): void {
           if (pending === null) return;
@@ -580,7 +611,8 @@ function resolveCompletionSource(completion?: readonly string[] | ChatCompletion
 export function createReadlineCompleter(completion: ChatCompletionSource): AsyncCompleter {
   return (input, callback) => {
     Promise.resolve(completion(input))
-      .then((result) => callback(null, result))
+      // Node writes these names on the terminal and into the line as they are.
+      .then(([names, word]) => callback(null, [names.filter((name) => nameOnScreen(name) === name), word]))
       .catch(() => callback(null, [[], input]));
   };
 }

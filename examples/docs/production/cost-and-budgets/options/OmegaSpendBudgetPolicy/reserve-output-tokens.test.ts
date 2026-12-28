@@ -12,12 +12,12 @@ test("the reserve is the cap each call is sent with, lowered only when the budge
   const exchanges = ["1", "2", "3", "4"].flatMap((id) => orderReplies(id));
   const { requests } = await withReplay({ exchanges }, main);
   assert.deepEqual(log.mock.calls.map((call) => call.arguments[0]), [
-    "$0.05, default (1024): answered; caps 1024, 1024; cost $0.000900",
+    "$0.05, default:        answered; caps 1180, 1180; cost $0.000900",
     "$0.05, 256:            answered; caps 256, 256; cost $0.000900",
-    "1600 tokens, default:  answered; caps 1024, 766; cost $0.000900",
+    "1600 tokens, default:  answered; caps 1089, 766; cost $0.000900",
     "1600 tokens, 256:      answered; caps 256, 256; cost $0.000900"
   ]);
-  assert.deepEqual(requests.map((request) => request.body.max_output_tokens), [1024, 1024, 256, 256, 1024, 766, 256, 256]);
+  assert.deepEqual(requests.map((request) => request.body.max_output_tokens), [1180, 1180, 256, 256, 1089, 766, 256, 256]);
 });
 
 test("a reserve of 0 is refused before any request, with a RangeError", async () => {

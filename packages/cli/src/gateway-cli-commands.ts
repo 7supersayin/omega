@@ -5,13 +5,11 @@ import { knownVendorTokens, loginTarget, looksLikePastedCredential, resolveVendo
 import { isUnusedClaudeToken } from "./connect/store.js";
 import { getProviderCredential, maskSecret, normalizeProviderId, removeGatewayCredentialOnly, scrubAuthKeyringBackup } from "./auth/keyring.js";
 import {
-  DEFAULT_GATEWAY_URL,
   loadGatewayAuth,
   loadGatewayAuthStrict,
   normalizeGatewayUrl,
   redactGatewayAuth,
   resolveGatewayAuthPath,
-  saveGatewayAuth,
   updateStoredGatewayBalance,
   type StoredGatewayAuth
 } from "./gateway-auth-store.js";
@@ -19,10 +17,10 @@ import {
   fetchGatewayCredits,
   fetchGatewayWhoami,
   gatewayMonthlyQuota,
-  logoutGatewaySession,
-  pollGatewayDeviceAuth,
-  startGatewayDeviceAuth
+  logoutGatewaySession
 } from "./gateway-client.js";
+import { gatewayAddress, gatewayDeviceLogin, gatewayKeyLogin } from "./gateway-device-login.js";
+import { gatewayLoginRefusal, savedGatewayLoginRefusal } from "./gateway-rules.js";
 
 export interface GatewayCliIo {
   readonly stdout: { write(value: string): boolean };
@@ -71,18 +69,10 @@ function valueAfter(args: readonly string[], flag: string): string | undefined {
   return undefined;
 }
 
-function defaultSleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 function resolveGatewayUrlFromArgs(args: readonly string[], env: NodeJS.ProcessEnv): string {
   const fromFlag = valueAfter(args, "--gateway-url");
   if (fromFlag) return normalizeGatewayUrl(fromFlag);
-  const fromEnv = env["OMEGA_GATEWAY_URL"]?.trim() || env["AGENTCC_BASE_URL"]?.trim();
-  if (fromEnv) return normalizeGatewayUrl(fromEnv);
-  const stored = loadGatewayAuth(env);
-  if (stored?.gatewayUrl) return stored.gatewayUrl;
-  return DEFAULT_GATEWAY_URL;
+  return gatewayAddress(env);
 }
 
 /** Why the saved login is not sent to `address`: a tool call named it, and the login was saved for another one. */
@@ -155,31 +145,18 @@ export async function gatewayLoginCommand(args: readonly string[], io: GatewayCl
 
   const gatewayUrl = resolveGatewayUrlFromArgs(args, env); const elsewhere = twoVendorsRefusal(["--provider", "future-agi", ...args], env)?.trimEnd();
   const apiKey = valueAfter(args, "--api-key"); if (elsewhere !== undefined) { if (json) writeOut(io, `${JSON.stringify({ ok: false, error: elsewhere })}\n`); else writeErr(io, `${elsewhere}\n`); return UNKNOWN_VENDOR_EXIT_CODE; }
+  const refusal = gatewayLoginRefusal(env, valueAfter(args, "--org"));
+  if (refusal !== undefined) {
+    if (json) writeOut(io, `${JSON.stringify({ ok: false, blockedByManagedSettings: true, error: refusal })}\n`);
+    else writeErr(io, `${refusal}\n`);
+    return 2;
+  }
 
   if (apiKey !== undefined) {
     try {
-      const whoami = await fetchGatewayWhoami({
-        gatewayUrl,
-        accessToken: apiKey,
-        ...(io.fetchImpl !== undefined ? { fetchImpl: io.fetchImpl } : {})
-      });
-      const monthlyQuota = gatewayMonthlyQuota(whoami.monthlyLimitUsd, whoami.monthlySpendUsd, whoami.monthlyLimitSource);
-      const authPath = saveGatewayAuth(
-        {
-          gatewayUrl: whoami.gatewayUrl ?? gatewayUrl,
-          authMode: "api_key",
-          accessToken: apiKey,
-          user: whoami.user,
-          org: whoami.org,
-          cachedBalanceUsd: whoami.balanceUsd,
-          cachedMonthlySpendUsd: whoami.monthlySpendUsd,
-          ...(monthlyQuota !== undefined ? { monthlyQuota } : {}),
-          ...(whoami.topUpUrl !== undefined ? { topUpUrl: whoami.topUpUrl } : {}),
-          ...(whoami.expiresAt !== undefined ? { expiresAt: whoami.expiresAt } : {})
-        },
-        env
-      );
-      const saved = loadGatewayAuth(env)!;
+      const done = await gatewayKeyLogin({ gatewayUrl, key: apiKey, env, fetchImpl: io.fetchImpl });
+      if (done.kind === "stopped") return 1; // nobody stops this one
+      const { saved, authPath, balanceUsd } = done;
       if (json) {
         writeOut(io, `${JSON.stringify({ ok: true, authPath, ...redactGatewayAuth(saved) }, null, 2)}\n`);
       } else {
@@ -189,7 +166,7 @@ export async function gatewayLoginCommand(args: readonly string[], io: GatewayCl
             `✓ Logged in to Future AGI AI Gateway (${saved.gatewayUrl})`,
             `  Account : ${saved.user.name} <${saved.user.email}>`,
             `  Org     : ${saved.org.name} (${saved.org.plan} plan)`,
-            `  Credits : ${formatUsd(whoami.balanceUsd)} available`,
+            `  Credits : ${formatUsd(balanceUsd ?? 0)} available`,
             `  Stored  : ${authPath} (mode 0600)`,
             ""
           ].join("\n")
@@ -210,99 +187,66 @@ export async function gatewayLoginCommand(args: readonly string[], io: GatewayCl
 
   // Device-code login flow
   try {
-    const started = await startGatewayDeviceAuth({
+    const pollEvery = valueAfter(args, "--poll-interval-ms");
+    const longest = valueAfter(args, "--timeout-ms");
+    const done = await gatewayDeviceLogin({
       gatewayUrl,
-      ...(io.fetchImpl !== undefined ? { fetchImpl: io.fetchImpl } : {})
-    });
-
-    if (!json) {
-      writeOut(
-        io,
-        [
-          "Future AGI AI Gateway — Device Login",
-          `  1. Open: ${started.verificationUriComplete ?? started.verificationUri}`,
-          `  2. Enter code: ${started.userCode}`,
-          "  Waiting for approval...",
-          ""
-        ].join("\n")
-      );
-    }
-
-    if (io.onDeviceCode) {
-      await io.onDeviceCode({
-        deviceCode: started.deviceCode,
-        userCode: started.userCode,
-        verificationUri: started.verificationUriComplete ?? started.verificationUri
-      });
-    }
-
-    if (!hasFlag(args, "--no-open") && (io.isTty === true || io.openBrowser !== undefined)) {
-      const opener = io.openBrowser ?? defaultOpenBrowser;
-      await opener(started.verificationUriComplete ?? started.verificationUri);
-    }
-
-    const pollIntervalMsRaw = Number(valueAfter(args, "--poll-interval-ms") ?? started.interval * 1000);
-    const pollIntervalMs = Number.isFinite(pollIntervalMsRaw) && pollIntervalMsRaw >= 10 ? pollIntervalMsRaw : 1000;
-    const timeoutMsRaw = Number(valueAfter(args, "--timeout-ms") ?? started.expiresIn * 1000);
-    const timeoutMs = Number.isFinite(timeoutMsRaw) && timeoutMsRaw > 0 ? timeoutMsRaw : 600_000;
-    const deadline = Date.now() + timeoutMs;
-    const sleepFn = io.sleep ?? defaultSleep;
-
-    while (Date.now() < deadline) {
-      const polled = await pollGatewayDeviceAuth({
-        gatewayUrl,
-        deviceCode: started.deviceCode,
-        ...(io.fetchImpl !== undefined ? { fetchImpl: io.fetchImpl } : {})
-      });
-      if (polled.status === "approved") {
-        const monthlyQuota = gatewayMonthlyQuota(polled.monthlyLimitUsd, polled.monthlySpendUsd, polled.monthlyLimitSource);
-        const authPath = saveGatewayAuth(
-          {
-            gatewayUrl: polled.gatewayUrl ?? gatewayUrl,
-            authMode: "device",
-            accessToken: polled.accessToken,
-            user: polled.user,
-            org: polled.org,
-            ...(polled.balanceUsd !== undefined ? { cachedBalanceUsd: polled.balanceUsd } : {}),
-            ...(polled.monthlySpendUsd !== undefined ? { cachedMonthlySpendUsd: polled.monthlySpendUsd } : {}),
-            ...(monthlyQuota !== undefined ? { monthlyQuota } : {}),
-            ...(polled.expiresAt !== undefined ? { expiresAt: polled.expiresAt } : {})
-          },
-          env
-        );
-        const saved = loadGatewayAuth(env)!;
-        if (json) {
-          writeOut(io, `${JSON.stringify({ ok: true, authPath, ...redactGatewayAuth(saved) }, null, 2)}\n`);
-        } else {
+      env,
+      fetchImpl: io.fetchImpl,
+      sleep: io.sleep,
+      ...(pollEvery !== undefined ? { pollIntervalMs: Number(pollEvery) } : {}),
+      ...(longest !== undefined ? { timeoutMs: Number(longest) } : {}),
+      onStarted: async (started) => {
+        if (!json) {
           writeOut(
             io,
             [
-              `✓ Logged in as ${saved.user.name} <${saved.user.email}> (${saved.org.name} · ${saved.org.plan})`,
-              ...(polled.balanceUsd !== undefined ? [`  Credits : ${formatUsd(polled.balanceUsd)} available`] : []),
-              `  Gateway : ${saved.gatewayUrl}`,
-              `  Stored  : ${authPath} (mode 0600)`,
+              "Future AGI AI Gateway — Device Login",
+              `  1. Open: ${started.verificationUriComplete ?? started.verificationUri}`,
+              `  2. Enter code: ${started.userCode}`,
+              "  Waiting for approval...",
               ""
             ].join("\n")
           );
         }
-        return 0;
-      }
-      if (polled.status === "expired") {
-        const msg = "Device login code expired. Run `omega login --device` to try again.";
-        if (json) writeOut(io, `${JSON.stringify({ ok: false, error: msg })}\n`);
-        else writeErr(io, `${msg}\n`);
-        return 1;
-      }
-      if (polled.status === "invalid") {
-        const msg = "Device login code was rejected or already consumed.";
-        if (json) writeOut(io, `${JSON.stringify({ ok: false, error: msg })}\n`);
-        else writeErr(io, `${msg}\n`);
-        return 1;
-      }
-      await sleepFn(pollIntervalMs);
-    }
 
-    const msg = "Device login timed out waiting for approval.";
+        if (io.onDeviceCode) {
+          await io.onDeviceCode({
+            deviceCode: started.deviceCode,
+            userCode: started.userCode,
+            verificationUri: started.verificationUriComplete ?? started.verificationUri
+          });
+        }
+
+        if (!hasFlag(args, "--no-open") && (io.isTty === true || io.openBrowser !== undefined)) {
+          const opener = io.openBrowser ?? defaultOpenBrowser;
+          await opener(started.verificationUriComplete ?? started.verificationUri);
+        }
+      }
+    });
+    if (done.kind === "signed-in") {
+      const { saved, authPath, balanceUsd } = done;
+      if (json) {
+        writeOut(io, `${JSON.stringify({ ok: true, authPath, ...redactGatewayAuth(saved) }, null, 2)}\n`);
+      } else {
+        writeOut(
+          io,
+          [
+            `✓ Logged in as ${saved.user.name} <${saved.user.email}> (${saved.org.name} · ${saved.org.plan})`,
+            ...(balanceUsd !== undefined ? [`  Credits : ${formatUsd(balanceUsd)} available`] : []),
+            `  Gateway : ${saved.gatewayUrl}`,
+            `  Stored  : ${authPath} (mode 0600)`,
+            ""
+          ].join("\n")
+        );
+      }
+      return 0;
+    }
+    const msg = done.kind === "expired"
+      ? "Device login code expired. Run `omega login --device` to try again."
+      : done.kind === "refused"
+        ? "Device login code was rejected or already consumed."
+        : "Device login timed out waiting for approval.";
     if (json) writeOut(io, `${JSON.stringify({ ok: false, error: msg })}\n`);
     else writeErr(io, `${msg}\n`);
     return 1;
@@ -632,6 +576,12 @@ export async function gatewayWhoamiCommand(args: readonly string[], io: GatewayC
     return 1;
   }
 
+  const forbidden = savedGatewayLoginRefusal(env);
+  if (forbidden !== undefined) {
+    if (json) writeOut(io, `${JSON.stringify({ authenticated: false, blockedByManagedSettings: true, error: forbidden })}\n`);
+    else writeErr(io, `${forbidden}\n`);
+    return 2;
+  }
   try {
     const live = await fetchGatewayWhoami({
       gatewayUrl,
@@ -727,10 +677,17 @@ export async function gatewayCreditsCommand(args: readonly string[], io: Gateway
     return 1;
   }
 
+  const forbidden = savedGatewayLoginRefusal(env);
+  if (forbidden !== undefined) {
+    if (json) writeOut(io, `${JSON.stringify({ ok: false, blockedByManagedSettings: true, error: forbidden })}\n`);
+    else writeErr(io, `${forbidden}\n`);
+    return 2;
+  }
   try {
     const credits = await fetchGatewayCredits({
       gatewayUrl,
       accessToken,
+      env,
       ...(io.fetchImpl !== undefined ? { fetchImpl: io.fetchImpl } : {})
     });
     const monthlyQuota = gatewayMonthlyQuota(credits.monthlyLimitUsd, credits.monthlySpendUsd, credits.monthlyLimitSource);
@@ -749,11 +706,11 @@ export async function gatewayCreditsCommand(args: readonly string[], io: Gateway
     } else {
       const orgLabel = stored?.org.name ?? credits.orgId;
       const lines = [
-        `Future AGI Gateway Credits — ${orgLabel} (${credits.plan} plan)`,
+        `Future AGI Gateway Credits — ${orgLabel}${credits.plan !== "" ? ` (${credits.plan} plan)` : ""}`,
         `  Balance       : ${formatUsd(credits.balanceUsd)} ${credits.currency}`,
-        `  Monthly spend : ${formatUsd(credits.monthlySpendUsd)}`,
+        ...(credits.monthlySpendUsd !== undefined ? [`  Monthly spend : ${formatUsd(credits.monthlySpendUsd)}`] : []),
         ...(credits.monthlyLimitUsd !== undefined
-          ? [`  Monthly limit : ${formatUsd(credits.monthlyLimitUsd)} (${formatUsd(Math.max(0, credits.monthlyLimitUsd - credits.monthlySpendUsd))} remaining · ${credits.monthlyLimitSource ?? "Gateway cap"})`]
+          ? [`  Monthly limit : ${formatUsd(credits.monthlyLimitUsd)} (${credits.monthlySpendUsd !== undefined ? `${formatUsd(Math.max(0, credits.monthlyLimitUsd - credits.monthlySpendUsd))} remaining · ` : ""}${credits.monthlyLimitSource ?? "Gateway cap"})`]
           : []),
         `  Top up        : ${credits.topUpUrl}`
       ];
@@ -762,7 +719,7 @@ export async function gatewayCreditsCommand(args: readonly string[], io: Gateway
         for (const tx of credits.transactions.slice(0, 8)) {
           const sign = tx.amountUsd >= 0 ? "+" : "-";
           const detail = tx.model ?? tx.note ?? tx.type;
-          lines.push(`    ${tx.createdAt.slice(0, 19).replace("T", " ")}  ${sign}${formatUsd(Math.abs(tx.amountUsd))}  ${detail}  (bal ${formatUsd(tx.balanceAfterUsd)})`);
+          lines.push(`    ${tx.createdAt.slice(0, 19).replace("T", " ")}  ${sign}${formatUsd(Math.abs(tx.amountUsd))}  ${detail}${tx.balanceAfterUsd !== undefined ? `  (bal ${formatUsd(tx.balanceAfterUsd)})` : ""}`);
         }
       }
       lines.push("");

@@ -135,6 +135,9 @@ export interface ChatModelEffortProfile {
   readonly noLevelsReason?: string;
 }
 
+/** After the name of a model that cannot be told how much to think. */
+export const NO_LEVELS = "has no effort levels";
+
 const LADDER = CHAT_NATIVE_REASONING_EFFORTS;
 const BASIC: readonly ChatNativeReasoningEffort[] = ["low", "medium", "high"];
 const WITH_XHIGH: readonly ChatNativeReasoningEffort[] = ["low", "medium", "high", "xhigh"];
@@ -441,7 +444,7 @@ function levelsProfile(route: ChatEffortRoute, label: string): ChatModelEffortPr
   if (gemini !== undefined) return gemini;
   const gatewayReasoning = gatewayReasoningProfile(route, label);
   if (gatewayReasoning !== undefined) return gatewayReasoning;
-  return noLevels(route.model, "model", `${route.model} takes no reasoning-effort setting`);
+  return noLevels(route.model, "model", noLevelsOf(route.model));
 }
 
 const GEMINI_HIGH_LOW: readonly ChatNativeReasoningEffort[] = ["low", "high"];
@@ -586,6 +589,47 @@ export function chatFastTierOn(
   return settings.fastTier ?? profile.fast.defaultOn;
 }
 
+/** The speed of a chat on its model, for the card of `/fast`, the list of models and the row at the bottom. */
+export interface ChatSpeed {
+  readonly on: boolean;
+  /** One sentence: what Fast does on this model. */
+  readonly says: string;
+  /** The same in a few words, beside "Fast". */
+  readonly short: string;
+  /** Other models of the same service that it can serve faster, when it cannot serve this one faster. */
+  readonly fasterModels?: string;
+}
+
+const FAST_IN_SHORT: Readonly<Record<ChatFastTier["kind"], string>> = {
+  "anthropic-fast-mode": "faster, at 2x the price",
+  "openai-priority": "faster, at a higher price",
+  "codex-fast": "faster, uses more of your plan",
+};
+
+/**
+ * Speed is a switch of its own, apart from the levels of thinking, and every model has it. Where the service can serve the model
+ * faster, Fast asks for that; elsewhere it lowers the thinking, and where that cannot be set it changes nothing and says so.
+ */
+export function chatSpeed(
+  settings: Pick<ChatEffortSettings, "fastTier" | "fastSteering">,
+  profile: ChatModelEffortProfile,
+  route: ChatEffortRoute,
+): ChatSpeed {
+  if (profile.fast !== undefined)
+    return { on: chatFastTierOn(settings, profile), says: `Fast: ${profile.fast.tradeoff}.`, short: FAST_IN_SHORT[profile.fast.kind] };
+  const on = settings.fastSteering === true;
+  const models = modelsWithFastTier(route);
+  const fasterModels = models === undefined ? {} : { fasterModels: models };
+  if (profile.levels.length === 0)
+    return { on, says: `${profile.model} has one speed only. Fast then counts for the next model you change to.`, short: "this model has one speed", ...fasterModels };
+  return {
+    on,
+    says: `${profile.model} has no faster service. Fast lets it think less, so answers come sooner.`,
+    short: "thinks less, so answers come sooner",
+    ...fasterModels,
+  };
+}
+
 /**
  * The request `speed` for the route: undefined (the provider's own default) until the operator chooses, then
  * `"fast"` or `"standard"`. Never set on a route without a fast tier.
@@ -634,7 +678,7 @@ const LEVEL_GLOSS: Readonly<Record<ChatNativeReasoningEffort, string>> = {
   low: "quickest answers, least thinking",
   medium: "balanced thinking",
   high: "deeper thinking for harder work",
-  xhigh: "extended thinking for long, agentic tasks",
+  xhigh: "much more thinking, for long tasks",
   max: "the most thinking the model allows, slowest and costliest",
 };
 
@@ -649,15 +693,15 @@ export interface ChatEffortMenuChoice {
 }
 
 /**
- * The `/effort` menu rows for a model: its levels (the one in use marked, the model's own default named), then a
- * `fast` row when the route has a fast tier. A model with no levels gets no rows; `/effort` then says why.
+ * The `/effort` menu rows for a model: its levels, the one in use marked and the model's own default named. Speed is not a
+ * level: it has its own switch (`/fast`). A model with no levels gets no rows; `/effort` then says why.
  */
 export function chatEffortMenuChoices(
   settings: ChatEffortSettings,
   profile: ChatModelEffortProfile,
 ): readonly ChatEffortMenuChoice[] {
   const resolved = resolveChatEffort(settings, profile);
-  const rows: ChatEffortMenuChoice[] = [{
+  return [{
     value: "off",
     summary: `${resolved.requested === "off" ? "in use · " : ""}no reasoning; send no effort setting`,
   }, ...profile.levels.map((level) => {
@@ -670,14 +714,6 @@ export function chatEffortMenuChoices(
       summary: `${marks.length > 0 ? `${marks.join(", ")} · ` : ""}${LEVEL_GLOSS[level]}`,
     };
   })];
-  if (profile.fast !== undefined) {
-    const on = chatFastTierOn(settings, profile);
-    rows.push({
-      value: "fast",
-      summary: `${on ? "turn off" : "turn on"} ${profile.fast.label} · ${profile.fast.tradeoff}`,
-    });
-  }
-  return rows;
 }
 
 /** The levels line: `low · medium · [high] · max`, the level in use bracketed. */
@@ -688,52 +724,62 @@ export function formatEffortLadder(
   return profile.levels.map((level) => (level === inUse ? `[${level}]` : level)).join(" · ");
 }
 
-/** The human `/effort` card for the current model: the levels it takes, the one in use, and its fast tier. */
+/** The human `/effort` card for the current model: the levels it takes and the one in use. Speed is named in one line, with its own command. */
 export function formatChatEffortCard(
   settings: ChatEffortSettings,
   profile: ChatModelEffortProfile,
+  kept: string,
 ): string {
   const resolved = resolveChatEffort(settings, profile);
-  const lines = [`  effort · ${profile.model}`];
   if (profile.levels.length === 0) {
-    lines.push(
-      `    ${profile.noLevelsReason ?? `${profile.model} takes no reasoning-effort setting`}.`,
-    );
-    lines.push(`    ${describeResolvedEffort(resolved)}`);
-    lines.push("    Pick a reasoning model with /model to use /effort.");
-    lines.push("    /effort off disables reasoning on this route.");
-  } else {
-    lines.push(`    ${formatEffortLadder(profile, resolved.level)}`);
-    lines.push(`    ${describeResolvedEffort(resolved)}`);
+    const waits =
+      settings.effortChosen === true && resolved.requested !== "off"
+        ? [`Your choice, ${resolved.requested}, counts again on a model that has them.`]
+        : [];
+    const rows = [
+      resolved.requested === "off" ? `Thinking is off for ${profile.model}.` : `${profile.noLevelsReason ?? noLevelsOf(profile.model)}.`,
+      ...waits,
+      "/model picks one that has levels, from low to max.",
+      ...(profile.fast === undefined ? [] : [speedLine(settings, profile)]),
+    ];
+    return `\n${rows.map((row) => `  ${row}`).join("\n")}\n`;
   }
-  if (profile.fast !== undefined) {
-    const on = chatFastTierOn(settings, profile);
-    lines.push(
-      `    ${profile.fast.label}: ${on ? "on" : "off"}${settings.fastTier === undefined && on ? " (this route's default)" : ""} · ${profile.fast.tradeoff}`,
-    );
-    lines.push(`    /fast ${on ? "off" : "on"} to turn it ${on ? "off" : "on"}`);
-  }
-  if (profile.levels.length > 0) {
-    lines.push("    /effort <level> to change · alt+, and alt+. step one level");
-  }
+  const lines = [
+    `  effort · ${profile.model}`,
+    `    ${formatEffortLadder(profile, resolved.level)}`,
+    `    ${describeResolvedEffort(resolved, kept)}`,
+  ];
+  if (profile.fast !== undefined) lines.push(`    ${speedLine(settings, profile)}`);
+  lines.push("    /effort <level> to change · alt+, and alt+. step one level");
   return `\n${lines.join("\n")}\n`;
 }
 
+function speedLine(settings: ChatEffortSettings, profile: ChatModelEffortProfile): string {
+  const on = chatFastTierOn(settings, profile);
+  return `speed is set apart from this: ${on ? "fast" : "standard"} now, /fast ${on ? "off" : "on"} changes it`;
+}
+
+/** Whether there is a level to choose; an unknown route counts as one that has them. */
+export const hasEffortLevels = (route: ChatEffortRoute | undefined): boolean => route === undefined || chatModelEffortProfile(route).levels.length > 0;
+
+/** Why a model has nothing to choose, where its profile has no words of its own. */
+export const noLevelsOf = (model: string): string => `${model} ${NO_LEVELS}, so there is nothing to choose`;
+
 /** One line on what is sent: the level, why (remembered, fallback), or that the model decides. */
-export function describeResolvedEffort(resolved: ResolvedChatEffort): string {
+export function describeResolvedEffort(resolved: ResolvedChatEffort, kept: string): string {
   if (resolved.requested === "off") {
     return `reasoning off: no effort is sent to ${resolved.profile.model}`;
   }
   if (resolved.level === undefined) {
     if (resolved.modelDecides) {
-      return `no level sent: ${resolved.profile.model} uses its own default until you pick one`;
+      return `${resolved.profile.model} decides itself how much it thinks, until you pick a level`;
     }
-    return `${resolved.profile.model} takes no effort setting`;
+    return `${resolved.profile.model} ${NO_LEVELS}`;
   }
   if (resolved.fellBack) {
     return `${resolved.level} in use: ${resolved.profile.model} has no ${resolved.requested}, so its closest lower level is sent`;
   }
-  return `${resolved.level} in use${resolved.remembered ? " · remembered for this model" : ""}`;
+  return `${resolved.level} in use${resolved.remembered ? ` · ${kept}` : ""}`;
 }
 
 /**
@@ -756,7 +802,7 @@ export function chatEffortSwitchNotice(
     (settings.effortChosen === true || canonicalChatEffortMode(settings.effort) !== "medium")
   ) {
     parts.push(
-      `${profile.model} takes no effort setting; your ${resolved.requested} applies again on a reasoning model`,
+      `${profile.model} ${NO_LEVELS}; your ${resolved.requested} counts again on a model that has them`,
     );
   }
   if (settings.fastTier === true && profile.fast === undefined) {
@@ -764,9 +810,13 @@ export function chatEffortSwitchNotice(
   }
   const defaultTier = chatEffortStartNotice(settings, profile);
   if (defaultTier !== undefined) parts.push(defaultTier.replace(/\.$/, ""));
-  return parts.length > 0
-    ? `${parts.join(" · ")}. /effort shows what this model takes.`
-    : undefined;
+  // Fast has another price on every service, so it never goes along to the next model without a word.
+  const goesAlong =
+    settings.fastTier === true && profile.fast !== undefined
+      ? `Fast stays on for ${profile.model}: ${FAST_IN_SHORT[profile.fast.kind]}. /fast off goes back to Standard.`
+      : undefined;
+  if (parts.length === 0) return goesAlong;
+  return `${parts.join(" · ")}. /effort shows what this model takes.${goesAlong === undefined ? "" : ` ${goesAlong}`}`;
 }
 
 /**
@@ -781,7 +831,26 @@ export function chatEffortStartNotice(
   return `${profile.fast.label} is on by default on this route (${profile.fast.tradeoff}); /fast off uses the standard tier.`;
 }
 
-/** True for a Claude model on Anthropic's own API that refuses an effort level (Claude 4.5 and earlier take a thinking budget). */
-export function claudeTakesNoEffort(route: ChatEffortRoute): boolean {
-  return firstPartyRoute(route, "anthropic") && claudeVersion(routeLabel(route)) !== undefined && chatModelEffortProfile(route).levels.length === 0;
+/** The GPT-3.5, GPT-4, Llama 3 and Llama 4 models by any provider's name for them: none of them reasons. Reasoning models made from a Llama do. */
+const FAMILIES_WITHOUT_EFFORT =
+  /^(?:chatgpt-4o|gpt-(?:3\.5|4(?:\.\d|o)?)|(?:meta-)?llama-?[34](?:[.-]\d)?)(?:$|[-:@](?!.*(?:nemotron|hermes|reason|think)))/;
+
+/**
+ * True for a model that is known to refuse an effort level: a Claude model on Anthropic's own API that takes a thinking
+ * budget instead (4.5 and earlier), and the families above. A name that is not known here is not one of them.
+ */
+export function takesNoEffort(route: ChatEffortRoute): boolean {
+  if (chatModelEffortProfile(route).levels.length > 0) return false;
+  return (
+    (firstPartyRoute(route, "anthropic") && claudeVersion(routeLabel(route)) !== undefined) ||
+    FAMILIES_WITHOUT_EFFORT.test(bareModel(route.model))
+  );
+}
+
+/**
+ * How long a chosen level lasts. A model has its own only while the chat is open: a chat opened later, also with
+ * `--continue`, starts with the default again. A script reads the words of 1.9.0 on its stdout.
+ */
+export function effortKeptWords(personTypes: boolean): string {
+  return personTypes ? "for this model, until you close this chat" : "remembered for this model";
 }

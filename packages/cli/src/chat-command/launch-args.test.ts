@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { chatAttachmentArguments, chatPromptArgument, expandBackendModelArgument, pluginDirectoriesFromChatArgs, separateFlagValues, singleTurnInput, splitAtPromptText, splitBackendAndModelFlags, withoutScriptTitle } from "./launch-args.js";
+import { chatAttachmentArguments, chatPromptArgument, expandBackendModelArgument, hasEmptyChatPromptArgument, pluginDirectoriesFromChatArgs, separateFlagValues, singleTurnInput, splitAtPromptText, splitBackendAndModelFlags, withoutScriptTitle } from "./launch-args.js";
 import { PASSED_OVER_TOKEN, passedOverFlag, passedOverLines } from "./joined-flags.js";
 import { chatContinueWord, parseChatContinueFlag } from "../chat/session-switch.js";
 import { valueAfter } from "../chat/utils.js";
@@ -51,6 +51,18 @@ describe("chatPromptArgument", () => {
   it("reads the word after a bare --continue as the prompt for the continued session", () => {
     expect(chatPromptArgument(["--continue", "fix the failing test"])).toEqual({ text: "fix the failing test", rest: ["--continue"] });
     expect(chatPromptArgument(["--continue=parser fix", "and add a test"])).toEqual({ text: "and add a test", rest: ["--continue=parser fix"] });
+  });
+
+  it("reads a word that starts with a dash and white space as the prompt, and any other word with a dash as a flag", () => {
+    for (const text of ["- milk and eggs", "-\tmilk", "-\nmilk", "- --json"]) {
+      expect(chatPromptArgument(["--json", text]), text).toEqual({ text, rest: ["--json"] });
+      expect(hasEmptyChatPromptArgument([text]), text).toBe(false);
+    }
+    for (const token of ["-", "- ", "-foo", "-5 plus 3", "-m", "-- milk", "--foo bar"]) {
+      expect(chatPromptArgument([token, "hi"]), token).toEqual({ text: "hi", rest: [token] });
+    }
+    // The value of a flag stays its value.
+    expect(chatPromptArgument(["--session", "- a", "hi"])).toEqual({ text: "hi", rest: ["--session", "- a"] });
   });
 
   it("returns undefined when there is no prompt", () => {
@@ -462,8 +474,9 @@ describe("chatArgsWithResume", () => {
   it("where the full screen opens, a word alone is the title, and more words are the prompt for that chat", () => {
     const others: (readonly string[])[] = [];
     const opens = (args: readonly string[]) => { others.push(args); return true; };
-    expect(chatArgsWithResume(["--resume"], opens).args).toEqual(["--continue"]);
-    expect(others).toEqual([]);
+    // Without a word a person chooses from the list of chats.
+    expect(chatArgsWithResume(["--model", "m", "--resume"], opens)).toEqual({ args: ["--model", "m"], named: false, list: true });
+    expect(others.splice(0)).toEqual([["--model", "m"]]);
     expect(chatArgsWithResume(["--model", "m", "--resume", "release notes", "--plain"], opens)).toEqual({ args: ["--model", "m", "--continue=release notes", "--plain"], named: true });
     expect(chatArgsWithResume(["--resume=notes"], opens).args).toEqual(["--continue=notes"]);
     expect(others).toEqual([["--model", "m", "--plain"], []]);

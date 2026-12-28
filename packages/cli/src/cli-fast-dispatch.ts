@@ -87,7 +87,7 @@ function hardenIntrinsicsFast(): void {
   }
 }
 
-const SECRET_SPAN_RE = /\b(?:sk-[A-Za-z0-9_-]{16,}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|hf_[A-Za-z0-9]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|xox[baprs]-[0-9A-Za-z-]{16,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b/g;
+const SECRET_SPAN_RE = /\b(?:sk-[A-Za-z0-9_-]{16,}|AQ\.[A-Za-z0-9_-]{40,}|(?:gsk|hf|fw|github_pat|tgp_v1)_[A-Za-z0-9_-]{20,}|(?:xai|nvapi|pplx|csk)-[A-Za-z0-9_-]{40,}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|hf_[A-Za-z0-9]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|xox[baprs]-[0-9A-Za-z-]{16,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b/g;
 const CREDENTIAL_ENV_NAME_RE = /(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|AUTH|CREDENTIAL|BEARER)/i;
 
 function redactFastStderr(text: string): string {
@@ -143,7 +143,7 @@ export async function tryRunFastCommand(args: readonly string[]): Promise<boolea
   const command = args[0];
   if (command === undefined || asksInsteadOfRunning(args)) return false; // `omega logout --version` is cli-main's to answer
   const rest = args.slice(1);
-  const interactive = process.stdin.isTTY === true; if (!args.some((arg) => arg === "--help" || arg === "-h" || arg === "help")) (await import("./first-start.js")).noteFirstStart(process.env);
+  if (!onlyPrints(args)) await (await import("./chat/home-entries.js")).checkHomeBefore(args); const interactive = process.stdin.isTTY === true; if (!args.some((arg) => arg === "--help" || arg === "-h" || arg === "help")) (await import("./first-start.js")).noteFirstStart(process.env);
 
   const stderrProxy = {
     write(chunk: string): boolean {
@@ -354,14 +354,31 @@ export async function tryRunFastCommand(args: readonly string[]): Promise<boolea
       !rest.includes("--json") &&
       !rest.includes("--events")
     ) {
-      hardenIntrinsicsFast();
+      hardenIntrinsicsFast(); if (process.platform === "win32" && (await leavesFolderToTheQuestion(rest))) return false;
       const { shouldStepAsideForChatFastBoot } = await import("./user-data-migration-probe.js");
       if (shouldStepAsideForChatFastBoot(rest, process.env, process.cwd())) {
         return false;
       }
       const { loadWithProductionReact } = await import("./chat/tui/react-production-load.js");
-      const { tryRunFastChatTui } = await loadWithProductionReact(() => import("./chat/tui/fast-boot.js"));
-      return await tryRunFastChatTui(rest);
+      const { chatStart } = await import("./chat/tui/fast-boot-start.js");
+      const start = await chatStart(rest);
+      if (start.kind !== "screen") return start.kind === "refused";
+      const { askBeforeFirstScreen } = await import("./chat/tui/background-question.js");
+      const question = askBeforeFirstScreen(start.args); // the terminal answers while the chat loads
+      try {
+        const { tryRunFastChatTui } = await loadWithProductionReact(async () => {
+          // Small parts come first. Between two of them the answer is read; from then on Ctrl-C ends a slow start at
+          // once again.
+          for (const load of question === undefined ? [] : FIRST_SCREEN_PARTS) {
+            await load();
+            await waitingInputRead();
+          }
+          return await import("./chat/tui/fast-boot.js");
+        });
+        return await tryRunFastChatTui(rest, { start });
+      } finally {
+        question?.giveUp(); // when the screen did not come
+      }
     }
     return false;
   }
@@ -369,5 +386,37 @@ export async function tryRunFastCommand(args: readonly string[]): Promise<boolea
   return false;
 }
 
+/** Modules that the first screen of the chat loads anyway, before Ink, which holds the event loop longest. */
+const FIRST_SCREEN_PARTS: readonly (() => Promise<unknown>)[] = [
+  () => import("./chat/tui/themes.js"),
+  () => import("./chat-command/update-notice.js"),
+  () => import("react"),
+];
+
+/** Lets the event loop read once what waits. It takes no time of its own. */
+async function waitingInputRead(): Promise<void> {
+  for (let turn = 0; turn < 2; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+}
+
 // Imported last (imports are hoisted) so the lines above keep the numbers the docs cite.
 import { asksInsteadOfRunning } from "./typed-command.js";
+
+/** On Windows, before the first screen: from here on Omega's own git waits for trust, and a folder that can lead to another computer is asked about. */
+async function leavesFolderToTheQuestion(args: readonly string[]): Promise<boolean> {
+  const [{ canLeadAway, chatBegins, isTrustedFolder }, { resolveChatWorkspaceFlag }] = await Promise.all([
+    import("./chat/far-start.js"),
+    import("./user-data-migration-probe.js"),
+  ]);
+  chatBegins();
+  const folder = resolveChatWorkspaceFlag(args);
+  return canLeadAway(folder) && !isTrustedFolder(folder);
+}
+
+/** `omega --help`, `omega help <page>` or `omega <command> --help`: checkHomeBefore looks at nothing for them, so it is not loaded. */
+function onlyPrints(args: readonly string[]): boolean {
+  const [command = ""] = args;
+  return (
+    /^(?:help|version|-h|-v|--help|--version)$/u.test(command) ||
+    (args.length === 2 && command !== "--" && args[1] === "--help")
+  );
+}

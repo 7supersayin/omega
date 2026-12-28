@@ -1,17 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
-import { safeTuiDetailText, safeTuiError, safeTuiErrorDetail, safeTuiHandlers, safeTuiText } from "./error-safety.js";
+import { createStreamTerminalSanitizer, safeTuiDetailText, safeTuiError, safeTuiErrorDetail, safeTuiHandlers, safeTuiText } from "./error-safety.js";
 import type { TuiEventHandlers } from "./types.js";
 
 const SECRET = "sk-ant-supersecret-token-424242";
 const POISON = `${SECRET} Bearer oauth-secret-424242 https://alice:password@example.test/x /Users/alice/.omega/connect.json`;
 
 describe("TUI error safety", () => {
-  it("strips controls, credentials, URL userinfo, and local credential paths from external text", () => {
+  it("strips controls, credentials and URL userinfo from external text, and leaves its paths", () => {
     const safe = safeTuiText(`before\u001b]0;spoof\u0007 ${POISON}`);
     expect(safe).not.toContain(SECRET);
     expect(safe).not.toContain("oauth-secret-424242");
     expect(safe).not.toContain("alice:password");
-    expect(safe).not.toContain("/Users/alice/.omega/connect.json");
+    expect(safe).toContain("/Users/alice/.omega/connect.json");
     expect(safe).not.toContain("\u001b");
   });
 
@@ -36,14 +36,14 @@ describe("TUI error safety", () => {
     expect(copy).toContain("Check the connection and configuration, then retry.");
   });
 
-  it("redacts credentials, URL userinfo, and local paths out of a visible cause", () => {
+  it("redacts credentials and URL userinfo out of a visible cause, and leaves its paths", () => {
     const copy = safeTuiError("TUI-TURN-001", "The turn", new Error(
       `request failed with Bearer ${SECRET} for https://alice:password@example.test/x from /Users/alice/.omega/connect.json`,
     ));
 
     expect(copy).not.toContain(SECRET);
     expect(copy).not.toContain("alice:password");
-    expect(copy).not.toContain("/Users/alice/.omega/connect.json");
+    expect(copy).toContain("/Users/alice/.omega/connect.json");
     expect(copy).toContain("Bearer [redacted]");
   });
 
@@ -142,7 +142,7 @@ describe("TUI error safety", () => {
     expect(parsed.now).toEqual({ workflow: { route: "auto" }, tokens: { input: 12, output: 4 } });
     expect(parsed.credential).toBe("[redacted]");
     expect(parsed.detail).not.toContain(SECRET);
-    expect(parsed.detail).not.toContain("/Users/alice/.omega/connect.json");
+    expect(parsed.detail).toContain("/Users/alice/.omega/connect.json");
   });
 
   // OMEGA-QA-040 — the readiness receipt's `placeholders[].token` fields hold the strings a user must
@@ -180,13 +180,14 @@ describe("TUI error safety", () => {
 
   it("sanitizes controller startup, turn, tool, cancel, background, and status event surfaces", () => {
     const events = {
-      message: vi.fn(), delta: vi.fn(), tool: vi.fn(), thinking: vi.fn(), status: vi.fn(), approval: vi.fn()
+      message: vi.fn(), delta: vi.fn(), tool: vi.fn(), writing: vi.fn(), thinking: vi.fn(), status: vi.fn(), approval: vi.fn()
     };
     const handlers: TuiEventHandlers = {
       onMessage: events.message,
       onStreamDelta: events.delta,
       onStreamEnd: () => {},
       onTool: events.tool,
+      onToolWriting: events.writing,
       onThinking: events.thinking,
       onStatus: events.status,
       onApproval: events.approval,
@@ -196,16 +197,17 @@ describe("TUI error safety", () => {
     const safe = safeTuiHandlers(handlers);
     safe.onMessage({ id: "startup", role: "system", text: `startup failed: ${POISON}` });
     safe.onStreamDelta(`turn provider body: ${POISON}`);
-    safe.onTool({ id: "tool", name: "network", state: "failed", detail: `cancel ${POISON}`, output: `background ${POISON}` });
+    safe.onTool({ id: "tool", name: "network", state: "failed", detail: `cancel ${POISON}`, whole: `cancel all of ${POISON}`, output: `background ${POISON}` });
+    safe.onToolWriting!({ id: 1, name: "file_write", file: `/tmp/${POISON}`, chars: 1 });
     safe.onThinking({ text: `provider ${POISON}`, streaming: true });
     safe.onStatus({ statusLabel: `cancelled ${POISON}` });
     safe.onApproval({ id: "approval", command: `curl ${POISON}`, risk: POISON, factor: POISON, detail: `+token = "${POISON}"\u001b]0;retitled\u0007`, kind: "file_edit" });
     const nonApproval = JSON.stringify(
-      [events.message, events.delta, events.tool, events.thinking, events.status].flatMap((spy) => spy.mock.calls)
+      [events.message, events.delta, events.tool, events.writing, events.thinking, events.status].flatMap((spy) => spy.mock.calls)
     );
     expect(nonApproval).not.toContain(SECRET);
     expect(nonApproval).not.toContain("oauth-secret-424242");
-    expect(nonApproval).not.toContain("/Users/alice/.omega/connect.json");
+    expect(nonApproval).toContain("/Users/alice/.omega/connect.json");
     // Approval cards mask credential values and escapes only, while preserving paths so operators can inspect targets.
     const approval = events.approval.mock.calls[0]?.[0] as { command?: string; detail?: string; maskedSpanCount?: number } | undefined;
     expect(approval?.command ?? "").toContain("/Users/alice/.omega/connect.json");
@@ -255,6 +257,26 @@ describe("TUI error safety", () => {
     expect(mixedCard.command).not.toContain(SECRET);
     expect(mixedCard.command).not.toContain("oauth-secret");
     expect(mixedCard.command).toContain("[redacted]");
-    expect(mixedCard.maskedSpanCount).toBe(3);
+    expect(mixedCard.maskedSpanCount).toBe(2);
+  });
+});
+
+describe("a row of JSON in an answer that is being written", () => {
+  const written = (row: string): string => {
+    const stream = createStreamTerminalSanitizer();
+    return stream.push(row) + stream.flush();
+  };
+
+  it("keeps its layout when nothing in it is hidden", () => {
+    expect(written('[1, 2]\n')).toBe('[1, 2]\n');
+    expect(written('{"name": "a b", "size": 3}\n')).toBe('{"name": "a b", "size": 3}\n');
+  });
+
+  it("hides what the name of its field says, also beside something that its own form gives away", () => {
+    const row = `{"authorization":[[false,"ghp_${"a1B2".repeat(9)}",629],["484te 42dky"]]}\n`;
+    for (const shown of [written(row), safeTuiText(row)]) {
+      expect(shown).not.toContain("42dky");
+      expect(shown).not.toContain("a1B2");
+    }
   });
 });

@@ -70,16 +70,4 @@ describe("the trust card of a small window", () => {
       expect("providers" in choice ? choice.providers : []).toEqual(drawn ? [PROVIDER] : []);
     },
   );
-
-  it.each([80, 40])(
-    "says at %s columns which key shows what the folder loads, while it does",
-    async (columns) => {
-      const { press, frame } = card(columns, 16);
-      await press("");
-      expect(frame()).toContain("Trust · Run reduced · p: what it loads");
-      await press("s");
-      expect(frame()).toContain("Trust · Run reduced");
-      expect(frame()).not.toContain("p: what it loads");
-    },
-  );
 });

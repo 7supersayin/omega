@@ -20,7 +20,7 @@
  * One concern: background detection + its per-profile persistence contract. The `auto` theme
  * resolution itself lives in theme.ts (`setAutoThemeBackground`); the raw-tty wiring lives in
  * entry.tsx, which runs the query BEFORE Ink attaches to stdin, so an answer that arrives in time is
- * read here and never reaches Ink as keystrokes.
+ * read here and never reaches Ink as keystrokes. The ordinary start asks too, but waits for nothing: background-question.ts.
  */
 
 export type TerminalBackground = "light" | "dark";
@@ -32,7 +32,7 @@ export interface TerminalBackgroundResolution {
   readonly background: TerminalBackground;
   readonly source: TerminalBackgroundSource;
   /** Measured luma 0 (black) … 1 (white); present only for `osc11` (the real measurement). */
-  readonly luma?: number;
+  readonly luma?: number; /** The measured colour, `#rrggbb`; present only for `osc11`. */ readonly colour?: string;
 }
 
 /** The explicit override knob — set `light` or `dark` to skip detection entirely. */
@@ -115,10 +115,10 @@ export function lumaOf(rgb: { r: number; g: number; b: number }): number {
 
 /**
  * Find a complete OSC-11 reply (`ESC ] 11 ; <color> BEL|ST`) in the accumulated raw-tty buffer and
- * return its luma. `undefined` = no complete, parseable reply yet (keep buffering until the DA1
+ * return its luma and colour. `undefined` = no complete, parseable reply yet (keep buffering until the DA1
  * reply or the timeout).
  */
-export function parseOsc11Response(buffer: string): { luma: number } | undefined {
+export function parseOsc11Response(buffer: string): { luma: number; colour: string } | undefined {
   const start = buffer.lastIndexOf("\x1b]11;");
   if (start < 0) return undefined;
   const payload = buffer.slice(start + 5);
@@ -127,7 +127,7 @@ export function parseOsc11Response(buffer: string): { luma: number } | undefined
   const end = bel >= 0 && (st < 0 || bel < st) ? bel : st;
   if (end < 0) return undefined; // terminator not seen yet — reply may still be streaming in
   const rgb = parseX11Color(payload.slice(0, end));
-  return rgb === undefined ? undefined : { luma: lumaOf(rgb) };
+  return rgb === undefined ? undefined : { luma: lumaOf(rgb), colour: `#${[rgb.r, rgb.g, rgb.b].map((channel) => Math.round(channel * 255).toString(16).padStart(2, "0")).join("")}` };
 }
 
 /** A DA1 reply: `ESC [ ? <params> c`. */
@@ -185,6 +185,8 @@ export interface TerminalBackgroundIo {
   readonly subscribe: (listener: (chunk: string) => void) => () => void;
   /** Puts typed text back for the next reader of the terminal; called after the detach. */
   readonly giveBack?: (text: string) => void;
+  /** Ctrl-C while nothing else listens for keys: it ends the program, as it does without the question. */
+  readonly interrupt?: () => void;
 }
 
 /**
@@ -198,16 +200,17 @@ export interface TerminalBackgroundIo {
 export function queryTerminalBackground(
   io: TerminalBackgroundIo,
   timeoutMs = OSC11_DEFAULT_TIMEOUT_MS,
-): Promise<{ background: TerminalBackground; luma: number } | undefined> {
+  question = OSC11_QUERY,
+): Promise<MeasuredBackground | undefined> {
   if (!io.isTTY) return Promise.resolve(undefined);
   return new Promise((resolve) => {
     let buffer = "";
     let settled = false;
-    let measured: { background: TerminalBackground; luma: number } | undefined;
+    let measured: MeasuredBackground | undefined;
     let detach: (() => void) | undefined;
     const timer = setTimeout(() => finish(measured), timeoutMs);
     if (typeof timer.unref === "function") timer.unref(); // a silent terminal must not keep the CLI alive
-    function finish(result: { background: TerminalBackground; luma: number } | undefined): void {
+    function finish(result: MeasuredBackground | undefined): void {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -219,25 +222,29 @@ export function queryTerminalBackground(
       detach();
       const typed = typedDuringQuery(buffer);
       if (typed.length > 0) io.giveBack?.(typed);
+      else if (/[\r\n]$/u.test(buffer.replace(ESCAPE_SEQUENCE, ""))) enterThrownAway(); // a question that comes next has to know
     }
     detach = io.subscribe((chunk) => {
       if (settled) return;
       buffer += chunk;
       const sentinel = findDa1Response(buffer);
-      const reply = parseOsc11Response(sentinel >= 0 ? buffer.slice(0, sentinel) : buffer);
-      if (reply !== undefined) {
-        measured = { background: reply.luma > LIGHT_LUMA_THRESHOLD ? "light" : "dark", luma: reply.luma };
-      }
-      if (sentinel >= 0) {
+      if (sentinel >= 0) answersCame();
+      measured = measuredBackground(sentinel >= 0 ? buffer.slice(0, sentinel) : buffer) ?? measured;
+      if (buffer.includes("\x03") && io.interrupt !== undefined) {
+        finish(measured);
+        io.interrupt(); // nobody else would hear Ctrl-C now
+      } else if (sentinel >= 0) {
         finish(measured); // DA1 answered: whatever OSC 11 had to say has been said
       } else if (buffer.length > 4096) {
         finish(measured); // garbage flood — stop buffering, fall through the cascade
       }
     });
     if (settled) { release(); return; } // a synchronous emit settled before detach was assigned
+    answersDue();
     try {
-      io.write(OSC11_QUERY + DA1_QUERY);
+      io.write(question + DA1_QUERY);
     } catch {
+      forgetAnswers();
       finish(undefined);
     }
   });
@@ -260,7 +267,7 @@ export async function resolveTerminalBackground(
   if (override !== undefined) return { background: override, source: "env" };
   if (options.io !== undefined) {
     const measured = await queryTerminalBackground(options.io, options.timeoutMs);
-    if (measured !== undefined) return { background: measured.background, source: "osc11", luma: measured.luma };
+    if (measured !== undefined) return { ...measured, source: "osc11" };
   }
   const declared = backgroundFromColorFgBg(options.env.COLORFGBG);
   if (declared !== undefined) return { background: declared, source: "colorfgbg" };
@@ -335,7 +342,7 @@ export function nodeTerminalBackgroundIo(
 ): TerminalBackgroundIo {
   return {
     isTTY: stdin.isTTY === true && stdout.isTTY === true,
-    write: (data) => { writeTtyControlSequence(stdout, data); }, // the terminal itself: the stream that masks keys can hold the last letter back
+    write: (data) => { writeToTerminal(stdout, data); }, // the terminal itself: the stream that masks keys can hold the last letter back
     subscribe: (listener) => {
       const wasRaw = stdin.isRaw === true;
       if (stdin.isTTY === true && !wasRaw) stdin.setRawMode(true);
@@ -349,10 +356,49 @@ export function nodeTerminalBackgroundIo(
         stdin.pause();
       };
     },
+    interrupt: () => endBy("SIGINT"),
     // Before what the tty still holds, so Ink reads it first.
     giveBack: (text) => { stdin.unshift(Buffer.from(text, "latin1")); },
   };
 }
 
+/** What an OSC 11 answer says: the colour, its luma and the half it is in. */
+export interface MeasuredBackground {
+  readonly background: TerminalBackground;
+  readonly luma: number;
+  readonly colour: string;
+}
+
+/** The background a complete OSC-11 reply in `buffer` says, or `undefined` while there is none. */
+export function measuredBackground(buffer: string): MeasuredBackground | undefined {
+  const reply = parseOsc11Response(buffer);
+  return reply === undefined ? undefined : { background: reply.luma > LIGHT_LUMA_THRESHOLD ? "light" : "dark", ...reply };
+}
+
+/** The cascade without the question, for the first screen, which does not wait for an answer: the override, `COLORFGBG`, the last measurement. */
+export function backgroundWithoutAsking(env: NodeJS.ProcessEnv, profiles: unknown): TerminalBackground | undefined {
+  const known = backgroundFromEnvOverride(env) ?? backgroundFromColorFgBg(env.COLORFGBG);
+  if (known !== undefined) return known;
+  const key = terminalProfileKey(env);
+  const remembered = profiles !== null && typeof profiles === "object" && Object.hasOwn(profiles, key) ? (profiles as Record<string, unknown>)[key] : undefined;
+  return remembered === "light" || remembered === "dark" ? remembered : undefined;
+}
+
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { WriteStream } from "node:tty";
+import { answersCame, answersDue, endBy, forgetAnswers } from "./late-answers.js";
 import { writeTtyControlSequence } from "./terminal-input.js";
+import { enterThrownAway } from "./held-key.js";
+
+/**
+ * The console of Windows reads bytes that go to its descriptor in its own code page, and signs such as `─` come out as others.
+ * What the stream itself writes, without a `write` that somebody has put over it, comes as it is.
+ */
+export function writeToTerminal(
+  stdout: NodeJS.WriteStream,
+  data: string,
+  platform: NodeJS.Platform = process.platform,
+): void {
+  if (platform === "win32" && stdout instanceof WriteStream) WriteStream.prototype.write.call(stdout, data);
+  else writeTtyControlSequence(stdout, data);
+}

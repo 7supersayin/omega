@@ -114,10 +114,10 @@ A run with a memory policy does two things with the store
 
 <details><summary>Source</summary>
 
-- `packages/core/src/runtime.ts:9764-9777`
+- `packages/core/src/runtime.ts:9898-9912`
 - `packages/core/src/contexts.ts:242-254`
-- `packages/core/src/runtime.ts:9798-9813`
-- `packages/core/src/runtime.ts:9739`
+- `packages/core/src/runtime.ts:9933-9948`
+- `packages/core/src/runtime.ts:9873`
 
 </details>
 
@@ -165,10 +165,10 @@ gets a fresh `session_…` id, so every such run starts with empty session memor
 <details><summary>Source</summary>
 
 Recall's query (`packages/core/src/contexts.ts:242-254`); the two automatic writes
-(`packages/core/src/runtime.ts:9764-9777`, `packages/core/src/runtime.ts:9798-9813`) and the
-`enabled` gate on them (`packages/core/src/runtime.ts:9739`); the session match on recall
+(`packages/core/src/runtime.ts:9898-9912`, `packages/core/src/runtime.ts:9933-9948`) and the
+`enabled` gate on them (`packages/core/src/runtime.ts:9873`); the session match on recall
 (`packages/memory/src/stores/memory.ts:12245-12255`); the fresh session id
-(`packages/core/src/runtime.ts:2763`).
+(`packages/core/src/runtime.ts:2764`).
 
 </details>
 
@@ -198,9 +198,9 @@ Recall's query (`packages/core/src/contexts.ts:242-254`); the two automatic writ
 <details><summary>Source</summary>
 
 `enabled` gates recall (`packages/core/src/contexts.ts:184`) and the automatic writes
-(`packages/core/src/runtime.ts:9736`). Recall's `kinds` filter (`packages/memory/src/stores/memory.ts:12007-12009`);
-`namespace` on shared blocks (`packages/core/src/contexts.ts:713`) and the block binding rules
-(`packages/core/src/contexts.ts:715-722`); the `topK` default (`packages/core/src/contexts.ts:206`).
+(`packages/core/src/runtime.ts:9870`). Recall's `kinds` filter (`packages/memory/src/stores/memory.ts:12007-12009`);
+`namespace` on shared blocks (`packages/core/src/contexts.ts:723`) and the block binding rules
+(`packages/core/src/contexts.ts:725-732`); the `topK` default (`packages/core/src/contexts.ts:206`).
 
 </details>
 
@@ -291,7 +291,7 @@ agents' memories apart, give them different ids.
 <details><summary>Source</summary>
 
 - `packages/memory/src/stores/memory.ts:12199-12207`
-- `packages/core/src/contexts.ts:713`
+- `packages/core/src/contexts.ts:723`
 
 </details>
 
@@ -601,7 +601,7 @@ but the shape of your latency curve will.
 <details><summary>Source</summary>
 
 - `packages/core/src/sqlite.ts:290-303`
-- `packages/core/src/sqlite.ts:3421-3495`
+- `packages/core/src/sqlite.ts:3429-3503`
 - `packages/memory/src/backends/memory-sqlite-vector.ts:70`
 
 </details>

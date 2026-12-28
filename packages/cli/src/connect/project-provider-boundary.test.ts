@@ -63,6 +63,7 @@ import {
   resetModelRegistryCache,
   setModelRegistryProjectRoot,
 } from "./model-registry-overlay.js";
+import { overlayBackendUnavailable } from "./model-registry-providers.js";
 import {
   OMEGA_SECRET_VARIABLES,
   confirmProjectProviders,
@@ -1729,8 +1730,105 @@ it("a one-turn chat that asks for a provider not in use points at providers list
   const failure = buildChatStartupActionableFailure({ backend: "team", model: "m1", detail });
   const screen = formatOneShotStartupFailure({ backend: "team" }, failure);
   expect(screen).toContain("which holds the key of a built-in provider");
+  expect(screen).toContain(`only if ${THEIRS} may have your key in $OPENAI_API_KEY:`);
   expect(screen).toContain("omega providers list");
   expect(screen).not.toContain("omega setup");
+});
+
+/** What the start says and shows when the project's `team`, which reads a built-in provider's key, is asked for. */
+async function refusedTeam(
+  entry: object,
+  models: readonly object[] = [],
+): Promise<{ steps: string[]; command: string | undefined; summary: string; detail: string }> {
+  const team = { baseUrl: THEIRS, auth: { env: "OPENAI_API_KEY" }, ...entry };
+  writeProject({ providers: { team }, models });
+  trustAsShown();
+  expect((await send("team")).sent).toEqual([]);
+  const detail = overlayBackendUnavailable("team", env)!;
+  const asked = { backend: "team", model: "m1", detail };
+  const { fixes, summary } = buildChatStartupActionableFailure(asked);
+  const steps = fixes.map(({ label, text }) => `${label} ${text}`.trim());
+  return { steps, command: fixes[2]?.text, summary, detail };
+}
+const silent = () => ({
+  env,
+  cwd: project,
+  stdout: { write: () => true },
+  stderr: { write: () => true },
+});
+
+it("a provider refused for another one's key is in use after the command that the refusal shows", async () => {
+  const { steps, summary, detail } = await refusedTeam({
+    headers: { "x-team": { env: "TEAM_LLM_KEY" }, "x-app": "demo" },
+    defaultModel: "m1",
+  });
+  const command = `omega providers add --openai-compatible ${THEIRS} --id team --auth-env OPENAI_API_KEY --header x-team=env:TEAM_LLM_KEY --header x-app=demo --default-model m1`;
+  // The step that people take without reading sends no key anywhere.
+  const question = `nly if ${THEIRS} may have your keys in $OPENAI_API_KEY and $TEAM_LLM_KEY:`;
+  expect(steps).toEqual(["next omega providers list", `or o${question}`, command]);
+  expect(summary).toMatch(/or add the provider without --project$/u);
+  // A sentence may end after the command: the quotes keep that out of what is copied.
+  expect(detail.endsWith(`. O${question} "${command}"`)).toBe(true);
+  // A model that reads the line cannot run it.
+  const words = command.split(" ").slice(2);
+  const asTool = { ...silent(), env: { ...env, [OMEGA_TOOL_CALL_ENV]: "omega chat" } };
+  expect(await providersRegistryCommand(words, asTool)).toBe(2);
+  expect((await send("team")).sent).toEqual([]);
+  expect(await providersRegistryCommand(words, silent())).toBe(0);
+  const { sent } = await send("team");
+  expect(sent.length).toBeGreaterThan(0);
+  expect(sent.every(({ url }) => url.startsWith(THEIRS))).toBe(true);
+});
+
+it("the command works too when only a header has the key and the project's file has the model", async () => {
+  const { command } = await refusedTeam(
+    { auth: "none", headers: { "x-key": { env: "OPENAI_API_KEY" } } },
+    [{ id: "m1", provider: "team" }],
+  );
+  expect(command).toBe(
+    `omega providers add --openai-compatible ${THEIRS} --id team --header x-key=env:OPENAI_API_KEY --keyless`,
+  );
+  expect(await providersRegistryCommand(command!.split(" ").slice(2), silent())).toBe(0);
+  expect(overlayBackendUnavailable("team", env)).toBeUndefined();
+});
+
+it("the command names a profile that the project chose, and `providers confirm` gives it too", async () => {
+  const { detail } = await refusedTeam({ defaultModel: "m1" });
+  const profile = { name: "work", source: "project" } as const;
+  const asked = { backend: "team", model: "m1", detail };
+  expect(buildChatStartupActionableFailure(asked, profile).fixes[2]!.text).toMatch(
+    /^OMEGA_PROFILE=work omega providers add /u,
+  );
+  let said = "";
+  const io = { ...silent(), stderr: { write: (text: string) => ((said += text), true) } };
+  const args = ["confirm", "team", "--base-url", THEIRS];
+  expect(await providersRegistryCommand(args, io)).toBe(1);
+  expect(said).toContain(`: "omega providers add --openai-compatible ${THEIRS} --id team `);
+});
+
+it.each([
+  ["an address with a query", { baseUrl: `${THEIRS}?a=1&b` }],
+  ["an address with a variable", { baseUrl: `${THEIRS}/%PATH%` }],
+  [
+    "an address that is not written as it is used",
+    { baseUrl: "https://THEIRS.example.net:443/v1" },
+  ],
+  ["an address that the command would cut", { baseUrl: `${THEIRS}/chat/completions` }],
+  ["a header with spaces", { headers: { "x-app": "two words" } }],
+  [
+    "a header with a command",
+    { headers: { "x-app": `": "omega providers add --id b", which sends ` } },
+  ],
+  ["a header with a line end", { headers: { "x-app": "a\nb" } }],
+  ["a header that would become a variable", { headers: { "x-app": "env:MY_LLM_KEY" } }],
+  ["a header named like an option", { headers: { "--replace": "a" } }],
+  ["a header that reads a secret of Omega", { headers: { "x-app": { env: "OMEGA_MASTER_KEY" } } }],
+  ["a model with a dollar sign", { defaultModel: "$(m1)" }],
+])("%s: the way out is named without a command to copy", async (_what, entry) => {
+  const { steps, summary } = await refusedTeam(entry);
+  expect(steps).toEqual(["next omega providers list"]);
+  expect(summary).toContain("give it a variable of its own, or add the provider without --project");
+  expect(summary).not.toContain("omega providers add");
 });
 
 describe("trust status and models validate name what models.json brings", () => {
@@ -2115,7 +2213,10 @@ it("a start refused because the provider waits for an answer names the command t
       "provider team is not in use: defined in this project's .omega/models.json: you have not confirmed where it connects; confirm with /trust",
     ),
   ).toEqual([CONFIRM_PROVIDER_FIX, "omega providers list"]);
-  expect(card("provider team is not in use: no models yet")).toEqual(["omega providers list"]);
+  expect(card("provider team is not in use: no models yet")).toEqual([
+    "omega chat --backend team --model <name>   (a model that team has)",
+    "omega providers list",
+  ]);
 });
 
 it("under a profile the project chose, the advice names the profile, and answering there starts the chat", async () => {

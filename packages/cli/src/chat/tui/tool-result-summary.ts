@@ -12,9 +12,12 @@
 import type { JsonObject } from "@omega/core";
 import { taskTreeResultPresentation } from "./task-tree-result-presentation.js";
 import { forgeToolCardSummary } from "../forge-surface.js";
-import { isRefusedLookup } from "./tool-result-status.js";
+import { freeSearchGaveNoAnswer, NO_SEARCH_ANSWER } from "../free-search-notice.js";
+import { forgetCardSummary } from "../status-tool-card-summary.js"; import { isRefusedLookup } from "./tool-result-status.js";
 import { orchestrationScriptGateRefusal, orchestrationScriptOutcomeLines } from "../orchestration-script-outcome.js";
 import { releasedWorktreeContinuation } from "../background-continue-presentation.js";
+import { OUTSIDE_FILE } from "../outside-files.js";
+import { shortWithoutSecrets } from "../shown-secrets.js";
 
 /** Pluralize a count noun: `count(1,"file") → "1 file"`, `count(9,"file") → "9 files"`,
  *  `count(5,"match") → "5 matches"` (sibilant endings take -es). */
@@ -31,8 +34,7 @@ function isObj(v: unknown): v is Record<string, unknown> {
 /** First non-empty line of a string, whitespace-collapsed and capped — used for the generic fallback. */
 function firstLine(s: string, max = 60): string {
   const line = s.split("\n").map((l) => l.trim()).find((l) => l.length > 0) ?? "";
-  const one = line.replace(/\s+/g, " ");
-  return one.length > max ? `${one.slice(0, max - 1)}…` : one;
+  return shortWithoutSecrets(line.replace(/\s+/g, " "), max);
 }
 
 /** Length of an array-valued field if present (paths/matches/results/items/…), else undefined. */
@@ -89,7 +91,7 @@ export function summarizeToolResult(name: string, content: unknown, ok = true): 
     }
     if (ok && typeof content === "string" && content.length > 0) return firstLine(content, 50);
   }
-
+  if (n === "forget" && isObj(content)) { const line = forgetCardSummary(content as JsonObject); if (line !== undefined) return line; } // also of a failed call: a part may be erased
   if (ok === false) {
     // A script the approval gate refused records `{ approval: "rejected", reason: "<code>: <reason>" }`.
     const refusal = orchestrationScriptGateRefusal(name, content);
@@ -140,6 +142,7 @@ export function summarizeToolResult(name: string, content: unknown, ok = true): 
 
   // Web search: number of results. Checked BEFORE grep/search so `web_search` isn't caught by `_search$`.
   if (/(?:^|_)(?:web_search|search_web|websearch)$/.test(n)) {
+    if (freeSearchGaveNoAnswer(n, content)) return NO_SEARCH_ANSWER;
     if (isObj(content)) {
       const r = arrayLen(content, ["results", "items"]) ?? numField(content, ["count", "total"]);
       if (r !== undefined) return count(r, "result");
@@ -167,6 +170,12 @@ export function summarizeToolResult(name: string, content: unknown, ok = true): 
       const lines = numField(content, ["lines", "lineCount"]);
       if (lines !== undefined) return count(lines, "line");
     }
+  }
+
+  // A file outside the open folder, changed with a yes to exactly it: no diff card, since the text is not in the result.
+  if (/^(?:file_write|edit_file)$/.test(n) && isObj(content) && content[OUTSIDE_FILE] === true) {
+    const added = numField(content, ["linesAdded"]) ?? 0, removed = numField(content, ["linesRemoved"]) ?? 0;
+    return `${content.change === "new file" ? "new file" : "changed"} outside the open folder · +${added} −${removed}`;
   }
 
   // Write / edit: the path written (a diff summary is handled separately by the card).

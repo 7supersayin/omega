@@ -51,6 +51,7 @@ export interface HubCheckOptions {
 interface EntryReport {
   readonly id: string;
   findings: HubFinding[];
+  warnings?: readonly HubFinding[];
   recorded?: string;
   skipped?: { test: string; reason: string }[];
 }
@@ -95,6 +96,15 @@ function testFailureSummary(text: string): string {
   return failures.length ? failures.join("\n") : tail(text);
 }
 
+/**
+ * A finding with what a run printed below its message, on lines of their own as it printed them. `finding` writes out every
+ * sign of a name that a terminal obeys, line breaks too, so the output goes in after it, each line made safe by itself.
+ */
+function withOutput(found: HubFinding, output: string): HubFinding {
+  const lines = output.split(/\r?\n/).map((line) => sanitizedTerminalText(line));
+  return { ...found, message: `${found.message}:\n${lines.join("\n")}` };
+}
+
 /** The output of a keyless run, scrubbed and redacted the way a recording is. */
 async function keylessOutput(manifest: HubManifest, entryDir: string, filesRoot: string, checkout: HubCheckout, env: NodeJS.ProcessEnv, timeoutMs: number) {
   const filesEnv: Record<string, string> = filesRoot !== entryDir ? { OMEGA_HUB_FILES: filesRoot } : {};
@@ -115,7 +125,7 @@ async function checkEntryRuns(id: string, manifest: HubManifest, entryDir: strin
   if (options.record) {
     const fresh = await keylessOutput(manifest, entryDir, filesRoot, checkout, env, limitMs);
     if (fresh.run.code !== 0 || fresh.run.timedOut) {
-      report.findings.push(finding("R15", `${where}/${manifest.demo.cast}`, `the keyless run ${fresh.run.timedOut ? "timed out" : `exited with code ${fresh.run.code}`}; nothing was recorded:\n${tail(fresh.output)}`, `make \`${manifest.run.keyless.join(" ")}\` exit 0 with no key`));
+      report.findings.push(withOutput(finding("R15", `${where}/${manifest.demo.cast}`, `the keyless run ${fresh.run.timedOut ? "timed out" : `exited with code ${fresh.run.code}`}; nothing was recorded`, `make \`${manifest.run.keyless.join(" ")}\` exit 0 with no key`), tail(fresh.output)));
     } else {
       const text = writeCast({ id, chunks: fresh.chunks });
       const problems = checkCast(text, `${where}/${manifest.demo.cast}`);
@@ -131,7 +141,7 @@ async function checkEntryRuns(id: string, manifest: HubManifest, entryDir: strin
     const filesEnv: Record<string, string> = filesRoot !== entryDir ? { OMEGA_HUB_FILES: filesRoot } : {};
     const run = await spawnCapture(testArgv(manifest.test, checkout), { cwd: entryDir, env: keylessEnv(env, filesEnv, checkout, keyNamesOf(manifest)), timeoutMs: limitMs });
     if (run.code !== 0 || run.timedOut) {
-      report.findings.push(finding("R14", `${where}/${manifest.test}`, `the keyless test ${run.timedOut ? `took longer than ${limitMs / 1000} s` : "failed"}:\n${testFailureSummary(run.output)}`, `run it: omega hub check ${id} (it adds the runner preload that plain node --test lacks)`));
+      report.findings.push(withOutput(finding("R14", `${where}/${manifest.test}`, `the keyless test ${run.timedOut ? `took longer than ${limitMs / 1000} s` : "failed"}`, `run it: omega hub check ${id} (it adds the runner preload that plain node --test lacks)`), testFailureSummary(run.output)));
     } else {
       const skipped = skippedTests(run.output);
       if (skipped.length) report.skipped = skipped;
@@ -146,7 +156,7 @@ async function checkEntryRuns(id: string, manifest: HubManifest, entryDir: strin
     }
     const fresh = await keylessOutput(manifest, entryDir, filesRoot, checkout, env, limitMs);
     if (fresh.run.code !== 0 || fresh.run.timedOut) {
-      report.findings.push(finding("R15", `${where}/${manifest.demo.cast}`, `the keyless run ${fresh.run.timedOut ? "timed out" : `exited with code ${fresh.run.code}`}:\n${tail(fresh.output)}`, `make \`${manifest.run.keyless.join(" ")}\` exit 0 with no key`));
+      report.findings.push(withOutput(finding("R15", `${where}/${manifest.demo.cast}`, `the keyless run ${fresh.run.timedOut ? "timed out" : `exited with code ${fresh.run.code}`}`, `make \`${manifest.run.keyless.join(" ")}\` exit 0 with no key`), tail(fresh.output)));
       return;
     }
     const diff = compareOutputs(redactText(recorded, manifest.demo.redact ?? []), fresh.output);
@@ -202,7 +212,11 @@ export async function checkCommand(checkout: HubCheckout, options: HubCheckOptio
     await checkEntryRuns(id, manifest, entryDir, filesRootOf(root, entryDir, manifest), checkout, options, io.env, reports.get(id) as EntryReport);
   });
   const statics = staticBefore ?? validateAll(root, { ids, hubDir: hubName, today, words });
-  for (const entry of statics.entries) (reports.get(entry.id) as EntryReport).findings.unshift(...entry.findings);
+  for (const entry of statics.entries) {
+    const report = reports.get(entry.id) as EntryReport;
+    report.findings.unshift(...entry.findings);
+    if (entry.warnings?.length) report.warnings = entry.warnings;
+  }
 
   let pr: HubFinding[] = [];
   if (options.base) {
@@ -222,7 +236,7 @@ export async function checkCommand(checkout: HubCheckout, options: HubCheckOptio
   const all = [...reports.values()];
   const ok = all.every((report) => report.findings.length === 0) && pr.length === 0;
   if (options.json) {
-    out(`${JSON.stringify({ schema: "omega-hub-check/v1", ok, entries: all.map((report) => ({ id: report.id, ok: report.findings.length === 0, ...(report.recorded ? { recorded: report.recorded } : {}), findings: report.findings, skipped: report.skipped })), pr })}\n`);
+    out(`${JSON.stringify({ schema: "omega-hub-check/v1", ok, entries: all.map((report) => ({ id: report.id, ok: report.findings.length === 0, ...(report.recorded ? { recorded: report.recorded } : {}), findings: report.findings, ...(report.warnings ? { warnings: report.warnings } : {}), skipped: report.skipped })), pr })}\n`);
     return ok ? 0 : 1;
   }
   let skippedEntries = 0;
@@ -234,6 +248,7 @@ export async function checkCommand(checkout: HubCheckout, options: HubCheckOptio
     else if (count) out(`SKIPPED ${report.id} (R1-R15; ${count} test${count === 1 ? "" : "s"} skipped)\n`);
     else out(`PASS ${report.id} (R1-R15)\n`);
     for (const item of report.findings) out(`  FAIL ${item.rule} ${item.code}  ${item.file}: ${item.message}\n${item.fix ? `       fix: ${item.fix}\n` : ""}`);
+    for (const item of report.warnings ?? []) out(`  WARN ${item.rule} ${item.code}  ${item.file}: ${item.message}\n       fix: ${item.fix}\n`);
     if (report.skipped) {
       skippedEntries++;
       skippedCount += count;

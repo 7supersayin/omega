@@ -85,10 +85,12 @@ it("UX-f /scripts inspect shows the running lane ID on the attempt that started 
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   let pending = tool.execute({ ...call, waitMs }, context);
   try {
+    // The lane starts on real I/O (the journal and the inline host); on a busy runner that took longer than
+    // waitFor's 1 s default. Each check also moves the fake clock 50 ms, so 10 s stays well inside waitMs.
     await vi.waitFor(() => {
       expect(tasks[0]?.status).toBe("running");
       expect(runs.get(RUN_A)?.snapshot.counts.running).toBe(1);
-    });
+    }, { timeout: 10_000 });
     expect(tasks[0]?.scriptLane).toMatchObject({ runId: RUN_A, stepId: expect.stringMatching(/^agent\//u) });
     const live = await inspect();
     expect(live).toMatch(/Attempt 1 · running/u);
@@ -124,4 +126,4 @@ it("UX-f /scripts inspect shows the running lane ID on the attempt that started 
     await pending;
     rmSync(workspaceRoot, { recursive: true, force: true });
   }
-});
+}, 20_000);

@@ -60,7 +60,7 @@ export const DESIGNER_TUI_THEMES: Readonly<Record<DesignerThemeId, DesignerTuiTh
   "future-agi": {
     id: "future-agi",
     label: "Future AGI",
-    description: "Signature dark titanium + electric cobalt & emerald (default)",
+    description: "Signature dark titanium + electric cobalt & emerald",
     appearance: "dark",
     isDefault: true,
     canvas: "#0b0f17",
@@ -70,6 +70,7 @@ export const DESIGNER_TUI_THEMES: Readonly<Record<DesignerThemeId, DesignerTuiTh
     brand: "#60a5fa",
     accent: "#3b82f6",
     accentBright: "#60a5fa",
+    code: "#60a5fa",
     highlight: "#34d399",
     text: "#edf2f7",
     muted: "#94a3b8",
@@ -110,6 +111,7 @@ export const DESIGNER_TUI_THEMES: Readonly<Record<DesignerThemeId, DesignerTuiTh
     brand: "#ffffff",
     accent: "#e4e4e7",
     accentBright: "#ffffff",
+    code: "#ffffff",
     highlight: "#d4d4d8",
     text: "#fafafa",
     muted: "#a1a1aa",
@@ -150,6 +152,7 @@ export const DESIGNER_TUI_THEMES: Readonly<Record<DesignerThemeId, DesignerTuiTh
     brand: "#7aa2f7",
     accent: "#7aa2f7",
     accentBright: "#7dcfff",
+    code: "#7dcfff",
     highlight: "#bb9af7",
     text: "#c0caf5",
     muted: "#9aa5ce",
@@ -190,6 +193,7 @@ export const DESIGNER_TUI_THEMES: Readonly<Record<DesignerThemeId, DesignerTuiTh
     brand: "#cba6f7",
     accent: "#89b4fa",
     accentBright: "#b4befe",
+    code: "#b4befe",
     highlight: "#f5c2e7",
     text: "#cdd6f4",
     muted: "#a6adc8",
@@ -230,6 +234,7 @@ export const DESIGNER_TUI_THEMES: Readonly<Record<DesignerThemeId, DesignerTuiTh
     brand: "#88c0d0",
     accent: "#88c0d0",
     accentBright: "#8fbcbb",
+    code: "#8fbcbb",
     highlight: "#81a1c1",
     text: "#eceff4",
     muted: "#d8dee9",
@@ -270,6 +275,7 @@ export const DESIGNER_TUI_THEMES: Readonly<Record<DesignerThemeId, DesignerTuiTh
     brand: "#268bd2",
     accent: "#268bd2",
     accentBright: "#0b5cab",
+    code: "#0b5cab",
     highlight: "#2aa198",
     text: "#073642",
     muted: "#586e75",
@@ -310,6 +316,7 @@ export const DESIGNER_TUI_THEMES: Readonly<Record<DesignerThemeId, DesignerTuiTh
     brand: "#1d4ed8",
     accent: "#1d4ed8",
     accentBright: "#1e40af",
+    code: "#1e40af",
     highlight: "#0f766e",
     text: "#18181b",
     muted: "#52525b",
@@ -396,19 +403,7 @@ const CUSTOM_THEME_RESERVED_NAMES = new Set<string>(BUILT_IN_THEME_NAMES);
 let customThemeCatalog: ReadonlyMap<string, CustomTuiTheme> = new Map();
 let customThemeDiagnostics: readonly CustomThemeDiagnostic[] = [];
 
-function relativeLuminance(hex: string): number {
-  const channels = [0, 2, 4].map((offset) => parseInt(hex.slice(offset + 1, offset + 3), 16) / 255);
-  return channels.reduce((sum, channel, index) => {
-    const linear = channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
-    return sum + [0.2126, 0.7152, 0.0722][index]! * linear;
-  }, 0);
-}
-
-function contrastRatio(foreground: string, background: string): number {
-  const [hi, lo] = [relativeLuminance(foreground), relativeLuminance(background)].sort((a, b) => b - a) as [number, number];
-  return (hi + 0.05) / (lo + 0.05);
-}
-
+/** As the file is loaded, and as `omega theme --json` reports it; the drawing corrects the rest (theme.ts, `readableOnThisTerminal`). */
 function adjustedColor(value: string, background: string, minimum: number): string {
   if (!HEX_COLOR.test(value) || contrastRatio(value, background) >= minimum) return value;
   return contrastRatio("#ffffff", background) >= contrastRatio("#000000", background) ? "#ffffff" : "#000000";
@@ -470,6 +465,7 @@ function parseCustomTheme(filePath: string, source: string): { readonly theme?: 
     brand: normalized.brand!,
     accent: normalized.accent!,
     accentBright: normalized.accentBright!,
+    code: normalized.accentBright!,
     highlight: normalized.highlight!,
     text: normalized.text!,
     muted: normalized.muted!,
@@ -587,19 +583,20 @@ export function resolveDesignerTheme(name: string | undefined): DesignerTuiTheme
 export function asDesignerThemeTokens(theme: TuiTheme): DesignerTuiTheme {
   const maybe = theme as Partial<DesignerTuiTheme>;
   if (maybe.id !== undefined && isDesignerThemeId(maybe.id)) {
-    return DESIGNER_TUI_THEMES[maybe.id];
+    return theme as DesignerTuiTheme; // as resolved for this terminal and skin, not the table's entry
   }
   return {
     ...DESIGNER_TUI_THEMES["future-agi"],
     ...theme,
-    canvas: theme.panel ?? "#111318",
-    surface: theme.panel ?? "#171717",
+    canvas: theme.panel ?? "",
+    surface: theme.panel ?? "",
+    activeBadge: theme.success || theme.accent,
     fg: theme.text || "#e6edf3",
     diffAdd: theme.success || "#10b981",
     diffRemove: theme.danger || "#f43f5e",
     diffHunk: theme.accent || "#3b82f6",
     modalBorder: theme.glow || theme.accent || "#3b82f6",
-    modalBg: theme.panel ?? "#171717"
+    modalBg: theme.panel ?? "" // no panel, no fill: a dark one under a light terminal's own text colour hides the text
   };
 }
 
@@ -644,7 +641,7 @@ export interface ThemeCliIo {
  * Persists the chosen theme in `~/.omega/config.json` and reports the active palette.
  */
 export async function themeCliCommand(args: readonly string[], io: ThemeCliIo): Promise<number> {
-  const { resolveTuiTheme, TUI_THEME_NAMES } = await import("./theme.js");
+  const { paletteTable, TUI_THEME_NAMES } = await import("./theme.js");
   const env = io.env ?? process.env;
   await configureInstalledThemes(env);
   const json = args.includes("--json");
@@ -737,7 +734,7 @@ export async function themeCliCommand(args: readonly string[], io: ThemeCliIo): 
   const designerResolved = resolveDesignerTheme(positional);
   const resolved = designerResolved ?? (TUI_THEME_NAMES.includes(positional)
     ? (() => {
-        const pal = resolveTuiTheme(positional);
+        const pal = paletteTable(positional);
         return {
           id: positional as DesignerThemeId,
           label: positional,
@@ -798,3 +795,4 @@ export async function themeCliCommand(args: readonly string[], io: ThemeCliIo): 
 }
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { readJsonFileSync } from "../../json-file.js";
+import { contrastRatio, relativeLuminance } from "./readable-palette.js";

@@ -263,7 +263,7 @@ export async function resolveTuiProviderRebind(
   request: ResolveTuiConnectProviderRebindOptions,
 ): Promise<TuiProviderRebindResolution> {
   let options = request;
-  await dropRefusedEnvKeys(options.env ?? process.env); // a key saved in this chat answers from here on
+  await dropRefusedEnvKeys(options.env ?? process.env, undefined, true); // a key saved in this chat answers from here on
   if (options.vendor === "echo") {
     const provider = new EchoModelProvider();
     return { ok: true, rebind: { vendor: "echo", model: "echo", providerId: provider.id, provider, source: "builtin" } };

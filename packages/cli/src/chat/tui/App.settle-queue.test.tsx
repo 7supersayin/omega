@@ -8,6 +8,7 @@
  *     come back into the composer as editable text, so nothing is lost and nothing fires later
  *     behind the user's back.
  */
+import { EMPTY_WHILE_IT_WORKS } from "./message-box.test-helper.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatApp } from "./App.js";
 import { createTrackedInkRenderer } from "./ink-test-renderer.test-helper.js";
@@ -139,27 +140,25 @@ describe("settle lane — startup ready frame drains what was typed while starti
 });
 
 describe("settle lane — prompts restored from an earlier session stay held", () => {
-  it("neither the sessionReady frame nor a settle runs restored items until /queue releases them", async () => {
+  it("neither the sessionReady frame nor a settle runs restored items: they wait in the message box for Enter", async () => {
     const source = createTuiTurnQueue();
     source.add("stale one");
     source.add("stale two");
     const turnQueue = createTuiTurnQueue();
     expect(turnQueue.restore(source.persistedState())).toBe(2);
     const { controller, submitted, emit } = createSettleController(turnQueue, "starting");
-    const { lastFrame } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/starting/i));
     emit({ busy: false, statusLabel: "ready", sessionReady: true });
     emit({ busy: true, statusLabel: "running /status" });
     emit({ busy: false, statusLabel: "ready", settledTurn: true });
     await new Promise((resolve) => setTimeout(resolve, 150));
     expect(submitted).toEqual([]);
-    expect(turnQueue.size()).toBe(2);
-    const [, second] = turnQueue.snapshot().items;
-    expect(turnQueue.move(second!.id, 1).status).toBe("moved");
-    emit({ busy: true, statusLabel: "running /queue" });
-    emit({ busy: false, statusLabel: "ready", settledTurn: true });
-    await vi.waitFor(() => expect(submitted).toEqual(["stale two"]));
-    expect(turnQueue.snapshot().items.map((item) => item.input)).toEqual(["stale one"]);
+    expect(turnQueue.size()).toBe(0); // no second copy waits beside the one in the box
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/You +stale one[\s\S]*stale two/u));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(submitted).toHaveLength(1));
+    expect(submitted[0]).toMatch(/^stale one\s+stale two$/u);
   });
 });
 
@@ -168,11 +167,11 @@ describe("settle lane — Ctrl-C and Esc hold the queue the same way", () => {
     const turnQueue = createTuiTurnQueue();
     const { controller, submitted, emit } = createSettleController(turnQueue, "ready");
     const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     stdin.write("first job");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("first job"));
     stdin.write("\r");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/working/i));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(EMPTY_WHILE_IT_WORKS));
     stdin.write("queued follow-up");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("queued follow-up"));
     stdin.write("\r");
@@ -180,12 +179,12 @@ describe("settle lane — Ctrl-C and Esc hold the queue the same way", () => {
 
     stdin.write("\u0003"); // Ctrl-C
 
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("interrupted"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").not.toMatch(/Esc stops|esc to interrupt/iu));
     await vi.waitFor(() => {
       expect(turnQueue.size()).toBe(0);
-      // Back in the composer as editable text (not in the ⏳ panel).
+      // Back in the composer as editable text (not among those that wait).
       expect(lastFrame() ?? "").toContain("queued follow-up");
-      expect(lastFrame() ?? "").not.toContain("⏳ 1. queued follow-up");
+      expect(lastFrame() ?? "").not.toContain("Next: queued follow-up");
     });
 
     // A later genuine settle has nothing held to run out of order.
@@ -207,7 +206,7 @@ describe("settle lane — a recurring schedule cannot pile up queued turns", () 
     stdin.write("long job");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("long job"));
     stdin.write("\r");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/working/i));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(EMPTY_WHILE_IT_WORKS));
 
     // `/schedule every 30s …` firing three times during one long turn.
     fire!("check the build");
@@ -293,11 +292,11 @@ describe("DX8-CORE-03 local stop restores held input", () => {
     const steerer = controller as unknown as { steer(text: string): TuiSteerAck; takePendingSteers(): string[] };
     const take = vi.spyOn(steerer, "takePendingSteers");
     const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     stdin.write("first job");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("first job"));
     stdin.write("\r");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/working/i));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(EMPTY_WHILE_IT_WORKS));
     stdin.write("queued follow-up");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("queued follow-up"));
     stdin.write("\r");

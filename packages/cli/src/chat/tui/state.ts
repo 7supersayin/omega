@@ -13,6 +13,7 @@ import type {
   TuiToolCard
 } from "./types.js";
 import { looksLikeDiff, summarizeDiff } from "./markdown-format.js";
+import { withShortKeys } from "../typed-keys.js";
 import type { SocietyTree } from "../../society/contract.js";
 import { deriveTuiToolState } from "./tool-result-status.js";
 import { classifyToolProgressCategory, coalesceProgressSegments } from "./tool-progress.js";
@@ -66,7 +67,11 @@ export function initialTuiState(status: TuiStatus, onboarding = false): TuiAppSt
 
 export type TuiEvent =
   | { readonly type: "message"; readonly message: TuiMessage }
-  | { readonly type: "loadTranscript"; readonly messages: readonly TuiMessage[] }
+  /**
+   * `after`: what was said behind the row with this id stays, under the messages.
+   * `goesOn`: it is the chat that was open, after /rewind for example, and not another one.
+   */
+  | { readonly type: "loadTranscript"; readonly messages: readonly TuiMessage[]; readonly after?: string; readonly goesOn?: true }
   | { readonly type: "streamDelta"; readonly text: string }
   | { readonly type: "streamEnd" }
   | { readonly type: "tool"; readonly tool: TuiTool }
@@ -79,7 +84,7 @@ export type TuiEvent =
   | { readonly type: "showModelPicker"; readonly show: boolean }
   | { readonly type: "showCommandPalette"; readonly show: boolean }
   | { readonly type: "onboarding"; readonly show: boolean }
-  | { readonly type: "localEcho"; readonly text: string }
+  | { readonly type: "localEcho"; readonly text: string; readonly steered?: true }
   | { readonly type: "system"; readonly text: string }
   | { readonly type: "clear" }
   | { readonly type: "exit" };
@@ -126,7 +131,7 @@ function toolCardFromEvent(tool: TuiTool): TuiToolCard {
     ...(tool.elapsedMs !== undefined ? { elapsedMs: tool.elapsedMs } : {}),
     ...(tool.executionTarget !== undefined ? { executionTarget: tool.executionTarget } : {}),
     ...(diffSummary !== undefined ? { diffSummary } : {}),
-    ...(diffTruncated ? { diffTruncated: true } : {}),
+    ...(diffTruncated ? { diffTruncated: true } : tool.shownWhole === true ? { shownWhole: true } : {}),
     ...(diffTotalLines !== undefined ? { diffTotalLines } : {})
   };
 }
@@ -186,6 +191,12 @@ function dedupeTuiMessages(messages: readonly TuiMessage[]): readonly TuiMessage
   return deduped;
 }
 
+/** The rows behind the one with this id. */
+function saidAfter(messages: readonly TuiMessage[], id: string | undefined): readonly TuiMessage[] {
+  const at = id === undefined ? -1 : messages.findIndex((message) => message.id === id);
+  return at < 0 ? [] : messages.slice(at + 1);
+}
+
 export function applyTuiEvent(state: TuiAppState, event: TuiEvent): TuiAppState {
   switch (event.type) {
     case "message": {
@@ -203,7 +214,7 @@ export function applyTuiEvent(state: TuiAppState, event: TuiEvent): TuiAppState 
     }
     case "loadTranscript":
       // Replace the transcript wholesale (resume reload, SE1b). Caller bumps the Static reset key.
-      return { ...state, messages: dedupeTuiMessages(event.messages), toolRun: [], streaming: "", tools: [], thinking: undefined, societyTree: undefined };
+      return { ...state, messages: dedupeTuiMessages([...event.messages, ...saidAfter(state.messages, event.after)]), toolRun: [], streaming: "", tools: [], thinking: undefined, societyTree: undefined };
     case "streamDelta":
       return { ...state, streaming: state.streaming + event.text };
     case "streamEnd": {
@@ -279,7 +290,7 @@ export function applyTuiEvent(state: TuiAppState, event: TuiEvent): TuiAppState 
       return { ...state, onboarding: event.show };
     case "localEcho": {
       const flushed = flushToolRun(state);
-      return { ...state, toolRun: [], messages: [...flushed.messages, { id: nextId("u"), role: "user", text: event.text }] };
+      return { ...state, toolRun: [], messages: [...flushed.messages, { id: nextId("u"), role: "user", text: withShortKeys(event.text), at: Date.now(), ...(event.steered === true ? { steered: true as const } : {}) }] };
     }
     case "system": {
       const flushed = flushToolRun(state);

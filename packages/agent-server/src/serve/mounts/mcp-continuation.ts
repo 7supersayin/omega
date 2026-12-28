@@ -121,7 +121,13 @@ function takeLock(file: string): Sqlite {
   const sqlite = createRequire(import.meta.url)("node:sqlite") as { DatabaseSync: new (path: string, options?: { timeout?: number }) => Sqlite };
   const lock = new sqlite.DatabaseSync(file, { timeout: 0 });
   try { lock.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE;"); }
-  catch { lock.close(); throw new Error("The MCP continuation store at this path is in use by another live server"); }
+  catch (error) {
+    lock.close();
+    // Only SQLITE_BUSY means another owner. A damaged file or a read-only folder is said as it is, with the name of the file.
+    if ((Number(own(error, "errcode")) & 0xff) !== 5) throw new Error(`The lock file ${file} cannot be used: ${String(own(error, "message"))}`, { cause: error });
+    const store = file.replace(/\.mcp-continuations(?:\.r\d+)?\.sqlite\.owner$/, "");
+    throw new Error(`Another omega serve is using this store: ${store}. Stop it, or start this one with a store of its own: --store <file>.`);
+  }
   return lock;
 }
 function releaseLock(lock: Sqlite): void { try { lock.close(); } catch { /* already closed */ } }

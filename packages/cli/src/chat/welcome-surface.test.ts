@@ -5,6 +5,7 @@ import { InMemoryDurableRunStore, InMemoryMemoryStore } from "@omega/core";
 import { describe, expect, it } from "vitest";
 import { chatCommand } from "../chat-command.js";
 import { chatWelcome } from "./welcome-surface.js";
+import { lineColours } from "./line-colours.js";
 
 describe("chat welcome surface (restrained premium launcher)", () => {
   it.each([
@@ -18,7 +19,9 @@ describe("chat welcome surface (restrained premium launcher)", () => {
       mkdirSync(home);
       mkdirSync(workspace);
       const chunks: string[] = [];
+      const warnings: string[] = [];
       const code = await chatCommand(["--backend", "echo", "--no-tui", ...args], {
+        stderr: { write: (chunk: string) => (warnings.push(String(chunk)), true) },
         isTty: false,
         workspace,
         env: { OMEGA_HOME: home, HOME: home, PATH: process.env.PATH ?? "", OMEGA_MODELS_DEV_REFRESH: "0", OMEGA_NO_UPDATE_CHECK: "1" } as NodeJS.ProcessEnv,
@@ -31,7 +34,8 @@ describe("chat welcome surface (restrained premium launcher)", () => {
       const text = chunks.join("");
       expect(code).toBe(0);
       expect(text).toContain("▌ omega    echo");
-      expect(text.includes("FULL-ACCESS mode:")).toBe(posture === "full-access");
+      expect(warnings.join("").includes("FULL-ACCESS mode:")).toBe(posture === "full-access"); // a script reads it on stderr
+      expect(text).not.toContain("FULL-ACCESS mode:");
       expect(text).not.toContain("sandbox on");
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -109,11 +113,21 @@ describe("chat welcome surface (restrained premium launcher)", () => {
     expect(explicit).not.toContain("no model yet — /getstarted");
   });
 
+  it("shows a person what one can ask for at the very first start, and only the folder at every later one", () => {
+    const welcome = (person?: "first-start" | "returning"): string =>
+      chatWelcome("omega-chat", "fixture", "/work/project", "project", "session-9", { ...(person !== undefined ? { person } : {}) });
+    expect(welcome("returning")).toBe("\n◆ Omega · fixture · /work/project\n  /help shows what you can do here · /exit leaves\n");
+    expect(welcome("first-start")).toContain("Write what you want done, for example:");
+    expect(welcome("first-start")).toContain("/getstarted chooses a model and sets up");
+    expect(welcome("first-start")).not.toContain("session-9");
+    expect(welcome()).toContain("session session-9 · resume later with /resume");
+  });
+
   it("emits no ANSI when color is off and wraps content when color is on", () => {
     const plain = chatWelcome("omega-chat", "fixture", "/work/project", "project", "s", { color: false });
     const colored = chatWelcome("omega-chat", "fixture", "/work/project", "project", "s", { color: true });
     expect(plain).not.toContain("\x1b[");
-    expect(colored).toContain("\x1b[38;2;212;160;106m"); // copper accent present when color is on
+    expect(colored).toContain(lineColours().line.accent); // copper accent present when color is on
   });
 
   it("can surface latest workflow cockpit evidence without expanding into the old command dump", () => {

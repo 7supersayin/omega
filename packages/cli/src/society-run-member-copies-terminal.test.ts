@@ -957,10 +957,30 @@ describe("omega society run --member-copies at a terminal", { timeout: 90_000 },
       },
     ],
   ])("an approved write whose tool %s is not a success", async (_how, step) => {
+    // One byte is no UTF-8: whether an edit of this file can work is not certain, so its card comes.
+    await writeFile(path.join(workspace, "keep.txt"), Buffer.from("keep\xff\n", "latin1"));
     const results: string[] = [];
     const at = terminal(() => "o");
     const { code, report } = await run(membersThatCall({ alpha: [step], beta: [] }, results), at);
     expect(at.cards, results.join("\n")).toHaveLength(1);
+    expect(code).toBe(1);
+    expect(report).toMatchObject({
+      deliverable: false,
+      terminatedBy:
+        "nothing was applied to this directory: 1 member write failed and no file changed",
+    });
+    expect(await filesIn()).toEqual(["keep.txt"]);
+  });
+  it("an edit whose text is not in the file gets no card, and it is not a success", async () => {
+    const results: string[] = [];
+    const at = terminal(() => "o");
+    const step = {
+      name: "edit_file",
+      arguments: { path: "keep.txt", oldString: "not in the file", newString: "changed" },
+    };
+    const { code, report } = await run(membersThatCall({ alpha: [step], beta: [] }, results), at);
+    expect(at.cards).toEqual([]);
+    expect(results.join("\n")).toContain("oldString not found");
     expect(code).toBe(1);
     expect(report).toMatchObject({
       deliverable: false,
@@ -1016,6 +1036,26 @@ describe("omega society run --member-copies at a terminal", { timeout: 90_000 },
     expect(report.terminatedBy).toBe("stopped at the 4 s time limit (--max-seconds)");
     expect(`${report.result}\n${results.join("\n")}`).not.toMatch(/declined|chose deny/iu);
     expect(await filesIn()).toEqual(["keep.txt"]);
+  });
+
+  it("a member's own limit stands still while its card waits: two cards answered later than that apply both files", async () => {
+    const at = terminal(() => {
+      setTimeout(() => at.type("o\r"), 3_500);
+      return undefined;
+    });
+    const { code, report } = await run(
+      membersThatCall({
+        alpha: [write("alpha.txt", "alpha\n")],
+        beta: [write("beta.txt", "beta\n")],
+      }),
+      at,
+      ["--member-timeout", "3", "--max-seconds", "60"],
+    );
+    // One for each member, and the one that applies the files.
+    expect(at.cards).toHaveLength(3);
+    expect(report).toMatchObject({ deliverable: true, terminatedBy: null });
+    expect(code).toBe(0);
+    expect(await filesIn()).toEqual(["alpha.txt", "beta.txt", "keep.txt"]);
   });
 
   describe.each(["fixed", "tree"])("with nobody to answer, on --route %s", (route) => {
@@ -1088,18 +1128,21 @@ describe("omega society run --member-copies at a terminal", { timeout: 90_000 },
     },
   );
 
-  it("--member-timeout ends a member that waits at its card, before the run's own limit", async () => {
+  it("--member-timeout does not end a member that waits at its card: the run's own limit does", async () => {
     const at = terminal(() => undefined);
     const { code, report } = await run(membersThatCall({ only: [write("a.txt", "a\n")] }), at, [
       "--route",
       "fixed",
       "--member-timeout",
       "2",
+      "--max-seconds",
+      "7",
     ]);
-    expect(at.cards.length).toBeGreaterThan(0);
+    expect(at.cards).toHaveLength(1);
     expect(at.cards.some(isEndCard)).toBe(false);
     expect(code).toBe(1);
     expect(report.deliverable).toBe(false);
+    expect(report.terminatedBy).toBe("stopped at the 7 s time limit (--max-seconds)");
     expect(await filesIn()).toEqual(["keep.txt"]);
   }, 60_000);
 

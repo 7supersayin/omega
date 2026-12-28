@@ -102,6 +102,50 @@ describe("quick shell cancellation (T5)", () => {
     expect(h.seen[0], "no signal reached the sandbox: Esc would have nothing to cancel").toBe(controller.signal);
   });
 
+  it.each([false, true])("says that a line was stopped when the sandbox has no end to tell (JSON %s)", async (json) => {
+    const out = capture();
+    const controller = new AbortController();
+    const endings: string[] = [];
+    const run = (refusal?: string) => handleQuickShell({
+      command: "node server.mjs",
+      sandbox: {
+        async run(command: { readonly signal?: AbortSignal }) {
+          controller.abort();
+          if (refusal !== undefined) throw new Error(refusal);
+          command.signal?.throwIfAborted();
+        }
+      } as unknown as LocalSandbox,
+      io: { stdout: out.stdout },
+      json,
+      escalation: () => undefined,
+      confirm: async () => true,
+      signal: controller.signal,
+      onNoResult: (how) => void endings.push(how)
+    });
+
+    await run();
+    expect(out.text()).toContain(json ? '{"bash":"node server.mjs","cancelled":true}' : "$ node server.mjs\n  \u2502 \u21b3 stopped\n");
+    expect(out.text()).not.toContain("aborted");
+    expect(endings).toEqual([]); // it may have run: only a refusal says that it did not
+    await run("Sandbox policy forbids this");
+    expect(out.text()).toContain("Sandbox policy forbids this");
+    expect(endings).toEqual(["refused"]);
+  });
+
+  it("says so too when the row of the command stopped it, by a signal that nobody handed in here", async () => {
+    const out = capture();
+    await handleQuickShell({
+      command: "node server.mjs",
+      sandbox: { run: async () => AbortSignal.abort().throwIfAborted() } as unknown as LocalSandbox,
+      io: { stdout: out.stdout },
+      json: false,
+      escalation: () => undefined,
+      confirm: async () => true
+    });
+    expect(out.text()).toContain("$ node server.mjs\n  \u2502 \u21b3 stopped\n");
+    expect(out.text()).not.toContain("aborted");
+  });
+
   it("passes no signal when the caller has no cancel surface (line mode is unchanged)", async () => {
     const h = cancellableHarness();
 
@@ -187,6 +231,50 @@ describe("quick shell input workflow", () => {
     expect(h.runCalls).toEqual([]);
     expect(h.out.text()).toMatch(/runs a shell command line/i);
     expect(h.out.text()).not.toContain("omega-chat-command-error/v0");
+  });
+
+  describe("in JSON mode, what the receipt leaves out", () => {
+    const KEY = "sk-" + "proj-" + "Zk4".repeat(12);
+    async function run(command: string, result: { readonly stdout?: string; readonly stderr?: string; readonly exitCode?: number }, personTyped = false) {
+      const out = capture();
+      const err = capture();
+      await handleQuickShell({
+        command,
+        sandbox: { async run() { return { stdout: "", stderr: "", exitCode: 0, timedOut: false, ...result }; } } as unknown as LocalSandbox,
+        io: { stdout: out.stdout, stderr: err.stdout, ...(personTyped ? { personTyped } : {}) },
+        json: true,
+        escalation: () => undefined,
+        confirm: async () => true
+      });
+      return { out: out.text(), err: err.text() };
+    }
+
+    it("goes to stderr, and stdout stays the one record a script reads", async () => {
+      const { out, err } = await run("npm test", { stdout: "2 tests\n", stderr: "a.test.js failed\n", exitCode: 1 });
+      expect(out).toBe('{"bash":"npm test","exitCode":1,"timedOut":false}\n');
+      expect(err).toBe("  ! $ npm test\n  \u2502 2 tests\n  \u2502 a.test.js failed\n");
+      expect(await run("true", {})).toEqual({ out: '{"bash":"true","exitCode":0,"timedOut":false}\n', err: "" });
+    });
+
+    it("is masked, and only the end of a long output is shown", async () => {
+      const { err } = await run("npm test", { stdout: `${"x".repeat(9_000)}\nkey ${KEY}\nthe reason` });
+      expect(err).toMatch(/\(the last 4000 of \d+ characters\)/u);
+      expect(err).toContain("the reason");
+      expect(err).not.toContain(KEY);
+      expect(err.length).toBeLessThan(4_200);
+    });
+
+    it("holds the help text, which was not shown at all", async () => {
+      const { out, err } = await run("help", {});
+      expect(out).toBe("");
+      expect(err).toMatch(/runs a shell command line/i);
+    });
+
+    it("is part of the command's output in the full-screen chat, where stderr is the screen", async () => {
+      const { out, err } = await run("ls", { stdout: "a.ts\n" }, true);
+      expect(err).toBe("");
+      expect(out).toBe('  ! $ ls\n  \u2502 a.ts\n{"bash":"ls","exitCode":0,"timedOut":false}\n');
+    });
   });
 
   it("shows and clears a running indicator for TTY human quick shell commands", async () => {

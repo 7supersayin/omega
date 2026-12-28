@@ -30,6 +30,21 @@ describe("vertex bearer token masking & veo tokenSource guard", () => {
     expect(err).toBeInstanceOf(Error);
     expect((err as Error).message).not.toContain(SENT_TOKEN);
     expect((err as Error).message).toContain("[redacted]");
+    expect((err as Error).message).not.toContain("Google ended");
+  });
+
+  it("says at a 404 that Imagen has ended and which provider takes its place, before Google's own words", async () => {
+    const provider = createVertexImagenProvider({
+      serviceAccount: UNUSED_ACCOUNT,
+      project: "p",
+      location: "us-central1",
+      model: "imagen-4.0-generate-001",
+      tokenSource: async () => SENT_TOKEN,
+      fetch: (async () => new Response(`model not found or no access for ${SENT_TOKEN}`, { status: 404 })) as typeof fetch
+    });
+    await expect(provider.generateImages("a cat")).rejects.toThrow(
+      /^vertex imagen predict failed: 404\. Google ended every Imagen model .* use createVertexGeminiImageProvider\. Google's answer: model not found or no access for \[redacted\]$/
+    );
   });
 
   it("masks echoed sent bearer token in vertex-tts speech and music error bodies", async () => {

@@ -12,8 +12,8 @@
  * `shell-line-commands.ts`), which over-approximate: a word that might be a program is treated as
  * one. Pure and synchronous: nothing is expanded against a filesystem or an environment.
  */
-import { parseShellEvents, withFilesOfRedirects } from "./shell-line-commands.js";
-import { EARLY_ENDS, type EarlyEnd, NOT_FOLLOWED, READS_PARTLY, SUBSTITUTION_AS_FILE, isSpent, isSum, joinedLines, lexShellLine, searchOfScripts, type ShellLexResult, type ShellPart, type ShellSearch, type ShellToken, type ShellWord } from "./shell-line-lexer.js";
+import { parseShellEvents, withFilesOfRedirects, type ShellEvent } from "./shell-line-commands.js";
+import { EARLY_ENDS, type EarlyEnd, NOT_FOLLOWED, READS_PARTLY, SPLIT, SUBSTITUTION_AS_FILE, isSpent, isSum, joinedLines, lexShellLine, searchOfScripts, type ShellLexResult, type ShellPart, type ShellRedirect, type ShellSearch, type ShellToken, type ShellWord } from "./shell-line-lexer.js";
 import { powerShellAsShellLine } from "./shell-line-powershell-text.js";
 import { COMMAND_WRAPPERS, isPowerShell, isShellProgram, readsLinesLikeBash, scanShellInvocation, scanWrapper } from "./shell-line-wrappers.js";
 import { withPlainProgramNames } from "./program-names.js";
@@ -60,18 +60,25 @@ export function splitOmegaShellCommandSegments(line: string): OmegaShellCommandS
   return { all, leaves };
 }
 
-/** The same with `ruled`: what a plain `sh` runs of a `$[…]` (`$[ a & b ]` is a sum elsewhere), or Bash 3.2 of a here-document, for the deny and ask rules only. Internal. */
-export function readShellSegments(line: string): OmegaShellCommandSegments & { readonly ruled: readonly string[] } {
+interface ShellSegmentsRead extends OmegaShellCommandSegments {
+  /** What a plain `sh` runs of a `$[…]` (`$[ a & b ]` is a sum elsewhere), Bash 3.2 of a here-document, or PowerShell of a text for it, for the deny and ask rules. */
+  readonly ruled: readonly string[];
+  /** Those of them that PowerShell runs: they count for the risk as well. */
+  readonly inPowerShell: readonly string[];
+}
+
+/** The same with what only another shell reads in the line. Internal. */
+export function readShellSegments(line: string): ShellSegmentsRead {
   return readOnce("segments", line, () => segmentsOf(line));
 }
 
-function segmentsOf(line: string): OmegaShellCommandSegments & { readonly ruled: readonly string[] } {
-  const into = { all: [] as OmegaShellCommandWords[], leaves: [] as OmegaShellCommandWords[], ruled: [] as OmegaShellCommandWords[], outside: [] as OmegaShellCommandWords[], found: { early: false } };
+function segmentsOf(line: string): ShellSegmentsRead {
+  const into = { all: [] as OmegaShellCommandWords[], leaves: [] as OmegaShellCommandWords[], ruled: [] as OmegaShellCommandWords[], inPowerShell: [] as OmegaShellCommandWords[], outside: [] as OmegaShellCommandWords[], found: { early: false } };
   collect(tokensOf(line, into), 0, into);
   // A line of assignments alone: an allow list covers it by the commands in their values, but not by a part of those.
   if (into.found.early && into.outside.length === 0) notCertain(into);
   const all = unique(into.all.map(joinWords)), known = new Set(all);
-  return { all, leaves: unique(into.leaves.map(joinWords)), ruled: unique(into.ruled.map(joinWords)).filter((text) => !known.has(text)) };
+  return { all, leaves: unique(into.leaves.map(joinWords)), ruled: unique(into.ruled.map(joinWords)).filter((text) => !known.has(text)), inPowerShell: unique(into.inPowerShell.map(joinWords)).filter((text) => !known.has(text)) };
 }
 
 /**
@@ -168,7 +175,7 @@ function wordDetailsOf(line: string): OmegaShellLineWordDetails {
   const reading: ShellLineReading = { redirects: [], tooDeep: false, commands: [] };
   const found = { early: false, anomalies: false };
   let answer: boolean | undefined;
-  const names = (): boolean => (answer ??= mayNameDeployment(line));
+  const names = (): boolean => (answer ??= readOnce("may name", line, () => mayNameDeployment(line)));
   const tokens = tokensOf(line, { leaves: [], reading, details: others, others, found, names });
   collect(tokens, 0, { leaves: [], reading, details, others, names });
   if (others.length === 0) return { commands: details, anomalies: found.anomalies || reading.tooDeep };
@@ -198,6 +205,8 @@ export function formatOmegaShellArgv(argv: readonly string[]): string {
 interface Into {
   readonly all?: OmegaShellCommandWords[];
   readonly leaves: OmegaShellCommandWords[];
+  /** The commands that are made of words with braces ({@link commandsWrittenOut}). */
+  readonly writtenOut?: OmegaShellCommandWords[];
   readonly reading?: ShellLineReading;
   /** Each command's words after brace expansion ({@link omegaShellCommandWordDetails}). */
   readonly details?: OmegaShellCommandWordDetails[];
@@ -213,14 +222,22 @@ interface Into {
   readonly early?: EarlyEnd;
   /** The commands only a plain `sh` or Bash 3.2 reads in the line ({@link readShellSegments}). */
   readonly ruled?: OmegaShellCommandWords[];
+  /** Those of them that PowerShell runs of a text for it. */
+  readonly inPowerShell?: OmegaShellCommandWords[];
   /** `early`: set when a here-document of the line ends elsewhere in one of the {@link EARLY_ENDS}. `anomalies`: the lexer could not read some part of the line itself. */
   readonly found?: { early: boolean; anomalies?: boolean };
+  /** A process substitution behind a redirect is read as its file, wherever it stands ({@link withFilesOfRedirects}). */
+  readonly files?: true;
   /** Those of the `leaves` that stand outside the value of an assignment. */
   readonly outside?: OmegaShellCommandWords[] | undefined;
   /** Each simple command with where its wrappers' commands start ({@link shellCommandChains}). */
   readonly chains?: ShellCommandChain[];
   /** The scripts with expansions in them ({@link readFilledScripts}). */
   readonly filled?: Map<string, string>;
+  /** Whether the script of this program goes into `filled`. */
+  readonly fills?: (program: string) => boolean;
+  /** Those of `filled` that the text itself gives to `eval`, and no script or substitution in it. */
+  readonly direct?: Set<string>;
 }
 
 const PAST_A_BACKTICK: ReadonlySet<string> = new Set(["unterminated backquote", "unterminated double quote", "unterminated single quote"]);
@@ -228,7 +245,7 @@ const PAST_A_BACKTICK: ReadonlySet<string> = new Set(["unterminated backquote", 
 /** Where the commands go that only another shell reads: to the deny and ask rules, and to the words a deployment is looked for in. */
 function ofOthers(into: Into): Into | undefined {
   if (into.ruled === undefined && into.others === undefined) return undefined;
-  return { leaves: [], ...(into.ruled === undefined ? {} : { all: into.ruled }), ...(into.others === undefined ? {} : { details: into.others }), ...(into.names === undefined ? {} : { names: into.names }), ...(into.filled === undefined ? {} : { filled: into.filled }) };
+  return { leaves: [], ...(into.ruled === undefined ? {} : { all: into.ruled }), ...(into.others === undefined ? {} : { details: into.others }), ...(into.names === undefined ? {} : { names: into.names }), ...(into.inPowerShell === undefined ? {} : { inPowerShell: into.inPowerShell }), ...(into.filled === undefined ? {} : { filled: into.filled }), ...(into.files === undefined ? {} : { files: into.files }), ...(into.fills === undefined ? {} : { fills: into.fills }) };
 }
 
 /** {@link lexShellLine}, read and spent once in a judgement for each way to read `text`. */
@@ -247,6 +264,11 @@ function tokensOf(text: string, into: Into, depth = 0): readonly ShellToken[] {
   if (lexed.anomalies.includes(NOT_FOLLOWED)) tooDeep(into);
   if (lexed.unread) notCertain(into);
   if (lexed.unread || lexed.differs) simplerReading(text, depth, into);
+  // The deny and ask rules read the line as the shells do after they have joined its lines, too.
+  if (others !== undefined && into.simple === undefined && into.early === undefined && lexed.anomalies.includes(SPLIT)) {
+    const own: Into = { ...others, files: true, ...(into.plainSh === undefined ? {} : { plainSh: into.plainSh }) };
+    collect(tokensOf(joinedLines(text), own, depth), depth, own);
+  }
   // Where the lexer is not sure of an end, a shell may go on: a deployment is looked for at each place where a command may start.
   if (lexed.unread && into.others !== undefined && into.simple === undefined) {
     for (const piece of piecesOf(text)) collect(lexShellLine(piece, false, false, undefined, searchNow()).tokens, depth, { leaves: [], details: into.others, ...(into.names === undefined ? {} : { names: into.names }) });
@@ -286,9 +308,11 @@ function readAsPowerShell(text: string, depth: number, into: Into): void {
     const { line, open } = readOnce("powershell", text, () => powerShellAsShellLine(text));
     // Each command stands at the start of a line here, so the names of programs count as the system takes them: `GIT` is `git` on Windows and on a Mac.
     if (open) return;
+    const before = into.ruled?.length ?? 0;
     collect(lexOnce(line).tokens, depth, others);
     const plain = namesAsWritten ? line : withPlainProgramNames(line);
     if (plain !== line) collect(lexOnce(plain).tokens, depth, others);
+    for (const command of into.ruled?.slice(before) ?? []) into.inPowerShell?.push(command);
   } finally {
     activeBudget = budget;
   }
@@ -341,6 +365,13 @@ function piecesOf(text: string): ReadonlySet<string> {
   return new Set([/[\n;&|]/, /[\n;&|(){}`"']/].flatMap((signs) => texts.flatMap((one) => one.split(signs))).map((piece) => piece.trim()).filter((piece) => /\S\s+\S/.test(piece) || piece.includes("=")));
 }
 
+/** What stands at each place of a line where a shell may start a command: a rule may name one there that the reading did not find. Internal. */
+export function startsOfCommands(line: string): readonly string[] {
+  spendShellReading(line.length);
+  const pieces = line.split(/[\n;&|(){}`"']/).map((piece) => piece.trim().replace(/^(?:(?:!|do|then|else|elif|if|while|until|time)\s+)+/, ""));
+  return [...new Set(pieces)].filter((piece) => piece !== "");
+}
+
 /** Reads `text` once more by the simpler rules, where its parts may end elsewhere: what counts is the stricter answer. */
 function simplerReading(text: string, depth: number, into: Into): void {
   if (into.simple !== undefined) return;
@@ -387,7 +418,13 @@ function collect(tokens: readonly ShellToken[], depth: number, into: Into): void
     tooDeep(into);
     return;
   }
-  for (const event of parseShellEvents(into.filled === undefined ? tokens : withFilesOfRedirects(tokens), into.plainSh === true, (behind) => openPart(tokens, depth, into, behind))) {
+  if (into.files === undefined) {
+    // The deny and ask rules read a line on the screen as they read one of a script, too.
+    const others = ofOthers(into);
+    const read = others === undefined ? tokens : withFilesOfRedirects(tokens, true);
+    if (others !== undefined && read.length < tokens.length) collect(read, depth, { ...others, files: true });
+  }
+  for (const event of parseShellEvents(into.filled === undefined && into.files === undefined ? tokens : withFilesOfRedirects(tokens, into.files), into.plainSh === true, (behind) => openPart(tokens, depth, into, behind))) {
     if (event.kind === "arith") {
       for (const body of event.nested) collect(body, depth + 1, into);
       continue;
@@ -422,11 +459,122 @@ function collect(tokens: readonly ShellToken[], depth: number, into: Into): void
     into.all?.push(command);
     into.chains?.push({ words: command.words, starts: [0] });
     into.details?.push(commandWords(event.words, event.assignments, into.names));
-    if (!collectInvocation(event.words, command, depth, into)) {
+    addInputAsScript(event.words, event.redirects, into);
+    const scripts = new Set<string>();
+    const replaced = collectInvocation(event.words, command, depth, into, scripts);
+    if (!collectWrittenOut(event, depth, into, scripts) && !replaced) {
       into.leaves.push(command);
       into.outside?.push(command);
     }
   }
+}
+
+/** Builtins that print their words or drop them: however many there are, they start nothing. */
+const ONLY_PRINTS: ReadonlySet<string> = new Set(["echo", "printf", ":", "true", "false"]);
+
+/** Reads a command with braces once more, as the words that Bash makes of them: `{git,push}` is `git push`. True when a script stands for it ({@link collectInvocation}). */
+function collectWrittenOut(event: Extract<ShellEvent, { kind: "command" }>, depth: number, into: Into, scripts: Set<string>): boolean {
+  if (into.details !== undefined) return false; // the details hold the words that braces make
+  const made = withBracesWrittenOut(event.words);
+  if (made === undefined) return false;
+  if (made === "too many" && !ONLY_PRINTS.has(literalText(event.words[0]!) ?? "")) tooManyWords(into);
+  if (made === "too many" || made.length === 0) return false;
+  const command = { words: made.map(renderWord), exact: made.map(isExactWord) };
+  spendShellReading(command.words.length);
+  into.reading?.commands.push(command.words);
+  into.all?.push(command);
+  into.writtenOut?.push(command);
+  if (event.redirects.some(({ op }) => op.startsWith("<<"))) into.all?.push({ words: [...command.words, "<<<"], exact: [] });
+  into.chains?.push({ words: command.words, starts: [0] });
+  addInputAsScript(made, event.redirects, into);
+  return collectInvocation(made, command, depth, into, scripts);
+}
+
+/** The braces of a command make more words than are read: the judgement asks about the line, or refuses it beside a deny rule. */
+function tooManyWords(into: Into): void {
+  if (activeBudget !== undefined) throw new ShellReadingTooLarge(true);
+  tooDeep(into);
+  into.writtenOut?.push(TOO_MANY_WORDS);
+}
+
+/** The same for a line that `program` reads in these words: `eval '{git,push}'` is `eval git push`. */
+function collectTextWrittenOut(program: string, words: readonly ShellWord[], into: Into): void {
+  if (into.all === undefined && into.writtenOut === undefined) return;
+  const text = textWrittenOut(words.map(scriptText).join(" "));
+  if (text === "too many") tooManyWords(into);
+  if (text === undefined || text === "too many") return;
+  into.all?.push({ words: [program, text], exact: [] });
+  into.writtenOut?.push({ words: [program, text], exact: [] });
+}
+
+/** The commands of `text`, their braces written out, as one line; undefined when they have none, "too many" as {@link withBracesWrittenOut} says it. */
+function textWrittenOut(text: string, depth = 0): string | "too many" | undefined {
+  if (!text.includes("{") || depth > MAX_DEPTH) return undefined;
+  let isMade = false;
+  const commands: string[] = [];
+  for (const event of parseShellEvents(lexOnce(text, false).tokens)) {
+    if (event.kind !== "command") continue;
+    const made = withBracesWrittenOut(event.words);
+    if (made === "too many" && !ONLY_PRINTS.has(literalText(event.words[0]!) ?? "")) return made;
+    const written = made === "too many" ? undefined : made;
+    const words = (written ?? event.words).map(renderWord);
+    isMade ||= written !== undefined;
+    const runsText = words.some((word) => word === "eval" || word === "trap" || isShellProgram(baseName(word) ?? ""));
+    for (const [index, word] of words.entries()) {
+      const inner = runsText ? textWrittenOut(word, depth + 1) : undefined;
+      if (inner === "too many") return inner;
+      if (inner !== undefined) words[index] = inner;
+      isMade ||= inner !== undefined;
+    }
+    commands.push(words.join(" "));
+  }
+  return isMade ? commands.join("; ") : undefined;
+}
+
+let partsAreRated = false;
+/** Whether what is read now lost its quotes, so that data in it may look like a list: one part of a line, or one program of a line that a walk went through. */
+const hasNoQuotes = (): boolean => partsAreRated || scriptsAreRead;
+
+/**
+ * Rates the commands of a line one by one, or reads a word of it as a line. Those that braces make are among the commands, and each stands
+ * there without its quotes, so no brace in one is read as a list again.
+ */
+export function withPartsRated<T>(rate: () => T): T {
+  const before = partsAreRated;
+  partsAreRated = true;
+  try {
+    return rate();
+  } finally {
+    partsAreRated = before;
+  }
+}
+
+/** Stands for a command whose braces make too many words to read. */
+const TOO_MANY_WORDS: OmegaShellCommandWords = { words: [], exact: [] };
+
+/**
+ * The commands of a line that have braces, with the words that Bash makes of these: what they start is not written in the line.
+ * Undefined when the words of one are too many to read. `readings`: how often the texts are read.
+ */
+export function commandsWrittenOut(line: string, readings = 1): readonly string[] | undefined {
+  if (hasNoQuotes() || !line.includes("{")) return [];
+  if (lastWrittenOut?.line !== line) lastWrittenOut = { line, texts: readWrittenOut(line, readings) };
+  return lastWrittenOut.texts;
+}
+
+/** The last line {@link commandsWrittenOut} read: outside a judgement, too, its rating asks more than once. */
+let lastWrittenOut: { readonly line: string; readonly texts: readonly string[] | undefined } | undefined;
+
+function readWrittenOut(line: string, readings: number): readonly string[] | undefined {
+  return readOnce("written out", line, () => withinOwnShellReadBudget(new ShellReadBudget(line.length), () => {
+    const into: Into = { leaves: [], writtenOut: [] };
+    collect(tokensOf(line, into), 0, into);
+    const made = into.writtenOut!;
+    if (made.includes(TOO_MANY_WORDS)) return undefined;
+    const texts = unique(made.map(joinWords));
+    spendShellReading(texts.reduce((sum, text) => sum + text.length * readings, 0));
+    return texts;
+  }, () => undefined));
 }
 
 /**
@@ -441,9 +589,9 @@ function scriptStandsForLine(shell: string): boolean {
  * Follow a shell or a chain of wrappers from the command's program. Returns true when the shell's literal script
  * replaced the segment for the allow list ({@link scriptStandsForLine}). A chain is followed in one pass
  * (`env env … true` reads each word once); only the texts it hands the rules cost more, and each is spent from the
- * judgement's reading budget.
+ * judgement's reading budget. `scripts`: those of the same command that were read already.
  */
-function collectInvocation(shellWords: readonly ShellWord[], command: OmegaShellCommandWords, depth: number, into: Into): boolean {
+function collectInvocation(shellWords: readonly ShellWord[], command: OmegaShellCommandWords, depth: number, into: Into, scripts = new Set<string>()): boolean {
   const literals = shellWords.map(literalText);
   const splits: (readonly [string, OmegaShellCommandWords[]])[] = [];
   const followed = new Set<string>();
@@ -461,19 +609,27 @@ function collectInvocation(shellWords: readonly ShellWord[], command: OmegaShell
       if (script !== undefined) {
         replaced = start === 0 && scriptStandsForLine(program);
         const inner = replaced ? into : { ...into, leaves: [] };
+        if (scripts.has(`${program} ${script}`)) break;
+        scripts.add(`${program} ${script}`);
         collect(tokensOf(script, inner, depth + 1), depth + 1, inner);
         if (isPowerShell(program)) readAsPowerShell(script, depth + 1, inner);
-      } else if (into.filled !== undefined) addFilledScript(shellWords, start, into.filled);
+      } else {
+        if (into.filled !== undefined && into.fills?.(program) !== false) addFilledScript(shellWords, start, into.filled);
+        const { command: at } = scanShellInvocation(shellWords.map(scriptText), start + 1);
+        if (at !== undefined) collectTextWrittenOut(program, [shellWords[at]!], into);
+      }
       break;
     }
     const operand = start + (literals[start + 1] === "--" ? 2 : 1);
-    if (program === "eval" && into.filled !== undefined) addScript(shellWords.slice(operand), into.filled);
-    if (program === "trap" && into.filled !== undefined && shellWords.length > operand + 1) addScript([shellWords[operand]!], into.filled);
+    if (program === "eval" || program === "trap") collectTextWrittenOut(program, shellWords.slice(operand, program === "trap" ? operand + 1 : undefined), into);
+    if (program === "eval" && into.filled !== undefined && into.fills?.(program) !== false) addScript(shellWords.slice(operand), into.filled, depth === 0 ? into.direct : undefined);
+    if (program === "trap" && into.filled !== undefined && into.fills?.(program) !== false && shellWords.length > operand + 1) addScript([shellWords[operand]!], into.filled);
     const wrapper = COMMAND_WRAPPERS[program];
     if (wrapper === undefined) break;
     followed.add(program);
     const scan = scanWrapper(wrapper, literals, start + 1);
-    if (scan.split !== undefined) splits.push([scan.split, start === 0 ? into.leaves : []]);
+    if (scan.split !== undefined && !scripts.has(`-S ${scan.split}`)) splits.push([scan.split, start === 0 ? into.leaves : []]);
+    if (scan.split !== undefined) scripts.add(`-S ${scan.split}`);
     if (scan.program <= start) break;
     for (let word = start; word < scan.program && word < command.words.length; word += 1) left -= command.words[word]!.length + 1;
     if (into.all !== undefined || chain !== undefined) spendShellReading(left);
@@ -627,12 +783,10 @@ function commandWords(words: readonly ShellWord[], assignments: readonly ShellWo
       splits.push(false);
       continue;
     }
-    const atoms = word.parts.flatMap((part): Atom[] => part.kind !== "text" ? [part]
-      : part.text === "" ? [{ kind: "char", char: "", special: false }]
-      : [...part.text].map((char) => ({ kind: "char", char, special: !part.quoted })));
-    const expanded: Atom[][] = [];
+    const atoms = atomsOf(word);
+    const expanded: (readonly Atom[])[] = [];
     const exact = isWrittenOut(bracedSize(atoms), names) && expandBraces(atoms, expanded);
-    if (!exact && names?.() !== false) made.set(texts.length, namesMadeOf(atoms));
+    if (!exact && names?.() !== false) made.set(texts.length, namesOfWord(word, atoms));
     for (const result of exact ? expanded : [atoms]) {
       // An unquoted empty alternative is no word at all: `{omega,} deploy` is `omega deploy`.
       if (result.length === 0) continue;
@@ -675,7 +829,7 @@ function isWrittenOut({ words, characters }: BracedSize, names?: () => boolean):
 }
 
 function sizeOf(words: number, characters: number): BracedSize {
-  return { words: Math.min(words, MAX_BRACE_WORDS + 1), characters: Math.min(characters, MAX_BRACE_CHARACTERS + 1) };
+  return { words: Math.min(words, 1e9), characters: Math.min(characters, 1e9) };
 }
 
 /** What the braces in `atoms` make, counted in one pass. */
@@ -710,48 +864,217 @@ function bracedSize(atoms: readonly Atom[]): BracedSize {
  * Bash brace expansion of one word into `out`, which gets at most {@link MAX_BRACE_WORDS} words ({@link isWrittenOut}); false when
  * one of them holds a sequence (`{a..z}`), also one that the expansion itself makes (`{a..{y,z}}`).
  */
-function expandBraces(atoms: readonly Atom[], out: Atom[][]): boolean {
+function expandBraces(atoms: readonly Atom[], out: (readonly Atom[])[]): boolean {
   const { groups, plain } = braceGroups(atoms);
   if (plain && holdsSequence(atoms)) return false;
-  if (groups.size === 0) return out.push([...atoms]) > 0;
-  const next: number[] = [];
-  for (let index = atoms.length, group = index; index >= 0; index -= 1) next[index] = group = groups.has(index) ? index : group;
-  /** The parts of `atoms` that make each word between two places, the choice in the last group changing first. */
-  function* partsOf(from: number, to: number): Generator<readonly (readonly [number, number])[]> {
-    const at = next[from]!;
-    if (at >= to) return yield [[from, to]];
-    const bounds = groups.get(at)!;
-    for (const [index, end] of bounds.slice(1).entries())
-      for (const chosen of partsOf(bounds[index]! + 1, end))
-        for (const behind of partsOf(bounds.at(-1)! + 1, to)) yield [[from, at], ...chosen, ...behind];
-  }
-  for (const parts of partsOf(0, atoms.length)) {
-    const word = parts.flatMap(([from, to]) => atoms.slice(from, to));
-    spendShellReading(word.length + parts.length);
+  for (const word of wordsOfGroups(atoms, groups)) {
     if (plain && holdsSequence(word)) return false;
     out.push(word);
   }
   return true;
 }
 
-/** From the place of each `{` of a word with commas of its own: that place, its commas and its `}`. `plain`: whether another `{` has an end too, and is text or a sequence. */
-function braceGroups(atoms: readonly Atom[]): { readonly groups: ReadonlyMap<number, readonly number[]>; readonly plain: boolean } {
+/** Each word that the choices between commas make of `atoms`, the choice in the last group changing first. */
+function wordsOfGroups(atoms: readonly Atom[], groups: ReadonlyMap<number, readonly number[]>): readonly (readonly Atom[])[] {
+  const next: number[] = [];
+  for (let index = atoms.length, group = index; index >= 0; index -= 1) next[index] = group = groups.has(index) ? index : group;
+  const between = (from: number, to: number): readonly (readonly Atom[])[] => {
+    let words: readonly (readonly Atom[])[] = [[]];
+    for (let at = from; at < to; ) {
+      const group = next[at]!, text = atoms.slice(at, Math.min(group, to));
+      const bounds = group < to ? groups.get(group)! : [];
+      const choices: readonly (readonly Atom[])[] = group < to ? bounds.slice(1).flatMap((end, index) => between(bounds[index]! + 1, end)) : [[]];
+      words = words.flatMap((word) => choices.map((choice) => word.concat(text, choice)));
+      at = group < to ? bounds.at(-1)! + 1 : to;
+    }
+    return words;
+  };
+  const words = between(0, atoms.length);
+  spendShellReading(words.reduce((sum, word) => sum + word.length + 1, 0));
+  return words;
+}
+
+/** The words of a command whose braces are written out may hold so many characters for each that is written, and so many more. */
+const WRITTEN_OUT_PER_CHARACTER = 64, WRITTEN_OUT_MORE = 65_536;
+/** So many characters are written out in one judgement of a line; no more command with braces is after that. */
+const MAX_WRITTEN_OUT = 524_288;
+/** How many there are so far, by the count of the judgement or of the check made on its own. */
+const writtenOutSoFar = new WeakMap<ShellSearch, number>();
+/** Lists of braces in each other, up to this many, are written out. */
+const MAX_BRACE_LEVELS = 32;
+/** A sequence of more values than this (`{1..500}`) stays as it is written: it makes numbers, no name. */
+const MAX_SEQUENCE_VALUES = 64;
+
+/** The words that Bash makes of one word with braces, and their characters. No `words`: there are too many. */
+interface WrittenOut {
+  readonly words?: readonly ShellWord[];
+  readonly characters: number;
+}
+/** What {@link writtenOut} made of a word: each reading of a line meets the same words. */
+const writtenOutWords = new WeakMap<ShellWord, WrittenOut | "as written">();
+
+/**
+ * The words of a command as Bash makes them of its braces: of `{git,push}` two, of `x.{js,ts}` two. Undefined for a command without
+ * such braces, and where the quotes of the words are gone; "too many" when they are too long to read.
+ */
+export function withBracesWrittenOut(words: readonly ShellWord[]): readonly ShellWord[] | "too many" | undefined {
+  if (hasNoQuotes() || !words.some(mayMakeWords)) return undefined;
+  const made = words.map((word) => (mayMakeWords(word) ? writtenOut(word) : "as written"));
+  if (made.every((each) => each === "as written")) return undefined;
+  const written = words.reduce((sum, word) => sum + renderWord(word).length + 1, 0);
+  const characters = made.reduce((sum, each) => sum + (each === "as written" ? 0 : each.characters), 0);
+  if (characters > WRITTEN_OUT_MORE + WRITTEN_OUT_PER_CHARACTER * written) return "too many";
+  const out: ShellWord[] = [];
+  for (const [index, each] of made.entries()) {
+    if (each === "as written") out.push(words[index]!);
+    else if (each.words === undefined) return "too many";
+    else for (const word of each.words) out.push(word);
+  }
+  return out;
+}
+
+function writtenOut(word: ShellWord): WrittenOut | "as written" {
+  let made = writtenOutWords.get(word);
+  if (made === undefined) writtenOutWords.set(word, (made = writeOut(atomsOf(word))));
+  return made;
+}
+
+function writeOut(atoms: readonly Atom[]): WrittenOut | "as written" {
+  const search = searchNow() ?? { signs: 0 }, before = writtenOutSoFar.get(search) ?? 0;
+  const most = Math.min(WRITTEN_OUT_MORE + WRITTEN_OUT_PER_CHARACTER * atoms.length, MAX_WRITTEN_OUT - before);
+  // Where the values of its sequences make too many words, these stay as they are written: they are numbers or single letters.
+  for (const values of [MAX_SEQUENCE_VALUES, 1]) {
+    const { list, isMade } = sequencesWrittenOut(atoms, values);
+    const { groups, levels } = braceGroups(list);
+    if (groups.size === 0 && !isMade) return "as written";
+    const size = bracedSize(list), characters = size.words + size.characters;
+    if (levels > MAX_BRACE_LEVELS || characters > most) continue;
+    writtenOutSoFar.set(search, before + characters);
+    activeBudget?.allowMore(characters);
+    const words: ShellWord[] = [];
+    for (const each of wordsOfGroups(list, groups)) if (each.length > 0) words.push(wordOf(each)); // an empty one is no word
+    return { words, characters };
+  }
+  return { characters: 0 };
+}
+
+/** Whether a word has a brace that is no text. */
+function mayMakeWords(word: ShellWord): boolean {
+  return word.parts.some((part) => part.kind === "text" && !part.quoted && part.text.includes("{"));
+}
+
+/** `events` with the braces of each command written out ({@link withBracesWrittenOut}). */
+export function eventsWrittenOut(events: readonly ShellEvent[]): ShellEvent[] {
+  return events.map((event) => {
+    const made = event.kind === "command" ? withBracesWrittenOut(event.words) : undefined;
+    return made === undefined || made === "too many" ? event : { ...event, words: made } as ShellEvent;
+  });
+}
+
+/** The first command of `text` with its braces written out, as a line; undefined when it has none. */
+export function firstCommandWrittenOut(text: string): string | undefined {
+  if (!text.includes("{")) return undefined;
+  const command = parseShellEvents(scriptTokens(text) ?? []).find((event) => event.kind === "command");
+  const made = command?.kind === "command" ? withBracesWrittenOut(command.words) : undefined;
+  return made === undefined || made === "too many" ? undefined : made.map(renderWord).join(" ");
+}
+
+/** The atoms of a word that was read before: each reading of a line meets the same words. */
+const atomsOfWords = new WeakMap<ShellWord, readonly Atom[]>();
+function atomsOf(word: ShellWord): readonly Atom[] {
+  let atoms = atomsOfWords.get(word);
+  if (atoms === undefined) atomsOfWords.set(word, (atoms = word.parts.flatMap((part): Atom[] => part.kind !== "text" ? [part]
+    : part.text === "" ? [{ kind: "char", char: "", special: false }]
+    : [...part.text].map((char) => ({ kind: "char", char, special: !part.quoted })))));
+  return atoms;
+}
+
+/** The word that is made of `atoms`. */
+function wordOf(atoms: readonly Atom[]): ShellWord {
+  const parts: ShellPart[] = [];
+  let text = "";
+  for (const [index, atom] of atoms.entries()) {
+    if (atom.kind !== "char") {
+      parts.push(atom);
+      continue;
+    }
+    text += atom.char;
+    const next = atoms[index + 1];
+    if (next?.kind === "char" && next.special === atom.special) continue;
+    parts.push({ kind: "text", text, quoted: !atom.special });
+    text = "";
+  }
+  return { kind: "word", parts };
+}
+
+/** `atoms` with the values of a sequence as a list, `{a..c}` as `{a,b,c}`, and the braces of one with more than `most` values as text. `isMade`: whether one had a single value. */
+function sequencesWrittenOut(atoms: readonly Atom[], most: number): { readonly list: readonly Atom[]; readonly isMade: boolean } {
+  const list: Atom[] = [];
+  let isMade = false;
+  let open = -1; // the place in `list` of the last `{` that no other brace has followed
+  for (const atom of atoms) {
+    const sign = atom.kind === "char" && atom.special ? atom.char : "";
+    if (sign === "}" && open >= 0) {
+      const inner = list.slice(open + 1);
+      const text = inner.every((each) => each.kind === "char" && each.special) ? inner.map((each) => (each.kind === "char" ? each.char : "")).join("") : "";
+      if (regExpTest(BRACE_SEQUENCE, text)) {
+        const values = sequenceValues(text, most);
+        list.length = open;
+        isMade ||= values?.length === 1;
+        const char = (each: string, special: boolean): Atom => ({ kind: "char", char: each, special });
+        if (values === undefined) list.push(char("{", false), ...inner, char("}", false));
+        else if (values.length === 1) list.push(...[...values[0]!].map((each) => char(each, false)));
+        else list.push(char("{", true), ...values.flatMap((value, index) => [...(index > 0 ? [char(",", true)] : []), ...[...value].map((each) => char(each, false))]), char("}", true));
+        open = -1;
+        continue;
+      }
+    }
+    if (sign === "{") open = list.length;
+    else if (sign === "}") open = -1;
+    list.push(atom);
+  }
+  return { list, isMade };
+}
+
+/** The values of a sequence such as `a..e`, `10..1` or `01..09..2`; undefined for more than `most`. */
+function sequenceValues(text: string, most: number): readonly string[] | undefined {
+  const [first = "", last = "", by = "1"] = text.split("..");
+  const isLetter = regExpTest(/^[A-Za-z]$/, first);
+  const from = isLetter ? first.charCodeAt(0) : Number(first), to = isLetter ? last.charCodeAt(0) : Number(last);
+  const step = Math.abs(Number(by)) || 1;
+  const count = Math.floor(Math.abs(to - from) / step) + 1;
+  if (!(count <= most)) return undefined;
+  const width = [first, last].some((value) => regExpTest(/^-?0\d/, value)) ? Math.max(first.length, last.length) : 0;
+  return Array.from({ length: count }, (_, index) => {
+    const value = from + (to < from ? -step : step) * index;
+    if (isLetter) return String.fromCharCode(value);
+    return value < 0 ? `-${String(-value).padStart(width - 1, "0")}` : String(value).padStart(width, "0");
+  });
+}
+
+/** From the place of each `{` of a word with commas of its own: that place, its commas and its `}`. `plain`: whether another `{` has an end too, and is text or a sequence. `levels`: how many such words stand in each other. */
+function braceGroups(atoms: readonly Atom[]): { readonly groups: ReadonlyMap<number, readonly number[]>; readonly plain: boolean; readonly levels: number } {
   spendShellReading(atoms.length);
   const groups = new Map<number, readonly number[]>();
   const open: number[][] = [];
   let plain = false;
+  const within = [0]; // for each `{` that is open, and for the word: how many groups stand in each other there
   for (const [index, atom] of atoms.entries()) {
     if (atom.kind !== "char" || !atom.special) continue;
-    if (atom.char === "{") open.push([index]);
-    else if (atom.char === ",") open.at(-1)?.push(index);
+    if (atom.char === "{") {
+      open.push([index]);
+      within.push(0);
+    } else if (atom.char === ",") open.at(-1)?.push(index);
     else if (atom.char === "}") {
       const bounds = open.pop();
       if (bounds === undefined) continue;
+      const levels = within.pop()! + (bounds.length === 1 ? 0 : 1);
+      within.push(Math.max(within.pop()!, levels));
       if (bounds.length === 1) plain = true;
       else groups.set(bounds[0]!, [...bounds, index]);
     }
   }
-  return { groups, plain };
+  return { groups, plain, levels: within.reduce((most, each) => Math.max(most, each), 0) };
 }
 
 /** Whether a word has a brace sequence in it. No sequence holds a brace, so only the pairs without one inside are looked at. */
@@ -824,11 +1147,19 @@ export class ShellReadBudget {
   readonly search: ShellSearch = { signs: 0 };
   private readonly answers = new Map<string, Map<string, unknown>>();
   private forPowerShell: ShellReadBudget | undefined;
-  readonly limit: number;
+  /** The first number is for the line as it is written; with the words that its braces make it may be twice that. */
+  limit: number;
+  private readonly most: number;
 
   /** `characters`: the length of what the judgement was given to read (the line, and its standard input). */
   constructor(private readonly characters: number) {
     this.limit = Math.min(ShellReadBudget.CEILING, ShellReadBudget.FLOOR + ShellReadBudget.PER_CHARACTER * characters);
+    this.most = Math.min(ShellReadBudget.CEILING, 2 * this.limit);
+  }
+
+  /** The line holds `characters` more than it shows: the words that its braces make. */
+  allowMore(characters: number): void {
+    this.limit = Math.min(this.most, this.limit + 8 * characters);
   }
 
   get spent(): number {
@@ -866,7 +1197,8 @@ export const TOO_LARGE_TO_GRADE = "too_large_to_grade";
 
 /** Thrown when a judgement's {@link ShellReadBudget} runs out. Internal. */
 export class ShellReadingTooLarge extends Error {
-  constructor() {
+  /** `manyWords`: because the shell makes too many words of one word of the line. */
+  constructor(readonly manyWords = false) {
     super("the command is too large or too deeply chained to read within its budget");
     this.name = "ShellReadingTooLarge";
   }
@@ -913,7 +1245,8 @@ export function spendShellReading(characters: number): void {
  * answer. Outside a judgement it is always read. Internal.
  */
 export function readOnce<T>(question: string, text: string, read: () => T): T {
-  return activeBudget === undefined ? read() : activeBudget.once(namesAsWritten ? `as written: ${question}` : question, text, read);
+  const way = hasNoQuotes() && text.includes("{") ? `of a part: ${question}` : question;
+  return activeBudget === undefined ? read() : activeBudget.once(namesAsWritten ? `as written: ${way}` : way, text, read);
 }
 
 /** The count of a check that is made on its own ({@link withOneSearch}). */
@@ -990,6 +1323,7 @@ export function shellCommandChains(line: string): readonly ShellCommandChain[] {
 
 /** What {@link readFilledScripts} finds. Internal. */
 export interface FilledScripts {
+  readonly scripts: readonly string[];
   /** Each script as a whole, and its commands as {@link OmegaShellCommandSegments.all} shows them. */
   readonly commands: readonly string[];
   /** A script, or the line around it, was not read with certainty, so a command of it may be missing. */
@@ -1002,24 +1336,46 @@ export interface FilledScripts {
  * in it as an expansion: as if it stood on the line itself. Internal: only the deny and require-approval rules read it.
  */
 export function readFilledScripts(line: string): FilledScripts {
-  if (scriptsAreRead) return { commands: [], unread: false };
+  return readScriptsGivenTo(line, () => true, true);
+}
+
+/** The same of the scripts for `eval` alone, for the rating of a line without a rule: `scripts` as a whole, and `commands` that they run. Internal. */
+export function scriptsForEval(line: string): FilledScripts {
+  if (!joinedLines(line).split(/\s/).some(mayBeEval)) return { scripts: [], commands: [], unread: false };
+  return readScriptsGivenTo(line, (program) => program === "eval", false);
+}
+
+/** Whether `eval` may be made of this word: its letters stand there in this order. */
+function mayBeEval(word: string): boolean {
+  let at = -1;
+  return [..."eval"].every((letter) => (at = word.indexOf(letter, at + 1)) >= 0);
+}
+
+/**
+ * `whole`: every script also counts as one command. Otherwise only one that stands where the line itself is rated as a whole, or that was not
+ * read with certainty: a script in `bash -c` is rated by its commands.
+ */
+function readScriptsGivenTo(line: string, isRead: (program: string) => boolean, whole: boolean): FilledScripts {
+  if (scriptsAreRead) return { scripts: [], commands: [], unread: false };
   const filled = new Map<string, string>();
   const all: OmegaShellCommandWords[] = [];
   const around: OmegaShellCommandWords[] = [];
+  const direct = new Set<string>();
   const isCertain = (text: string, commands: OmegaShellCommandWords[], isScript: boolean): boolean => {
     const reading: ShellLineReading = { redirects: [], tooDeep: false, commands: [] };
     const found = { early: false, anomalies: false };
-    const into: Into = { leaves: [], all: commands, ruled: commands, reading, filled, found };
+    const into: Into = { leaves: [], all: commands, ruled: commands, reading, filled, fills: isRead, found, ...(!isScript || direct.has(text) ? { direct } : {}) };
     collect(tokensOf(text, into), 0, into);
     // The word that ends a here-document of a script is filled in as well, so where that ends is not known.
     return !found.anomalies && !reading.tooDeep && reading.notCertain !== true && (!isScript || !reading.redirects.some(({ op, target }) => /^<<-?$/.test(op) && /[$`]/.test(target)));
   };
   let unread = !isCertain(line, around, false) && filled.size > 0;
   for (const [script, shown] of filled) { // a Map also visits what is added while it is walked: a script in a script
-    all.push({ words: [shown], exact: [false] });
-    if (!isCertain(script, all, true)) unread = true;
+    const before = all.length, certain = isCertain(script, all, true);
+    if (whole || !certain || direct.has(script)) all.splice(before, 0, { words: [shown], exact: [false] });
+    if (!certain) unread = true;
   }
-  return { commands: unique((filled.size > 0 ? [...around, ...all] : []).map(joinWords)), unread };
+  return { scripts: [...filled.keys()], commands: unique((filled.size > 0 ? [...around, ...all] : []).map(joinWords)), unread };
 }
 
 /** Add the script of the shell at `shell`, if its words give it one. */
@@ -1030,9 +1386,44 @@ function addFilledScript(words: readonly ShellWord[], shell: number, filled: Map
   else if (command !== undefined) addScript([words[command]!], filled);
 }
 
+/** A file that is the input of the program that opens it. */
+const INPUT_AS_FILE = /^\/(?:dev\/(?:stdin|fd\/\d+)|proc\/(?:self|thread-self|\d+)\/fd\/\d+)$/;
+
+/** Whether a command, itself or behind wrappers, runs its input as a script: `bash`, `env sh -s a`, `. /dev/stdin`. */
+function runsItsInput(words: readonly ShellWord[]): boolean {
+  const texts = words.map(scriptText);
+  const isInput = (text: string | undefined): boolean => text !== undefined && regExpTest(INPUT_AS_FILE, text);
+  for (let start = 0; ; ) {
+    const program = plainName(texts[start]);
+    if (program === undefined) return false;
+    if (isShellProgram(program)) {
+      const { stdin, script, uncertain } = scanShellInvocation(texts, start + 1);
+      return stdin || uncertain || (script !== undefined && isInput(texts[script]));
+    }
+    if (program === "source" || program === ".") return texts.slice(start + 1).some(isInput);
+    const wrapper = COMMAND_WRAPPERS[program];
+    if (wrapper === undefined) return false;
+    const next = scanWrapper(wrapper, texts, start + 1).program;
+    if (next <= start) return false;
+    start = next;
+  }
+}
+
+/** Add what the line itself gives to a shell as its input, behind `<<<` or in a here-document. */
+function addInputAsScript(words: readonly ShellWord[], redirects: readonly ShellRedirect[], { filled, fills }: Into): void {
+  if (filled === undefined || fills?.("<<") === false || !redirects.some(({ op }) => op.startsWith("<<")) || !runsItsInput(words)) return;
+  for (const { op, target, heredoc } of redirects) {
+    if (op === "<<<" && target !== undefined) addScript([target], filled);
+    if (heredoc !== undefined) addScript([{ kind: "word", parts: heredoc }], filled);
+  }
+}
+
 /** Add the script that `words` are together, with a blank between them as `eval` puts it. */
-function addScript(words: readonly ShellWord[], filled: Map<string, string>): void {
-  if (words.length > 0) filled.set(words.map(scriptText).join(" "), words.map(renderWord).join(" "));
+function addScript(words: readonly ShellWord[], filled: Map<string, string>, direct?: Set<string>): void {
+  if (words.length === 0) return;
+  const script = words.map(scriptText).join(" ");
+  filled.set(script, words.map(renderWord).join(" "));
+  direct?.add(script);
 }
 
 /**
@@ -1078,6 +1469,14 @@ const NAME_LIST = Object.entries(MADE_NAMES).flatMap(([kind, names]) => names.ma
 const NOTHING_READ = NAME_LIST.map(() => 0);
 const NAME_START = NAME_LIST.map(() => 1);
 const NAMED_FOLDER = NAME_LIST.map(({ kind }) => (kind === "deploy" ? 0 : 1));
+
+/** What {@link namesMadeOf} read of a word: each reading of a line meets the same words. */
+const namesOfWords = new WeakMap<ShellWord, MadeNames>();
+function namesOfWord(word: ShellWord, atoms: readonly Atom[]): MadeNames {
+  let names = namesOfWords.get(word);
+  if (names === undefined) namesOfWords.set(word, (names = namesMadeOf(atoms)));
+  return names;
+}
 
 /** The {@link MadeNames} of one word, read in one pass: after a group of braces a name goes on from any of its alternatives. */
 function namesMadeOf(atoms: readonly Atom[]): MadeNames {

@@ -1,6 +1,6 @@
 import type { JsonObject, MemoryRecord, RunOutput, ToolResult } from "@omega/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { renderFailedTurnOutput, renderPostTurnActions, renderSuccessfulTurnOutput } from "./turn-output.js";
+import { renderFailedTurnOutput, renderPostTurnActions, renderRefusedAnswer, renderSuccessfulTurnOutput } from "./turn-output.js";
 import type { ChatLearnedRecord, ChatSentinelRecord, ChatToolCallRecord } from "./types.js";
 import type { ChatInitiator } from "./run-initiator.js";
 
@@ -104,7 +104,7 @@ describe("successful turn output", () => {
       expect(JSON.parse(out.text()).outputTruncation).toEqual(outputTruncation);
       expect(JSON.parse(out.text()).content).toBe("cut answer");
     } else {
-      expect(out.text()).toContain("truncated: output limit");
+      expect(out.text()).toContain("truncated: output limit\nThis answer is not complete.");
     }
   });
   it("emits the JSON turn record shape without human cards", () => {
@@ -215,6 +215,60 @@ describe("successful turn output", () => {
     expect(out.text()).toBe("\n");
   });
 
+  it("lays a table and a formula out in a chat, and leaves the answer of a one-shot in its form", () => {
+    const content = "| Day | Workout |\n|---|---|\n| **Monday** | Rest |\n\nMean: \\(\\frac{2+4}{2}=3\\)";
+    const shown = (oneShot: boolean): string => {
+      const out = capture();
+      renderSuccessfulTurnOutput({
+        io: { stdout: out.stdout, color: false, ...(oneShot ? { oneShot: true } : {}) },
+        json: false,
+        isTty: true,
+        turnRich: true,
+        turnLiveStream: false,
+        streamed: "",
+        turn: 1,
+        line: "hi",
+        events: [],
+        run: run(),
+        content,
+        toolCalls: [],
+        attempt: 1,
+        sessionCost: { priced: false, usd: 0 }
+      });
+      return out.text();
+    };
+    expect(shown(false)).toBe("Day    │ Workout\n  ───────┼────────\n  Monday │ Rest\n  \n  Mean: (2 + 4) / 2 = 3\n");
+    expect(shown(true)).toBe("| Day | Workout |\n  |---|---|\n  | Monday | Rest |\n  \n  Mean: \\(\\frac{2+4}{2}=3\\)\n");
+  });
+
+  it("prints no answer that stands there already", () => {
+    const shown = (isPrinted: boolean, streamed = "Made 4 files.") => {
+      const out = capture();
+      renderSuccessfulTurnOutput({
+        io: { stdout: out.stdout, color: false },
+        json: false,
+        isTty: true,
+        turnRich: true,
+        turnLiveStream: true,
+        streamed,
+        turn: 1,
+        line: "hi",
+        events: [],
+        run: run(),
+        content: "Made 4 files.",
+        isPrinted,
+        toolCalls: [],
+        attempt: 1,
+        sessionCost: { priced: false, usd: 0 }
+      });
+      return out.text();
+    };
+    expect(shown(false)).toBe("\n");
+    expect(shown(true)).toBe("");
+    // The agent went on after it and came back with the same words, which were kept back.
+    expect(shown(true, "")).toBe("\n");
+  });
+
   it("appends only the missing suffix when completed content extends streamed live text", () => {
     const out = capture();
 
@@ -290,6 +344,8 @@ describe("successful turn output", () => {
     onTestFinished(() => { vi.unstubAllEnvs(); });
     const human = capture();
     renderPostTurnActions({ stdout: human.stdout }, { json: false, isTty: true });
+    expect(human.text()).toBe(""); // nobody asked: /verbose only
+    renderPostTurnActions({ stdout: human.stdout }, { json: false, isTty: true, verbose: true });
     expect(human.text()).toBe("  Next: /copy | /last | /now | /diff | /test [command] | /release checklist | /handoff | /actions\n");
 
     const nonInteractive = capture();
@@ -299,6 +355,67 @@ describe("successful turn output", () => {
     const json = capture();
     renderPostTurnActions({ stdout: json.stdout }, { json: true, isTty: true });
     expect(json.text()).toBe("");
+  });
+});
+
+describe("a last test run that failed", () => {
+  const LINE = "⚠ The last test run failed: npm test";
+  const shown = (line: string, exitCode: number, mode: { json?: boolean; person?: boolean; oneShot?: boolean }, command = "npm test") => {
+    const [out, err] = [capture(), capture()];
+    const person = mode.person === true;
+    renderSuccessfulTurnOutput({
+      io: { stdout: out.stdout, stderr: err.stdout, color: false, isTty: person, stdinIsTty: person, ...(mode.oneShot === true ? { oneShot: true } : {}) },
+      json: mode.json === true, isTty: person, turnRich: false, turnLiveStream: false, streamed: "", turn: 1, line, events: [],
+      run: run({
+        toolResults: [toolResult({
+          id: "t", name: "shell", ok: exitCode === 0,
+          content: { exitCode, stdout: "", stderr: "", evidence: { commandLine: ["bash", "-lc", command] } },
+        })],
+      }),
+      content: "Fixed.", toolCalls: [], attempt: 1, sessionCost: { priced: false, usd: 0 },
+    });
+    return { out: out.text(), err: err.text() };
+  };
+
+  it("is said under the answer to a person, beside the answer to a script, and in a field of --json", () => {
+    expect(shown("fix the bug in calc.js", 1, { person: true }).out).toContain(LINE);
+    for (const mode of [{}, { oneShot: true }]) {
+      const { out, err } = shown("fix the bug in calc.js", 1, mode);
+      expect(out).not.toContain("last test run");
+      expect(err).toContain(LINE);
+    }
+    const json = shown("fix the bug in calc.js", 1, { json: true });
+    expect(JSON.parse(json.out)).toMatchObject({ content: "Fixed.", lastTestRunFailed: "npm test" });
+    expect(json.err).toBe("");
+  });
+
+  it("never carries a key of the command, in the line or in --json", () => {
+    const key = ["sk", "ant", "api03", "not-a-real-key-0123456789abcdef"].join("-");
+    const command = `ANTHROPIC_API_KEY=${key} node --test add.test.js`;
+    for (const mode of [{}, { oneShot: true }, { person: true }, { json: true }]) {
+      const { out, err } = shown("fix the bug in add.js", 1, mode, command);
+      expect(out + err).toContain("node --test add.test.js");
+      expect(out + err).not.toContain(key);
+    }
+  });
+
+  it("is not said after a run that passed, or to a person who only asked", () => {
+    for (const [line, exitCode] of [["fix the bug in calc.js", 0], ["run the tests", 1]] as const) {
+      expect(shown(line, exitCode, { person: true }).out).not.toContain("last test run");
+      expect(JSON.parse(shown(line, exitCode, { json: true }).out)).not.toHaveProperty("lastTestRunFailed");
+    }
+  });
+});
+
+describe("an answer that the check refused, in the line chat", () => {
+  it("stands as an answer does, with what was found below it, and no control character of the model gets through", () => {
+    for (const turnRich of [false, true]) {
+      const out = capture();
+      renderRefusedAnswer({ stdout: out.stdout, color: false }, { answer: "Made index.html.\u001b[2J\nOpen it in a browser.\n", flaw: "no sound yet" }, turnRich);
+      const text = out.text();
+      expect(text).toMatch(/Made index\.html\.[\s\S]*Open it in a browser\.\n\n {2}A second look sees this differently: no sound yet\.\n$/u);
+      expect(text).not.toContain("\u001b[2J");
+    }
   });
 });
 
@@ -587,8 +704,7 @@ describe("a refused account in line mode", () => {
     const inTerminal = flat(shown(message, { isTty: true }).out);
     expect(inTerminal).toContain(`Turn failed. ${cause} `);
     expect(inTerminal).toContain(fix);
-    // A used-up plan and an empty balance have a line of their own in every chat (known-turn-cause.ts), without this one.
-    expect(inTerminal.includes("Details withheld.")).toBe(!/usage limit|out of credit/u.test(cause));
+    expect(inTerminal).not.toContain("Details withheld.");
     expect(inTerminal).not.toContain("/retry");
     // A pipe gets the same lines on stderr; stdout stays as it is for every other failure.
     const piped = shown(message);

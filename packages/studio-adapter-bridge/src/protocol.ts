@@ -672,8 +672,14 @@ export type BridgePendingInterruptsResult = { readonly checkpointId: string | nu
 /** Exact own-field reply: `{checkpoint_id: string | null, interrupts: [{id: string}]}`, at most 64 ids; anything else is invalid. */
 export function parsePendingInterrupts(value: unknown): BridgePendingInterruptsResult {
   const invalid = { status: "invalid" } as const;
-  const body = historyRecord(value, ["checkpoint_id", "interrupts"]);
-  if (body === undefined) return invalid;
+  // `command_kept: true` stands beside them when the thread holds an update or a goto of a command, for the end of the step.
+  // `edited_head` does when edits moved the thread on and the question, asked at `checkpoint_id`, still counts: where the thread stands.
+  // `under_way: true` does when the thread stands in the middle of a step, and only a run without an input goes on from there.
+  const beside = ["command_kept", "edited_head", "under_way"].filter((name) => typeof value === "object" && value !== null && Object.hasOwn(value, name));
+  const body = historyRecord(value, ["checkpoint_id", "interrupts", ...beside]);
+  if (body === undefined || (beside.includes("command_kept") && body.command_kept !== true)) return invalid;
+  if (beside.includes("under_way") && body.under_way !== true) return invalid;
+  if (beside.includes("edited_head") && (typeof body.edited_head !== "string" || body.edited_head === "")) return invalid;
   const checkpointId = body.checkpoint_id;
   if (checkpointId !== null && (typeof checkpointId !== "string" || checkpointId === "")) return invalid;
   const rows = body.interrupts;
@@ -684,7 +690,10 @@ export function parsePendingInterrupts(value: unknown): BridgePendingInterruptsR
     if (row === undefined || typeof row.id !== "string") return invalid;
     interruptIds.push(row.id);
   }
-  return { checkpointId, interruptIds };
+  const answer = { checkpointId, interruptIds };
+  // Beside the type, as only Studio's runs/cut-off-answer.ts and runs/continue.ts read them.
+  return Object.assign(answer, beside.includes("command_kept") ? { commandKept: true } : {}, beside.includes("edited_head") ? { editedHead: body.edited_head } : {},
+    beside.includes("under_way") ? { underWay: true } : {});
 }
 
 /** A checkpoint reference in a native ThreadState row (langgraph_sdk Checkpoint). */
@@ -989,9 +998,17 @@ export type BridgeFrame =
   | { readonly kind: "final"; readonly output: JsonValue; readonly save?: JsonValue; readonly threadId?: string }
   /** A kept stateless run's thread id (`onCompletion: "keep"`), the first frame of the run. */
   | { readonly kind: "thread"; readonly threadId: string }
-  | { readonly kind: "checkpoint"; readonly checkpointId: string; readonly next: readonly string[] }
+  | { readonly kind: "checkpoint"; readonly checkpointId: string; readonly next: readonly string[]; readonly messages?: BridgeCheckpointMessages }
   | { readonly kind: "cancelled" }
   | { readonly kind: "error"; readonly message: string; readonly code: string | null; readonly threadId?: string };
+
+/** Where the `messages` of a checkpoint's state end: how many it holds, and the newest one's id. Never a message. */
+export interface BridgeCheckpointMessages {
+  readonly count: number;
+  readonly newest: string;
+  /** `false`: an edit there cannot go on, because a step after it is a graph of its own. Absent otherwise. */
+  readonly edit?: false;
+}
 
 /** The LangGraph stream modes a `native` frame carries. */
 export type BridgeNativeMode = "values" | "updates" | "messages" | "custom" | "debug";
@@ -1137,6 +1154,15 @@ function parseDescribedEntry(value: unknown, index: number): BridgeDescribedEntr
   if (optionalEnv !== undefined && (!Array.isArray(optionalEnv) || optionalEnv.some((item: unknown) => typeof item !== "string" || !isVariableName(item) || /^(FI_|OMEGA_|PYTHON)/i.test(item)))) {
     throw new BridgeProtocolError(`${where} (${id}) has optionalEnv that is not a list of permitted variable names`);
   }
+  // Read by Studio's loader (boundary/entry-environment.ts), beside the public type: keys and addresses that the project set itself, by name, and an address's host.
+  const ownEnv = field(entry, "ownEnv") === undefined ? undefined : Object.entries(record(field(entry, "ownEnv")) ?? { "": 0 });
+  if (ownEnv?.some(([name, host]) => !isVariableName(name) || (host !== null && typeof host !== "string")) === true) {
+    throw new BridgeProtocolError(`${where} (${id}) has ownEnv that is not a map of variable names`);
+  }
+  const missingEnv = field(entry, "missingEnv");
+  if (missingEnv !== undefined && !(Array.isArray(missingEnv) && missingEnv.length <= 100 && missingEnv.every((item) => typeof item === "string" && isVariableName(item)))) {
+    throw new BridgeProtocolError(`${where} (${id}) has missingEnv that is not a list of variable names`);
+  }
   const threadCopy = field(entry, "threadCopy");
   if (Object.hasOwn(entry, "threadCopy") && threadCopy !== "idle-full-history-v1") {
     throw new BridgeProtocolError(`${where} (${id}) has an unsupported threadCopy capability`);
@@ -1201,6 +1227,9 @@ function parseDescribedEntry(value: unknown, index: number): BridgeDescribedEntr
     interrupts,
     requiredEnv: [...(requiredEnv as string[])],
     ...(optionalEnv === undefined ? {} : { optionalEnv: [...optionalEnv as string[]] }),
+    ...(ownEnv === undefined ? {} : { ownEnv: Object.fromEntries(ownEnv) as Record<string, string | null> }),
+    ...(field(entry, "anyProvider") === true ? { anyProvider: true } : {}),
+    ...(missingEnv === undefined ? {} : { missingEnv: [...missingEnv as string[]] }),
     ...(threadCopy === undefined ? {} : { threadCopy: "idle-full-history-v1" as const }),
     ...(threadFork === undefined ? {} : { threadFork: "idle-root-checkpoint-v1" as const }),
     ...(checkpointReplay === undefined ? {} : { checkpointReplay: "idle-root-sdk-v1" as const }),
@@ -1422,7 +1451,9 @@ function parseFrameBody(kind: string, data: unknown): BridgeFrame | undefined {
       return { kind: "final", output: jsonOf(field(body, "output")), ...save };
     }
     case "checkpoint": {
-      if (body === undefined || Object.keys(body).sort().join() !== "checkpointId,next") return fail("is not exactly a checkpoint id and next nodes");
+      if (body === undefined || !["checkpointId,next", "checkpointId,messages,next"].includes(Object.keys(body).sort().join())) {
+        return fail("is not exactly a checkpoint id and next nodes");
+      }
       const id = field(body, "checkpointId");
       const next = field(body, "next");
       if (typeof id !== "string" || !/^[A-Za-z0-9._:-]{1,200}$/.test(id)) return fail("has no SDK checkpoint id");
@@ -1430,7 +1461,15 @@ function parseFrameBody(kind: string, data: unknown): BridgeFrame | undefined {
       if (!Array.isArray(next) || !next.every((node) => typeof node === "string" && /^[^\p{Cc}]{1,200}$/u.test(node))) {
         return fail("names next nodes that are not bounded printable text");
       }
-      return { kind: "checkpoint", checkpointId: id, next: [...next] as string[] };
+      if (!Object.hasOwn(body, "messages")) return { kind: "checkpoint", checkpointId: id, next: [...next] as string[] };
+      const messages = field(body, "messages");
+      const count = isPlainObject(messages) ? field(messages, "count") : undefined;
+      const newest = isPlainObject(messages) ? field(messages, "newest") : undefined;
+      const fixed = isPlainObject(messages) && Object.hasOwn(messages, "edit");
+      if (!isPlainObject(messages) || Object.keys(messages).sort().join() !== (fixed ? "count,edit,newest" : "count,newest")
+        || (fixed && field(messages, "edit") !== false) || !Number.isSafeInteger(count) || (count as number) < 1
+        || typeof newest !== "string" || !/^[^\p{Cc}]{1,200}$/u.test(newest)) return fail("does not say where its messages end");
+      return { kind: "checkpoint", checkpointId: id, next: [...next] as string[], messages: { count: count as number, newest, ...(fixed ? { edit: false as const } : {}) } };
     }
     case "error": {
       const message = body === undefined ? undefined : field(body, "message");

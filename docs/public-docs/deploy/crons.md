@@ -5,14 +5,14 @@ A cron starts a run on a schedule. `omega serve` runs its crons itself: they are
 
 <details><summary>Source</summary>
 
-- `packages/agent-server/src/serve/agent-server.ts:459-518`: The run store, cron mount and runtime authentication are wired into the served deployment.
-- `packages/agent-server/src/serve/agent-server.ts:560-576`: Startup starts the scheduler; draining stops new firings.
+- `packages/agent-server/src/serve/agent-server.ts:471-530`: The run store, cron mount and runtime authentication are wired into the served deployment.
+- `packages/agent-server/src/serve/agent-server.ts:572-588`: Startup starts the scheduler; draining stops new firings.
 
 </details>
 
 Emergency stops hold delayed runs unless `cancelInFlight: true` is set. A cron firing refused at run start with `deployment_stopped` is recorded as skipped and is not replayed, so due crons record `deployment_stopped` and can fire on their next tick after the shared and local stops have cleared. See [How a cron fires](#how-a-cron-fires) for what happens when the stop blocks the claim instead, and [Stop and resume a deployment](deployment-operations.md#stop-and-resume-a-deployment) to check for a local emergency after resuming the shared stop.
 
-The ten-second admission drain revokes outstanding leases. With `cancelInFlight: true`, existing runs follow the cancel rules, and any execution registering its controller while stopped is also aborted, including admitted Resume and Continue attempts. The stop receipt reports `leasesRevoked`, `cancelled` and `incomplete` after the five-second cancellation bound. The `cancelled` count includes each successfully cancelled durable run ID once.
+The ten-second admission drain revokes outstanding leases. With `cancelInFlight: true` the leases are revoked at once, before the drain, and existing runs follow the cancel rules, and any execution registering its controller while stopped is also aborted, including admitted Resume and Continue attempts. The stop receipt reports `leasesRevoked`, `cancelled` and `incomplete` after the five-second cancellation bound. The `cancelled` count includes each successfully cancelled durable run ID once.
 
 Successful late cancellations append supplemental `deployment.stop` receipts with `cancelledLate: 1`, the run ID and `stopAt`, preserving earlier receipts and the stop actor. This includes a first registration after a deadline abort. A supplemental receipt can refer to a run already counted by `cancelled`. Cancellation is cooperative. Without `cancelInFlight`, existing runs continue and users can still cancel them explicitly.
 
@@ -118,7 +118,7 @@ A cron view omits its input, webhook and context values, and the token itself. T
 <details><summary>Source</summary>
 
 - `packages/studio-protocol/src/crons.ts:416-599`: Create fields, new-thread validation, run-parser delegation, partial updates and public view fields.
-- `packages/studio-protocol/src/thread.ts:504-552`: Run-request parsing validates shape, policy and webhook fields.
+- `packages/studio-protocol/src/thread.ts:507-555`: Run-request parsing validates shape, policy and webhook fields.
 - `packages/agent-server/src/serve/crons.ts:325`, `packages/agent-server/src/serve/crons.ts:333-338`, `packages/agent-server/src/serve/crons.ts:800-811`: Create operations and route authorization. `packages/agent-server/src/serve/crons.ts:383-460`: New-thread checks, entry selection and the stored-cron 201 response.
 - `packages/agent-server/src/serve/crons.ts:323-354`: Create, list, read, update, run-now and delete routes and their required permissions.
 - `packages/agent-server/src/serve/crons.ts:531-597`: List and read responses.
@@ -159,7 +159,7 @@ A cron with `newThread: true` and `onRunCompleted: "delete"` cannot be started o
 - `packages/agent-server/src/serve/crons.ts:286-294`: Manual keys are validated and scoped to the cron, separately from scheduled firings.
 - `packages/agent-server/src/serve/crons.ts:666-708`: Run now accepts an empty object, authorizes before dispatch, refuses automatic thread deletion, preserves scheduling history and returns 202.
 - `packages/agent-server/src/serve/crons.ts:910`: An empty run-now body is treated as an empty object.
-- `packages/studio/src/threads/run-start.ts:243-250`: Run starts bind an idempotency key to the request body and return the first run on replay.
+- `packages/studio/src/threads/run-start.ts:251-258`: Run starts bind an idempotency key to the request body and return the first run on replay.
 - `packages/studio/src/threads/idempotency.ts:89-125`: Request fingerprints include the body; an unexpired key with a different fingerprint is refused with 422 idempotency_conflict.
 
 </details>
@@ -206,7 +206,7 @@ Write a `crons` or `crons:<action>` handler to scope crons directly. The cron ro
 - Each firing's run start carries the `Idempotency-Key` `omega-cron.<cron id>.<scheduled time>`. A repeated start reuses its run while the idempotency record is valid.
 - With `newThread: true`, the firing first creates a durable thread through Studio's authenticated `POST /studio/v1/threads`, bound to the cron's entry, then starts the run on that thread. Thread creation uses the distinct key `omega-cron.<cron id>.<scheduled time>.thread`: replaying a firing reuses both its thread and its run while the keys remain valid. The next scheduled firing uses different keys and a different thread. The control flag is persisted with the cron and removed before dispatching the run request.
 - Scheduling is at-most-once for a scheduled time: the store claims that firing before dispatch, including when two servers share the store. A failed or interrupted dispatch is not retried by the scheduler.
-- A firing more than a minute late is skipped: the server was stopped, or too busy. So are the firings a paused cron misses after it was first enabled; a resume fires from the next time on. A cron created paused reports no skipped firing for the times before its first resume, because none was due. `lastSkippedAt` shows the latest skipped firing. A firing claimed shortly before a pause or an update starts from the cron as it is when the start begins: a cron paused after the claim skips that firing, and an update made after the claim is the request the run takes.
+- A firing more than a minute late is skipped: the server was stopped, or too busy. So are the firings a paused cron misses after it was first enabled; a resume fires from the next time on. A cron created paused reports no skipped firing for the times before its first resume, because none was due. `lastSkippedAt` shows the latest skipped firing. `omega serve` and `omega dev` print one line for each cron whose times were missed, with the next run and the request that runs it now. A firing claimed shortly before a pause or an update starts from the cron as it is when the start begins: a cron paused after the claim skips that firing, and an update made after the claim is the request the run takes.
 - On a managed deployment with revision overlap enabled, revisions share the deployment's emergency stop. If the stop blocks a claim, the firing remains unclaimed and no skip is recorded. After resume, up to one missed firing per cron can run if it is at most one minute late when the scheduler checks. Older firings are skipped.
 - A firing whose run start is refused is skipped too: for example, its entry is gone after a redeploy, or its thread is busy and the run's multitask strategy is `reject`.
 - A cron that names a preset stores that preset's incarnation, read when the cron is created, unless the request gives its own `preset.incarnation`. The implicit assistant (the entry's own id with no version), `preset: null`, a cron that names no preset and, on a server with no auth handlers, an id with no preset behind it at create store no incarnation. A preset deleted and created again under the same id is another preset: a firing of the cron is skipped with reason `preset_replaced`, and `POST /studio/v1/crons/{cronId}/run` answers `409` with code `preset_replaced`. A cron stored without an incarnation runs whichever preset has the id.
@@ -219,8 +219,8 @@ Write a `crons` or `crons:<action>` handler to scope crons directly. The cron ro
 
 - `packages/agent-server/src/serve/crons.ts:167-264`: Each firing uses authenticated Studio thread/run requests, distinct idempotency keys and background execution; newThread is stripped from the dispatched run body.
 - `packages/agent-server/src/serve/crons.ts:411-425`, `packages/agent-server/src/serve/crons.ts:924-939`: A create stores the named preset's incarnation in the run request; Studio refuses a preset created again under the same id with `preset_replaced`.
-- `packages/studio/src/routes/threads.ts:66-80`: Thread creation replays a valid idempotency key rather than creating a second thread.
-- `packages/studio/src/threads/run-start.ts:188-310`: Run-key replay, preset/multitask application, queued acceptance and run-start recording.
+- `packages/studio/src/routes/threads.ts:70-84`: Thread creation replays a valid idempotency key rather than creating a second thread.
+- `packages/studio/src/threads/run-start.ts:196-318`: Run-key replay, preset/multitask application, queued acceptance and run-start recording.
 - `packages/studio/src/runs/crons.ts:136-139`: The firing idempotency key includes cron ID and scheduled time.
 - `packages/studio/src/runs/crons.ts:223-307`: Transactional claims, missed firings and settlement before any scheduler retry could occur.
 - `packages/studio/src/runs/crons.ts:599-671`: The scheduler claims once, skips late firings and settles failed dispatch without retry.

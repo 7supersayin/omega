@@ -37,6 +37,7 @@ Run agents on a model your Ollama server runs, through Ollama's own chat API, `/
 - **Model:** the name the server lists, such as `qwen3:8b`, in `model`.
 - **Provider id:** `ollama/<model>` unless you set `id`. The `ollama:<model>` string builds the same provider; pass one in `providers` to set options.
 - **Endpoint:** `POST <baseUrl>/api/chat`, `http://localhost:11434` by default.
+- **`OLLAMA_HOST`:** a name or address without a port means port 11434. With `http://` and no port, `omega chat` reads it as Ollama does, port 80; `ollama:<model>` in code takes 11434.
 - **Key:** none for a local server; `apiKey`, sent as `Authorization: Bearer <key>`, for ollama.com.
 
 <details><summary>Source</summary>
@@ -273,10 +274,12 @@ structured: {"city":"Lisbon","country":"Portugal"}
 usage (structured call): 30 input, 20 output tokens
 ```
 
-- **`tool calls`** shows the model called the tool once, with an object argument. This is the step small models fail most: if yours prints `none`, pick a model whose Ollama page lists *tools*.
-- **`stream`** counts the pieces the answer arrived in. More than one means streaming works end to end.
-- **`structured`** is valid JSON with both fields, because `format` constrains the model.
-- **`usage`** comes from Ollama's `prompt_eval_count` and `eval_count`.
+| What | In detail |
+| --- | --- |
+| `tool calls` | shows the model called the tool once, with an object argument. This is the step small models fail most: if yours prints `none`, pick a model whose Ollama page lists *tools*. |
+| `stream` | counts the pieces the answer arrived in. More than one means streaming works end to end. |
+| `structured` | is valid JSON with both fields, because `format` constrains the model. |
+| `usage` | comes from Ollama's `prompt_eval_count` and `eval_count`. |
 
 To try another model, pass the server's root and the model's name as the two arguments: `... ollama-local.ts http://localhost:11434 <model>`. Your words may differ from the ones above; the shape of each line should not.
 

@@ -1,26 +1,24 @@
-import { Box, Text } from "ink";
 import type { WithTheme } from "../types.js";
 import { apiKeyOverlayAction } from "./ApiKeyOverlay.js";
 import { useLiveState } from "../live-state.js";
 import { usePickerInput } from "../picker-input.js";
-import { truncateText } from "../../utils.js";
-import { boundedOverlayWidth } from "./overlay-width.js";
+import { ChoiceHint, FIELD_HINT } from "./choice-hint.js";
+import { ListFrame, ListNote } from "./ListFrame.js";
+import { FieldRow, hiddenValue } from "./surface/FieldRow.js";
 
 export interface McpSecretOverlayProps extends WithTheme {
   /** The env var the value is stored under (e.g. NOTION_TOKEN). Shown; the VALUE is never echoed. */
   readonly envVarName: string;
   readonly purpose?: "mcp" | "chat";
+  /** What the key is, in the words of the list of servers. */
+  readonly help?: string;
   readonly onSubmit: (value: string) => void;
   readonly onCancel?: () => void;
   readonly columns?: number;
 }
 
-/**
- * Phase MCP slice 3b — secure in-TUI entry of an MCP server secret for a named env var. The value is MASKED
- * (never echoed to the screen/scrollback) and stored to the governed 0600 secret file. Reuses the pure
- * `apiKeyOverlayAction` keystroke reducer (move-vendor is a no-op here — there's one fixed target).
- */
-export function McpSecretOverlay({ theme, envVarName, purpose = "mcp", onSubmit, onCancel, columns }: McpSecretOverlayProps) {
+/** A secret for a connector or for the commands of this chat. What is typed is never drawn, and it is kept in the governed 0600 file. */
+export function McpSecretOverlay({ theme, envVarName, purpose = "mcp", help, onSubmit, onCancel, columns }: McpSecretOverlayProps) {
   const [value, setValue, readValue] = useLiveState("");
 
   usePickerInput((ch, k) => {
@@ -42,23 +40,22 @@ export function McpSecretOverlay({ theme, envVarName, purpose = "mcp", onSubmit,
     return undefined;
   }, { enterComesAlone: true });
 
-  const masked = value.length > 0 ? "•".repeat(Math.min(value.length, 40)) : "";
-  const width = boundedOverlayWidth(columns, 114);
-  const contentWidth = width === undefined ? undefined : Math.max(8, width - 4);
-  const clip = (text: string): string => contentWidth === undefined ? text : truncateText(text, contentWidth);
   return (
-    <Box borderStyle="round" borderColor={theme.glow} backgroundColor={theme.panel} flexDirection="column" paddingX={1} {...(width !== undefined ? { width } : {})}>
-      <Text bold color={theme.accent} wrap="truncate-end">{clip(`enter the ${purpose === "chat" ? "chat shell secret" : "MCP secret"} for ${envVarName}`)}</Text>
-      <Box marginTop={1}>
-        <Text color={theme.muted}>{"value: "}</Text>
-        <Text color={theme.text}>{masked.length > 0 ? masked : "(paste it — the value stays hidden)"}</Text>
-        <Text color={theme.accent}>{"▍"}</Text>
-      </Box>
-      <Box marginTop={1}>
-        <Text color={theme.dim} wrap="truncate-end">{clip(purpose === "chat"
-          ? "saved privately; only this named value reaches the shell · Enter save · Esc cancel"
-          : "saved privately to ~/.omega/mcp-secrets.json (only you can read it) · Enter save · Esc cancel")}</Text>
-      </Box>
-    </Box>
+    <ListFrame
+      theme={theme}
+      title={`Paste the value of ${envVarName}`}
+      columns={columns}
+      head={<>
+        {help === undefined ? null : <ListNote theme={theme}>{help}</ListNote>}
+        <ListNote theme={theme}>
+          {purpose === "chat"
+            ? "It is saved on this computer for you alone. Commands in this chat get this one value."
+            : "It is saved on this computer for you alone, in ~/.omega/mcp-secrets.json."}
+        </ListNote>
+      </>}
+      foot={<ChoiceHint theme={theme} text={FIELD_HINT} />}
+    >
+      <FieldRow theme={theme} value={hiddenValue(value)} hint="it stays hidden" />
+    </ListFrame>
   );
 }

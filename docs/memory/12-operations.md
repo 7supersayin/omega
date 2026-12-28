@@ -172,7 +172,7 @@ so it stops being a surprise.
 
 <details><summary>Source</summary>
 
-`omega chat` builds a `FileMemoryStore`: `packages/cli/src/chat-command.ts:1307-1326`.
+`omega chat` builds a `FileMemoryStore`: `packages/cli/src/chat-command.ts:1360-1380`.
 
 </details>
 
@@ -523,7 +523,7 @@ the CLI: the snapshot bundle and the portable bundle.
 
 <details><summary>Source</summary>
 
-`omega memory export` is `memoryExport` at `packages/cli/src/memory-portable-command.ts:67`, and `omega memory import` is the function after it. `omega memory snapshot restore` calls `store.restoreSnapshot` at `packages/cli/src/memory-command.ts:1315-1324`.
+`omega memory export` is `memoryExport` at `packages/cli/src/memory-portable-command.ts:67`, and `omega memory import` is the function after it. `omega memory snapshot restore` calls `store.restoreSnapshot` at `packages/cli/src/memory-command.ts:1317-1326`.
 
 </details>
 
@@ -749,7 +749,7 @@ key to stdout (one line). On restore, either place the backed-up `<store>.key`
 
 <details><summary>Source</summary>
 
-`omega memory`'s default store: `packages/cli/src/memory-command.ts:141`. `omega chat`'s store: `packages/cli/src/chat/agent-runtime.ts:919-924`. Consolidation receipts: `packages/cli/src/memory-command.ts:142`. Consolidation rollbacks: `packages/cli/src/memory-command.ts:143`.
+`omega memory`'s default store: `packages/cli/src/memory-command.ts:141`. `omega chat`'s store: `packages/cli/src/chat/agent-runtime.ts:927-932`. Consolidation receipts: `packages/cli/src/memory-command.ts:142`. Consolidation rollbacks: `packages/cli/src/memory-command.ts:143`.
 
 </details>
 
@@ -860,7 +860,7 @@ things and by TTLs the writer chose to set. §12.6 is what that costs.
 
 <details><summary>Source</summary>
 
-`packages/memory/src/stores/memory.ts:11719-11721`, `packages/cli/src/memory-command.ts:934-966`, `packages/cli/src/memory-command.ts:976-988`.
+`packages/memory/src/stores/memory.ts:11719-11721`, `packages/cli/src/memory-command.ts:936-968`, `packages/cli/src/memory-command.ts:978-990`.
 
 </details>
 
@@ -1057,7 +1057,7 @@ pass is the floor under all four columns.
 
 `admittedMemoryRecords`: `packages/memory/src/stores/memory.ts:10802`.
 
-File store admission and pool: `packages/memory/src/stores/memory.ts:3220-3221`; scoring loop: `packages/memory/src/stores/memory.ts:10912-10915`; the limit and the pool: `packages/memory/src/stores/recall-pool.ts:6`, `packages/memory/src/stores/recall-pool.ts:100-102`.
+File store admission and pool: `packages/memory/src/stores/memory.ts:3255-3256`; scoring loop: `packages/memory/src/stores/memory.ts:10912-10915`; the limit and the pool: `packages/memory/src/stores/recall-pool.ts:6`, `packages/memory/src/stores/recall-pool.ts:100-102`.
 
 </details>
 
@@ -1265,7 +1265,7 @@ or graph option, so it has no embedding, graph or gist leg; `SqliteVectorMemoryS
 
 <details><summary>Source</summary>
 
-`SqliteMemoryStore`: `packages/core/src/sqlite.ts:242`. `open`: `packages/core/src/sqlite.ts:249-252`. `search`: `packages/core/src/sqlite.ts:289-302`. `memoryCandidateRows`: `packages/core/src/sqlite.ts:3384-3403`. `memorySearchSql`: `packages/core/src/sqlite.ts:3410-3484`. `SqliteMemoryStoreOptions`: `packages/core/src/sqlite-memory-legs.ts:19-42`. `searchSqliteMemory`: `packages/core/src/sqlite-memory-legs.ts:75-89`. `SqliteVectorMemoryStore`: `packages/memory/src/backends/memory-sqlite-vector.ts:151`.
+`SqliteMemoryStore`: `packages/core/src/sqlite.ts:242`. `open`: `packages/core/src/sqlite.ts:249-252`. `search`: `packages/core/src/sqlite.ts:289-302`. `memoryCandidateRows`: `packages/core/src/sqlite.ts:3392-3411`. `memorySearchSql`: `packages/core/src/sqlite.ts:3418-3492`. `SqliteMemoryStoreOptions`: `packages/core/src/sqlite-memory-legs.ts:19-42`. `searchSqliteMemory`: `packages/core/src/sqlite-memory-legs.ts:75-89`. `SqliteVectorMemoryStore`: `packages/memory/src/backends/memory-sqlite-vector.ts:151`.
 
 </details>
 
@@ -1770,7 +1770,7 @@ the one most likely to surprise you.
 
 <details><summary>Source</summary>
 
-`packages/memory/src/stores/memory.ts:11719-11721`, `packages/cli/src/memory-command.ts:976-988`.
+`packages/memory/src/stores/memory.ts:11719-11721`, `packages/cli/src/memory-command.ts:978-990`.
 
 </details>
 
@@ -1823,7 +1823,7 @@ a FRESH store recalls it: ["The user's name is Tomasz."]
 
 <details><summary>Source</summary>
 
-`omega chat` builds a `FileMemoryStore`: `packages/cli/src/chat-command.ts:1307-1326`.
+`omega chat` builds a `FileMemoryStore`: `packages/cli/src/chat-command.ts:1360-1380`.
 
 </details>
 
@@ -1870,6 +1870,6 @@ context of the model: [2. Mechanisms](02-mechanisms.md).
 
 <details><summary>Source</summary>
 
-`packages/memory/src/stores/memory.ts:3349-3366`, `packages/memory/src/stores/memory.ts:2941-2957`, `packages/memory/src/stores/memory.ts:3792-3796`, `packages/cli/src/chat/memory-tools.ts:237`, `MemoryDocumentFormatError` class at `packages/memory/src/stores/memory-store-guards.ts:98`, thrown at `packages/memory/src/stores/memory-file-document.ts:66-95`.
+`packages/memory/src/stores/memory.ts:3349-3366`, `packages/memory/src/stores/memory.ts:2941-2957`, `packages/memory/src/stores/memory.ts:3792-3796`, `packages/cli/src/chat/memory-tools.ts:244`, `MemoryDocumentFormatError` class at `packages/memory/src/stores/memory-store-guards.ts:98`, thrown at `packages/memory/src/stores/memory-file-document.ts:66-95`.
 
 </details>

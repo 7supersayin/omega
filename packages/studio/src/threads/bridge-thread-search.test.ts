@@ -230,16 +230,24 @@ describe("R36 bridge thread search (scripted simulation, real HTTP and SQLite)",
   });
 
   it("R36-SINGLE-LIST-PASS reuses waiting records without per-run reads", async () => {
-    const { client, devStore, interrupted } = await fourThreads();
+    const { client, devStore, interrupted, interruptedRun } = await fourThreads();
     const list = vi.spyOn(devStore.runs, "list");
     const get = vi.spyOn(devStore.runs, "get");
+    // One thread reads its own runs, each once, and no list of all of them.
     expect((await client.getThread(interrupted.id)).status).toBe("interrupted");
-    expect(list).toHaveBeenCalledTimes(1);
+    expect(list).not.toHaveBeenCalled();
+    expect(get.mock.calls.map(([id]) => id)).toEqual([interruptedRun.id]);
+    get.mockClear();
+    // A list reads a bridge run's record once, for its newest checkpoint, and the next list none.
+    const interruptedThreads = async () => ids((await client.listThreads({ status: "interrupted" })).threads);
+    expect(await interruptedThreads()).toEqual([interrupted.id]);
+    const read = get.mock.calls.map(([id]) => id);
+    expect(read).toContain(interruptedRun.id);
+    expect(new Set(read).size).toBe(read.length);
+    get.mockClear();
+    expect(await interruptedThreads()).toEqual([interrupted.id]);
     expect(get).not.toHaveBeenCalled();
-    list.mockClear();
-    expect(ids((await client.listThreads({ status: "interrupted" })).threads)).toEqual([interrupted.id]);
-    expect(list).toHaveBeenCalledTimes(1);
-    expect(get).not.toHaveBeenCalled();
+    expect(list).not.toHaveBeenCalled();
   });
 
   it("R36-BUSY-WINS takes precedence over an older pending native interrupt through the newer turn's completion", async () => {
@@ -277,17 +285,19 @@ describe("R36 bridge thread search (scripted simulation, real HTTP and SQLite)",
     const { client, devStore } = await serve();
     const thread = await client.createThread({ entryId: graph.id, metadata: { team: "resumed" } });
     const a = await client.runOnThread(thread.id, { input: "interrupt" });
-    vi.setSystemTime(new Date("2026-01-01T00:00:02.000Z"));
+    // A server whose clock is behind started the later run; by the clocks the earlier one is the newest, so it may still go on.
+    // Threads that hold such a pair from before that rule are read the same way.
+    vi.setSystemTime(new Date("2026-01-01T00:00:00.500Z"));
     const b = await client.runOnThread(thread.id, { input: "interrupt" });
     expect([a.status, b.status]).toEqual(["waiting", "waiting"]);
     expect((await client.getThread(thread.id)).status).toBe("interrupted");
     vi.setSystemTime(new Date("2026-01-01T00:00:03.000Z"));
-    const resumed = await client.resume(a.id, { checkpointId: a.checkpoints.at(-1)!.id });
+    const resumed = await client.resume(a.id, { checkpointId: a.checkpoints.at(-1)!.id, command: { resume: "yes" } });
     expect(resumed).toMatchObject({ id: a.id, status: "succeeded" });
     const detail = await client.getThread(thread.id);
     expect(detail).toMatchObject({ status: "idle", lastRunId: b.id, lastRunStatus: "waiting", runs: [
       { id: a.id, status: "succeeded", nativeInterrupt: false, bridgeCheckpointAt: "2026-01-01T00:00:03.000Z" },
-      { id: b.id, status: "waiting", nativeInterrupt: true, bridgeCheckpointAt: "2026-01-01T00:00:02.000Z" }
+      { id: b.id, status: "waiting", nativeInterrupt: true, bridgeCheckpointAt: "2026-01-01T00:00:00.500Z" }
     ] });
     expect(studioShownThread(detail.runs)).toEqual({ status: "idle", run: { id: a.id, status: "succeeded" } });
     const metadata = JSON.stringify({ team: "resumed" });

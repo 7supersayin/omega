@@ -24,7 +24,9 @@ import {
   ENV_KEY_UNSEEN_MS,
   envKeyQuestion,
   envKeyToAsk,
+  launchWithEnvKeyQuestion,
   noteClosedSavedKeys,
+  type TypedWords,
 } from "./env-key-question.js";
 
 const scratch = mkdtempSync(path.join(tmpdir(), "omega-env-key-question-"));
@@ -55,13 +57,13 @@ describe("who is asked about a key in the environment", () => {
     terminal = true,
   ) => envKeyToAsk(["--workspace", at.workspace, ...args], { env: at.env, ...io }, terminal);
 
-  it("a person at a terminal, in one line that names the variable, the provider and the model, never the key", async () => {
+  it("a person at a terminal, in one line that names the provider and the variable, never the key", async () => {
     const at = place();
     const key = await ask(at);
     expect(key).toEqual({ vendor: "openai", envVar: "OPENAI_API_KEY" });
     expect(await ask(at, ["--no-tui"])).toEqual(key);
     expect(envKeyQuestion(key!, { ...at.env, OPENAI_MODEL: "x" })).toMatch(
-      /^Found OPENAI_API_KEY\. Use OpenAI \(\S+\)\? Enter yes, Esc no $/u,
+      /^Found a key for OpenAI on this computer \(OPENAI_API_KEY\)\.$/u,
     );
     expect(envKeyQuestion(key!, at.env)).not.toContain("fake-env-key");
   });
@@ -84,6 +86,22 @@ describe("who is asked about a key in the environment", () => {
     ]) {
       expect(await ask(place(), args), args.join(" ")).toBeUndefined();
     }
+  });
+
+  it("about the key of the company that has the model, when the launch names a model and no place for it", async () => {
+    const at = place({ ANTHROPIC_API_KEY: "fake-anthropic" });
+    expect(await ask(at, ["--model", "claude-opus-5-5"])).toEqual({ vendor: "anthropic", envVar: "ANTHROPIC_API_KEY" });
+    expect(await ask(at, ["--model=gpt-6-sol"])).toEqual({ vendor: "openai", envVar: "OPENAI_API_KEY" });
+    // A yes for one company says nothing about another one; the same key is not asked about twice.
+    expect(rememberEnvKey(at.env, "OPENAI_API_KEY")).toBe(true);
+    expect(await ask(at, ["--model", "gpt-6-sol"])).toBeUndefined();
+    expect(await launchWithEnvKeyQuestion(["--workspace", at.workspace, "--model", "gpt-6-sol"], { env: at.env }, true)).toEqual({
+      args: ["--workspace", at.workspace, "--model", "gpt-6-sol"],
+    }); // no terminal here: a script's arguments stay as they are
+    expect(await ask(at, ["--model", "claude-opus-5-5"])).toEqual({ vendor: "anthropic", envVar: "ANTHROPIC_API_KEY" });
+    // Nobody with a key here has these, or the place is named: no question.
+    for (const args of [["--model", "claude-opus-5-5"], ["--model", "no-such-model"], ["--backend", "groq", "--model", "gpt-6-sol"], ["--model", "auto"]])
+      expect(await ask(place(), args), args.join(" ")).toBeUndefined();
   });
 
   it("not when a saved choice or a saved provider answers, nor without a key, nor for a local server's variable", async () => {
@@ -162,7 +180,7 @@ describe("who is asked about a key in the environment", () => {
   it("names the host when a base URL sends the key to another address", () => {
     const { env } = place({ OPENAI_BASE_URL: "https://proxy.example.com/v1" });
     expect(envKeyQuestion({ vendor: "openai", envVar: "OPENAI_API_KEY" }, env)).toContain(
-      "Use OpenAI at proxy.example.com (",
+      "Found a key for OpenAI at proxy.example.com on this computer",
     );
   });
 });
@@ -231,6 +249,8 @@ describe("a chat with no model whose saved keys can not be read", () => {
   });
 });
 
+const ASKED = "A key.\n❯ Use it\n  Choose something else\n";
+
 describe("the one key press", () => {
   beforeEach(() => void vi.useFakeTimers());
   afterEach(() => void vi.useRealTimers());
@@ -245,7 +265,8 @@ describe("the one key press", () => {
       pause: () => undefined,
     });
     let answer: string | undefined;
-    void askEnvKeyQuestion("Use it? ", { stdin, write: (text) => written.push(text) }).then(
+    let words: TypedWords | undefined;
+    void askEnvKeyQuestion("A key.", { stdin, write: (text) => written.push(text), typed: (typed) => void (words = typed) }).then(
       (value) => (answer = value),
     );
     return {
@@ -255,8 +276,23 @@ describe("the one key press", () => {
       press: (keys: string) => stdin.emit("data", Buffer.from(keys)),
       wait: (ms: number) => vi.advanceTimersByTimeAsync(ms),
       answer: () => answer,
+      words: () => words,
     };
   }
+  /** Keys before the question and over it, then a pause and Enter: what the chat gets. */
+  const chatGets = async (before: readonly string[], over: readonly string[] = []) => {
+    const question = asked();
+    for (const keys of before) question.press(keys);
+    await question.wait(ENV_KEY_QUIET_MS + 1);
+    expect(question.written).toEqual([ASKED]);
+    for (const keys of over) question.press(keys);
+    expect(question.answer()).toBeUndefined();
+    await question.wait(ENV_KEY_TYPING_MS + 1);
+    question.press("\r");
+    await question.wait(1);
+    expect(question.answer()).toBe("yes");
+    return question.words();
+  };
   const visible = async () => {
     const question = asked();
     await question.wait(ENV_KEY_QUIET_MS + ENV_KEY_UNSEEN_MS + 1);
@@ -279,6 +315,25 @@ describe("the one key press", () => {
     }
   });
 
+  it("Down marks the other line and Enter takes it, Up goes back; what stays says what was chosen", async () => {
+    const moved = "\u001b[2A\r\u001b[J";
+    const question = await visible();
+    question.press("\u001b[B");
+    question.press("\u001b[B");
+    expect(question.written).toEqual([ASKED, `${moved}  Use it\n❯ Choose something else\n`]);
+    question.press("\r");
+    await question.wait(1);
+    expect(question.answer()).toBe("no");
+    const back = await visible();
+    for (const keys of ["\u001bOB", "\u001bOA", "\r"]) back.press(keys);
+    await back.wait(1);
+    expect(back.answer()).toBe("yes");
+    const escaped = await visible();
+    escaped.press("\u001b");
+    await escaped.wait(100);
+    expect(escaped.written.at(-1)).toContain("❯ Choose something else");
+  });
+
   it("an Enter typed before the question is shown, or as it appears, does not answer it", async () => {
     const question = asked();
     question.press("\r");
@@ -287,7 +342,7 @@ describe("the one key press", () => {
     await question.wait(ENV_KEY_QUIET_MS - 10);
     expect(question.written).toEqual([]);
     await question.wait(20);
-    expect(question.written).toEqual(["Use it? "]);
+    expect(question.written).toEqual([ASKED]);
     question.press("\r");
     await question.wait(ENV_KEY_TYPING_MS + 1);
     expect(question.answer()).toBeUndefined();
@@ -300,7 +355,7 @@ describe("the one key press", () => {
     const question = asked();
     for (const letter of "hello") question.press(letter);
     await question.wait(ENV_KEY_QUIET_MS + 1);
-    expect(question.written).toEqual(["Use it? "]);
+    expect(question.written).toEqual([ASKED]);
     await question.wait(600);
     question.press("\r");
     await question.wait(1);
@@ -309,6 +364,37 @@ describe("the one key press", () => {
     question.press("\r");
     await question.wait(1);
     expect(question.answer()).toBe("yes");
+  });
+
+  it("one line that was typed and sent before the question is the first message", async () => {
+    expect(await chatGets(["explain the project\n\n"])).toEqual({ message: "explain the project" }); // as a terminal hands it over
+    expect(await chatGets([..."explain it", "\r"])).toEqual({ message: "explain it" });
+    expect(await chatGets([..."explan", "\u007f", ..."in it", "\r"])).toEqual({ message: "explain it" });
+    expect(await chatGets(["no, ", "\u0015", "yes, explain it", "\u001b[D", "\r"])).toEqual({ message: "yes, explain it" });
+  });
+
+  it("everything else that was typed waits in the box, and none of it answers", async () => {
+    expect(await chatGets([..."explain"])).toEqual({ draft: "explain" });
+    expect(await chatGets(["one\ntwo\n"])).toEqual({ draft: "one\ntwo" });
+    expect(await chatGets(["\u001b[200~one line\r\u001b[201~"])).toEqual({ draft: "one line" }); // a paste never sends itself
+    expect(await chatGets([], ["tell me more", "\r"])).toEqual({ draft: "tell me more" });
+    expect(await chatGets([..."expl"], [..."ain it", "\r"])).toEqual({ draft: "explain it" });
+    expect(await chatGets(["explain it\r"], ["and test it"])).toEqual({ message: "explain it", draft: "and test it" });
+  });
+
+  it("a lone answer, line ends, keys that are no text, and a key are not kept", async () => {
+    for (const over of ["y", "yes", "N", "no", "1", "2"]) expect(await chatGets([], [over, "\r"])).toEqual({});
+    expect(await chatGets(["\r", "\u001b[A", "\u001bOB"])).toEqual({});
+    expect(await chatGets([`sk-ant-${"FAKE".repeat(8)}\n`])).toEqual({});
+    expect(await chatGets(["use "], [`sk-ant-${"FAKE".repeat(8)}`])).toEqual({});
+  });
+
+  it("Ctrl-C gives nothing back", async () => {
+    const question = asked();
+    question.press("explain it\r");
+    question.press("\u0003");
+    await question.wait(1);
+    expect([question.answer(), question.words()]).toEqual(["leave", undefined]);
   });
 
   it("an arrow key, whole or in two parts, a letter and a paste with a line end are not answers", async () => {
@@ -328,7 +414,7 @@ describe("the one key press", () => {
     }
     question.press("\r");
     await question.wait(1);
-    expect(question.written).toEqual(["Use it? "]);
+    expect(question.written).toEqual([ASKED]);
     expect(question.answer()).toBeUndefined();
     question.press("\u001b"); // still within the pause
     await question.wait(200);

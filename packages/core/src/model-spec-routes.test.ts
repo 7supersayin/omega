@@ -83,13 +83,48 @@ describe("ollama:", () => {
       "0.0.0.0:11500": "http://127.0.0.1:11500/api/chat",
       "http://127.0.0.1:11434/": "http://127.0.0.1:11434/api/chat",
       "http://gpu-box": "http://gpu-box:11434/api/chat",
-      "https://ollama.example.com": "https://ollama.example.com/api/chat"
+      "https://ollama.example.com": "https://ollama.example.com/api/chat",
+      // The table of Ollama's own test for the variable, and a few more.
+      "gpu-box": "http://gpu-box:11434/api/chat",
+      "gpu-box/": "http://gpu-box:11434/api/chat",
+      "gpu-box:": "http://gpu-box:11434/api/chat",
+      "gpu-box:80": "http://gpu-box/api/chat",
+      "http://gpu-box:4321": "http://gpu-box:4321/api/chat",
+      "https://gpu-box:4321": "https://gpu-box:4321/api/chat",
+      "http://gpu-box/": "http://gpu-box:11434/api/chat",
+      "http://gpu-box/v1": "http://gpu-box:11434/v1/api/chat",
+      "https://gpu-box/ollama": "https://gpu-box/ollama/api/chat",
+      "http://0.0.0.0": "http://127.0.0.1:11434/api/chat",
+      ":11500": "http://127.0.0.1:11500/api/chat",
+      "http://:11500": "http://127.0.0.1:11500/api/chat",
+      "[::]": "http://[::1]:11434/api/chat",
+      "[::]:1234": "http://[::1]:1234/api/chat",
+      "::": "http://[::1]:11434/api/chat",
+      "::1": "http://[::1]:11434/api/chat",
+      "[::1]": "http://[::1]:11434/api/chat",
+      "[::1]:1337": "http://[::1]:1337/api/chat",
+      "fd00::12": "http://[fd00::12]:11434/api/chat",
+      " 1.2.3.4 ": "http://1.2.3.4:11434/api/chat",
+      '"1.2.3.4"': "http://1.2.3.4:11434/api/chat",
+      "'gpu-box:8080'": "http://gpu-box:8080/api/chat",
+      "gpu-box:66000": "http://gpu-box:11434/api/chat",
+      "gpu-box:port": "http://gpu-box:11434/api/chat",
+      "ollama.com": "https://ollama.com/api/chat",
+      "//gpu-box:11434": "http://gpu-box:11434/api/chat"
     };
     for (const [host, url] of Object.entries(cases)) {
       const { seen, fetch } = recorder(() => Response.json({}));
       const provider = createProviderFromModel("ollama:qwen2.5:3b", { env: { OLLAMA_HOST: host }, fetch });
       await provider.generate(request()).catch(() => undefined);
       expect(seen[0]?.url, host).toBe(url);
+    }
+  });
+
+  it("asks nobody when a name and a password stand in OLLAMA_HOST, and never the name as a server", async () => {
+    for (const host of ["ann:word@gpu-box", "http://ann:word@gpu-box:11434", "10.9.8.7:word@gpu-box"]) {
+      const { seen, fetch } = recorder(() => Response.json({}));
+      await createProviderFromModel("ollama:m", { env: { OLLAMA_HOST: host }, fetch }).generate(request()).catch(() => undefined);
+      for (const { url } of seen) expect(new URL(url).hostname, host).toBe("gpu-box");
     }
   });
 

@@ -20,10 +20,42 @@ const OVERFLOW_TEXT: readonly RegExp[] = [
   /\blonger than the model's context length\b/iu,
   /\b(?:prompt|input) is too long\b/iu,
   /\binput token count \(\d[\d,]*\) exceeds\b/iu,
+  /\btoo large for model with \d[\d,]* maximum context length\b/iu,
+  /\bloaded with context length of only \d/iu,
+  /\bgreater than the context length\b/iu,
+  /\bn_keep\b.{0,20}\bn_ctx\b/iu,
 ];
+
+/** The words of a server on the person's own computer, which loads a model with a window that they can change there. */
+const OWN_WINDOW = /\bn_ctx\b|\bload the model with a larger context\b|\bloaded with context length of only \d/iu;
+/** What helps when the turn failed with `message`. */
+export const windowFullFix = (message: string): string =>
+  regExpTest(OWN_WINDOW, message)
+    ? "Load the model with a longer context in its server, or choose another model with /model."
+    : CONTEXT_WINDOW_FULL_FIX;
 
 /** A per-minute token limit also speaks of large requests; that is a wait, not a full chat. */
 const RATE_TEXT = /\brate[ _-]?limit|\btokens per min|\btoo many requests\b/iu;
+
+/** The number that stands beside the words for the window: a refusal also holds what was sent, dates and names of models. */
+const ALLOWED: readonly RegExp[] = [
+  /\bagainst an? (\d[\d,]*)-token window\b/iu,
+  /\bmaximum context length is (\d[\d,]*)/iu,
+  /\b(\d[\d,]*) maximum context length\b/iu,
+  / > ?(\d[\d,]*)/u,
+  /\btokens allowed \((\d[\d,]*)\)/iu,
+  /\bn_ctx\W{0,4}(\d[\d,]*)/iu,
+  /\bcontext (?:length|window|size|limit)\D{0,30}(\d[\d,]*)/iu,
+];
+
+/** How many tokens the model reads at once, when the refusal says it. */
+export function tokensAllowed(refusal: string): number | undefined {
+  for (const pattern of ALLOWED) {
+    const tokens = Number(regExpExec(pattern, refusal)?.[1]?.replaceAll(",", ""));
+    if (tokens >= 1_000 && tokens <= 20_000_000) return tokens;
+  }
+  return undefined;
+}
 
 /** True when a turn failed because the chat, or its last message, is longer than the model can read at once. */
 export function isContextWindowFullError(message: string): boolean {
@@ -32,4 +64,4 @@ export function isContextWindowFullError(message: string): boolean {
   );
 }
 
-import { regExpTest } from "../own-fields.js";
+import { regExpExec, regExpTest } from "../own-fields.js";

@@ -331,7 +331,7 @@ Without `--account`, the account is `owner`. An unknown code exits 1 with `unkno
 | `gateway.json` | Per-platform bot token, webhook secret, verify token and phone number id | `omega gateway connect`, or `saveGatewayPlatform` |
 | `gateway-dedupe.json` | The ids of the last 4096 messages that were answered or are being answered, each with its bot's id, and which process is answering | `omega gateway`, through `createFsGatewayDedupeStore` |
 
-Each file is written to a temporary name and renamed, with mode 0600, in a 0700 directory.
+Each file is written to a temporary name and renamed, with mode 0600, in a directory made with mode 0700.
 
 <details><summary>Source</summary>
 
@@ -1170,7 +1170,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The dedupe ring and the per-session queue are in-memory, per runner (`packages/gateway/src/runner.ts:158-171`). A `dedupeStore` is claimed as the turn starts (`packages/gateway/src/runner.ts:182-193`); the record of a message being answered, and when another process may take it over, are `packages/gateway/src/fs-stores.ts:140-200`; `omega gateway` passes the file store (`packages/cli/src/gateway/gateway-command.ts:156`).
+The dedupe ring and the per-session queue are in-memory, per runner (`packages/gateway/src/runner.ts:158-171`). A `dedupeStore` is claimed as the turn starts (`packages/gateway/src/runner.ts:182-193`); the record of a message being answered, and when another process may take it over, are `packages/gateway/src/fs-stores.ts:140-200`; `omega gateway` passes the file store (`packages/cli/src/gateway/gateway-command.ts:157`).
 
 </details>
 

@@ -29,7 +29,7 @@ import {
 
 import { closeInteractivePrompt, PromptInterruptedError, readLine } from "./auth-command.js";
 import { repinMcpSurfaceAfterApproval } from "./chat/mcp-surface.js";
-import { ciEnvironment } from "./chat/directory-trust-line-card.js";
+import { ciEnvironment } from "./cli-headless-exit.js";
 import { omegaToolCallContext, processAncestry, type ProcessEntry } from "./chat/tool-call-ancestry.js";
 import { managedPluginConfinement, pluginUnconfinedAnswer, withPluginAddedByScript, withPluginUnconfinedAnswer } from "./chat/plugin-confinement.js";
 import { forgetPluginData, pluginDataFolders } from "./chat/plugin-mcp-servers.js";
@@ -653,7 +653,13 @@ async function addPlugin(args: readonly string[], io: PluginCommandIo, out: (t: 
       return { registry: upsertOmegaPlugin(current, next), result: next };
     });
   } catch (error) {
-    out(`${maskCaughtErrorText(error, error instanceof Error ? error.message : String(error))}\n`);
+    const reason = maskCaughtErrorText(error, error instanceof Error ? error.message : String(error));
+    out(asJson
+      ? `${JSON.stringify({ protocol: OMEGA_PLUGINS_ADD_PROTOCOL, installed: false, root: maskEchoedField(root), id: maskEchoedField(manifest.id), version: manifest.version, errors: [reason] })}\n`
+      : `${reason}\n`);
+    if (writeWasRefused(error)) {
+      tellScript(io, [`the plugin list ${printableName(pluginRegistryPath(env))} cannot be saved. Make its folder writable for you, or set OMEGA_HOME to a folder that is.`]);
+    }
     return 1;
   }
 
@@ -710,6 +716,10 @@ function tellScript(io: PluginCommandIo, notes: readonly string[]): void {
 }
 
 const isAtTerminal = (io: PluginCommandIo): boolean => io.isTty ?? process.stdin.isTTY === true;
+
+/** Whether the computer did not let Omega write: no permission, or a disk that only reads. */
+const writeWasRefused = (error: unknown): boolean =>
+  error instanceof Error && ["EACCES", "EPERM", "EROFS"].includes((error as NodeJS.ErrnoException).code ?? "");
 
 /** Whether the plugin's folder still holds exactly what was read and shown. */
 function holdsApprovedFiles(root: string, shown: Extract<ReturnType<typeof loadPluginFromDirectory>, { readonly ok: true }>): boolean {

@@ -1,0 +1,292 @@
+/**
+ * The changes that `/diff` found, when they do not fit the window: in the frame of every list the files, each with its
+ * counts beside its name, and below them the first changed lines of the chosen one. Enter or a click opens the whole file.
+ */
+import { nameOnScreen } from "../../terminal-text-sanitizer.js";
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { Box, Text, useStdout, type DOMElement } from "ink";
+import {
+  changedFiles,
+  comparedInWords,
+  diffRows,
+  plainRows,
+  stateColor,
+  type ChangedFile,
+  type DiffRow,
+} from "../diff-rows.js";
+import { useLiveState } from "../live-state.js";
+import { diffFileStateLabel } from "../markdown-format.js";
+import { parseMouseEvent, WHEEL_LINE_STEP } from "../mouse.js";
+import { usePickerInput } from "../picker-input.js";
+import { cells, count, countsInWords, plural } from "../step-words.js";
+import { writeTtyControlSequence } from "../terminal-input.js";
+import { clickedRow, CURSOR_REPORT_RE, type ClickTarget } from "../terminal-row.js";
+import type { WithTheme } from "../types.js";
+import { ChangedLine, Counts } from "./ChangedLine.js";
+import { ChoiceHint } from "./choice-hint.js";
+import { insideFrame, ListFrame, ListRow } from "./ListFrame.js";
+import { listCardRows } from "./surface/ListCard.js";
+import type { Word, Wording } from "./surface/Words.js";
+import { truncatePathMiddle } from "./SlashMenu.js";
+
+/** The empty row above, and the one between the files and the lines. */
+const OWN_ROWS = 2;
+/** A name that is longer is cut in its middle when the window is narrow; the counts stand right behind the longest one. */
+const NAME_AT_MOST = 80;
+/** The changed lines of a file that are looked at for the few rows below the list. */
+const PEEK_CHARS = 20_000;
+
+export interface DiffViewProps extends WithTheme {
+  readonly diff: string;
+  /** What was compared, such as "working tree". */
+  readonly label: string;
+  /** For "Files of this chat": no marks of a diff, and numbers only when they are those of the file as it is now. */
+  readonly ofChat?: { readonly hasNumbers: boolean };
+  readonly columns: number;
+  /** Rows of the window. */
+  readonly rows: number;
+  readonly onClose: () => void;
+  /** Text is the begin of a message and goes there; the caller closes the page. */
+  readonly onText?: ((text: string, isPaste: boolean) => void) | undefined;
+  readonly onCopy: (text: string) => string;
+}
+
+export function DiffView({
+  theme,
+  diff,
+  label,
+  ofChat,
+  columns,
+  rows,
+  onClose,
+  onText,
+  onCopy,
+}: DiffViewProps) {
+  const { stdout } = useStdout();
+  const files = useMemo(() => changedFiles(diff), [diff]);
+  const isOne = files.length === 1;
+  const [at, setAt, liveAt] = useLiveState(0);
+  /** The first row that is shown of the open file. */
+  const [from, setFrom, liveFrom] = useLiveState<number | undefined>(isOne ? 0 : undefined);
+  const [said, setSaid] = useState<string | undefined>(undefined);
+  const sizes = useMemo(
+    () => ({
+      /** Rows that the longest file needs. */
+      lines: most(files, linesIn),
+      name: Math.min(NAME_AT_MOST, most(files, (one) => cells(nameOf(one)))),
+      counts: most(files, (one) => cells(countsOf(one))),
+      state: most(files, (one) => cells(stateOf(one))),
+      added: files.reduce((sum, one) => sum + one.added, 0),
+      removed: files.reduce((sum, one) => sum + one.removed, 0),
+    }),
+    [files],
+  );
+  const listRef = useRef<DOMElement | null>(null);
+  const pendingClick = useRef<ClickTarget | undefined>(undefined);
+
+  const width = insideFrame(columns);
+  const room = Math.max(4, rows - OWN_ROWS - listCardRows(theme, rows));
+  const listRows = Math.min(files.length, Math.max(2, Math.floor(room / (room < 24 ? 3 : 2)), room - sizes.lines));
+  /** As many as the longest file needs: the frame keeps its height while the mark moves, and has no empty half. */
+  const peekRows = Math.min(sizes.lines, room - listRows);
+  const openRows = room + 1;
+  const file = files[at]!;
+  const isOpen = from !== undefined;
+  const all = useMemo(() => {
+    if (!isOpen) return [];
+    return plainRows(diffRows([file], width, ofChat?.hasNumbers === false));
+  }, [file, isOpen, width, ofChat]);
+  const peek = useMemo(
+    () => plainRows(diffRows([{ ...file, text: file.text.slice(0, PEEK_CHARS) }], width)),
+    [file, width],
+  );
+  const topOf = (chosen: number): number =>
+    Math.min(Math.max(0, chosen - Math.floor(listRows / 2)), files.length - listRows);
+
+  const choose = (to: number): void => setAt(Math.min(Math.max(0, to), files.length - 1));
+  const scroll = (to: number): void =>
+    setFrom(Math.min(Math.max(0, to), Math.max(0, all.length - openRows)));
+  const click = (target: ClickTarget): void => {
+    const line = clickedRow(listRef.current, target, stdout);
+    if (line === undefined || liveFrom() !== undefined || line < 0 || line >= listRows) return;
+    choose(topOf(liveAt()) + line);
+    setFrom(0);
+  };
+
+  usePickerInput((ch, key, pasted) => {
+    if (pasted) return "for-message";
+    setSaid(undefined);
+    const report = CURSOR_REPORT_RE.exec(ch);
+    if (report !== null) {
+      const target = pendingClick.current;
+      pendingClick.current = undefined;
+      if (target !== undefined) click({ ...target, cursorRow: Number(report[1]) });
+      return;
+    }
+    const start = liveFrom();
+    const mouse = parseMouseEvent(ch);
+    if (mouse?.kind === "click") {
+      pendingClick.current = { row: mouse.row, cursorRow: undefined };
+      // The terminal says where the cursor stands, and so where these rows are.
+      if (process.stdout.isTTY === true) writeTtyControlSequence(process.stdout, "\x1b[6n");
+      return;
+    }
+    const by =
+      mouse !== undefined
+        ? mouse.kind === "wheel-up"
+          ? -WHEEL_LINE_STEP
+          : WHEEL_LINE_STEP
+        : key.upArrow || ch === "k"
+          ? -1
+          : key.downArrow || ch === "j"
+            ? 1
+            : key.pageUp || ch === "b"
+              ? 1 - (start === undefined ? listRows : openRows)
+              : key.pageDown || ch === " "
+                ? (start === undefined ? listRows : openRows) - 1
+                : ch === "g"
+                  ? -Infinity
+                  : ch === "G"
+                    ? Infinity
+                    : undefined;
+    if (by !== undefined) {
+      if (start === undefined) choose(liveAt() + by);
+      else scroll(start + by);
+      return;
+    }
+    if (ch === "c" && !key.ctrl) {
+      setSaid(onCopy(files[liveAt()]!.text));
+      return;
+    }
+    const closes = key.escape || (key.return && start !== undefined);
+    if ((key.ctrl && ch === "c") || (closes && (start === undefined || isOne))) {
+      onClose();
+      return "closed";
+    }
+    if (closes) setFrom(undefined);
+    else if (key.return) setFrom(0);
+  }, { onText, letters: "jkbgGc" });
+
+  const framed = (title: string, note: Wording, lines: ReactNode, keys: readonly string[]) => (
+    <ListFrame
+      theme={theme}
+      title={title}
+      note={note}
+      columns={columns}
+      rows={rows}
+      foot={<ChoiceHint theme={theme} text={keys.find((form) => cells(form) <= width) ?? keys.at(-1)!} />}
+    >
+      {lines}
+    </ListFrame>
+  );
+  if (from !== undefined) {
+    const until = Math.min(from + openRows, all.length);
+    const place =
+      all.length > openRows
+        ? `   ${count(from + 1)} to ${count(until)} of ${count(all.length)}`
+        : "";
+    return framed(
+      cutName(file, Math.max(8, width - cells(`  ${countsOf(file)}${place}`))),
+      [...countsWords(file), ...(place === "" ? [] : [{ text: place }])],
+      <DiffLines theme={theme} rows={all.slice(from, until)} width={width} indent={0} file={file.path} />,
+      said !== undefined || until === all.length
+        ? [said ?? "Esc back"]
+        : [`Down shows ${plural(all.length - until, "more row")} · Esc back`, "Esc back"],
+    );
+  }
+  const top = topOf(at);
+  const isWhole = peek.length <= peekRows && file.text.length <= PEEK_CHARS;
+  const shown = files.slice(top, top + listRows);
+  const nameWidth = Math.min(sizes.name, Math.max(8, width - 6 - sizes.counts - sizes.state));
+  const which =
+    listRows < files.length
+      ? `${count(at + 1)} of ${plural(files.length, "file")}`
+      : plural(files.length, "file");
+  const title = `Changed${comparedInWords(label)}: ${which}`;
+  const sums = countsInWords(sizes.added, sizes.removed);
+  return framed(
+    cells(`${title}  ${sums}`) <= width ? title : which,
+    countsWords(sizes),
+    <>
+      <Box flexDirection="column" ref={listRef}>
+        {shown.map((one, index) => {
+          const name = cutName(one, nameWidth);
+          return (
+            <ListRow
+              key={top + index}
+              theme={theme}
+              isMarked={top + index === at}
+              words={name + " ".repeat(Math.max(0, nameWidth - cells(name)))}
+              more={
+                <>
+                  <Counts theme={theme} {...one} />
+                  {" ".repeat(Math.max(0, sizes.counts - cells(countsOf(one))))}
+                  <Text color={stateColor(theme, one.state)}>{`  ${stateOf(one)}`}</Text>
+                </>
+              }
+            />
+          );
+        })}
+      </Box>
+      <Text> </Text>
+      <Box flexDirection="column" height={peekRows}>
+        <DiffLines theme={theme} rows={peek.slice(0, peekRows)} width={width} indent={0} file={file.path} />
+      </Box>
+    </>,
+    [said ?? (isWhole ? "Esc back" : "Enter opens · Esc back")],
+  );
+}
+
+const most = (files: readonly ChangedFile[], of: (file: ChangedFile) => number): number =>
+  files.reduce((all, one) => Math.max(all, of(one)), 0);
+const countsOf = ({ added, removed }: ChangedFile): string => countsInWords(added, removed);
+/** The same in the colours of lines that come and go. */
+const countsWords = ({ added, removed }: { readonly added: number; readonly removed: number }): readonly Word[] =>
+  countsInWords(added, removed)
+    .split(" ")
+    .map((part, index): Word => ({ text: index === 0 ? part : ` ${part}`, tone: part.startsWith("+") ? "good" : "bad" }));
+/** Most files are changed, so only what else happened to one is said. */
+const stateOf = ({ state }: ChangedFile): string =>
+  state === "edited" ? "" : diffFileStateLabel(state).verb.toLowerCase();
+const nameOf = (file: ChangedFile): string =>
+  nameOnScreen(file.oldPath === undefined ? file.path : `${file.oldPath} → ${file.path}`);
+const cutName = (file: ChangedFile, room: number): string => truncatePathMiddle(nameOf(file), room);
+/** Its changed lines and those around them, without breaking the long ones. */
+function linesIn({ text }: ChangedFile): number {
+  const from = text.search(/^@@ /mu);
+  return from < 0 ? 1 : text.slice(from).trimEnd().split("\n").length - 1;
+}
+
+/** Changed lines with their numbers, as in the card in the chat. `width`: the one that the rows were made for. */
+export function DiffLines({
+  theme,
+  rows,
+  width,
+  indent = 2,
+  file,
+}: WithTheme & {
+  readonly rows: readonly DiffRow[];
+  readonly width: number;
+  readonly indent?: number;
+  /** The file that the first lines belong to; with several each begins with a row of its name. */
+  readonly file?: string | undefined;
+}) {
+  let name = file;
+  return rows.map((row, index) => {
+    if (row.kind === "file") name = row.text;
+    return (
+      <Box key={index} paddingLeft={indent}>
+        <ChangedLine
+          theme={theme}
+          kind={row.kind}
+          number={row.numbers}
+          text={row.text}
+          width={width}
+          file={name}
+          {...(row.goesOn === true ? { goesOn: true } : {})}
+          {...(row.isWholeFile === true ? { isWholeFile: true } : {})}
+        />
+      </Box>
+    );
+  });
+}

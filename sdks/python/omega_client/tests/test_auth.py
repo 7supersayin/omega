@@ -154,6 +154,9 @@ USERS = {
 DECISIONS = {
     "allowStamp": {"allow": True, "metadata": {"owner": "u1"}},
     "allowFilter": {"allow": True, "filter": {"owner": "u1"}},
+    "actsForUsers": {"allow": True, "actsForUsers": True},
+    "actsForUsersNot": {"allow": True, "actsForUsers": False},
+    "actsForUsersText": {"allow": True, "actsForUsers": "yes"},
     "deny404": {"allow": False, "status": 404, "reason": "Not found"},
     "yes": True,
     "no": False,
@@ -327,6 +330,8 @@ class WorkerTests(unittest.TestCase):
              {"allow": False, "status": 404, "reason": "Not found"}),
             (authorize(5, "threads", "yes", "threads", "read"), {"allow": True}),
             (authorize(6, "threads", "no", "threads", "read"), DENIED),
+            (authorize(7, "threads", "actsForUsers", "threads", "create_run"), {"allow": True, "actsForUsers": True}),
+            (authorize(8, "threads", "actsForUsersNot", "threads", "create_run"), {"allow": True, "actsForUsers": False}),
         ]
         for message, decision in cases:
             with self.subTest(id=message["id"]):
@@ -364,7 +369,7 @@ class WorkerTests(unittest.TestCase):
                 self.assertEqual(self.ask(process, authenticate(request_id, authorization)),
                                  {"id": request_id, "error": True})
         for operation in ["badAllow", "noStatus", "status401", "statusFloat", "reasonNumber", "metadataNumber",
-                          "filterList", "truthyInt", "none", "allowMisspelledFilter",
+                          "filterList", "actsForUsersText", "truthyInt", "none", "allowMisspelledFilter",
                           "allowMisspelledMetadata", "denyExtraKey"]:
             request_id += 1
             with self.subTest(operation=operation):

@@ -2,9 +2,10 @@
 // error and its fix), the worker running its code (and its debugger), whether that code traces to Future AGI,
 // and where runs are kept; and, when a reload changes it, whether the code now traces. Never an env value.
 
-import { studioPlatformLink, type StudioServerHandle, type StudioWorkerInfo } from "@omega/studio";
+import { studioPlatformLink, type StudioServerHandle, type StudioWorkerInfo } from "@omega/studio"; import type { QueuedRunsFound } from "./queued-runs-found.js";
 import { resolveFutureAgiTracingConfig } from "@omega/core";
-import { cannotRunLine, problemLine } from "./dev-human-print.js";
+import { projectEnvFileLine } from "./dev-env-file.js";
+import { keyVariableLine, cannotRunLine, problemLine, studioTokenInShell } from "./dev-human-print.js";
 import { STUDIO_KEY_FILE, type StudioKeyOrigin } from "./dev-key.js";
 
 export const STUDIO_DEV_HEADER = "Omega Studio · running on this machine · Ctrl-C stops it";
@@ -33,7 +34,7 @@ export interface StudioDevPrintPlace {
   /** The Future AGI app the "Open in Future AGI" link opens (it must be one of the server's embed origins). */
   readonly platformOrigin?: string;
   /** Where the link's key came from: this project's key kept across starts (OD-1 b), new, or just replaced. */
-  readonly key?: StudioKeyOrigin;
+  readonly key?: StudioKeyOrigin; readonly keyNote?: string | undefined; readonly keyShared?: boolean | undefined; // As dev-key.ts gives them.
   /**
    * True when these lines go to a terminal. A listing that does not (a script, CI, a log) leaves the key out of every
    * link it prints and says where the key is; a framed page gets its key from Future AGI (J07 A27).
@@ -58,14 +59,14 @@ export function printStudioDevStart(
 ): void {
   print(STUDIO_DEV_HEADER);
   if (place.terminal !== true) {
-    for (const line of keylessLinkLines(server.url, place.key, server.embedOrigins.length > 0)) print(line);
+    for (const line of [...keylessLinkLines(server.url, place.key, server.embedOrigins.length > 0, place.keyShared), ...(place.keyNote === undefined ? [] : [`  ${place.keyNote}`])]) print(line);
   } else { // RC walk 7 R5: the key note rides on the link line (the link stays the first token after "Open "); a new or env key keeps its own line
     const note = place.key === undefined ? "the link carries the key for this server" : place.key === "kept" || place.key === "new" ? `key: ${STUDIO_KEY_FILE.split("\\").join("/")}; the link works after a restart on the same host and port` : undefined;
-    print(note === undefined ? `Open ${server.pageUrl}` : `Open ${server.pageUrl}   (${note})`);
-    if (note === undefined && place.key !== undefined) print(keyLine(place.key));
+    print(place.key === "environment" ? `Open ${server.url}/` : note === undefined ? `Open ${server.pageUrl}` : `Open ${server.pageUrl}   (${note})`); // The value of OMEGA_STUDIO_TOKEN is masked in this output.
+    if (note === undefined && place.key !== undefined) print(place.key === "environment" ? `  ${keyVariableLine(server.url)}` : keyLine(place.key));
   }
   const embedders = server.embedOrigins;
-  const platform = platformLinkLine(server, place.platformOrigin, place.terminal === true);
+  const platform = platformLinkLine(server, place.platformOrigin, place.terminal === true && place.key !== "environment");
   if (platform !== undefined) print(platform);
   if (embedders.length > 0) print(`  Pages on ${embedders.join(", ")} may frame Studio; the embed protocol hands a framed page its key over postMessage`);
   if (tokenFile !== undefined) print(`The key is also in ${tokenFile} (readable only by you; removed on exit only if still this start's export)`);
@@ -81,6 +82,8 @@ export function printStudioDevStart(
     if (entry.loadError !== undefined) print(`  ${problemLine(entry.id, entry.loadError.message, entry.loadError.hint)}`);
     else if (entry.body !== undefined && entry.body.fixture === undefined) print(`  ${cannotRunLine(entry.id, entry.kind)}`);
   }
+  const envFile = projectEnvFileLine(server.project);
+  if (envFile !== undefined) print(envFile);
   if (info !== undefined && info.pid !== null && info.inspector !== null) print(`Debugger: ${info.inspector} (the worker's Node inspector, on this machine only)`);
   // The project's env reaches only the worker, so its tracing state is the worker's, not this process's.
   const tracing = worker !== undefined ? worker.tracing() === "on" : resolveFutureAgiTracingConfig(process.env) !== undefined;
@@ -102,20 +105,50 @@ export function printStudioDevStart(
  * is the one the 401 (studio request-gate.ts) and Studio's key card (studio-ui key-facts-copy.ts) give, and it reads
  * the key from OMEGA_STUDIO_TOKEN when the key comes from that variable. No key value is in these lines.
  */
-export function keylessLinkLines(url: string, origin: StudioKeyOrigin | undefined, framed = true): string[] {
+export function keylessLinkLines(url: string, origin: StudioKeyOrigin | undefined, framed = true, shared = false): string[] {
   const file = STUDIO_KEY_FILE.split("\\").join("/");
-  const where = origin === "environment" ? "; it comes from OMEGA_STUDIO_TOKEN and is not saved to the project key file" : origin === undefined ? "" : `; it is in ${file}, readable only by you` +
+  const where = origin === "environment" ? "; it comes from OMEGA_STUDIO_TOKEN and is not saved to the project key file" : origin === undefined ? "" : `; it is in ${file}${shared ? "" : ", readable only by you"}` +
     (origin === "rotated" ? " (a new key: links with the old key cannot open this server)" : "");
-  const key = origin === "environment" ? "$OMEGA_STUDIO_TOKEN" : `$(cat ${file})`;
+  const key = origin === "environment" ? studioTokenInShell() : `$(cat ${file})`;
   return [`Open ${url}/`, `  The key is left out because this output is not a terminal${framed ? " and pages may frame Studio" : ""}${where}.`,
     `  To print a working link with the key, run this in the project: echo "${url}/#t=${key}"`];
 }
 
 /** What the printed link's key is: this project's, kept across starts (OD-1 b), new, or just replaced. */
 export function keyLine(origin: StudioKeyOrigin): string {
-  if (origin === "environment") return "  The link carries the key supplied through OMEGA_STUDIO_TOKEN; it is not saved to the project key file."; const where = `${STUDIO_KEY_FILE.split("\\").join("/")}, readable only by you`;
+  const where = `${STUDIO_KEY_FILE.split("\\").join("/")}, readable only by you`;
   if (origin === "rotated") return `  The link carries this project's new key (${where}); links with the old key cannot open this server. Other instances still running keep their keys.`;
   return `  Key: ${STUDIO_KEY_FILE.split("\\").join("/")} (only you can read it); the link works after a restart on the same host and port.`;
+}
+
+const runsOf = (count: number) => (count === 1 ? "1 run" : `${count} runs`);
+/** "03:44", or "Dec 27, 03:44" on another day than `now`'s, in this machine's time. */
+function atWords(iso: string, now: number): string {
+  const at = new Date(iso), time = { hour: "2-digit", minute: "2-digit", hour12: false } as const;
+  return at.toDateString() === new Date(now).toDateString() ? at.toLocaleTimeString("en-US", time) : at.toLocaleString("en-US", { month: "short", day: "numeric", ...time });
+}
+
+/**
+ * The queued and delayed runs that an earlier omega dev left, said at the start because this one starts them by itself and
+ * they may send something: how many, when, and how to cancel them instead.
+ */
+export function queuedRunsFoundLines(found: QueuedRunsFound, onRestart: "resume" | "cancel" | undefined, now = Date.now()): string[] {
+  const lines: string[] = [];
+  const later = found.resumed.flatMap(({ startsAt }) => (startsAt === null ? [] : [startsAt])).sort();
+  const waiting = found.resumed.length, first = waiting - later.length;
+  if (waiting > 0) {
+    const starts = [first === 0 ? undefined : first === waiting ? `${waiting === 1 ? "it starts" : "they start"} now${waiting === 1 ? "" : ", in their order"}` : `${first} ${first === 1 ? "starts" : "start"} now`,
+      later.length === 0 ? undefined : later.length === 1 && waiting === 1 ? `it starts at ${atWords(later[0]!, now)}` : `${later.length === 1 ? "one starts" : "the next starts"} at ${atWords(later[0]!, now)}`].filter((part) => part !== undefined);
+    lines.push(`${runsOf(waiting)} of an earlier omega dev ${waiting === 1 ? "was" : "were"} still waiting: ${starts.join(", ")}. To cancel such runs at a start: omega dev --queued-runs-on-restart cancel`);
+  }
+  const cancelled = found.cancelledRunIds.length;
+  if (cancelled > 0) lines.push(`${runsOf(cancelled)} of an earlier omega dev ${cancelled === 1 ? "was" : "were"} still waiting and ${cancelled === 1 ? "is" : "are"} cancelled${onRestart === "cancel" ? " (--queued-runs-on-restart cancel)" : ": the agent no longer loads here, or a test had asked for it"}`);
+  return lines;
+}
+
+/** Said when omega dev stops while runs wait: the next start would begin them. */
+export function queuedRunsLeftLine(count: number, onRestart: "resume" | "cancel" | undefined): string {
+  return `${runsOf(count)} still ${count === 1 ? "waits" : "wait"}. The next omega dev here ${onRestart === "cancel" ? "without --queued-runs-on-restart cancel starts" : "starts"} ${count === 1 ? "it" : "them"}${onRestart === "cancel" ? "" : "; with --queued-runs-on-restart cancel it cancels " + (count === 1 ? "it" : "them")}.`;
 }
 
 function retentionFailureReason(error: unknown): string {

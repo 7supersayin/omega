@@ -51,6 +51,11 @@ function read(file: string): TargetStore {
     return { targets, ...(defaultName === undefined ? {} : { default: defaultName }) };
   } catch { return fail(`Invalid deploy target store at ${file}; repair it before continuing.`); }
 }
+/** The key files of all saved targets; none when the store cannot be read, which is told where a target is used. */
+export function savedTargetKeyFiles(env: NodeJS.ProcessEnv): string[] {
+  try { return Object.values(read(path.join(connectHomeDir(ownSelectorEnv(env)), "deploy-targets.json")).targets).map((target) => target.tokenFile); }
+  catch { return []; }
+}
 function selected(targets: Record<string, Target>, name: string): Target {
   return ownField(targets, name) ?? fail(`Unknown deploy target ${JSON.stringify(name)}. Saved names: ${Object.keys(targets).sort().join(", ") || "(none)"}.`);
 }

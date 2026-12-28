@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { waitingBelowCard, waitingRows } from "./run-words.js";
 import {
   createTuiTurnQueue,
   createTuiTurnQueuePersistence,
@@ -169,12 +170,12 @@ describe("createTuiTurnQueue — one queue in the line-mode active-turn snapshot
   it("W1-13 — an item queued with a display line drains {payload, display}: the expanded paste runs, the short token echoes", () => {
     const queue = createTuiTurnQueue();
     const payload = `summarize this\n${"log line\n".repeat(300)}`;
-    queue.add(payload, "summarize this [pasted 300 lines — sent in full]");
+    queue.add(payload, "summarize this [300 pasted lines]");
     // The /queue snapshot keeps the REAL input (what runs) — display is echo-only.
     expect(queue.snapshot().items[0]?.input).toBe(payload.trim());
     expect(queue.shiftNext()).toEqual({
       payload: payload.trim(),
-      display: "summarize this [pasted 300 lines — sent in full]"
+      display: "summarize this [300 pasted lines]"
     });
   });
 
@@ -190,7 +191,7 @@ describe("createTuiTurnQueue — one queue in the line-mode active-turn snapshot
 
   it("W1-13 — /queue edit rewrites the text, so the stale collapsed-paste display is dropped", () => {
     const queue = createTuiTurnQueue();
-    const item = queuedItem(queue.add("big payload text", "[pasted 12 lines — sent in full]"));
+    const item = queuedItem(queue.add("big payload text", "[12 pasted lines]"));
     queue.edit(item.id, "new explicit text");
     expect(queue.shiftNext()).toEqual({ payload: "new explicit text", display: "new explicit text" });
   });
@@ -415,17 +416,36 @@ describe("tuiTurnQueueOf — narrowing the controller's exposed queue", () => {
   });
 });
 
-describe("formatQueuePreviewFooter", () => {
-  it("advertises steer-now, edit, and management; prefixes hidden count only when cut off", () => {
-    // OMEGA-QA-003 — the ⌃S half is no longer a constant promise. This panel and the composer
-    // footer render the SAME policy, so they cannot describe one keystroke differently while a
-    // shell or slash command holds the HUD and no steer would register.
-    expect(formatQueuePreviewFooter(2, 2)).toBe("⌃S steer now · alt+↑ edit last · /queue manage");
-    expect(formatQueuePreviewFooter(6, 4)).toBe("…and 2 more · ⌃S steer now · alt+↑ edit last · /queue manage");
+describe("the messages that wait, and the row below them", () => {
+  const says = (total: number, more: Partial<Parameters<typeof formatQueuePreviewFooter>[0]> = {}, width = 120) =>
+    formatQueuePreviewFooter({ total, shown: Math.min(4, total), isLastHeld: false, takesWordsNow: true, ...more }, width);
+
+  it("says what the person can do, without signs and internal words", () => {
+    expect(says(1)).toEqual(["Up changes it · Ctrl+S sends it now"]);
+    expect(says(2)).toEqual(["Up changes the last one · Ctrl+S sends it now · /queue for all"]);
+    expect(says(6)).toEqual(["and 2 more · Up changes the last one · Ctrl+S sends it now · /queue for all"]);
+    // A command or a shell line takes no words in between.
+    expect(says(1, { takesWordsNow: false })).toEqual(["Up changes it"]);
+    // One from before never goes out by itself, and Ctrl+S has nothing to send it into.
+    expect(says(1, { isLastHeld: true })).toEqual(["Up takes it into the box"]);
+    expect(says(3, { isLastHeld: true })).toEqual(["Up takes the last one into the box · /queue for all"]);
+    // Broken between two parts where the window is narrow.
+    expect(says(2, {}, 36)).toEqual(["Up changes the last one", "Ctrl+S sends it now · /queue for all"]);
   });
 
-  it("says queue-now when nothing steerable is running", () => {
-    expect(formatQueuePreviewFooter(2, 2, false)).toBe("⌃S queue now · alt+↑ edit last · /queue manage");
-    expect(formatQueuePreviewFooter(6, 4, false)).toBe("…and 2 more · ⌃S queue now · alt+↑ edit last · /queue manage");
+  it("names the one that comes next, those after it, and those from before", () => {
+    const queue = createTuiTurnQueue();
+    const saved = createTuiTurnQueue();
+    saved.add("from yesterday");
+    queue.restore(saved.persistedState());
+    queue.add("second\nquestion");
+    queue.add("third question");
+    const held = new Set(queue.persistedState({ heldOnly: true }).items.map(({ id }) => id));
+    const waiting = queue.snapshot().items.map(({ id, preview }) => ({ preview, isHeld: held.has(id) }));
+    expect(waitingRows(waiting, 4, 60)).toEqual(["Kept: from yesterday", "Next: second question", "Then: third question"]);
+    expect(waitingRows(waiting, 2, 14)).toEqual(["Kept: from ye…", "Next: second…"]);
+    expect(waitingBelowCard(waiting, 60)).toBe("3 messages wait · Next: second question");
+    expect(waitingBelowCard(waiting.slice(1, 2), 60)).toBe("Next: second question");
+    expect(waitingBelowCard(waiting.slice(0, 1), 60)).toBe("Kept: from yesterday");
   });
 });

@@ -1,13 +1,13 @@
 // The header's Deploy, Schedules and Stop or resume can be opened from elsewhere: on a phone they leave the header row for the ☰ menu's
-// Deployment items (ProjectsLink.tsx). One concern: the window events that ask for them, and the hook each button uses to listen. Each
+// Deployment items, and so does Monitor inside an agent (ProjectsLink.tsx). One concern: the window events that ask for them, and the hook each button uses to listen. Each
 // button stays mounted (hidden, not removed), so the panel it opens keeps its own state.
 
 import { useEffect } from "react";
 
-export type HeaderAction = "deploy" | "schedules" | "stop";
-const EVENT = { deploy: "studio:open-deploy", schedules: "studio:open-schedules", stop: "studio:open-stop" } as const;
+export type HeaderAction = "deploy" | "schedules" | "stop" | "monitor";
+const EVENT = { deploy: "studio:open-deploy", schedules: "studio:open-schedules", stop: "studio:open-stop", monitor: "studio:open-monitor" } as const;
 /** Stop and Resume belong to the Deploy button (its panel, or the header's Stop or resume for a caller who may stop but not deploy). */
-const BUTTON = { deploy: ".header-deploy", schedules: ".header-schedules", stop: ".header-deploy" } as const;
+const BUTTON = { deploy: ".header-deploy", schedules: ".header-schedules", stop: ".header-deploy", monitor: '[data-testid="monitor-open"]' } as const;
 
 /** Only `omega serve` is a deployment: under `omega dev` the stop would halt the local server, not what was deployed. */
 export function served(info: unknown): boolean {

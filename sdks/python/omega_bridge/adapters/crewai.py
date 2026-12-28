@@ -2,12 +2,30 @@
 import asyncio
 import copy
 import json
+import os
 
+from omega_bridge.project_environment import missing
 from omega_bridge.registry import Found
 
 ADAPTER_ID = "crewai"
 IMPORT_ROOTS = ("crewai",)
+ANY_PROVIDER = True
+# The key that CrewAI's own client of a provider reads, and without which its call fails.
+_CLIENT_KEYS = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "openrouter": "OPENROUTER_API_KEY",
+                "deepseek": "DEEPSEEK_API_KEY", "cerebras": "CEREBRAS_API_KEY", "dashscope": "DASHSCOPE_API_KEY",
+                "deepinfra": "DEEPINFRA_API_KEY"}
 _FLOW_EVENTS = frozenset(("flow_started", "flow_finished", "method_execution_started", "method_execution_finished"))
+
+
+def _key_of(crew):
+    """A key that an agent of the crew cannot run without and does not have: CrewAI's own client, with none given in the project."""
+    for member in crew.agents:
+        model = getattr(member, "llm", None)
+        name = _CLIENT_KEYS.get(getattr(model, "provider", None))
+        if (name is not None and type(model).__module__.startswith("crewai.llms.providers.")
+                and not getattr(model, "api_key", None) and not os.environ.get(name)):
+            return name
+    return None
 
 
 def find(module):
@@ -27,7 +45,8 @@ def find(module):
                                   "streams": ["message", "update"] if flow else [],
                                   "interrupts": False, "requiredEnv": [],
                                   "optionalEnv": ["CREWAI_DISABLE_VERSION_CHECK", "CREWAI_DISABLE_TELEMETRY",
-                                                  "CREWAI_DISABLE_TRACKING", "OTEL_SDK_DISABLED"]}))
+                                                  "CREWAI_DISABLE_TRACKING", "OTEL_SDK_DISABLED"],
+                                  **missing(None if flow else _key_of(agent))}))
     return tuple(found)
 
 

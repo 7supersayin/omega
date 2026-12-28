@@ -58,6 +58,20 @@ class ValidatorTests(unittest.TestCase):
         self.assertTrue(frames)
         self.assertIn("OMEGA", "\n".join(frames[-1]))
 
+    def test_terminal_frames_scroll_at_the_last_row(self) -> None:
+        # What a shell block of the inline chat prints: more lines than the screen has rows.
+        output = "".join(f"\u2502 {number}\r\n" for number in range(1, 8)) + "\u2502 \u21b3 exit 0"
+        self.assertEqual(terminal_frames(output, 4, 20)[-1], ("\u2502 5", "\u2502 6", "\u2502 7", "\u2502 \u21b3 exit 0"))
+
+    def test_terminal_frames_wrap_after_a_full_row(self) -> None:
+        self.assertEqual(terminal_frames("abcdefghi", 2, 4)[-1], ("efgh", "i"))
+        # A row that is exactly full takes no second row before a line break.
+        self.assertEqual(terminal_frames("abcd\r\nef\r\ngh", 2, 4)[-1], ("ef", "gh"))
+        # Erasing to the end of the line after a full row leaves the row as it is.
+        self.assertEqual(terminal_frames("abcd\x1b[K", 2, 4)[-1], ("abcd", ""))
+        # Moving left from a full row starts at its last column.
+        self.assertEqual(terminal_frames("abcd\x1b[DX", 2, 4)[-1], ("abXd", ""))
+
     def test_latest_frame_wait_does_not_match_stale_history(self) -> None:
         captured = bytearray(b"\x1b[?2026l\x1b[2J\x1b[HOLD\x1b[?2026h\x1b[?2026l\x1b[2J\x1b[HNEW\x1b[?2026h\x1b[?2026l")
         self.assertTrue(committed_terminal_latest_contains(captured, b"NEW", 4, 20))

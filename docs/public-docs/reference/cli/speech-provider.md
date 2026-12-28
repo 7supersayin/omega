@@ -43,7 +43,7 @@ omega speech-provider check --speech-provider audio-compatible --speech-base-url
 
 ## Report
 
-The report's gates are `bootstrap_protocol`, `audio_text_modalities`, `credential_available`, `streaming_transcription`, `media_frame_audio_stream`, `streaming_synthesis`, `live_synthesis_smoke`, `live_transcription_smoke` and `no_secret_output`. `status` is `failed` when any gate failed, `warning` when any warned, else `passed`; `ready` is true only for `passed`.
+The report's gates are `bootstrap_protocol`, `audio_text_modalities`, `credential_available`, `streaming_transcription`, `media_frame_audio_stream`, `streaming_synthesis`, `live_synthesis_smoke`, `live_transcription_smoke` and `no_secret_output`. `status` is `failed` when any gate failed, `warning` when any warned, else `passed`; `ready` is true only for `passed`. When the voice of a live smoke did not read the text word for word, the command prints what it said, and the report has it as `liveSmoke.synthesisSpokenText`; the gate still passes.
 
 ## Exit codes
 
@@ -61,6 +61,6 @@ omega speech-provider check --speech-base-url http://127.0.0.1:8000/v1 --live-sm
 
 <details><summary>Source</summary>
 
-The subcommands, flags, output and exit code: `packages/cli/src/speech-provider-command.ts:15-84`, `packages/cli/src/speech-provider-command.ts:86-108`. The provider setup and its defaults: `packages/cli/src/serve-speech-provider.ts:290-319`. The utterance flags and mode: `packages/cli/src/serve-speech-provider.ts:351-459`. The gates and status: `packages/cli/src/serve-speech-provider.ts:75-131`, `packages/cli/src/serve-speech-provider.ts:248-277`. Verified by `packages/cli/src/speech-provider-command.test.ts`.
+The subcommands, flags, output and exit code: `packages/cli/src/speech-provider-command.ts:15-91`, `packages/cli/src/speech-provider-command.ts:93-115`. The provider setup and its defaults: `packages/cli/src/serve-speech-provider.ts:296-325`. The utterance flags and mode: `packages/cli/src/serve-speech-provider.ts:365-473`. The gates and status: `packages/cli/src/serve-speech-provider.ts:78-134`, `packages/cli/src/serve-speech-provider.ts:253-283`. Verified by `packages/cli/src/speech-provider-command.test.ts`.
 
 </details>

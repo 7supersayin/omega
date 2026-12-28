@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { StudioClientError, type StudioClient } from "@omega/studio-protocol/client";
 import { useConnection } from "../connection/ConnectionProvider.js";
+import { readInTurn } from "../connection/list-reads.js";
 
 /**
  * Whether the window matches `query`, asked again on the list's change and on a window resize, each time from a fresh
@@ -33,16 +34,21 @@ export type Loaded<T> =
   | { readonly state: "ready"; readonly value: T }
   | { readonly state: "failed"; readonly message: string; readonly status?: number; readonly code?: string };
 
-/** Loads `request` for a defined `key` once the connection is ready, again when either key changes. */
-export function useLoad<T>(key: string | undefined, request: (api: StudioClient) => Promise<T>): Loaded<T> {
+/**
+ * Loads `request` for a defined `key` once the connection is ready, again when either key changes. `forList`: it only marks a row of
+ * a list, so it takes its turn and is broken off when the row goes (connection/list-reads.ts).
+ */
+export function useLoad<T>(key: string | undefined, request: (api: StudioClient) => Promise<T>, forList = false): Loaded<T> {
   const { connection, epoch, gate } = useConnection();
   const [loaded, setLoaded] = useState<Loaded<T>>({ state: "loading" });
   const ready = gate.kind === "ready";
   useEffect(() => {
     if (!ready || key === undefined) return;
     let live = true;
-    connection.call(request).then(
-      (value) => { if (live) setLoaded({ state: "ready", value }); },
+    const left = new AbortController();
+    const reading = forList ? readInTurn(connection, left.signal, (signal) => connection.call(request, signal)) : connection.call(request);
+    reading.then(
+      (value) => { if (live) setLoaded({ state: "ready", value: value as T }); },
       (error: unknown) => {
         if (!live) return;
         const message = error instanceof Error ? error.message : String(error);
@@ -62,7 +68,7 @@ export function useLoad<T>(key: string | undefined, request: (api: StudioClient)
         });
       }
     );
-    return () => { live = false; };
+    return () => { live = false; left.abort(); };
     // `request` is recreated each render; `key` names what it reads.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connection, key, epoch, ready]);

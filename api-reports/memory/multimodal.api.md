@@ -1105,6 +1105,11 @@ interface MemoryDeletionReceipt {
     readonly verified: boolean;
 }
 
+// @public (undocumented)
+interface MemoryDeletionReceipt {
+    readonly summariesErased?: number;
+}
+
 // @public
 interface MemoryDeletionReceiptProvenance {
     // (undocumented)
@@ -2580,6 +2585,11 @@ interface VerifiableDeleteOptions {
     readonly requestedBy?: string;
     readonly verifyAttempts?: number;
     readonly verifyRetryDelayMs?: number;
+}
+
+// @public (undocumented)
+interface VerifiableDeleteOptions {
+    readonly keepSummaryIds?: readonly string[];
 }
 
 // @public

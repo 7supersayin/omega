@@ -160,7 +160,7 @@ Keep the call ids. The model's call and the tool's result are linked only by `ca
 
 <details><summary>Source</summary>
 
-The request the runtime builds: `packages/core/src/runtime.ts:5297-5326`, with the run's abort signal from `packages/core/src/runtime.ts:5301`.
+The request the runtime builds: `packages/core/src/runtime.ts:5342-5371`, with the run's abort signal from `packages/core/src/runtime.ts:5346`.
 
 </details>
 
@@ -247,7 +247,7 @@ A spend budget is hard by default (`mode: "block"`), and it refuses a call befor
 
 <details><summary>Source</summary>
 
-The adapter, its forwarded declarations and the media projection: `packages/model-provider-adapter/src/index.ts:41-51`, `packages/model-provider-adapter/src/index.ts:91-136`. `block` is the default mode: `packages/core/src/spend-budget.ts:175-177`. The refusals before dispatch: `packages/core/src/spend-budget.ts:790-803`, and the missing price at `packages/core/src/spend-budget.ts:1069`. The estimator: `packages/core/src/spend-budget.ts:275`.
+The adapter, its forwarded declarations and the media projection: `packages/model-provider-adapter/src/index.ts:41-51`, `packages/model-provider-adapter/src/index.ts:91-136`. `block` is the default mode: `packages/core/src/spend-budget.ts:175-177`. The refusals before dispatch: `packages/core/src/spend-budget.ts:790-803`, and the missing price at `packages/core/src/spend-budget.ts:1070`. The estimator: `packages/core/src/spend-budget.ts:275`.
 
 </details>
 
@@ -353,7 +353,7 @@ Any failed gate makes the status `failed`. Otherwise any `warning` or `skipped` 
 
 <details><summary>Source</summary>
 
-The adapter's kit: `packages/model-provider-adapter/src/index.ts:206`. The core kit and its gates: `packages/core/src/models.ts:6860-6962`. The single smoke call: `packages/core/src/models.ts:6606`. The challenge: `packages/core/src/models.ts:9922-9952`. The exact match: `packages/core/src/models.ts:9917-9920`. The status rule: `packages/core/src/models.ts:7657-7667`. The redaction: `packages/core/src/models.ts:7679-7696`.
+The adapter's kit: `packages/model-provider-adapter/src/index.ts:206`. The core kit and its gates: `packages/core/src/models.ts:6863-6965`. The single smoke call: `packages/core/src/models.ts:6609`. The challenge: `packages/core/src/models.ts:9934-9964`. The exact match: `packages/core/src/models.ts:9929-9932`. The status rule: `packages/core/src/models.ts:7660-7670`. The redaction: `packages/core/src/models.ts:7682-7699`.
 
 </details>
 

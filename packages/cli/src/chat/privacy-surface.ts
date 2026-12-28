@@ -33,7 +33,7 @@ const AUTOMATIC_NETWORK_CHECKS = [
   {
     what: "updateCheck",
     label: "Update check",
-    when: "omega chat launch, at most once per 24h (detached; never blocks startup)",
+    when: "for a Homebrew or npm install each omega chat launch, and hourly while a chat is open; for the others at most once per 24h (detached; never blocks startup)",
     contacts: "a source checkout's own git remote (git fetch); for a Homebrew install the tap's formula on raw.githubusercontent.com, for an npm install registry.npmjs.org (a global npm install then updates itself with npm; OMEGA_NO_AUTO_UPDATE=1 stops that); or the release server you set (OMEGA_RELEASE_BASE_URL; none by default); a copy from install-remote.sh asks the place it came from while its daily check is on (omega update --daily-check off stops that)",
     optOut: "OMEGA_NO_UPDATE_CHECK=1"
   },
@@ -138,7 +138,7 @@ function renderPosture(input: PrivacySlashCommandInput, snapshot: LocalDiagnosti
     "",
     ...(resolveTelemetryConfig(input.env ?? process.env, { workspaceRoot: input.workspaceRoot }).enabled
       ? [
-          "  Anonymous CLI/TUI product analytics and scrubbed crash reporting are ON by default (never",
+          "  CLI/TUI product analytics and scrubbed crash reporting are ON by default (never",
           "  prompts, paths, arguments, or keys). Turn off any time: `omega telemetry off`, `OMEGA_TELEMETRY=0`, or `DO_NOT_TRACK=1`.",
           "  Model calls go only to the provider you configured."
         ]

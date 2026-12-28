@@ -64,14 +64,14 @@ function machine(files: { readonly user?: string; readonly project?: string }): 
 
 const TYPED = "half a sentence";
 
-/** The rows of the full-screen chat after the trust question, with a text typed while it starts; `asked` is before the answer. */
+/** The rows of the chat after the trust question, kept by the terminal so that they can be read afterwards, with a text typed while it starts; `asked` is before the answer. */
 async function fullScreen(
   files: Parameters<typeof machine>[0],
 ): Promise<{ asked: string[]; rows: string[] }> {
   const { env, work } = machine(files);
   const [cols, rows] = [110, 40];
   const steps = [
-    ["wait", "Trust check: do you trust this folder?", 150],
+    ["wait", "Do you trust the folder", 150],
     ["quiet", 0.8, 15],
     ["mark"],
     ["send", "\u001b"],
@@ -81,7 +81,7 @@ async function fullScreen(
     ["quiet", 1.5, 20],
     ["sleep", 1],
   ];
-  const spec = { argv: [...OMEGA, "chat", "--backend", "echo"], cwd: work, env, cols, rows, steps };
+  const spec = { argv: [...OMEGA, "chat", "--backend", "echo", "--no-fullscreen"], cwd: work, env, cols, rows, steps };
   const child = spawnSync("python3", ["-I", DRIVER, JSON.stringify(spec)], {
     encoding: "utf8",
     timeout: 280_000,
@@ -121,7 +121,9 @@ function lineMode(files: Parameters<typeof machine>[0]): string {
     { cwd: work, env, encoding: "utf8", timeout: 120_000 },
   );
   expect(run.status, run.stdout + run.stderr).toBe(0);
-  return run.stdout;
+  // A prompt as an argument is a script: the warnings are on stderr.
+  expect(run.stdout).not.toContain("config warning");
+  return run.stderr;
 }
 
 const flat = (rows: readonly string[]): string => rows.join(" ").replace(/\s+/gu, " ");
@@ -129,7 +131,7 @@ const count = (text: string, part: string): number => text.split(part).length - 
 
 const BROKEN = '{ "learning": true, "note": "words of the file" "backend": 1 }';
 const NOT_PARSED =
-  "⚠ config warning: project chat config ignored because it could not be parsed: invalid JSON";
+  "config warning: project chat config ignored because it could not be parsed: invalid JSON";
 /** One model that is too long and four settings the user's own replace. */
 const FIVE = {
   user: JSON.stringify({
@@ -144,9 +146,9 @@ const FIVE = {
   }),
 };
 const FIRST_THREE = [
-  "⚠ config warning: Project chat config model not used: it has 3000 characters, and a model id has at most 2048.",
-  "⚠ config warning: Project chat config requested preactionDeny=false, but user config keeps preactionDeny=true.",
-  "⚠ config warning: Project chat config requested learning=true, but user config keeps learning=false.",
+  "config warning: Project chat config model not used: it has 3000 characters, and a model id has at most 2048.",
+  "config warning: Project chat config requested preactionDeny=false, but user config keeps preactionDeny=true.",
+  "config warning: Project chat config requested learning=true, but user config keeps learning=false.",
 ];
 
 describe.skipIf(process.platform === "win32")("config warnings at startup", () => {
@@ -170,10 +172,10 @@ describe.skipIf(process.platform === "win32")("config warnings at startup", () =
     expect(text).not.toContain("mmmmmmmm");
   }, 300_000);
 
-  it("--no-tui prints every one", () => {
-    expect(lineMode({ project: BROKEN })).toContain(NOT_PARSED);
+  it("--no-tui prints every one on stderr", () => {
+    expect(lineMode({ project: BROKEN })).toContain(`⚠ ${NOT_PARSED}`);
     const printed = lineMode(FIVE);
-    for (const warning of FIRST_THREE) expect(count(printed, warning)).toBe(1);
+    for (const warning of FIRST_THREE) expect(count(printed, `⚠ ${warning}`)).toBe(1);
     expect(count(printed, "config warning")).toBe(5);
   }, 300_000);
 });

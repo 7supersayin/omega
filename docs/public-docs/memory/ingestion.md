@@ -143,10 +143,12 @@ Run the two-session import from a built checkout: `node --import tsx --import ./
 
 #### What the importer accepts
 
-- Supply a non-global `binding` with the id for its scope (`ownerId` for `user` in this example). `conversationId` and `sessionId` must each be nonblank strings of at most 200 UTF-16 code units. Supply 1–16 participants with distinct, nonblank ids (at most 200 units) and nonblank names (at most 100). The source session id does not supply a missing tenant id.
-- Each turn needs a nonblank `turnId` (unique in the call, at most 200 units) and a `speaker` matching a participant id. Use role `user` or `assistant` and nonblank `content`.
-- `turnIndex` must be a non-negative JavaScript safe integer, strictly increasing within the call; gaps are fine. An optional `start` uses the same numeric bounds; an optional `timestamp` must be nonblank and at most 100 units. Invalid turn data, including a missing index, is refused before the first write; the importer does not infer positions from array order.
-- The whole conversation is screened before the first write. A blocked conversation throws `MEMING_WRITE_BLOCKED` and no turn is stored; the per-turn pass only masks.
+| Good to know |
+| --- |
+| Supply a non-global `binding` with the id for its scope (`ownerId` for `user` in this example). `conversationId` and `sessionId` must each be nonblank strings of at most 200 UTF-16 code units. Supply 1–16 participants with distinct, nonblank ids (at most 200 units) and nonblank names (at most 100). The source session id does not supply a missing tenant id. |
+| Each turn needs a nonblank `turnId` (unique in the call, at most 200 units) and a `speaker` matching a participant id. Use role `user` or `assistant` and nonblank `content`. |
+| `turnIndex` must be a non-negative JavaScript safe integer, strictly increasing within the call; gaps are fine. An optional `start` uses the same numeric bounds; an optional `timestamp` must be nonblank and at most 100 units. Invalid turn data, including a missing index, is refused before the first write; the importer does not infer positions from array order. |
+| The whole conversation is screened before the first write. A blocked conversation throws `MEMING_WRITE_BLOCKED` and no turn is stored; the per-turn pass only masks. |
 
 <details><summary>Source</summary>
 
@@ -232,7 +234,7 @@ Every chunk carries a full copy of its document's tenant and provenance, so the 
 
 <details><summary>Source</summary>
 
-The replace loop matches `ingestDocumentIdOf(existing) === document.id && sameTenancy(existing, binding)` before any write (`packages/memory/src/ingest/pipeline.ts:964-971`), and the matched chunks are erased only after every new chunk is stored (`packages/memory/src/ingest/pipeline.ts:1042`); a `put` that throws attempts to erase this ingest's new chunks before rethrowing, preserving the previous records (`packages/memory/src/ingest/pipeline.ts:582-595`); `sameTenancy` compares the whole tuple (`packages/memory/src/ingest/pipeline.ts:400-409`). The record's fields and metadata are written at `packages/memory/src/ingest/pipeline.ts:1008-1037` and `packages/memory/src/ingest/pipeline.ts:450-514`. The default importance is `DEFAULT_INGEST_IMPORTANCE` (`packages/memory/src/ingest/types.ts:203`), clamped at `packages/memory/src/ingest/pipeline.ts:525-530`.
+The replace loop matches `ingestDocumentIdOf(existing) === document.id && sameTenancy(existing, binding)` before any write (`packages/memory/src/ingest/pipeline.ts:964-971`), and the matched chunks are erased only after every new chunk is stored (`packages/memory/src/ingest/pipeline.ts:1042`); into a `FileMemoryStore` whose `put` is not wrapped (without `atomicRecords` or an `automaticRecordLimit`), every new chunk is stored in one write of the file, so a refused chunk stores none of them (`packages/memory/src/ingest/pipeline.ts:1502-1541`, `packages/memory/src/stores/memory.ts:18551-18563`); into any other store, a `put` that throws attempts to erase this ingest's new chunks before rethrowing, preserving the previous records (`packages/memory/src/ingest/pipeline.ts:582-595`); `sameTenancy` compares the whole tuple (`packages/memory/src/ingest/pipeline.ts:400-409`). The record's fields and metadata are written at `packages/memory/src/ingest/pipeline.ts:1008-1037` and `packages/memory/src/ingest/pipeline.ts:450-514`. The default importance is `DEFAULT_INGEST_IMPORTANCE` (`packages/memory/src/ingest/types.ts:203`), clamped at `packages/memory/src/ingest/pipeline.ts:525-530`.
 
 </details>
 
@@ -441,7 +443,7 @@ The HTML loader removes scripts, navigation, footers, asides and elements whose 
 
 ## PDF connector
 
-The PDF loader reads the text of text-based PDFs, one segment per page, using only `node:zlib`. A page under 12 characters is dropped as image-only. A scan, with no text on any page, is refused: there is no OCR. So is text under 85% legible, which fonts without a character map produce. It needs `bytes`, not `text`.
+The PDF loader reads the text of text-based PDFs, one segment per page, using only `node:zlib`. It undoes DEFLATE, ASCII85 and hexadecimal text, also in a chain. A page under 12 characters is dropped as image-only. A scan, with no text on any page, is refused: there is no OCR. So is text under 85% legible, which fonts without a character map produce. It needs `bytes`, not `text`.
 
 ## Text connector
 
@@ -761,9 +763,11 @@ The recalled record cites `UID=9f2c-kestrel-review`, with the channel `connector
 
 ### What a connector cannot do
 
-- **Do I/O.** For a source you must fetch, write a puller.
-- **Choose a chunker.** Every segment goes through the prose chunker; your segment boundaries are the lever.
-- **Name a tenant.** The binding is in the spec, which the connector does not see.
+| What | In detail |
+| --- | --- |
+| Do I/O | For a source you must fetch, write a puller. |
+| Choose a chunker | Every segment goes through the prose chunker; your segment boundaries are the lever. |
+| Name a tenant | The binding is in the spec, which the connector does not see. |
 
 <details><summary>Source</summary>
 
@@ -845,11 +849,11 @@ Every refusal is a `MemoryIngestError` with a stable `code`, and a refused inges
 
 In a feed, a refused document becomes a failed entry in the receipt and the sync continues. The feed itself throws for an invalid spec or binding, before it pulls. An error the puller raises, such as a failed query, ends the sync: the documents written before it stay, and the receipt has `ok: false`, a failed `(pull)` entry and a warning naming the puller.
 
-The exception to "writes nothing": re-ingest removes the old records only after every new chunk is stored. A `modelStage` that throws fails before anything is written, and a `put` that throws erases the chunks this ingest already stored, then rethrows. That erase is best effort, so a store that also fails it keeps those chunks beside the old document. The store refuses a record whose metadata would not survive JSON, such as `NaN` in `extra`, with a plain `Error`.
+The exception to "writes nothing": re-ingest removes the old records only after every new chunk is stored. A `modelStage` that throws fails before anything is written. An unwrapped `FileMemoryStore` writes chunks together by default, so a refusal stores none; elsewhere, a `put` that throws erases this ingest's stored chunks, then rethrows. That erase is best effort, so a store that also fails it keeps those chunks beside the old document. The store refuses a record whose metadata would not survive JSON, such as `NaN` in `extra`, with a plain `Error`.
 
 <details><summary>Source</summary>
 
-The codes are `MemoryIngestErrorCode` (`packages/memory/src/ingest/types.ts:33-40`). The feed catches per document at `packages/memory/src/ingest/source-pull.ts:261-271`, and an error of the pull loop itself at `packages/memory/src/ingest/source-pull.ts:273-279`; the receipt is `ok` only with no failure (`packages/memory/src/ingest/source-pull.ts:291`). Re-ingest extracts every chunk first (`packages/memory/src/ingest/pipeline.ts:934-946`), finds the previous generation (`packages/memory/src/ingest/pipeline.ts:963-970`), writes chunk by chunk with a rollback on a failed `put` (`packages/memory/src/ingest/pipeline.ts:1248-1260`), and erases the old chunks last (`packages/memory/src/ingest/pipeline.ts:1041`). The store's persistability check is `assertPersistableMemoryRecord` (`packages/memory/src/stores/memory.ts:10206-10223`).
+The codes are `MemoryIngestErrorCode` (`packages/memory/src/ingest/types.ts:33-40`). The feed catches per document at `packages/memory/src/ingest/source-pull.ts:261-271`, and an error of the pull loop itself at `packages/memory/src/ingest/source-pull.ts:273-279`; the receipt is `ok` only with no failure (`packages/memory/src/ingest/source-pull.ts:291`). Re-ingest extracts every chunk first (`packages/memory/src/ingest/pipeline.ts:934-946`), finds the previous generation (`packages/memory/src/ingest/pipeline.ts:963-970`), writes every chunk in one write of a `FileMemoryStore` whose `put` is not wrapped, without `atomicRecords` or an `automaticRecordLimit` (`packages/memory/src/ingest/pipeline.ts:1515-1541`), otherwise chunk by chunk with a rollback on a failed `put` (`packages/memory/src/ingest/pipeline.ts:1248-1260`), and erases the old chunks last (`packages/memory/src/ingest/pipeline.ts:1042`). The store's persistability check is `assertPersistableMemoryRecord` (`packages/memory/src/stores/memory.ts:10206-10223`).
 
 </details>
 

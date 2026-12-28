@@ -88,7 +88,7 @@ The CLI has no scheduler that runs by itself: cron starts each tick. [Cookbook 4
 
 <details><summary>Source</summary>
 
-`omega run --durable --queued` submits to the run store (`packages/cli/src/cli-main.ts:1586-1600`). The worker's providers and their default ids are `packages/cli/src/cli-main.ts:7867-7933`, and a claim is atomic, so several workers can drain one store ([Durable runs](../orchestration/durable-runs.md#durable-runs-and-workers)).
+`omega run --durable --queued` submits to the run store (`packages/cli/src/cli-main.ts:1589-1603`). The worker's providers and their default ids are `packages/cli/src/cli-main.ts:7870-7936`, and a claim is atomic, so several workers can drain one store ([Durable runs](../orchestration/durable-runs.md#durable-runs-and-workers)).
 
 </details>
 
@@ -143,7 +143,7 @@ For an unattended assistant, run `omega gateway` [under a supervisor](gateway-bo
 
 <details><summary>Source</summary>
 
-The SQLite stores load `node:sqlite` and refuse to open without it, as the core stores (`packages/core/src/sqlite.ts:2587-2598`) and the lease store (`packages/core/src/harness-os/tenant-lease/sqlite-store.ts:387-398`) show; [Installation](../get-started/installation.md) gives the Node.js release that ships it. The pnpm version is the `packageManager` field (`package.json:144`). The installation guide builds and runs the checkout (`docs/public-docs/get-started/installation.md:83-108`); configured npm coordinates are declared in `release/distribution.json:2-7`, and publication receipts for the shipped `@future-agi/omega*` packages are recorded in `release/npm-publish-receipts.json`. Each query of the memory event log's default Postgres bridge is one `psql` process (`packages/memory/src/event-log/postgres-store.ts:322-358`); the harness stores share the worker-thread bridge in `packages/core/src/harness-os/runtime/psql-bridge.ts`.
+The SQLite stores load `node:sqlite` and refuse to open without it, as the core stores (`packages/core/src/sqlite.ts:2587-2598`) and the lease store (`packages/core/src/harness-os/tenant-lease/sqlite-store.ts:387-398`) show; [Installation](../get-started/installation.md) gives the Node.js release that ships it. The pnpm version is the `packageManager` field (`package.json:145`). The installation guide builds and runs the checkout (`docs/public-docs/get-started/installation.md:85-110`); configured npm coordinates are declared in `release/distribution.json:2-7`, and publication receipts for the shipped `@future-agi/omega*` packages are recorded in `release/npm-publish-receipts.json`. Each query of the memory event log's default Postgres bridge is one `psql` process (`packages/memory/src/event-log/postgres-store.ts:322-358`); the harness stores share the worker-thread bridge in `packages/core/src/harness-os/runtime/psql-bridge.ts`.
 
 </details>
 
@@ -167,7 +167,7 @@ On servers, log in with an API key or its environment variable. Without a termin
 
 <details><summary>Source</summary>
 
-Credential file modes: `packages/cli/src/connect/store.ts:134-135`; the gateway files and their mode: `packages/gateway/src/fs-stores.ts:6-22`. `OMEGA_HOME` and `OMEGA_PROFILE`: `packages/cli/src/connect/store.ts:172-203`. The refusal without a terminal: `packages/cli/src/auth-command.ts:2083-2087`.
+Credential file modes: `packages/cli/src/connect/store.ts:142-143`; the gateway files and their mode: `packages/gateway/src/fs-stores.ts:6-22`. `OMEGA_HOME` and `OMEGA_PROFILE`: `packages/cli/src/connect/store.ts:180-211`. The refusal without a terminal: `packages/cli/src/auth-command.ts:2231-2235`.
 
 </details>
 
@@ -190,7 +190,7 @@ See [Network](self-hosting-check-and-network.md#network-what-omega-contacts-on-i
 | What you see | Why | Do this |
 | --- | --- | --- |
 | `omega serve needs a bearer token. …`, exit 1 | It does not start without one | Pass `--token-file <path> --create-token-file` |
-| A worker run fails with `Agent contract blocked: $.model: No provider is registered for model '…'. Pass --provider-id … on omega worker, or queue the run with --backend <vendor> --model ….`, exit 2 | The spec's `model` is not a model this worker runs | Start the worker with `--model` equal to the spec's `model` (or pass `--provider-id` when the worker already runs that model), or queue with `--backend <vendor> --model …` |
+| `omega worker: queued run … needs model '…', and this worker has no provider for it`, exit 2 | The spec's `model` is not a model this worker runs. The run stays queued | Run the command the message prints, or queue with `--backend <vendor> --model …` |
 | `Missing --base-url or OMEGA_MODEL_BASE_URL for chat-completions provider.`, exit 1 | The worker has no endpoint | Set `OMEGA_MODEL_BASE_URL`, or pass `--base-url` |
 | `Refusing without acknowledgment. …`, exit 1 | A subscription login with no terminal | Use `omega login <vendor> --api-key`, or the vendor's key variable |
 

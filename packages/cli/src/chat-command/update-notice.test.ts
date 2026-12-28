@@ -48,8 +48,16 @@ describe("who is told about updates in an open chat", { timeout: 60_000 }, () =>
     terminal(false);
     expect(await watch()).toBeUndefined();
     terminal(true);
-    writeFileSync(path.join(home, "config.json"), '{"telemetry":false}');
-    expect(await watch()).toBeUndefined();
+    const config = (text: string): void => writeFileSync(path.join(home, "config.json"), text);
+    for (const off of ['{"telemetry":false}', '{"features":{"telemetry":false},"telemetry":true}', '{"chat":{"telemetry":false}}']) {
+      config(off);
+      expect(await watch(), off).toBeUndefined();
+      expect(await watch({ OMEGA_AUTO_UPDATE: "1" }), off).toBeDefined(); // the person asks for updates
+    }
+    config('{"telemetry":false,"autoUpdate":true}');
+    expect(await watch()).toBeDefined();
+    config('{"features":{"telemetry":true},"telemetry":false}');
+    expect(await watch()).toBeDefined();
   });
 
   /** A chat in line mode: it hands on its own output, which is never the one the launch saw. */
@@ -74,5 +82,23 @@ describe("who is told about updates in an open chat", { timeout: 60_000 }, () =>
     expect(await lineMode({}, [], true)).toBe("");
     expect(await lineMode({}, ["--json"])).toBe("");
     expect(await lineMode({ stdout: { write: () => true } })).toBe("");
+  });
+
+  it("a person at a terminal on standard output, and a script on standard error", async () => {
+    writeFileSync(path.join(home, "update-check.json"), JSON.stringify({ lastCheck: Date.now(), latestVersion: "9.9.9", updateAvailable: true }));
+    const said = { out: "", error: "" };
+    vi.spyOn(process.stdout, "write").mockImplementation((text) => ((said.out += String(text)), true));
+    vi.spyOn(process.stderr, "write").mockImplementation((text) => ((said.error += String(text)), true));
+    const line = "↑ omega 9.9.9 is available — run `omega update`\n";
+    const env = { OMEGA_HOME: home };
+    await notice.maybeShowChatUpdateNotice([], { env });
+    expect(said).toEqual({ out: line, error: "" });
+    terminal(false);
+    said.out = "";
+    await notice.maybeShowChatUpdateNotice([], { env });
+    expect(said).toEqual({ out: "", error: line });
+    said.error = "";
+    await notice.maybeShowChatUpdateNotice(["--json"], { env });
+    expect(said).toEqual({ out: "", error: "" });
   });
 });

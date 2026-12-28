@@ -161,11 +161,12 @@ export async function runChatSession(options: {
   readonly env?: Record<string, string>;
   /** False: inject no io.stdout, as a real launch; the chat then writes to this process's stdout (spy on it). */
   readonly injectStdout?: boolean;
-}): Promise<{ readonly code: number; readonly text: string; readonly questions: ChatConfirmRequest[] }> {
+}): Promise<{ readonly code: number; readonly text: string; /** What it wrote to stderr. */ readonly notes: string; readonly questions: ChatConfirmRequest[] }> {
   const out: string[] = [];
+  const err: string[] = [];
   const questions: ChatConfirmRequest[] = [];
   const code = await chatCommand(["--backend", "gateway", "--no-tui", "--no-onboarding", ...options.args], {
-    ...(options.injectStdout === false ? {} : { stdout: { write: (value: string) => (out.push(value), true) } }),
+    ...(options.injectStdout === false ? {} : { stdout: { write: (value: string) => (out.push(value), true) }, stderr: { write: (value: string) => (err.push(value), process.stderr.write(value)) } }),
     stdin: lines([...options.input, "/exit"]),
     isTty: false,
     workspace: options.root.project,
@@ -180,7 +181,7 @@ export async function runChatSession(options: {
         }
       : {})
   });
-  return { code, text: out.join(""), questions };
+  return { code, text: out.join(""), notes: err.join(""), questions };
 }
 
 /** The forge's code-writer reply for a pure JavaScript tool. */

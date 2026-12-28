@@ -11,10 +11,10 @@
  * resume command carries the launch's own --backend and --model. The caller exits 1.
  */
 import { VENDOR_PROFILES } from "../connect/backend.js"; import { inspectFastAuthStatus } from "../startup-fast-path.js";
-import { TOOL_CALLS_ON_FIX, isAuthError, isBareForbidden, isModelUnavailableError, isNetworkError, isQuotaError, isRateLimitError, isUsageLimitError, isWithoutCopilotPlan, moreTimeSetting, toolsRefusal, withoutQuotedText } from "./auth-error-hint.js";
-import { isContextWindowFullError } from "./context-window-full.js"; import { chatProviderCatalogEntryForBackend } from "./provider-catalog.js";
-import { requestedChatBackend } from "./requested-backend.js"; import { waitInWords } from "./asked-wait.js";
-import { safeTuiDetailText } from "./tui/error-safety.js";
+import { TOOL_CALLS_ON_FIX, hasStatusCode, isAccountLimitError, isAuthError, isBareForbidden, isModelUnavailableError, isNetworkError, isQuotaError, isRateLimitError, isUsageLimitError, isWithoutCopilotPlan, moreTimeSetting, toolsRefusal, withoutQuotedText } from "./auth-error-hint.js";
+import { hadBegun, isHeldOpen } from "./held-open-words.js"; import { isContextWindowFullError } from "./context-window-full.js"; import { chatProviderCatalogEntryForBackend } from "./provider-catalog.js";
+import { requestedChatBackend } from "./requested-backend.js"; import { countsByTheMinute, forHowLong, LONGEST_NAMED_WAIT_MS, waitInWords } from "./asked-wait.js";
+import type { PathsAre } from "./shown-secrets.js"; import { safeTuiDetailText } from "./tui/error-safety.js";
 import { oneLine, truncateText, valueAfter } from "./utils.js";
 
 export type OneShotTurnFailureCause = "credential" | "model-not-found" | "unreachable" | "rate-limit" | "quota" | "connection-dropped" | "other";
@@ -30,7 +30,7 @@ export interface OneShotTurnFailureInput {
   /** The session that holds the failed message; undefined when nothing was saved. */
   readonly sessionId?: string;
   /** The shell command that reopens that session on the launch's backend and model (see {@link oneShotFailureContext}). */
-  readonly resume?: string;
+  readonly resume?: string; /** What of the launch cannot stand in that command (go-on-command.ts). */ readonly resumeNote?: string;
   /** True when the connection dropped after part of the answer arrived. */
   readonly answerCut?: boolean;
   /** The command that renews the stored account sign-in of that backend; undefined when it runs on an API key. */
@@ -45,7 +45,7 @@ export interface OneShotTurnFailure {
   readonly fix: string;
   /** Shell commands, in the order to try them. Never a slash command: there is no session to type it into. */
   readonly next: readonly string[];
-  readonly session?: { readonly id: string; readonly resume: string };
+  readonly session?: { readonly id: string; readonly resume: string; readonly note?: string };
 }
 
 const NOT_FOUND = /(^|[^0-9])404([^0-9]|$)|not[_ ]found|unknown model|no such model|does not exist|invalid model|decommissioned|reached its end of life/iu;
@@ -67,27 +67,27 @@ function statusAndJson(flat: string): { readonly status: string; readonly json: 
 }
 
 /** The provider's own words: `401 Incorrect API key provided: ...` from `Model provider x failed: 401 {"error":{...}}`. */
-export function oneShotFailureDetail(message: string): string {
-  const flat = oneLine(message);
+export function oneShotFailureDetail(message: string, paths: PathsAre = "shown"): string {
+  const flat = oneLine(message), inWords = (text: string): string => truncateText(safeTuiDetailText(text, Number.MAX_SAFE_INTEGER, paths), 300);
   const body = statusAndJson(flat);
   if (body !== undefined) {
     try {
       const parsed = JSON.parse(body.json) as { error?: { message?: unknown } | string; message?: unknown };
       const text = typeof parsed.error === "string" ? parsed.error : parsed.error?.message ?? parsed.message ?? vendorReplyMessage(parsed);
       if (typeof text === "string" && text.trim().length > 0) {
-        return truncateText(safeTuiDetailText(`${body.status} ${oneLine(text)}${body.note === "" ? "" : ` (${body.note})`}`, Number.MAX_SAFE_INTEGER), 300);
+        return inWords(`${body.status} ${oneLine(text)}${body.note === "" ? "" : ` (${body.note})`}`);
       }
     } catch {
       // Not JSON after all: the whole line below.
     }
   }
   const stripped = errorPage(flat) ?? flat.replace(/^Model provider \S+ failed:\s*/u, "");
-  return truncateText(safeTuiDetailText(stripped.length > 0 ? stripped : "the provider returned an empty error", Number.MAX_SAFE_INTEGER), 300);
+  return inWords(stripped.length > 0 ? stripped : "the provider returned an empty error");
 }
 
 export function classifyOneShotTurnFailure(reply: string, record?: true): OneShotTurnFailureCause {
   const message = withoutQuotedText(reply); if (isAuthError(message, record !== true)) return "credential";
-  if (isQuotaError(message)) return "quota";
+  if (isQuotaError(message) || (record !== true && isAccountLimitError(message))) return "quota";
   if (isRateLimitError(message)) return "rate-limit";
   if (isNetworkError(message)) return "unreachable";
   if (NOT_FOUND.test(message) || isModelUnavailableError(message)) return "model-not-found";
@@ -96,16 +96,17 @@ export function classifyOneShotTurnFailure(reply: string, record?: true): OneSho
 
 export function buildOneShotTurnFailure(input: OneShotTurnFailureInput): OneShotTurnFailure {
   const kind = input.answerCut === true ? "connection-dropped" : classifyOneShotTurnFailure(input.message, input.record);
-  const resume = input.sessionId === undefined ? undefined : input.resume ?? `omega chat --session ${wordToCopy(input.sessionId, "ID")}`;
+  const resume = input.sessionId === undefined ? undefined : input.resume ?? goOnCommand({ session: input.sessionId }).command, note = input.resumeNote ?? "";
   const refusal = kind === "model-not-found" ? modelRequestRefusal(input.message) : undefined;
   const refused = refusal === undefined ? undefined : modelRequestRefusalAdvice(refusal, input.model);
-  const detail = refused?.detail ?? oneShotFailureDetail(input.message);
+  const detail = refused?.detail ?? oneShotFailureDetail(input.message, "masked"); // it often ends in a log
   const entry = chatProviderCatalogEntryForBackend(input.backend);
   const backend = entry?.backend ?? input.backend?.trim().toLowerCase();
   const name = backend ?? "the model backend";
   const again = "then run this command again";
   const moreTime = moreTimeSetting(input.message);
   const fixes: { fix: string; next: string[] } = (() => {
+    if (isHeldOpen(input.message)) return { fix: `${hadBegun(input.message) ? "The provider stopped in its answer and only held the request open" : "The provider only held the request open and sent no word of an answer. It may be busy"}. Run this command again, or with another model (\`omega models\` lists them).${moreTime === undefined ? "" : ` To wait longer, set ${moreTime} to more milliseconds.`}`, next: ["omega models"] };
     if (moreTime !== undefined) return { fix: `The model took longer than Omega waits. Set ${moreTime} to more milliseconds, or to 0 for no limit, ${again}.`, next: [] };
     switch (kind) {
       case "credential":
@@ -130,9 +131,12 @@ export function buildOneShotTurnFailure(input: OneShotTurnFailureInput): OneShot
           ? { fix: `Omega could not reach the ${name} server. Start it${backend === "ollama" ? " (`ollama serve`), or point OLLAMA_HOST at it" : ""}, ${again}.`, next: backend === "ollama" ? ["ollama serve"] : [] }
           : { fix: `Omega could not reach ${name}. Check the network connection, ${again}.`, next: [] };
       case "rate-limit":
+        if (input.record !== true && input.askedWaitMs !== undefined && input.askedWaitMs > LONGEST_NAMED_WAIT_MS && hasStatusCode(input.message, "429") && !/overloaded/iu.test(input.message) && !countsByTheMinute(input.message)) return { fix: `The limit of the ${name} account is used up ${forHowLong(input.askedWaitMs)}. Wait that long, or use another provider with --backend, ${again}.`, next: [] };
         return { fix: `${name} is rate-limiting or overloaded. ${input.askedWaitMs ? `The provider asks to wait ${waitInWords(input.askedWaitMs)}. Wait that long` : "Wait a minute"}, ${again}.`, next: [] };
       case "quota":
-        if (input.record !== true && isUsageLimitError(input.message)) return { fix: `The plan of the ${name} account has reached its usage limit. Wait until it resets, or use another provider with --backend, ${again}.`, next: [] };
+        if (input.record !== true && isUsageLimitError(input.message)) return { fix: `The plan of the ${name} account has reached its usage limit. ${input.askedWaitMs ? `It is used up ${forHowLong(input.askedWaitMs)}. Wait that long` : "Wait until it resets"}, or use another ${/ for this model\.$/u.test(input.message.trim()) ? "model with --model" : "provider with --backend"}, ${again}.`, next: [] };
+        if (input.record !== true && input.askedWaitMs) return { fix: `The limit of the ${name} account is used up ${forHowLong(input.askedWaitMs)}. Wait that long, or use another provider with --backend, ${again}.`, next: [] };
+        if (input.record !== true && isAccountLimitError(input.message)) return { fix: `The limit of the ${name} account is used up. Raise it with the provider, or use another provider with --backend, ${again}.`, next: [] };
         return { fix: `The ${name} account is out of credit or quota. Add credit with the provider, ${again}.`, next: [] };
       case "connection-dropped":
         return resume !== undefined
@@ -161,14 +165,14 @@ export function buildOneShotTurnFailure(input: OneShotTurnFailureInput): OneShot
     protocol: "omega-chat-one-shot-turn-failure/v0",
     status: "failed",
     summary: kind === "connection-dropped"
-      ? `${cutAnswerHeadline(input.message)} ${resume !== undefined ? "The part that arrived is saved in the session, and" : "The part that arrived was not saved, and"} chat has exited.`
+      ? `${cutAnswerHeadline(input.message)} ${resume !== undefined ? "The part that arrived is saved in the session, and" : "The part that arrived was not saved, and"} chat has exited.${andThen(note)}`
       : resume !== undefined
-      ? `The message was not answered, and chat has exited. It is saved: after the fix, ${resume} reopens the session.`
+      ? `The message was not answered, and chat has exited. It is saved: after the fix, ${resume} reopens the session.${andThen(note)}`
       : "The message was not answered, and chat has exited.",
     cause: { kind, detail },
     fix: fixes.fix,
     next: [...fixes.next, ...(resume !== undefined ? [resume] : [])],
-    ...(input.sessionId !== undefined && resume !== undefined ? { session: { id: input.sessionId, resume } } : {})
+    ...(input.sessionId !== undefined && resume !== undefined ? { session: { id: input.sessionId, resume, ...(note !== "" ? { note } : {}) } } : {})
   };
 }
 
@@ -176,14 +180,14 @@ export function buildOneShotTurnFailure(input: OneShotTurnFailureInput): OneShot
 export function formatOneShotTurnFailure(failure: OneShotTurnFailure): string {
   if (failure.cause.kind === "connection-dropped") {
     return ["", `  ✗ ${cutAnswerHeadline(failure.cause.detail)}`, `  Cause: ${failure.cause.detail}`, ...(failure.session !== undefined
-      ? [`  The part shown above is saved in session ${failure.session.id}.`] : ["  The message was not saved."]), `  Next: ${failure.fix}`, ""].join("\n");
+      ? [`  The part shown above is saved in session ${failure.session.id}.${andThen(failure.session.note)}`] : ["  The message was not saved."]), `  Next: ${failure.fix}`, ""].join("\n");
   }
   return [
     "",
     `  ✗ The message failed: ${failure.cause.detail}`,
     `  Fix: ${failure.fix}`,
     ...(failure.session !== undefined
-      ? [`  The message is saved in session ${failure.session.id}. After the fix, \`${failure.session.resume}\` reopens it.`]
+      ? [`  The message is saved in session ${failure.session.id}. After the fix, \`${failure.session.resume}\` reopens it.${andThen(failure.session.note)}`]
       : ["  The message was not saved."]),
     ""
   ].join("\n");
@@ -203,16 +207,15 @@ export function oneShotFailureContext(
 ): Omit<OneShotTurnFailureInput, "message"> {
   const backend = requestedChatBackend(args);
   const signIn = accountSignInCommand(args, backend, env);
-  const saved = !sessionRecordId.startsWith("chat-ephemeral-");
-  const flags = (["--backend", "--model"] as const).flatMap((flag) => {
-    const value = valueAfter(args, flag);
-    return value === undefined ? [] : [flag, quotedToCopy(value) ?? (flag === "--model" ? "MODEL" : "BACKEND")];
+  const saved = !hasNoRecord(sessionRecordId);
+  const goOn = goOnCommand({
+    session: sessionId, route: { backend: valueAfter(args, "--backend"), model: valueAfter(args, "--model") }
   });
   return {
     ...(backend !== undefined ? { backend } : {}),
     model: modelOnBackend(args, model),
     ...(signIn !== undefined ? { signIn } : {}),
-    ...(saved ? { sessionId, resume: ["omega chat --session", sessionId, ...flags].join(" ") } : {})
+    ...(saved ? { sessionId, resume: goOn.command, ...(goOn.note !== "" ? { resumeNote: goOn.note } : {}) } : {})
   };
 }
 
@@ -242,7 +245,7 @@ function modelOnBackend(args: readonly string[], model: string): string {
   const slash = model.indexOf("/");
   if (valueAfter(args, "--backend") !== undefined || slash <= 0) return model;
   const entry = chatProviderCatalogEntryForBackend(model.slice(0, slash));
-  return entry === undefined ? model : wholeModelId(entry.vendor ?? entry.backend, model.slice(slash + 1)) ?? model.slice(slash + 1);
+  return entry === undefined ? model : modelIdAfterProvider(entry.vendor ?? entry.backend, model.slice(slash + 1));
 }
 
 import { cutAnswerHeadline } from "./cut-answer.js";
@@ -263,6 +266,7 @@ function errorPage(flat: string): string | undefined {
   return status === undefined ? undefined : `${status} with a web page in place of an answer`;
 }
 
-import { modelRequestRefusal, modelRequestRefusalAdvice } from "./model-request-refusal.js"; import { wholeModelId } from "../providers/typed-model-id.js"; import { vendorReplyMessage } from "../model-network-error.js"; // last, so the documented line numbers above stay right
+import { modelRequestRefusal, modelRequestRefusalAdvice } from "./model-request-refusal.js"; import { modelIdAfterProvider } from "../providers/typed-model-id.js"; import { vendorReplyMessage } from "../model-network-error.js"; // last, so the documented line numbers above stay right
 import { keysForbidden } from "../connect/own-address.js";
-import { quotedToCopy, wordToCopy } from "../copy-line.js";
+import { wordToCopy } from "../copy-line.js"; import { andThen, goOnCommand } from "./go-on-command.js";
+import { hasNoRecord } from "./session-saves.js";

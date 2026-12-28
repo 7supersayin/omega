@@ -20,7 +20,7 @@ import {
   type WorkspaceTuiEventAdapter,
   type WorkspaceTuiConversationStatus
 } from "./workspace-events.js";
-import { launchFlagValue, workspaceLaunchMode, workspaceLaunchTransport } from "../workspace-launch-flags.js";
+import { attachesToWorkspaceServer, launchFlagValue, workspaceLaunchMode, workspaceLaunchTransport } from "../workspace-launch-flags.js";
 
 const C1_TERMINAL_SEQUENCE_PATTERN = /(?:\u0090|\u0098|\u009d|\u009e|\u009f)[\s\S]*?(?:\u0007|\u009c|\u001b\\)|\u009b[0-?]*[ -/]*[@-~]/gu;
 const BIDI_CONTROL_PATTERN = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
@@ -120,23 +120,13 @@ export function resolveWorkspaceTuiControllerSelection(
   env: NodeJS.ProcessEnv = process.env,
   fetchImpl?: typeof fetch
 ): WorkspaceTuiControllerSelection | undefined {
-  const transport = workspaceLaunchTransport(args); // throws on a value or a daemon-only flag nothing would read
-  if (transport === "local") {
-    return undefined;
-  }
+  if (!attachesToWorkspaceServer(args, env)) return undefined; // throws on a value or a daemon-only flag nothing would read
+  const transport = workspaceLaunchTransport(args);
   const daemonTransport = transport === "daemon" || transport === "remote" || transport === "workspace";
   const explicitUrl = valueAfter(args, "--workspace-server") ??
     valueAfter(args, "--workspace-server-url") ??
     (daemonTransport ? valueAfter(args, "--url") ?? valueAfter(args, "--server") ?? valueAfter(args, "--server-url") : undefined);
   const explicitTuiUrl = nonEmpty(env.OMEGA_WORKSPACE_TUI_SERVER_URL);
-  const forceRemote =
-    daemonTransport ||
-    hasFlag(args, "--workspace-remote") ||
-    hasFlag(args, "--managed-agent-tui") ||
-    env.OMEGA_WORKSPACE_TUI === "1";
-  if (explicitUrl === undefined && explicitTuiUrl === undefined && !forceRemote) {
-    return undefined;
-  }
 
   const baseUrl = normalizeServerUrl(
     explicitUrl ??
@@ -2531,10 +2521,6 @@ function workspaceModeFromArgs(args: readonly string[]): WorkspaceTuiMode | unde
 /** `--flag value` or `--flag=value`, the forms the launch check accepts (`workspace-launch-flags.ts`). */
 function valueAfter(args: readonly string[], flag: string): string | undefined {
   return launchFlagValue(args, flag).value;
-}
-
-function hasFlag(args: readonly string[], flag: string): boolean {
-  return args.includes(flag);
 }
 
 function normalizeServerUrl(value: string): string {

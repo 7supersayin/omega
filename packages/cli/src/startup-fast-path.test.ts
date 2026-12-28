@@ -15,7 +15,6 @@ import {
   inspectFastAuthStatus,
   isFastAuthStatusInvocation,
   isFastHelpInvocation,
-  maskSecretPreview,
   redactFastPathText,
   renderFastTopLevelHelp,
   tryRunStartupFastPath
@@ -100,7 +99,7 @@ describe("startup-fast-path (zero-@omega/core helpers)", () => {
     const anthropic = report.vendors.find((v) => v.vendor === "anthropic");
     expect(openai?.configured).toBe(true);
     expect(openai?.source).toBe("store");
-    expect(openai?.preview).toBe(maskSecretPreview(rawSecret));
+    expect(openai?.preview).toBe(`secret(openai-apiKey:…${rawSecret.slice(-4)})`);
     expect(anthropic?.configured).toBe(true);
     expect(anthropic?.source).toBe("env");
 
@@ -301,6 +300,31 @@ describe("startup-fast-path (zero-@omega/core helpers)", () => {
     expect(text).toContain("openai: apiKey (manual) secret(openai-apiKey:…-key)");
     expect(text).not.toContain(rawSecret);
     expect(text).not.toContain(rawGatewayKey);
+  });
+
+  it.each([12, 19, 20, 40])("shows of a stored key of %i characters at most the last four, whichever way it was saved", (length) => {
+    const key = (start: string): string => `${start}bcdEFGhijKLMnopQRStuvWXYz0123456789abcdefghij`.slice(0, length);
+    const [connect, account, signIn] = ["K", "P", "T"].map(key) as [string, string, string];
+    const dir = mkdtempSync(path.join(os.tmpdir(), "omega-fastpath-previews-"));
+    dirs.push(dir);
+    const save = (name: string, doc: unknown): void =>
+      writeFileSync(path.join(dir, name), JSON.stringify(doc), { encoding: "utf8", mode: 0o600 });
+    save("connect.json", { credentials: { openai: { authMode: "apiKey", apiKey: connect } } });
+    save("providers.json", { accounts: [{ id: "one", providerId: "mistral", hint: "wxyz" }], secrets: { one: { kind: "api-key", secret: account } } });
+    save("auth.json", { providers: { groq: { authMethod: "api-key", accessToken: signIn } } });
+    for (const args of [["auth", "status"], ["auth", "status", "--json"]]) {
+      let out = "";
+      tryRunStartupFastPath(args, {
+        stdout: { write(chunk) { out += chunk; return true; } },
+        stderr: { write() { return true; } },
+        env: { OMEGA_HOME: dir }
+      }, { harden: false, execArgv: [] });
+      for (const [vendor, saved] of [["openai", connect], ["mistral", account], ["groq", signIn]] as const) {
+        expect(out).toContain(`secret(${vendor}-apiKey:…${length < 20 ? "" : saved.slice(-4)})`);
+        expect(out).not.toContain(saved.slice(0, 4));
+      }
+      expect(out).not.toContain("wxyz"); // a hint that an older rule saved
+    }
   });
 
   it("redacts credential-shaped spans from text", () => {

@@ -12,11 +12,15 @@ import { ownField, regExpTest } from "../own-fields.js";
  * events on disk and hands them to a detached flusher (detached-flush.ts).
  */
 import { randomUUID } from "node:crypto";
+import { rmSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import os from "node:os";
 import {
+  maySendTelemetry,
   ensureTelemetryInstallId,
   getTelemetryConfigEpoch,
   isCiEnvironment,
+  omegaHomeDirectory,
   resolveTelemetryConfig,
   type ResolvedTelemetryConfig,
   type ResolveTelemetryOptions,
@@ -24,6 +28,8 @@ import {
 import { crashHookContext } from "./crash-hook.js";
 import { buildScrubbedCrashReport, type CrashScrubOptions } from "./crash-scrub.js";
 import {
+  DETACHED_SEND_TIMEOUT_MS,
+  fetchUntil,
   postTelemetryBatch,
   spawnDetachedFlush,
   type SpawnDetachedFlushOptions,
@@ -33,6 +39,8 @@ import {
   loadTelemetryQueue,
   MAX_TELEMETRY_QUEUE_EVENTS,
   removeFromTelemetryQueue,
+  removeQueueCopy,
+  writeQueueCopy,
   type QueuedTelemetryEvent,
 } from "./queue.js";
 import { sanitizeTelemetryProperties, type TelemetryEventName } from "./schema.js";
@@ -40,6 +48,8 @@ import { sanitizeTelemetryProperties, type TelemetryEventName } from "./schema.j
 export const DEFAULT_EXIT_FLUSH_TIMEOUT_MS = 500;
 const AUTO_FLUSH_BATCH_SIZE = 20;
 const AUTO_FLUSH_INTERVAL_MS = 30_000;
+/** After failed sends in a row an open chat skips 0, 1, 3, 7 and then always this many runs of the timer (8 minutes). */
+const MOST_TIMER_RUNS_SKIPPED = 15;
 const MAX_BREADCRUMBS = 10;
 
 export interface TelemetryClientOptions extends ResolveTelemetryOptions {
@@ -133,6 +143,13 @@ export function createTelemetryClient(options: TelemetryClientOptions = {}): Tel
   const breadcrumbs: string[] = [];
   let flushTimer: ReturnType<typeof setInterval> | undefined;
   let flushing = false;
+  /** Events of an open chat that are on their way or wait for the next send. `copy` is a file with the same events. */
+  let unsent: QueuedTelemetryEvent[] = [];
+  let copy: string | undefined;
+  /** Ends the run of the timer that is under way: an exit does not wait for it. */
+  let background: AbortController | undefined;
+  let failedSends = 0;
+  let timerRunsToSkip = 0;
   let cachedConfig: ResolvedTelemetryConfig | undefined;
   let cachedEpoch = -1;
   let cachedInstallId: string | undefined;
@@ -183,7 +200,9 @@ export function createTelemetryClient(options: TelemetryClientOptions = {}): Tel
   const ensureTimer = (): void => {
     if (flushTimer !== undefined) return;
     flushTimer = setInterval(() => {
-      void flush({ timeoutMs: DEFAULT_EXIT_FLUSH_TIMEOUT_MS });
+      const isDue = timerRunsToSkip === 0;
+      if (!isDue) timerRunsToSkip -= 1;
+      sendInBackground(isDue);
     }, AUTO_FLUSH_INTERVAL_MS);
     if (typeof flushTimer.unref === "function") {
       flushTimer.unref();
@@ -226,9 +245,8 @@ export function createTelemetryClient(options: TelemetryClientOptions = {}): Tel
     const item = enqueueItem(event, properties);
     if (item === undefined) return;
     ensureTimer();
-    if (buffer.length >= AUTO_FLUSH_BATCH_SIZE) {
-      void flush({ timeoutMs: DEFAULT_EXIT_FLUSH_TIMEOUT_MS });
-    }
+    // After a failed send only the timer tries again.
+    if (buffer.length >= AUTO_FLUSH_BATCH_SIZE) sendInBackground(failedSends === 0);
   };
 
   const captureCrash = (
@@ -259,6 +277,69 @@ export function createTelemetryClient(options: TelemetryClientOptions = {}): Tel
     ensureTimer();
   };
 
+  /** Whether a place is there. The settings are read at once, as everywhere: ask here first, where nothing waits for the drive. */
+  const answers = (place: string): Promise<boolean> => stat(place).then(() => true, () => false);
+
+  /**
+   * One run while the program goes on. It asks the disk only in ways that hold nothing up: a drive that does not answer
+   * costs events and never the chat. The events are sent from memory, with the flusher's time and not that of an exit, so a
+   * slow line answers within it. Until they have arrived, a copy on disk outlives a chat that is killed. Each event keeps
+   * its uuid, so one that arrived although its answer was lost counts once. True unless a send failed.
+   */
+  const sendOnce = async (isDue: boolean, stop: AbortSignal): Promise<boolean> => {
+    const isCopyThere = await answers(copy ?? omegaHomeDirectory(env));
+    if (stop.aborted) return true;
+    if (copy !== undefined && !isCopyThere) unsent = []; // another process sends them now, or has deleted them
+    cachedConfig = undefined; // telemetry may have been turned off since the events were kept
+    const cfg = currentConfig();
+    const isOn = cfg.enabled && cfg.apiKey !== "";
+    if (isOn && !maySendTelemetry(cfg)) return true; // the events wait in memory until the person has been told
+    const hasNew = isOn && buffer.length > 0;
+    unsent = isOn ? [...unsent, ...buffer].slice(-MAX_TELEMETRY_QUEUE_EVENTS) : [];
+    buffer = [];
+    const events = unsent;
+    const renewCopy = async (): Promise<void> => {
+      const newCopy = await writeQueueCopy(events, env);
+      if (newCopy === undefined) return;
+      const old = stop.aborted ? newCopy : copy; // an exit has written these events to the disk queue
+      if (!stop.aborted) copy = newCopy;
+      await removeQueueCopy(old);
+    };
+    const [isSent] = await Promise.all([
+      isDue && events.length > 0
+        ? postTelemetryBatch(cfg, events, DETACHED_SEND_TIMEOUT_MS, fetchUntil(stop, fetchImpl))
+        : undefined,
+      hasNew ? renewCopy() : undefined,
+    ]);
+    if (isSent !== true) await answers(omegaHomeDirectory(env));
+    if (stop.aborted) return true;
+    cachedConfig = undefined;
+    if (isSent !== true && currentConfig().enabled) return isSent === undefined;
+    const old = copy;
+    copy = undefined;
+    unsent = [];
+    await removeQueueCopy(old); // last: what follows a wait may belong to a later run
+    return true;
+  };
+
+  const sendInBackground = (isDue: boolean): void => {
+    if (background !== undefined || typeof fetchImpl !== "function") return;
+    if (buffer.length === 0 && unsent.length === 0) return;
+    const run = new AbortController();
+    background = run;
+    void sendOnce(isDue, run.signal)
+      .catch(() => false)
+      .then((isSent) => {
+        if (run.signal.aborted) return;
+        background = undefined;
+        run.abort(); // the body of the reply is not read: left open, it would hold the exit
+        if (!isDue) return;
+        failedSends = isSent ? 0 : failedSends + 1;
+        const pause = 2 ** (failedSends - 1) - 1;
+        timerRunsToSkip = isSent ? 0 : Math.min(pause, MOST_TIMER_RUNS_SKIPPED);
+      });
+  };
+
   const flush = async (flushOpts?: { readonly timeoutMs?: number }): Promise<boolean> => {
     cachedConfig = undefined; // telemetry may have been turned off since the events were kept
     const cfg = currentConfig();
@@ -272,7 +353,7 @@ export function createTelemetryClient(options: TelemetryClientOptions = {}): Tel
       buffer = [];
       return false;
     }
-    if (flushing) return false;
+    if (flushing || !maySendTelemetry(cfg)) return false;
     flushing = true;
     const toSend = buffer;
     buffer = [];
@@ -293,24 +374,34 @@ export function createTelemetryClient(options: TelemetryClientOptions = {}): Tel
   };
 
   const flushDetached = async (): Promise<boolean> => {
+    background?.abort(); // what it was sending is still in `unsent`
+    background = undefined;
+    const mine = [...unsent, ...buffer];
+    unsent = [];
+    buffer = [];
     cachedConfig = undefined;
     const cfg = currentConfig();
-    if (!cfg.enabled || !cfg.apiKey) {
-      buffer = [];
-      return false;
+    const isOn = maySendTelemetry(cfg);
+    // Before any wait: after an uncaught error the process ends right after this call.
+    if (isOn) appendToTelemetryQueue(mine, env, now());
+    try {
+      if (copy !== undefined) rmSync(copy, { force: true });
+    } catch {
+      // It stays, and a flusher finds each event twice under one id.
     }
+    copy = undefined;
+    if (!isOn) return false;
     // As a container's main process (pid 1, or the child of an init such as tini) or a service under systemd,
     // this exit takes the whole process tree down, the detached flusher with it: send here, bounded, instead,
     // with the offline queue (crash reports, earlier failed sends) included.
     const ids = options.processIds ?? { pid: process.pid, ppid: process.ppid };
     if (ids.pid === 1 || ids.ppid === 1) {
-      appendToTelemetryQueue(buffer, env, now());
-      buffer = loadTelemetryQueue(env, now());
+      const onDisk = loadTelemetryQueue(env, now());
+      const saved = new Set(onDisk.map(({ uuid }) => uuid));
+      buffer = [...onDisk, ...mine.filter(({ uuid }) => !saved.has(uuid))]; // not on disk: a home that cannot be written to
       await flush({ timeoutMs: DEFAULT_EXIT_FLUSH_TIMEOUT_MS });
       return false;
     }
-    appendToTelemetryQueue(buffer, env, now());
-    buffer = [];
     return await (options.spawnDetachedFlush ?? spawnDetachedFlush)({ env, nowMs: now() });
   };
 

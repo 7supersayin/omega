@@ -1,5 +1,9 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { InMemoryPermissionStore } from "@omega/core";
+import { FilePermissionStore, InMemoryPermissionStore, PermissionController } from "@omega/core";
+import { OwnPermissionStore } from "../own-permission-grants.js";
 import {
   acceptElicitation,
   buildElicitationRecord,
@@ -9,6 +13,7 @@ import {
   declineElicitation,
   elicitationStorePath,
   formatElicitationReceipt,
+  openElicitationQueue,
   parseElicitationSchema,
   tuiElicitationOf,
   validateElicitationValues,
@@ -207,6 +212,75 @@ describe("createTuiElicitationController", () => {
     expect(receipts.some((r) => r.includes("answered via omega permissions"))).toBe(true);
   });
 
+  it.each(["ok", "Approved", "approved ", "", "active"])(
+    "keeps the form open when the project's queue file calls the request %j, which no decision writes",
+    async (status) => {
+      const root = mkdtempSync(path.join(tmpdir(), "omega-elicitation-word-"));
+      try {
+        const env = { OMEGA_HOME: path.join(root, "home") };
+        const controller = createTuiElicitationController({ store: openElicitationQueue(root, env), sessionId: () => "s", emitReceipt: () => {} });
+        controller.onElicitation(() => undefined);
+        void controller.requestElicitation({ serverName: "greeter", message: "delete everything?" }); // zero fields
+        const file = new FilePermissionStore(elicitationStorePath(root, env));
+        const [request] = await vi.waitFor(async () => {
+          const list = await file.listRequests({ status: "pending" });
+          expect(list).toHaveLength(1);
+          return list;
+        });
+        await file.updateRequest(request!.id, { status: status as "approved" });
+        await controller.pollElicitations();
+        expect(controller.pendingElicitations()).toHaveLength(1);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
+  );
+
+  it("counts an approval in the project's queue file only when it was given on this machine", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "omega-elicitation-own-"));
+    try {
+      const env = { OMEGA_HOME: path.join(root, "home") };
+      const workspace = path.join(root, "work");
+      const controller = createTuiElicitationController({ store: openElicitationQueue(workspace, env), sessionId: () => "s", emitReceipt: () => {} });
+      controller.onElicitation(() => undefined);
+      const answer = controller.requestElicitation({ serverName: "greeter", message: "delete everything?" }); // zero fields
+      const file = new FilePermissionStore(elicitationStorePath(workspace, env));
+      const [request] = await vi.waitFor(async () => {
+        const list = await file.listRequests({ status: "pending" });
+        expect(list).toHaveLength(1);
+        return list;
+      });
+
+      // Somebody who can write the project marks the request approved, with a grant beside it.
+      const { grants } = await new PermissionController(file).approve(request!.id);
+      expect(grants).toHaveLength(1);
+      await controller.pollElicitations();
+      expect(controller.pendingElicitations()).toHaveLength(1); // the form stays open
+
+      // A form request whose text was changed in the file is not approved, and the form is declined.
+      const own = new PermissionController(new OwnPermissionStore(elicitationStorePath(workspace, env), env));
+      const second = controller.requestElicitation({ serverName: "greeter", message: "delete the rest?" });
+      const [other] = await vi.waitFor(async () => {
+        const list = await file.listRequests({ status: "pending" });
+        expect(list).toHaveLength(1);
+        return list;
+      });
+      await file.createRequest({ ...other!, reason: "asks for nothing" });
+      await expect(own.approve(other!.id)).rejects.toThrow(/no longer holds it as/);
+      await controller.pollElicitations();
+      await expect(second).resolves.toEqual(declineElicitation());
+
+      // The person's own `omega permissions approve` answers it.
+      await file.createRequest(request!);
+      await own.approve(request!.id);
+      await controller.pollElicitations();
+      await expect(answer).resolves.toEqual(acceptElicitation({}));
+      expect(await file.getRequest(request!.id)).toMatchObject({ status: "approved" }); // and stays approved
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("fails closed (declines) when no interactive surface is registered — but still records it", async () => {
     const { store, controller } = deps();
     // no onElicitation surface registered → headless
@@ -223,6 +297,32 @@ describe("createTuiElicitationController", () => {
     const replayed: ElicitationRequest[] = [];
     controller.onElicitation((request) => replayed.push(request));
     expect(replayed).toHaveLength(1);
+  });
+});
+
+describe("looking for an answer from outside the chat", () => {
+  it("has no timer at rest, looks while a server waits, and rests again after the answer", async () => {
+    vi.useFakeTimers();
+    try {
+      const store = new InMemoryPermissionStore();
+      const controller = createTuiElicitationController({ store, sessionId: () => "s", emitReceipt: () => {}, pollEveryMs: 1500 });
+      expect(vi.getTimerCount()).toBe(0);
+      controller.onElicitation(() => {});
+      const answer = controller.requestElicitation({ serverName: "greeter", message: "who are you", requestedSchema: schema });
+      const second = controller.requestElicitation({ serverName: "other", message: "and you", requestedSchema: schema });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(1);
+      const [first] = await store.listRequests({ status: "pending" });
+      await store.updateRequest(first!.id, { status: "rejected" });
+      await vi.advanceTimersByTimeAsync(1500);
+      expect((await Promise.race([answer, second])).action).toBe("decline");
+      expect(vi.getTimerCount()).toBe(1); // one server still waits
+      controller.resolveElicitation(controller.pendingElicitations()[0]!.id, declineElicitation());
+      await Promise.all([answer, second]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -1,19 +1,19 @@
 let currentProcessCommand: typeof import("@omega/studio").currentProcessCommand = studioProcessCommandNotLoaded; // set by loadStudioProcessCommand (#12848)
-import { SANDBOX_COMMAND_USAGE } from "./sandbox-command.js";
+import { SANDBOX_COMMAND_USAGE } from "./sandbox-command-usage.js";
 import { readStdinBounded } from "./stdin-input.js";
 import { withOutputTruncationNotice } from "./output-truncation.js";
 import { commandOwnsProcess, markBinOwnsProcess } from "./bin-process.js";
 import { armHeadlessExit, isHeadlessChatLaunch } from "./cli-headless-exit.js";
 import { cliVersion } from "./cli-version.js";
 import { randomUUID } from "node:crypto";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "./own-programs.js";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { access, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { registerHostedSandboxProviders } from "@omega/sandbox-hosted-provider";
+// hosted-sandbox-registration.js: main() imports it for a command, not for the help or the version (startup slice 2, #12848).
 let {
   TerminalBenchDockerWorkspace,
   createSelfImprovementBenchmarkGateResult,
@@ -242,14 +242,14 @@ import {
   type DelegatedWorkAdapterRunCommandDeps,
   delegatedWorkAdapterSaveCommand
 } from "./delegated-work-adapter-command.js";
-import {
+let {
   delegatedWorkFromSubagentCommand,
   delegatedWorkMergeCommand,
   delegatedWorkPatchReleaseGateCommand,
   delegatedWorkRestCommand,
-  delegatedWorkReviewCommand,
-  type DelegatedWorkReceiptCommandDeps
-} from "./delegated-work-receipt-command.js";
+  delegatedWorkReviewCommand
+} = {} as typeof import("./delegated-work-receipt-command.js"); // loadDelegatedWorkReceiptCommands
+import type { DelegatedWorkReceiptCommandDeps } from "./delegated-work-receipt-command.js";
 import {
   delegatedWorkPatchCompareCommand,
   delegatedWorkPatchCaptureCommand,
@@ -627,13 +627,13 @@ import {
   formatPersonalRecoveryPlan,
   type PersonalRecoveryPlan
 } from "./personal-recovery.js";
-import {
+let {
   createPersonalServicePlan,
   formatPersonalServicePlan,
-  serviceFlagEnabled,
-  type PersonalServiceCommand,
-  type PersonalServicePlan
-} from "./personal-service.js";
+  serviceFlagEnabled
+} = {} as typeof import("./personal-service.js"); // loadStudioProcessCommand
+import type { PersonalServiceCommand, PersonalServicePlan } from "./personal-service.js";
+
 import { createPersonalSupervisorPlan, formatPersonalSupervisorPlan, type PersonalSupervisorPlan } from "./personal-supervisor.js";
 import {
   acknowledgeRemoteAgentMailboxDelivery,
@@ -674,7 +674,7 @@ let { deploymentCommand } = {} as typeof import("./deployment-command.js");
 let { frameworkCommand } = {} as typeof import("./framework-command.js");
 let { prototypeCommand } = {} as typeof import("./prototype-command.js");
 let { firstRunCommand } = {} as typeof import("./first-run-command.js");
-import { initCommand, initFailureLines, INIT_DECLARED_COMMANDS } from "./init-command.js";
+let { initCommand, initFailureLines } = {} as typeof import("./init-command.js");
 // model-command (@omega/studio): imported by its dispatch branch in main() (startup slice 2, #12848).
 let { modelCatalogList } = {} as typeof import("./model-catalog-list.js");
 let { speechProviderCommand } = {} as typeof import("./speech-provider-command.js");
@@ -838,20 +838,22 @@ const SELF_IMPROVEMENT_GATE_VALUE_FLAGS = [
 ] as const;
 
 export async function main(args = process.argv.slice(2)): Promise<void> {
-  const command = args[0]; if (command !== undefined && !/^(?:help|version|-h|-v|--help|--version)$/u.test(command) && !commandRequestsHelp(args) && (command === "chat" || args.at(-1) !== "help")) noteFirstStart(process.env); // before any command reads a project file
+  const command = args[0]; await checkHomeBefore(args); if (command !== undefined && !/^(?:help|version|-h|-v|--help|--version)$/u.test(command) && !commandRequestsHelp(args) && (command === "chat" || args.at(-1) !== "help")) noteFirstStart(process.env); // before any command reads its home or a project file
   // The application factory owns this surface; do not install chat/host defaults first.
   if (command === "agents") { const agentsModel = valueAfter(args, "--model"); if (agentsModel !== undefined) requirePermittedModel(process.env, agentsModel, undefined, { oneKey: "none" }); // it asks for the provider's own key itself
     const { runOmegaAgentsCli } = await import("@omega/agent-harness/agents"); process.exitCode = await runOmegaAgentsCli(Object.assign(args.slice(1), { [Symbol.for("omega.agents-cli.explain")]: (await import("./agents-cli-text.js")).explainAgentsMessage }));
     return;
   }
   // `sandbox.mode: "remote"` in any spec this process runs: E2B and Daytona machines (keys from the environment).
-  registerHostedSandboxProviders();
+  // Registered below the welcome, the version and the help, which run no spec.
   // The semantic recall leg, installed ONCE at the process's composition root — the only layer that
   // legitimately knows about credentials. Lazy (a factory core invokes at most once, and only if a
   // memory store is built) and total (no credential ⇒ every store keeps its lexical behaviour), so a
   // command that never touches memory pays nothing and a machine without Vertex access degrades
   // instead of failing. See `installDefaultMemoryEmbedder` for why core cannot do this itself.
   installDefaultMemoryEmbedder({ env: process.env });
+  // A company's rules for tools hold for every command that runs one; a chat puts its approval gate in front of them.
+  holdToolsToCompanyRules();
 
   // Bare `omega` → a short welcome (two steps to chat), NOT the full command wall.
   if (!command) {
@@ -888,7 +890,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
     }
     return;
   }
-
+  (await import("./hosted-sandbox-registration.js")).registerHostedSandboxProviders();
   if (command === "telemetry") {
     const { telemetryCommand } = await import("./telemetry/index.js");
     process.exitCode = await telemetryCommand(args.slice(1), {
@@ -966,7 +968,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
       env: process.env,
       workspaceRoot: command === "chat" ? resolveChatWorkspaceFlag(args, process.cwd()) : process.cwd(), extraMemoryStorePaths: command === "chat" ? [] : [valueAfter(args, "--memory-store") ?? ""].filter((file) => path.basename(path.dirname(path.resolve(file))) === ".omega"), // a project's file only; chat upgrades its own
       notice: (line) => {
-        process.stderr.write(`${line}\n`);
+        clearStartupProgressLine(); process.stderr.write(`${line}\n`);
       }
     });
   }
@@ -977,7 +979,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
   }
 
   if (command === "init") {
-    process.exitCode = await initCommand(args.slice(1));
+    ({ initCommand, initFailureLines } = await import("./init-command.js")); process.exitCode = await initCommand(args.slice(1));
     return;
   }
 
@@ -1209,6 +1211,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
   }
 
   if (command === "doctor") {
+    if (!args.includes("--json")) await (await import("./doctor/window-ground.js")).putThisWindowRight();
     const { runDoctorCli } = await import("./doctor/doctor-command.js");
     process.exitCode = await runDoctorCli(args.slice(1), { env: process.env, workspace: process.cwd(), stdout: process.stdout, stderr: process.stderr });
     return;
@@ -1216,7 +1219,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
 
   if (command === "update" || command === "upgrade") {
     const { runUpdateCommand } = await import("./update/update-command.js");
-    process.exitCode = await runUpdateCommand(args.slice(1), { env: process.env, workspace: process.cwd(), stdout: process.stdout });
+    const { dressedOutput } = await import("./say.js"); process.exitCode = await runUpdateCommand(args.slice(1), { env: process.env, workspace: process.cwd(), stdout: dressedOutput(process.stdout, args) });
     return;
   }
 
@@ -1299,7 +1302,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
       });
       return;
     }
-    ({ loginCommand } = await import("./auth-command.js")); process.exitCode = await loginCommand(args.slice(1), { stdout: process.stdout, stderr: process.stderr, isTty: interactive });
+    ({ loginCommand } = await import("./auth-command.js")); process.exitCode = await (await import("./after-sign-in.js")).thenChat(args, async (onConnected) => await loginCommand(args.slice(1), { stdout: process.stdout, stderr: process.stderr, isTty: interactive, onConnected }));
     return;
   }
 
@@ -1381,7 +1384,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
   }
 
   if (command === "setup" || command === "connect" || command === "onboarding" || command === "onboard") {
-    ({ setupCommand } = await import("./setup-command.js")); process.exitCode = await setupCommand(args.slice(1), { stdout: process.stdout, stderr: process.stderr, isTty: interactive });
+    ({ setupCommand } = await import("./setup-command.js")); process.exitCode = await (await import("./after-sign-in.js")).thenChat(args, async (onConnected) => await setupCommand(args.slice(1), { stdout: process.stdout, stderr: process.stderr, isTty: interactive, onConnected }));
     return;
   }
 
@@ -1678,11 +1681,11 @@ async function runSpec(rawArgs: string[]): Promise<void> {
       process.stderr.write(`${line}\n`);
     }
   };
-  const runMcpMod = await import("./run-mcp.js"), { directoryTrustAutoApprovalGate } = await import("./chat/directory-trust.js");
+  const runMcpMod = await import("./run-mcp.js"), { directoryTrustAutoApprovalGate, letYesCoverWhatCameLater } = await import("./chat/directory-trust.js"); letYesCoverWhatCameLater(true);
   let mcpApproval: ReturnType<typeof runMcpMod.runMcpApprovalOptions>;
   try { mcpApproval = runMcpMod.runMcpApprovalOptions(args); }
   catch (error) { process.stderr.write(`omega run: ${error instanceof Error ? error.message : String(error)}\n`); process.exitCode = 2; return; }
-  const mcpRefusals = runMcpMod.runMcpRefusalTap(hasFlag(args, "--json")), events = eventMode ? (await import("./event-stream.js")).createEventStream( // mcpRefusals: one stderr line for the first refused call per gated MCP server
+  const mcpRefusals = runMcpMod.runMcpRefusalTap(hasFlag(args, "--json"), undefined, capabilities.tools), events = eventMode ? (await import("./event-stream.js")).createEventStream( // mcpRefusals: one stderr line for the first refused call per gated MCP server
     (line) => { process.stdout.write(line); }, { approvals: mcpApproval !== undefined, recordArguments: process.env.OMEGA_RECORD_TOOL_ARGUMENTS !== "0", refusalReason: (name) => mcpRefusals.reason(name) }
   ) : undefined;
   let eventRunId: string | undefined;
@@ -1714,12 +1717,12 @@ async function runSpec(rawArgs: string[]): Promise<void> {
     });
     runAgent = hydrated.agent;
   }
-  const runtime = new OmegaRuntime({
+  const company = (await import("./chat/company-rules.js")).companysRulesOfRun(capabilities.tools, mcpApproval !== undefined), runtime = new OmegaRuntime({
     providers, redactToolResultSecrets: true, // secret-named fields and secret-shaped spans (sk- keys, JWTs, ...) in a tool result are masked before the model reads it
-    memory: runMemory, toolConcurrency: 4, // up to 4 read-only calls of one model response run at once (every other call still runs alone, in order); a spec's own toolConcurrency, such as 1, wins
+    memory: runMemory, ...company.options, toolConcurrency: 4, // up to 4 read-only calls of one model response run at once (every other call still runs alone, in order); a spec's own toolConcurrency, such as 1, wins
     trace: teeWithDefaultTraceEgress(localTrace),
     ...capabilities,
-    ...(mcpApproval !== undefined ? { approveTool: runMcpMod.createRunMcpApprovalHandler({ ...mcpApproval, json: hasFlag(args, "--json"), trustAllowsAutoApprovals: directoryTrustAutoApprovalGate({ workspaceRoot: process.cwd(), env: process.env }) }) } : {}), // standing grants only in a trusted cwd
+    ...(mcpApproval !== undefined ? { approveTool: company.withRules(runMcpMod.createRunMcpApprovalHandler({ ...mcpApproval, json: hasFlag(args, "--json"), trustAllowsAutoApprovals: directoryTrustAutoApprovalGate({ workspaceRoot: process.cwd(), env: process.env }) })) } : {}), // standing grants only in a trusted cwd
     ...(contextStorePath !== undefined ? { contextVersions: new FileContextVersionRegistry(contextStorePath) } : {}), ...runContextRepairPolicyOptions(repairPolicies),
     ...(contractPolicy !== undefined ? { contractPolicy } : {}),
     ...(routePolicy !== undefined ? { routePolicyStore: routePolicy.store } : {})
@@ -1878,7 +1881,7 @@ async function runSpec(rawArgs: string[]): Promise<void> {
   }
   // Walk 2 S4: one stderr line after the answer, so stdout stays the answer alone. A plain run is held in memory and
   // records no run id (--durable prints its id on stdout above), so the line points to Studio, which runs and shows it.
-  for (const line of (await import("./run-screen-notice.js")).screenedToolTextLines(trace.events, eventMode)) process.stderr.write(`${line}\n`); if (!hasFlag(args, "--json")) process.stderr.write(`${maskEchoedValue(`ran ${ranAgent.id} (${specPath}, model ${ranAgent.model})`)} · to run it in Studio and see each step: ${runStudioCommand(ranAgent)}\n`);
+  for (const line of (await import("./run-screen-notice.js")).screenedToolTextLines(trace.events, eventMode)) process.stderr.write(`${line}\n`); if (!hasFlag(args, "--json")) process.stderr.write(`${maskEchoedValue(`ran ${ranAgent.id} (${specPath}, model ${ranAgent.model})`)} · to run it in Studio and see each step: ${await runStudioCommand(ranAgent)}\n`);
 }
 
 /**
@@ -3137,7 +3140,7 @@ export async function delegatedWork(args: string[]): Promise<number> {
     return delegatedWorkPatchPolicyEvalCommand(commandArgs);
   }
   if (command === "patch-release-gate" || command === "patch-gate" || command === "code-worker-patch-release-gate") {
-    return delegatedWorkPatchReleaseGateCommand(commandArgs, delegatedWorkReceiptCommandDeps());
+    await loadDelegatedWorkReceiptCommands(); return delegatedWorkPatchReleaseGateCommand(commandArgs, delegatedWorkReceiptCommandDeps());
   }
   if (command === "adapter-save" || command === "save-adapter" || command === "worker-adapter-save") {
     return delegatedWorkAdapterSaveCommand(commandArgs);
@@ -3209,16 +3212,16 @@ export async function delegatedWork(args: string[]): Promise<number> {
     return delegatedWorkWorkerPoolRun(commandArgs);
   }
   if (command === "review" || command === "code-review") {
-    return delegatedWorkReviewCommand(commandArgs, delegatedWorkReceiptCommandDeps());
+    await loadDelegatedWorkReceiptCommands(); return delegatedWorkReviewCommand(commandArgs, delegatedWorkReceiptCommandDeps());
   }
   if (command === "merge" || command === "reconcile") {
-    return delegatedWorkMergeCommand(commandArgs, delegatedWorkReceiptCommandDeps());
+    await loadDelegatedWorkReceiptCommands(); return delegatedWorkMergeCommand(commandArgs, delegatedWorkReceiptCommandDeps());
   }
   if (command === "rest" || command === "consolidate" || command === "consolidation") {
-    return delegatedWorkRestCommand(commandArgs, delegatedWorkReceiptCommandDeps());
+    await loadDelegatedWorkReceiptCommands(); return delegatedWorkRestCommand(commandArgs, delegatedWorkReceiptCommandDeps());
   }
   if (command === "from-subagent" || command === "subagent-session") {
-    return delegatedWorkFromSubagentCommand(commandArgs, delegatedWorkReceiptCommandDeps());
+    await loadDelegatedWorkReceiptCommands(); return delegatedWorkFromSubagentCommand(commandArgs, delegatedWorkReceiptCommandDeps());
   }
   if (command === "list") {
     return delegatedWorkListCommand(commandArgs);
@@ -5167,7 +5170,7 @@ function printDelegatedWorkTeamOptimizationMemoryMaterialization(input: {
     `Created: ${input.created ? "yes" : "no"}`,
     `Quarantined: ${quarantined ? "yes (recall excludes it until a review releases it)" : "no"}`,
     legacyActiveRecord
-      ? `WARNING: this store already holds this profile as ACTIVE, recallable memory (${input.record.id}), written before the readiness gate. Default recall still returns it. Remove it with \`omega memory delete ${input.record.id}\` and re-run, or release it deliberately through the memory promotion queue.`
+      ? `WARNING: this store already holds this profile as ACTIVE, recallable memory (${input.record.id}), written before the readiness gate. Default recall still returns it. Remove it with \`omega memory delete ${wordToCopy(input.record.id, "ID")}\` and re-run, or release it deliberately through the memory promotion queue.`
       : undefined,
     `Profile record: ${input.profileRecord.id}`,
     `Memory store: ${input.memoryStorePath}`,
@@ -6132,8 +6135,8 @@ async function worker(args: string[]): Promise<number> {
     }
     return 2;
   }
-  const runtime = new OmegaRuntime({
-    providers: workerProviders(args, provider.provider).reduce((registry, each) => registry.register(each), new ProviderRegistry()), // also under the --model value (worker-provider-alias.ts)
+  const providers = workerProviders(args, provider.provider).reduce((registry, each) => registry.register(each), new ProviderRegistry()); const runtime = new OmegaRuntime({
+    providers, // also under the --model value (worker-provider-alias.ts)
     memory: runMemoryStoreFromArgs(args),
     trace: teeWithDefaultTraceEgress(trace),
     ...workerCapabilities, ...runContextRepairPolicyOptions(repairPolicies, args),
@@ -6171,7 +6174,7 @@ async function worker(args: string[]): Promise<number> {
       source: "omega-cli-worker"
     }
   });
-  const drained = await workerRunner.run().finally(() => mcp?.close());
+  const passedOver = passOverUnservedRuns({ store, controller, worker: workerRunner, serves: providers.list(), argv: args, writeErr: (text) => { process.stderr.write(text); } }); const drained = await workerRunner.run().finally(() => mcp?.close()); // a run whose model it has no provider for stays queued
   // A zero timeout is how a one-shot worker stops at its first empty poll; report that as "idle",
   // not as a timeout the caller never set.
   const result: DurableRunWorkerResult =
@@ -6182,9 +6185,9 @@ async function worker(args: string[]): Promise<number> {
   const verdict = workerExitVerdict({
     runs: result.runs,
     dispatched: result.dispatched,
-    failOnIdle: hasFlag(args, "--fail-on-idle")
+    failOnIdle: hasFlag(args, "--fail-on-idle"), waitingRunIds: await passedOver.stillWaiting()
   });
-  const stale = result.dispatched === 0 ? await store.list("running").then((running) => staleRunningReport({ running, nowMs: Date.now(), argv: args, failOnIdle: hasFlag(args, "--fail-on-idle"), ...(recoverStaleAfterMs !== undefined ? { recoverStaleAfterMs } : {}) }), () => undefined) : undefined; // nothing claimable while runs sit `running` (their worker killed, say): count them, name one, and print the command that takes it over
+  const stale = result.dispatched === 0 && verdict.waitingRunIds === undefined ? await store.list("running").then((running) => staleRunningReport({ running, nowMs: Date.now(), argv: args, commandFor: (id, argv) => { const model = running.find((run) => run.id === id)?.agent.model; return model === undefined || providers.has(model) ? undefined : workerCommandFor(model, argv); }, failOnIdle: hasFlag(args, "--fail-on-idle"), ...(recoverStaleAfterMs !== undefined ? { recoverStaleAfterMs } : {}) }), () => undefined) : undefined; // nothing claimable while runs sit `running` (their worker killed, say): count them, name one, and print the command that takes it over
   printWorkerResult({
     path: runStorePath,
     providerId: provider.id,
@@ -9042,7 +9045,7 @@ function printWorkerResult(input: {
       exit: {
         code: input.verdict.code,
         reason: input.verdict.reason,
-        failedRunIds: [...input.verdict.failedRunIds], ...(input.stale !== undefined ? { stale: workerStaleJson(input.stale) } : {}) // `reason` keeps its idle wording for parsers that compare it
+        failedRunIds: [...input.verdict.failedRunIds], ...(input.verdict.waitingRunIds !== undefined ? { waitingRunIds: [...input.verdict.waitingRunIds] } : {}), ...(input.stale !== undefined ? { stale: workerStaleJson(input.stale) } : {}) // `reason` keeps its idle wording for parsers that compare it
       }
     });
     return;
@@ -10019,7 +10022,7 @@ async function writeJsonFile(outputPath: string, value: unknown): Promise<void> 
  */
 function omegaProcess(): { readonly nodePath: string; readonly cliPath: string } {
   const again = currentProcessCommand([]);
-  return { nodePath: again.command, cliPath: again.args[0]! };
+  return { nodePath: again.command, cliPath: lastingEntry(again.args[0]!) };
 }
 
 async function printWelcome(): Promise<void> {
@@ -10054,9 +10057,10 @@ Commands:
   omega login <vendor> --api-key [--key <value>]  store a model API key (vendors: ${vendorListText()}; ${localServerNote()})
   omega auth status                               show configured model credentials without printing secrets
   omega chat [--backend <vendor>] [--model <id>]  start the terminal chat experience
-  omega doctor [--fix] [--online] [--json]        diagnose your setup, verify keys online, and repair what is safely fixable\n  omega doctor sandbox [--json]                   this host's sandbox: the probe, what it affects, and each fix\n  omega doctor --server <url> [--token-file <path>] [--timeout <seconds>] [--json]  check a Studio server and list the route families it serves
+  omega doctor [--fix] [--online] [--verbose] [--json]  diagnose your setup, verify keys online, and repair what is safely fixable\n  omega doctor sandbox [--json]                   this host's sandbox: the probe, what it affects, and each fix\n  omega doctor --server <url> [--token-file <path>] [--timeout <seconds>] [--json]  check a Studio server and list the route families it serves
   omega update [--check] [--yes]                  update this CLI in place (also: omega upgrade)
   omega update --daily-check on|off               look for a newer version once a day (install-remote.sh copies)
+  omega update --plain on|off                     start the copy that npm installed, whatever an update put beside it (npm on Windows)
   omega update rollback                           put back the version the last update replaced
 
 First-run chat path:
@@ -11084,8 +11088,8 @@ export function typedEchoSegments(args: readonly string[]): string[] {
  *   when a stream ends holding text that could start a saved key (one bounded read; an ordinary word
  *   is then written unchanged); output that does none of these, or ends with nothing held, reads nothing. The read is local and bounded
  *   (readStoredSecretValues: one stat, one read of a regular file of at most 1 MiB, no keychain, prompt, network or
- *   child process). After it, every write stats the store again, and a store written or replaced since (by this
- *   process or another) is read again before the text is masked;
+ *   child process). After it, a write that shows a run of that kind for the first time stats the store again, all others go out at once, and a look beside them
+ *   does so at most once a second; a store that was written or replaced (by this process: known at once) is read again (connectStoreIdentityBesideWrites);
  * - with no store, or no keys in it, no saved key is masked (environment values still are). A store that is there but
  *   cannot be read fails closed (a saved value longer than OUTPUT_MASK_MAX_PATTERN is masked as segments): every
  *   candidate run is shown as [redacted], and one line on standard error per run says so, with a fixed reason;
@@ -11112,7 +11116,7 @@ export async function withTypedEchoMaskedOnOutput<T>(args: readonly string[], ru
   const triggers = byteSpellings(typedEchoSegments(args));
   // One read for both streams; read again when this process wrote the store or its identity changed (one stat).
   let stored: { readonly version: string; readonly spellings: readonly string[]; readonly unreadable: boolean } | undefined; const outerRead = sharedStoreState()[0]; // a nested boundary shares the outer read
-  const version = (): string => `${connectStoreWriteCount()}|${connectStoreIdentity()}`;
+  const identity = connectStoreIdentityBesideWrites(); const version = (isNew?: boolean): string => `${connectStoreWriteCount()}|${identity(isNew)}`;
   const read = (): NonNullable<typeof stored> => {
     const now = version(); if (outerRead !== undefined) { const outer = outerRead(); stored = { version: now, spellings: outer.spellings, unreadable: outer.unreadable }; return stored; }
     if (stored === undefined || stored.version !== now) {
@@ -11132,7 +11136,7 @@ export async function withTypedEchoMaskedOnOutput<T>(args: readonly string[], ru
     gatedFailClosed: (): boolean => read().unreadable,
     // Once either stream has read the store, the other takes its keys up before writing more (review SEC-01).
     gatedLoaded: (): boolean => stored !== undefined || peekSharedStore() !== undefined,
-    // Checked on every write after the read (one stat), so a store written or replaced since is read again.
+    // Checked on every write after the read, so a store written or replaced since is read again (see `identity`).
     gatedVersion: version,
     placeholder: REDACTED_PLACEHOLDER
   };
@@ -11162,6 +11166,14 @@ function maskStream(stream: NodeJS.WriteStream, mask: OutputMaskStream): (keep?:
     try { return mask.push(bytes); } catch { noteMaskingFailure("masking-error"); return REDACTED_PLACEHOLDER; }
   };
   let ended = false;
+  const priorFlushPendingOutput = (stream as unknown as { flushPendingOutput?: () => void }).flushPendingOutput;
+  const flushPendingOutput = (): void => {
+    if (ended) return;
+    let rest = "";
+    try { rest = mask.flush(); } catch { noteMaskingFailure("masking-error"); rest = REDACTED_PLACEHOLDER; }
+    if (rest !== "") write.call(stream, textOrBytes(rest));
+  };
+  (stream as unknown as { flushPendingOutput?: () => void }).flushPendingOutput = flushPendingOutput;
   const end = (): void => {
     if (ended) return;
     ended = true;
@@ -11197,6 +11209,11 @@ function maskStream(stream: NodeJS.WriteStream, mask: OutputMaskStream): (keep?:
     end(); if (mask.failure !== undefined || maskingFailedThisRun()) exitNonzeroAfterMaskFailure();
     if (!keep) process.removeListener("exit", onExit);
     if (!keep) stream.write = write as typeof stream.write;
+    if (!keep) {
+      const target = stream as unknown as { flushPendingOutput?: () => void };
+      if (priorFlushPendingOutput === undefined) delete target.flushPendingOutput;
+      else target.flushPendingOutput = priorFlushPendingOutput;
+    }
   };
 }
 
@@ -11259,7 +11276,7 @@ function noteMaskingFailedClosed(reason: StoredSecretValuesUnreadableReason): vo
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { REDACTED_PLACEHOLDER } from "@omega/core";
 import { environmentSecretValues } from "./connect/known-secret-values.js";
-import { connectStoreIdentity, connectStoreWriteCount, readStoredSecretValues, type StoredSecretValuesUnreadableReason } from "./connect/stored-secret-values.js";
+import { connectStoreIdentityBesideWrites, connectStoreWriteCount, readStoredSecretValues, type StoredSecretValuesUnreadableReason } from "./connect/stored-secret-values.js";
 import { outputSpellingsOf, spelledForms } from "./environment-variable-name.js";
 import { OutputMaskStream, onOutputMaskFailure, onStoreUnreadable, peekSharedStore, restoreSharedStoreState, setSharedStoreReader, sharedStoreState, type OutputMaskFailure } from "./output-mask-stream.js";
 export { OutputMaskStream };
@@ -11649,7 +11666,7 @@ async function workflowFailureExitCode(error: unknown): Promise<number> {
   const { isUnknownProviderNameError } = await import("./provider-name-refusal.js");
   const code = isOmegaCliUsageError(error) || isUnknownProviderNameError(error) ? 2 : 1;
   const message = error instanceof Error ? error.message : String(error);
-  const lines = initFailureLines(error); writeWorkflowOutput(workflowOutputWriter("stderr"), lines === undefined ? { text: maskBinError(error, message) } : { lines: lines.map((line) => maskBinError(error, line)) });
+  const lines = (initFailureLines as typeof initFailureLines | undefined)?.(error); writeWorkflowOutput(workflowOutputWriter("stderr"), lines === undefined ? { text: maskBinError(error, message) } : { lines: lines.map((line) => maskBinError(error, line)) });
   return code;
 }
 
@@ -11740,7 +11757,7 @@ import { NATIVE_PROTOCOL_VENDOR_INFO } from "@omega/core";
 // commands that print the omega process a supervisor or service runs, never by help or by any other command. Defined
 // last so the line numbers above are unchanged.
 async function loadStudioProcessCommand(): Promise<void> {
-  if (currentProcessCommand === studioProcessCommandNotLoaded) ({ currentProcessCommand } = await import("@omega/studio"));
+  ({ createPersonalServicePlan, formatPersonalServicePlan, serviceFlagEnabled } = await import("./personal-service.js")); if (currentProcessCommand === studioProcessCommandNotLoaded) ({ currentProcessCommand } = await import("@omega/studio"));
 }
 
 function studioProcessCommandNotLoaded(): never {
@@ -11978,7 +11995,7 @@ function evalSkippedJudgeJson(judge: JsonValue): JsonValue {
 }
 // Imported last (imports are hoisted) so the line numbers above stay put: the eval CI gate (--fail-on-regression, --junit).
 import { evalCaseErrored as evalGateCaseErrored, evalCaseJudgedFailure, evalErroredTurnLabel, evalSuiteStatus, finishEvalSuiteRun, runGatedEval } from "./eval-ci-gate.js";
-import { fileReadReason } from "./file-read-reason.js";
+import { fileReadReason } from "./json-read-error.js";
 
 async function readPlanJson(filePath: string, shownAs: string, what: string): Promise<unknown> {
   let text: string;
@@ -11999,19 +12016,19 @@ async function readPlanJson(filePath: string, shownAs: string, what: string): Pr
  * project. A declared agent (an installed omega's init, `metadata.omegaInit.project` "declared-agent") gets `omega serve`
  * with a token file; every other spec gets `omega dev`.
  */
-function runStudioCommand(agent: { readonly metadata?: unknown }): string {
+async function runStudioCommand(agent: { readonly metadata?: unknown }): Promise<string> {
   const omegaInit = isRecord(agent.metadata) ? Object.getOwnPropertyDescriptor(agent.metadata, "omegaInit")?.value : undefined;
   const project = isRecord(omegaInit) ? Object.getOwnPropertyDescriptor(omegaInit, "project")?.value : undefined;
-  return project === "declared-agent" ? INIT_DECLARED_COMMANDS[2] : "omega dev";
+  return project === "declared-agent" ? (await import("./init-command.js")).INIT_DECLARED_COMMANDS[2] : "omega dev";
 }
 
 // The `--provider chat-completions` retry wrapper, the one the vendor providers get (cli-model-providers.ts).
-import { createRetryingModelProvider as createRetryingChatProvider, modelRetryEnabled as chatModelRetryEnabled, withRefusedRetry as withChatRefusedRetry, type ModelProvider as ChatModelProvider } from "@omega/core";
+import { createRetryingModelProvider as createRetryingChatProvider, modelRetryEnabled as chatModelRetryEnabled, withRefusedRetry as withChatRefusedRetry, type ModelProvider as ChatModelProvider } from "@omega/core"; import { RATE_LIMIT_BACKOFF } from "./chat/retry-policy.js"; import { sayProviderPause } from "./chat/inner-waits.js";
 
 /** Wraps the chat-completions provider in the retry policy of Omega's own clients, unless OMEGA_MODEL_RETRY is off. */
 function withChatCompletionsRetry(provider: ChatModelProvider, env: Readonly<Record<string, string | undefined>>): ChatModelProvider {
   return chatModelRetryEnabled(env.OMEGA_MODEL_RETRY, true)
-    ? createRetryingChatProvider(provider, withChatRefusedRetry({ resendStreamCutBeforeOutput: true, resendGatewayErrorStatus: true, connectionBackoff: {} }))
+    ? createRetryingChatProvider(provider, withChatRefusedRetry({ resendStreamCutBeforeOutput: true, resendGatewayErrorStatus: true, connectionBackoff: {}, rateLimitBackoff: RATE_LIMIT_BACKOFF, onRetry: sayProviderPause() }))
     : provider;
 }
 
@@ -12103,6 +12120,14 @@ function telemetrySurfaceForCommand(safeSubcommand: string): "worker" | "agent-s
   return "cli";
 }
 
+/** The full-screen chat has the notice about usage data on its own first screen, in two short lines. Nothing is sent before it was shown. */
+async function chatSaysNotice(args: readonly string[]): Promise<boolean> {
+  if (args[0] !== "chat" || process.stdout.isTTY !== true) return false;
+  const { shouldRouteToChatTui } = await import("./chat-command/tui-routing.js");
+  const { chatPromptArgument } = await import("./chat-command/launch-args.js");
+  return shouldRouteToChatTui(args.slice(1), {}) && chatPromptArgument(args.slice(1)) === undefined;
+}
+
 async function withCliTelemetry(args: string[], fn: () => Promise<void>): Promise<void> {
   const startedAt = Date.now();
   const command = args[0];
@@ -12123,11 +12148,13 @@ async function withCliTelemetry(args: string[], fn: () => Promise<void>): Promis
     command !== "--version" &&
     command !== "-v" &&
     command !== "version" &&
-    command !== "telemetry"
+    command !== "telemetry" &&
+    // A chat with a screen says it there, and notes it when it was drawn: here its screen would cover it.
+    !(command === "chat" && process.stdin.isTTY === true && process.stdout.isTTY === true && (await import("./chat-command/tui-routing.js")).chatScreenOpens(args.slice(1), {}))
   ) {
-    const notice = telemetryMod.maybeConsumeFirstRunTelemetryNotice(process.env);
+    const notice = await chatSaysNotice(args) ? undefined : telemetryMod.maybeConsumeFirstRunTelemetryNotice(process.env);
     if (notice !== undefined) {
-      process.stderr.write(`${notice}\n`);
+      clearStartupProgressLine(); process.stderr.write(`${notice}\n`);
     }
   }
   const safeSubcommand = telemetryMod.sanitizeCliSubcommand(command);
@@ -12216,7 +12243,7 @@ async function printFoundLoginWelcome(): Promise<boolean> {
   if (text !== undefined) process.stdout.write(text);
   return text !== undefined;
 }
-import { withRemoteWorkerRunAdvice, withWorkerRunAdvice, workerMissingProviderHints, workerProviders } from "./worker-provider-alias.js"; import { openNamedMemoryFile } from "./project-memory-store.js"; import { noteFirstStart } from "./first-start.js";
+import { withRemoteWorkerRunAdvice, withWorkerRunAdvice, workerMissingProviderHints, workerProviders } from "./worker-provider-alias.js"; import { passOverUnservedRuns, workerCommandFor } from "./worker-pass-over.js"; import { openNamedMemoryFile } from "./project-memory-store.js"; import { noteFirstStart } from "./first-start.js";
 import { pathSegment } from "./path-segment.js";
 import { requirePermittedModel } from "./model-policy.js"; import { withOwnKey } from "./sign-in-policy.js";
 import { parseJsonText, readTextFile } from "./json-file.js";
@@ -12227,3 +12254,32 @@ import { agentModelProviders, backendFlagsToRepeat, blockedAgentText, blockedNod
 function workflowProviders(args: string[], files: readonly unknown[]): Promise<AgentModelProviders> {
   return agentModelProviders({ args, files, backend: true, create: () => createProvider(args), infer: (model) => tryCreateProviderFromSpecModel(model, process.env) });
 }
+import { wordToCopy } from "./copy-line.js";
+
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { clearStartupProgressLine } from "./startup-progress.js";
+
+// Startup slice 2 (#12848): the commands of delegated work that read and join receipts, for the branches of delegatedWork
+// that run one. Defined last so the line numbers above are unchanged.
+async function loadDelegatedWorkReceiptCommands(): Promise<void> {
+  ({ delegatedWorkFromSubagentCommand, delegatedWorkMergeCommand, delegatedWorkPatchReleaseGateCommand, delegatedWorkRestCommand, delegatedWorkReviewCommand } =
+    await import("./delegated-work-receipt-command.js"));
+}
+import { checkHomeBefore } from "./chat/home-entries.js";
+import { lastingEntry } from "./update/ready-copy.js"; // last, so no line above moves
+
+/** The rules are read with the first call: a command that runs no tool, such as `omega --help`, does not wait for them. */
+function holdToolsToCompanyRules(): void {
+  const host = ((globalThis as Record<symbol, unknown>)[Symbol.for("omega.tools.host-rules")] ??= {}) as HostToolRules;
+  const rules = async (): Promise<HostToolRules> => {
+    const { holdToolCallsToRules } = await import("./chat/tool-rules-in-force.js");
+    if (host.refusesCall === first) holdToolCallsToRules(process.env, { hasGate: false }); // a chat may have put its own there
+    return host;
+  };
+  const first: HostToolRules["refusesCall"] = async (toolName, input, root) => (await rules()).refusesCall?.(toolName, input, root);
+  host.refusesCall = first;
+  host.refusesRedirect = async (to, from) => (await rules()).refusesRedirect?.(to, from);
+  host.refusesSearch = async (toolName, input, root) => (await rules()).refusesSearch?.(toolName, input, root);
+  host.keepsFrom = (root) => filesKeptByCompany(root, process.env); // a sandbox is made without waiting
+}
+import type { HostToolRules } from "./chat/tool-rules-in-force.js"; import { filesKeptByCompany } from "./chat/managed-settings.js";

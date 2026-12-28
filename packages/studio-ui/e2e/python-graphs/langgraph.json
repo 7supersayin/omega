@@ -1,0 +1,28 @@
+{
+  "dependencies": [
+    "."
+  ],
+  "env": {
+    "MAIN_OPENS": "main-51c0-for-tests",
+    "SIDE_OPENS": "side-20d4-for-tests"
+  },
+  "graphs": {
+    "straight": "./graphs.py:straight",
+    "loop": "./graphs.py:loop",
+    "fails": "./graphs.py:fails",
+    "slow": "./graphs.py:slow",
+    "slow_loop": "./graphs.py:slow_loop",
+    "asks": "./graphs.py:asks",
+    "nested": "./graphs.py:nested",
+    "nested_ask": "./graphs.py:nested_ask",
+    "keys": "./graphs.py:keys",
+    "nested_keys": "./graphs.py:nested_keys",
+    "named_agent": "./graphs.py:named_agent",
+    "fan_out": "./graphs.py:fan_out",
+    "fan_ask": "./graphs.py:fan_ask",
+    "two_ways": "./graphs.py:two_ways",
+    "fan_break": "./graphs.py:fan_break",
+    "long_value": "./graphs.py:long_value",
+    "long_pass": "./graphs.py:long_pass"
+  }
+}

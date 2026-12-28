@@ -1,7 +1,7 @@
 /**
  * @module telemetry/config
  *
- * Product telemetry configuration, anonymous random install ID persistence,
+ * Product telemetry configuration, random install ID persistence,
  * first-run notice tracking, and precedence across env vars, CI/test detection,
  * managed settings, user config, and `omega telemetry on|off`.
  *
@@ -11,7 +11,7 @@
  * Workspace config and managed settings can only disable telemetry, never enable it.
  */
 import { randomUUID } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, writeFileSync } from "node:fs"; import { readPlainFileSync } from "../plain-file.js";
 import os from "node:os";
 import path from "node:path";
 import { loadManagedSettings } from "../chat/managed-settings.js";
@@ -57,7 +57,7 @@ export type TelemetryDisableReason =
 
 export interface TelemetryStateFile {
   readonly enabled?: boolean;
-  /** Random anonymous id; created on the first run where telemetry is enabled, never while it is off. Any other text counts as none. */
+  /** Random id; created on the first run where telemetry is enabled, never while it is off. Any other text counts as none. */
   readonly installId?: string;
   readonly noticeShown?: boolean;
   /**
@@ -133,7 +133,7 @@ export function telemetryStatePath(env: NodeJS.ProcessEnv = process.env): string
 /** The object in a JSON file: undefined when there is no such file, null when it is there but cannot be read. */
 function readJsonRecord(filePath: string): Record<string, unknown> | null | undefined {
   try {
-    const parsed: unknown = JSON.parse(readFileSync(filePath, "utf8"));
+    const parsed: unknown = JSON.parse(readPlainFileSync(filePath).toString("utf8"));
     return typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown> | null) : null;
   } catch {
     return isAbsent(filePath) ? undefined : null;
@@ -186,7 +186,7 @@ export function writeTelemetryState(
     } catch {
       // ignore on platforms without POSIX chmod
     }
-    replaceFileSync(tmpPath, filePath);
+    replaceFileOnDiskSync(tmpPath, filePath);
   } catch {
     // Telemetry state persistence must never fail CLI execution.
   } finally {
@@ -283,9 +283,7 @@ export function setTelemetryEnabled(
   enabled: boolean,
   env: NodeJS.ProcessEnv = process.env,
 ): ResolvedTelemetryConfig {
-  const existing = readTelemetryState(env);
-  // Turning on assigns the anonymous id; turning off keeps an existing one but never creates one.
-  const installId = enabled ? (existing?.installId ?? randomUUID()) : existing?.installId;
+  const installId = readTelemetryState(env)?.installId;
   const next: TelemetryStateFile = {
     ...(installId !== undefined ? { installId } : {}),
     enabled,
@@ -294,6 +292,8 @@ export function setTelemetryEnabled(
     updatedAt: new Date().toISOString(),
   };
   writeTelemetryState(next, env);
+  // Turning on assigns the anonymous id, but not while something else keeps telemetry off: then the first run that sends does.
+  if (enabled && resolveTelemetryConfig(env, { allowInTest: true }).enabled) ensureTelemetryInstallId(env);
   return resolveTelemetryConfig(env);
 }
 
@@ -302,17 +302,32 @@ export const TELEMETRY_DOCS_URL = "https://docs.futureagi.com/docs/omega/chat/te
 
 /** Shown once, on the first run where telemetry is enabled. It informs and never waits for input. */
 export const FIRST_RUN_TELEMETRY_NOTICE =
-  "Omega sends anonymous usage data and scrubbed crash reports (never prompts, file contents, paths, arguments, or keys). " +
+  "Omega sends usage data and scrubbed crash reports (never prompts, file contents, paths, arguments, or keys). " +
   `Turn it off with \`omega telemetry off\` or \`OMEGA_TELEMETRY=0\`. Details: ${TELEMETRY_DOCS_URL}`;
+
+/** The same on the first screen of a chat: two lines that stand whole beside the star in 80 columns. The command does not work inside the chat, which may not change Omega's own settings. */
+export const CHAT_TELEMETRY_NOTICE = "It sends usage and crash data, no text or files.\nTo stop that, in a terminal: omega telemetry off";
+
+/** Nothing leaves this computer before the person could read that it does: what is kept until then waits, or ends with the program. */
+export const maySendTelemetry = (cfg: Pick<ResolvedTelemetryConfig, "enabled" | "apiKey" | "noticeShown">): boolean => cfg.enabled && cfg.apiKey !== "" && cfg.noticeShown;
+
+/** Whether this home could send and nobody has been told yet. */
+export function telemetryNoticeIsDue(env: NodeJS.ProcessEnv = process.env, options: ResolveTelemetryOptions = {}): boolean {
+  try {
+    const cfg = resolveTelemetryConfig(env, options);
+    return cfg.enabled && cfg.apiKey !== "" && !cfg.noticeShown;
+  } catch {
+    return false; // nobody is told, so nothing is sent, and a start does not fail over it
+  }
+}
 
 export function maybeConsumeFirstRunTelemetryNotice(
   env: NodeJS.ProcessEnv = process.env,
   options: ResolveTelemetryOptions = {},
 ): string | undefined {
-  const cfg = resolveTelemetryConfig(env, options);
   // Only a run that can send shows (and consumes) the notice. Every off control, and a build with no
   // ingest key, stays silent, so the first run that does send still shows it.
-  if (cfg.noticeShown || !cfg.enabled || cfg.apiKey.length === 0) return undefined;
+  if (!telemetryNoticeIsDue(env, options)) return undefined;
   const existing = readTelemetryState(env);
   // `enabled` is kept exactly as the user set it (absent stays absent).
   const next: TelemetryStateFile = {
@@ -357,4 +372,4 @@ function isOff(value: unknown): boolean {
   return value !== undefined && value !== true;
 }
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
-import { replaceFileSync } from "../replace-file.js";
+import { replaceFileOnDiskSync } from "../replace-file.js";

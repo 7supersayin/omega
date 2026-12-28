@@ -68,7 +68,7 @@ The organs in the turn loop. "Extra model calls" counts calls beyond the agent's
 | Tool skill | `toolSkill` | `toolSkill` | Before each request; after each tool call | `[TOOL-SKILL]`: a tool that tends to fail, on which arguments | None |
 | Forge hints | `toolForge` | `toolForgeHints` | After a tool's second failure | `[TOOL-FORGE]`: a proposed helper tool, not built | None |
 | Forge engine | `toolForgeEngine` | `toolForgeEngine` | When the model calls `forge_tool`, or `improve_tool` (offered only with `selfHeal`, `health` and a store) | A new tool, offered from the next turn once its own tests pass, and from the first request of every later run | One to write the tool, one more per failed round with a model-backed `diagnose`: at most 4 per forge by default |
-| Embodiment | `embodiment` | `embodiment` | Before each request; after each turn | Lessons recalled from earlier turns, across runs when the instance is shared | None |
+| Embodiment | `embodiment` | `embodiment` | Before each request; after each turn | Lessons recalled from earlier turns whose messages the request no longer holds, across runs when the instance is shared | None |
 | Embodied curiosity | `createEmbodimentProfile` `curiosity` | `embodiedCuriosity` | Before a request, after turns with no new information | `[CREATIVITY]`: the subgoal most likely to make progress | None |
 | Foraging | `foraging` | `foraging` | After a turn with low estimated confidence, such as one that repeats the previous tool calls | `[RESEARCH]`: web results, ranked when a relevance judge is set | One search per forage; a relevance judge adds one per result, `metacognition` one per turn |
 | Rot detector | `rotDetector` | `rotDetector` | After each tool result | Nothing: the run stops or pauses first | None |
@@ -105,7 +105,7 @@ The organs outside the turn loop take your records and return a decision or a pr
 
 <details><summary>Source</summary>
 
-The runtime options (`packages/core/src/runtime.ts:1924`, `packages/core/src/runtime.ts:2006`, `packages/core/src/runtime.ts:2024`, `packages/core/src/runtime.ts:2044`, `packages/core/src/runtime.ts:2034`, `packages/core/src/runtime.ts:2043`, `packages/core/src/runtime.ts:2059`, `packages/core/src/runtime.ts:2079`, `packages/core/src/runtime.ts:2089`, `packages/core/src/runtime.ts:2091`, `packages/core/src/runtime.ts:2109`). The profile switches and their costs (`packages/agent-harness/src/agent/profiles.ts:27-182`, `packages/agent-harness/src/agent/organs.ts:1-9`). The metacognition bounds (`packages/core/src/metacognition-payload.ts:23`, `packages/core/src/metacognition-gate.ts:55`). The context manager's other ports and its goal stack (`packages/core/src/runtime-context-manager.ts:157-178`, `packages/core/src/runtime-context-manager.ts:238-246`). A forge writes the tool once and diagnoses each failed round before the last (`packages/core/src/tool-forge-loop.ts:452-469`, `packages/core/src/tool-forge-loop.ts:607-619`). Foraging's estimate is 0.7 after new results, 0.2 after a repeated call and 0.45 otherwise (`packages/core/src/runtime.ts:9442-9448`); its model confidence check runs every turn, and its relevance judge once per result; without a judge the results keep the engine's order (`packages/core/src/runtime-foraging.ts:211-229`, `packages/core/src/runtime-foraging.ts:246-259`). Embodiment's episodes live on the instance (`packages/core/src/embodiment-profile.ts:416-418`). The executed checks are written by one model call per run and reused across repairs, and a second call repairs an incomplete set (`packages/core/src/spec-grounded-verify.ts:2316-2338`, `packages/core/src/spec-grounded-verify.ts:2916-2948`). The library organs' own contracts (`packages/core/src/body-cycle.ts:53-73`, `packages/core/src/organ-admission.ts:1-19`).
+The runtime options (`packages/core/src/runtime.ts:1925`, `packages/core/src/runtime.ts:2007`, `packages/core/src/runtime.ts:2025`, `packages/core/src/runtime.ts:2045`, `packages/core/src/runtime.ts:2035`, `packages/core/src/runtime.ts:2044`, `packages/core/src/runtime.ts:2060`, `packages/core/src/runtime.ts:2080`, `packages/core/src/runtime.ts:2090`, `packages/core/src/runtime.ts:2092`, `packages/core/src/runtime.ts:2110`). The profile switches and their costs (`packages/agent-harness/src/agent/profiles.ts:27-182`, `packages/agent-harness/src/agent/organs.ts:1-9`). The metacognition bounds (`packages/core/src/metacognition-payload.ts:23`, `packages/core/src/metacognition-gate.ts:55`). The context manager's other ports and its goal stack (`packages/core/src/runtime-context-manager.ts:157-178`, `packages/core/src/runtime-context-manager.ts:238-246`). A forge writes the tool once and diagnoses each failed round before the last (`packages/core/src/tool-forge-loop.ts:452-469`, `packages/core/src/tool-forge-loop.ts:607-619`). Foraging's estimate is 0.7 after new results, 0.2 after a repeated call and 0.45 otherwise (`packages/core/src/runtime.ts:9576-9582`); its model confidence check runs every turn, and its relevance judge once per result; without a judge the results keep the engine's order (`packages/core/src/runtime-foraging.ts:211-229`, `packages/core/src/runtime-foraging.ts:246-259`). Embodiment's episodes live on the instance (`packages/core/src/embodiment-profile.ts:416-418`). The executed checks are written by one model call per run and reused across repairs, and a second call repairs an incomplete set (`packages/core/src/spec-grounded-verify.ts:2316-2338`, `packages/core/src/spec-grounded-verify.ts:2916-2948`). The library organs' own contracts (`packages/core/src/body-cycle.ts:53-73`, `packages/core/src/organ-admission.ts:1-19`).
 
 </details>
 
@@ -331,7 +331,7 @@ The full set made one extra model call: its completion check is a model skeptic,
 
 <details><summary>Source</summary>
 
-The profiles (`packages/agent-harness/src/agent/profiles.ts:370-497`). The composition the local, managed and benchmark runtimes share (`packages/agent-harness/src/agent/runtime-composition.ts:22-24`). The chat's organs (`packages/cli/src/chat/omega-runtime.ts:219`, `packages/cli/src/chat/omega-runtime.ts:293-312`) and the forge flag (`packages/cli/src/chat/omega-runtime.ts:462-464`, `packages/cli/src/chat/omega-runtime.ts:1078-1091`). A fresh set per task (`packages/agent-harness/src/agent/create-harness-agent.ts:5-8`), and society members run through that runner (`packages/agent-harness/src/agent/create-harness-agent.ts:792-827`, `packages/agent-harness/src/agent/society.ts:1-9`). The posture rule (`packages/core/src/surface-organ-posture.ts:20-45`).
+The profiles (`packages/agent-harness/src/agent/profiles.ts:370-497`). The composition the local, managed and benchmark runtimes share (`packages/agent-harness/src/agent/runtime-composition.ts:22-24`). The chat's organs (`packages/cli/src/chat/omega-runtime.ts:236`, `packages/cli/src/chat/omega-runtime.ts:310-329`) and the forge flag (`packages/cli/src/chat/omega-runtime.ts:485-487`, `packages/cli/src/chat/omega-runtime.ts:1228-1241`). A fresh set per task (`packages/agent-harness/src/agent/create-harness-agent.ts:5-8`), and society members run through that runner (`packages/agent-harness/src/agent/create-harness-agent.ts:792-827`, `packages/agent-harness/src/agent/society.ts:1-9`). The posture rule (`packages/core/src/surface-organ-posture.ts:20-45`).
 
 </details>
 
@@ -417,13 +417,13 @@ Curiosity reacts to the first repeat, the forge hint, foraging and pressure to t
 
 <details><summary>Source</summary>
 
-Before the request (`packages/core/src/runtime.ts:5015-5252`); after the tool calls: forge adoption, embodiment, forge hints and the rot detector (`packages/core/src/runtime.ts:9348-9511`), the context review (`packages/core/src/runtime.ts:9598-9766`), then curiosity, foraging, pressure and tool skill (`packages/core/src/runtime.ts:9768-9908`). The completion check's message joins the conversation (`packages/core/src/runtime.ts:3609-3622`).
+Before the request (`packages/core/src/runtime.ts:5056-5297`); after the tool calls: forge adoption, embodiment, forge hints and the rot detector (`packages/core/src/runtime.ts:9482-9645`), the context review (`packages/core/src/runtime.ts:9732-9900`), then curiosity, foraging, pressure and tool skill (`packages/core/src/runtime.ts:9902-10043`). The completion check's message joins the conversation (`packages/core/src/runtime.ts:3613-3626`).
 
 </details>
 
 ## Restart a stuck attempt
 
-The context manager watches for an agent that repeats one call or stops making progress. At `stuckRepeatCount` repeats it drops the attempt's raw turns and restarts from a brief, at most `maxFreshStarts` times; after that it stops the run:
+The context manager watches for an agent that repeats one call or stops making progress. At `stuckRepeatCount` repeats it drops the attempt's raw turns and restarts from a brief, at most `maxFreshStarts` times; after that it stops the run, and `RunOutput.noProgress` says why:
 
 <!-- include: examples/docs/components/organs/fresh-start.ts#L12-L40 -->
 ```ts
@@ -460,8 +460,8 @@ export async function main(model = process.env.OMEGA_LIVE_MODEL ?? "openai:gpt-6
 
 <!-- annotations -->
 1. The token window the working set must fit.
-2. Three identical calls in a row count as stuck.
-3. One fresh start per run; the next time the agent is stuck, the run stops.
+2. Three identical calls in a row with the same outcome count as stuck.
+3. One fresh start; when the agent is stuck again before it finds something new, the run stops.
 
 <!-- output-of: node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/components/organs/fresh-start-output.ts -->
 ```text
@@ -477,7 +477,7 @@ In the first run the fourth request carries no tool results, only the brief: the
 
 <details><summary>Source</summary>
 
-The fresh start resets the forge-hint counters and the goal stack (`packages/core/src/runtime.ts:9317-9327`); an escalation stops the loop (`packages/core/src/runtime.ts:9386-9393`).
+The fresh start resets the forge-hint counters and the goal stack (`packages/core/src/runtime.ts:9451-9461`); an escalation stops the loop (`packages/core/src/runtime.ts:9520-9527`).
 
 </details>
 
@@ -541,7 +541,7 @@ For team setups and using organs outside the loop, see [Organs in teams and outs
 
 <details><summary>Source</summary>
 
-The budget refusals (`packages/core/src/runtime.ts:3260-3284`). The handoff and rot exits come before the context review (`packages/core/src/runtime.ts:9544-9566`). Foraging's query and page reads go straight to its ports (`packages/core/src/runtime.ts:9820-9826`, `packages/core/src/runtime-foraging.ts:156`, `packages/core/src/runtime-foraging.ts:186-194`). A forged tool's tests run in process (`packages/core/src/forge-compile.ts:28-58`), and `forge_tool` is below the default threshold (`packages/core/src/forge-tool.ts:111-119`, `packages/core/src/runtime.ts:1850-1857`).
+The budget refusals (`packages/core/src/runtime.ts:3261-3285`). The handoff and rot exits come before the context review (`packages/core/src/runtime.ts:9678-9700`). Foraging's query and page reads go straight to its ports (`packages/core/src/runtime.ts:9955-9961`, `packages/core/src/runtime-foraging.ts:156`, `packages/core/src/runtime-foraging.ts:186-194`). A forged tool's tests run in process (`packages/core/src/forge-compile.ts:28-58`), and `forge_tool` is below the default threshold (`packages/core/src/forge-tool.ts:111-119`, `packages/core/src/runtime.ts:1851-1858`).
 
 </details>
 
@@ -557,7 +557,7 @@ The budget refusals (`packages/core/src/runtime.ts:3260-3284`). The handoff and 
 
 <details><summary>Source</summary>
 
-Fail-soft organs (`packages/core/src/runtime-tool-skill.ts:377-440`, `packages/core/src/runtime-foraging.ts:125-153`); the skeptic, wrapped in its eligibility gate, blocks on error (`packages/agent-harness/src/agent/organs.ts:262-269`); exhaustion (`packages/core/src/runtime.ts:3457-3512`); the `declined` and `abstained` receipts (`packages/core/src/runtime.ts:3295-3307`, `packages/core/src/runtime.ts:3489-3496`); the declared policy wins (`packages/agent-harness/src/agent/organs.ts:292-302`).
+Fail-soft organs (`packages/core/src/runtime-tool-skill.ts:377-440`, `packages/core/src/runtime-foraging.ts:125-153`); the skeptic, wrapped in its eligibility gate, blocks on error (`packages/agent-harness/src/agent/organs.ts:262-269`); exhaustion (`packages/core/src/runtime.ts:3461-3516`); the `declined` and `abstained` receipts (`packages/core/src/runtime.ts:3296-3308`, `packages/core/src/runtime.ts:3493-3500`); the declared policy wins (`packages/agent-harness/src/agent/organs.ts:292-302`).
 
 </details>
 
@@ -568,9 +568,9 @@ Fail-soft organs (`packages/core/src/runtime-tool-skill.ts:377-440`, `packages/c
 >
 > - Organs are off unless you pass them: `runAgent` and `createOmega` run none by default.
 >
-> - `maxForagesPerRun` and `maxFreshStarts` count per instance, not per run.
+> - `maxForagesPerRun` counts per instance, not per run; `maxFreshStarts` counts per run, since its last new result.
 >
->   An instance shared across runs shares its cap.
+>   A foraging instance shared across runs shares its cap.
 >
 >   `maxForgesPerRun` starts again at each run.
 >
@@ -592,7 +592,7 @@ Fail-soft organs (`packages/core/src/runtime-tool-skill.ts:377-440`, `packages/c
 >
 <details><summary>Source</summary>
 
-Foraging's query and page reads (`packages/core/src/runtime.ts:9820-9826`, `packages/core/src/runtime-foraging.ts:156`, `packages/core/src/runtime-foraging.ts:186-194`). The ports `buildOrgans` sets (`packages/agent-harness/src/agent/organs.ts:200-220`) and the engine choice (`packages/core/src/web-search-providers.ts:739-792`). The full profile turns foraging on, and the society profile extends it (`packages/agent-harness/src/agent/profiles.ts:370-395`, `packages/agent-harness/src/agent/profiles.ts:495-497`).
+Foraging's query and page reads (`packages/core/src/runtime.ts:9955-9961`, `packages/core/src/runtime-foraging.ts:156`, `packages/core/src/runtime-foraging.ts:186-194`). The ports `buildOrgans` sets (`packages/agent-harness/src/agent/organs.ts:200-220`) and the engine choice (`packages/core/src/web-search-providers.ts:760-813`). The full profile turns foraging on, and the society profile extends it (`packages/agent-harness/src/agent/profiles.ts:370-395`, `packages/agent-harness/src/agent/profiles.ts:495-497`).
 
 </details>
 

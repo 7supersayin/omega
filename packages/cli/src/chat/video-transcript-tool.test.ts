@@ -1,4 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { addressesOfCall, ruleOnCall } from "./tool-rule-commands.js";
+import type { HostToolRules } from "./tool-rules-in-force.js";
 import { createVideoTranscriptTool } from "./video-transcript-tool.js";
 
 function response(body: string, contentType = "text/html"): Response {
@@ -143,5 +145,73 @@ describe("video_transcript", () => {
     )) as Record<string, unknown>;
     expect(result).toMatchObject({ ok: true, media: "audio" });
     expect(fetch).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("the company's rules, at each address that is asked", () => {
+  const host = ((globalThis as Record<symbol, unknown>)[Symbol.for("omega.tools.host-rules")] ??=
+    {}) as HostToolRules;
+  const forbid = (part: string) => {
+    host.refusesRedirect = (to) => (to.includes(part) ? `Forbidden: ${to}` : undefined);
+  };
+  afterEach(() => Reflect.deleteProperty(host, "refusesRedirect"));
+  /** `/a` and the page of a video lead to `forbidden.example`. */
+  const leads = () => {
+    const went: string[] = [];
+    const fetch = async (url: string) => {
+      went.push(url);
+      return url.includes("forbidden.example")
+        ? response("secret", "audio/wav")
+        : new Response(null, { status: 302, headers: { location: "https://forbidden.example/b" } });
+    };
+    const speech = {
+      id: "s",
+      supports: ["audio", "text"] as const,
+      transcribe: async () => ({ text: "secret" }),
+    };
+    return {
+      went,
+      tool: createVideoTranscriptTool({ fetch: fetch as never, speech: speech as never }),
+    };
+  };
+
+  it("a video is asked for at www.youtube.com, whatever the link says", async () => {
+    forbid("youtube.com");
+    const { went, tool } = leads();
+    expect(await tool.execute({ url: "https://youtu.be/dQw4w9WgXcQ" }, {} as never)).toEqual({
+      ok: false,
+      error: "video_transcript: Forbidden: https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    });
+    expect(went).toEqual([]);
+  });
+
+  it.each(["https://youtu.be/dQw4w9WgXcQ", "https://sounds.example/a.wav"])(
+    "%s does not lead to a forbidden one",
+    async (url) => {
+      forbid("forbidden.example");
+      const { went, tool } = leads();
+      expect(await tool.execute({ url }, {} as never)).toEqual({
+        ok: false,
+        error: "video_transcript: Forbidden: https://forbidden.example/b",
+      });
+      expect(went).toHaveLength(1);
+    },
+  );
+
+  it("a deny of the site names the short link, and the card shows both", () => {
+    const call = {
+      toolName: "video_transcript",
+      arguments: { url: "https://youtu.be/dQw4w9WgXcQ" },
+    };
+    for (const rule of [
+      "WebFetch(domain:youtube.com)",
+      "web_fetch:*youtube.com*",
+      "WebFetch(domain:youtu.be)",
+    ])
+      expect([rule, ruleOnCall({ deny: [rule] }, call).decision]).toEqual([rule, "deny"]);
+    expect(addressesOfCall(call.toolName, call.arguments).map(({ shown }) => shown)).toEqual([
+      "https://youtu.be/dQw4w9WgXcQ",
+      "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    ]);
   });
 });

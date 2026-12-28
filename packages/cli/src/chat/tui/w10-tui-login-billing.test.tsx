@@ -5,7 +5,6 @@ import path from "node:path";
 import { render } from "ink-testing-library";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { defaultTuiTheme } from "./theme.js";
-import { GatewayStatusHeader } from "./components/GatewayStatusHeader.js";
 import { StatusBar } from "./components/StatusBar.js";
 import { InsufficientCreditsCard } from "./components/InsufficientCreditsCard.js";
 import { GatewayCreditsCard } from "./components/GatewayCreditsCard.js";
@@ -75,41 +74,21 @@ function gatewayStatus(overrides: Partial<TuiStatus> = {}): TuiStatus {
 }
 
 describe("Wave-10 10x Omega TUI components & slash commands", () => {
-  it("renders GatewayStatusHeader and StatusBar cleanly across 80x24 and 180x50 viewports", () => {
+  it("says the account, the context left and the credit in the bottom rows", () => {
     const status = gatewayStatus();
-    const wide = plain(render(<GatewayStatusHeader theme={defaultTuiTheme} status={status} columns={180} />).lastFrame() ?? "");
-    expect(wide).toContain("Alex · Future AGI");
-    expect(wide).toContain("anthropic/claude-sonnet-4-5");
-    expect(wide).toContain("$24.82 cr · -$0.014");
-    expect(wide).toContain("$8.52 / $10.00 mo");
-    expect(wide).toContain("dream ready");
-    expect(wide).toContain("2,048 tools");
-
-    const narrow = plain(render(<GatewayStatusHeader theme={defaultTuiTheme} status={status} columns={80} />).lastFrame() ?? "");
-    expect(narrow).toContain("Future AGI");
-    expect(narrow).toContain("$24.82 cr");
-    // Bordered 1-row header is strictly 3 terminal lines tall (top border, content, bottom border)
-    expect(narrow.split("\n").length).toBeLessThanOrEqual(3);
-
-    const guest = plain(
-      render(
-        <GatewayStatusHeader
-          theme={defaultTuiTheme}
-          status={gatewayStatus({ gateway: { authenticated: false } })}
-          columns={120}
-        />
-      ).lastFrame() ?? ""
-    );
-    expect(guest).toContain("Guest · /login");
-
-    const bar = plain(render(<StatusBar theme={defaultTuiTheme} status={status} columns={140} />).lastFrame() ?? "");
+    const quiet = plain(render(<StatusBar theme={defaultTuiTheme} status={status} columns={140} />).lastFrame() ?? "");
+    expect(quiet).toContain("Alex · Future AGI");
+    expect(quiet).toContain("84% of context left");
+    expect(quiet).toContain("gateway credit $24.82");
+    expect(quiet).not.toMatch(/tools|dream|ctx/u);
+    const bar = plain(render(<StatusBar theme={defaultTuiTheme} status={status} columns={140} details />).lastFrame() ?? "");
     expect(bar).toContain("Alex · Future AGI");
-    expect(bar).toContain("$24.82 cr · -$0.014");
+    expect(bar).toContain("gateway credit $24.82");
     expect(bar).toContain("2,048 tools");
-    expect(bar).toContain("ctx 16%");
+    expect(bar).toContain("84% of context left (168k of 200k)");
   });
 
-  it("renders graceful inline 402 Insufficient Credits card with zero stack traces", () => {
+  it("says in plain words that the credit is used up, where more is added, and the way with an own key", () => {
     const err = new GatewayInsufficientCreditsError({
       message: "Insufficient Future AGI Gateway credits.",
       balanceUsd: 0,
@@ -134,11 +113,11 @@ describe("Wave-10 10x Omega TUI components & slash commands", () => {
         />
       ).lastFrame() ?? ""
     );
-    expect(frame).toContain("Insufficient Future AGI Gateway Credits (HTTP 402)");
-    expect(frame).toContain("$0.0000");
-    expect(frame).toContain("$0.0018");
-    expect(frame).toContain("https://app.futureagi.com/dashboard/settings/billing");
-    expect(frame).toContain("BYOK fallback");
+    expect(frame).toContain("Your credit is used up");
+    expect(frame).toContain("$0.0000 left · this answer costs about $0.0018");
+    expect(frame).toContain("Add credit  https://app.futureagi.com/dashboard/settings/billing");
+    expect(frame).toContain("❯ Not now");
+    expect(frame).not.toMatch(/402|BYOK|\[r\]/u);
     for (const columns of [20, 16]) {
       const narrow = plain(
         render(
@@ -197,12 +176,13 @@ describe("Wave-10 10x Omega TUI components & slash commands", () => {
         />
       ).lastFrame() ?? ""
     );
-    expect(frame).toContain("$24.82 USD");
+    expect(frame).toContain("$24.82 credit left");
+    expect(frame).toContain("This chat   $0.014 spent");
     expect(frame).toContain("-$0.01");
     expect(frame).toContain("anthropic/claude-sonnet-4-5");
     expect(frame).toContain("Pro monthly credits");
-    expect(frame).toContain("Monthly limit");
-    expect(frame).toContain("$8.52 remaining");
+    expect(frame).toContain("This month  $1.48 spent · the limit is $10.00 (workspace cap) · $8.52 left");
+    expect(frame).toMatch(/❯ Close *$/mu);
     for (const columns of [20, 16]) {
       const narrow = plain(
         render(
@@ -262,15 +242,15 @@ describe("Wave-10 10x Omega TUI components & slash commands", () => {
       />
     );
     const initial = plain(lastFrame() ?? "");
-    expect(initial).toContain("openai/gpt-5");
-    expect(initial).toContain("$3.00/$15.00/M");
-    expect(initial).toContain("1M");
+    expect(initial).toMatch(/❯ GPT 5 +\$1\.25 in, \$10 out +now/u); // the one in use is marked
+    expect(initial).toMatch(/Sonnet 4\.5 +\$3 in, \$15 out/u);
+    expect(initial).toContain("Prices are for a million tokens");
 
     stdin.write("gemini");
     await new Promise((r) => setTimeout(r, 20));
     const filtered = plain(lastFrame() ?? "");
-    expect(filtered).toContain("google/gemini-3-flash");
-    expect(filtered).not.toContain("openai/gpt-5");
+    expect(filtered).toContain("Gemini 3 Flash");
+    expect(filtered).not.toContain("GPT 5");
 
     stdin.write("\r");
     await new Promise((r) => setTimeout(r, 20));
@@ -289,6 +269,22 @@ describe("Wave-10 10x Omega TUI components & slash commands", () => {
       );
       expectRowsWithin(narrow, columns);
     }
+  });
+
+  it("the gateway's models after a sign-in beside another account: its first one is marked, and none is called the one in use", () => {
+    const models = [
+      { id: "anthropic/claude-opus-5-6", provider: "anthropic" },
+      { id: "openai/gpt-6.2-sol", provider: "openai" },
+      { id: "azure/gpt-5", provider: "azure" },
+      { id: "openai/gpt-5", provider: "openai" },
+      { id: "mistral/large-9", provider: "mistral" }
+    ];
+    const list = plain(render(<GatewayModelPicker theme={defaultTuiTheme} models={models} isNew startWith="openai/gpt-6.2-sol" columns={110} onSelect={() => {}} />).lastFrame() ?? "");
+    expect(list).toMatch(/Future AGI is connected\.[^]*❯ GPT 6\.2 Sol/u);
+    expect(list).not.toContain("now");
+    // Two of the same name keep their ids, and so does one that has no known name.
+    for (const id of ["azure/gpt-5", "openai/gpt-5", "mistral/large-9"]) expect(list).toContain(id);
+    expect(list).toContain("Opus 5.6");
   });
 
   it("GatewayModelPicker: Enter pressed right after a search picks from that search, before any frame is drawn", () => {
@@ -323,7 +319,7 @@ describe("Wave-10 10x Omega TUI components & slash commands", () => {
         columns={110}
       />
     );
-    expect(plain(lastFrame() ?? "")).toContain("2,048 catalog tools");
+    expect(plain(lastFrame() ?? "")).toContain("Type to search 2,048 tools.");
     stdin.write("stripe");
     await new Promise((r) => setTimeout(r, 20));
     const after = plain(lastFrame() ?? "");

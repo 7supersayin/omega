@@ -48,6 +48,55 @@ export function checkpointApprovalBindings(runId: string, checkpoint: AgentWorkf
   });
 }
 
+/** Checkpoint state: by the id of an approval that stayed open while another one was decided, the ids it had before. */
+const EARLIER_IDS = "approvalEarlierIds";
+
+function earlierIds(checkpoint: AgentWorkflowCheckpoint, id: string): readonly JsonValue[] {
+  const noted = ownField(checkpoint.state, EARLIER_IDS);
+  const ids = isJsonObject(noted) ? ownField(noted, id) : undefined;
+  return Array.isArray(ids) ? ids : [];
+}
+
+/** By each id that answers an approval in `open`, the ones waiting at this checkpoint, the id it has now: its own, and those it had before. */
+export function currentApprovalIds(checkpoint: AgentWorkflowCheckpoint, open: readonly { readonly id: string }[]): ReadonlyMap<JsonValue, string> {
+  const current = new Map<JsonValue, string>();
+  for (const { id } of open) for (const earlier of earlierIds(checkpoint, id)) if (!current.has(earlier)) current.set(earlier, id);
+  for (const { id } of open) current.set(id, id);
+  return current;
+}
+
+/** The id `id` has at this checkpoint. Undefined when no approval that waits here has or had it. */
+export function currentApprovalId(runId: string, checkpoint: AgentWorkflowCheckpoint, id: string): string | undefined {
+  return currentApprovalIds(checkpoint, checkpointApprovalBindings(runId, checkpoint)).get(id);
+}
+
+function byQuestion(gates: ReturnType<typeof checkpointApprovalBindings>) {
+  const asked = new Map<string, typeof gates>();
+  for (const gate of gates) {
+    const question = canonicalJson(JSON.parse(JSON.stringify(gate.waiting)) as JsonObject);
+    const same = asked.get(question);
+    if (same === undefined) asked.set(question, [gate]);
+    else same.push(gate);
+  }
+  return asked;
+}
+
+/**
+ * Notes on `to`, the waiting checkpoint a resume from `from` reached, the earlier ids of each approval that the resume left open while it
+ * decided another one (`decided`). Only for the same question: one approval in each checkpoint with the same place, input, reason, label,
+ * deadline and metadata. A resume that decides nothing asks again, and a handoff is asked by an agent that ran again: neither is noted.
+ */
+export function noteEarlierApprovalIds(runId: string, from: AgentWorkflowCheckpoint, decided: ReadonlySet<string>, to: AgentWorkflowCheckpoint): void {
+  if (decided.size === 0) return;
+  const before = byQuestion(checkpointApprovalBindings(runId, from).filter((gate) => !decided.has(gate.id)));
+  const noted = [...byQuestion(checkpointApprovalBindings(runId, to))].flatMap(([question, [gate, ...others]]): [string, JsonValue][] => {
+    const same = before.get(question);
+    if (others.length > 0 || same?.length !== 1 || handoffReviewRoute(gate!.waiting) !== undefined || /(?:^|\/)handoff:/u.test(gate!.approvalId)) return [];
+    return [[gate!.id, [...earlierIds(from, same[0]!.id), same[0]!.id]]];
+  });
+  if (noted.length > 0) to.state[EARLIER_IDS] = Object.fromEntries(noted);
+}
+
 function checkpointApprovalWaitingStates(checkpoint: AgentWorkflowCheckpoint): readonly { waiting: ApprovalWaitingState; stepIndex: number; itemIndex: number }[] {
   if (checkpoint.phase !== "waiting") return [];
   const steps = checkpoint.state.steps;

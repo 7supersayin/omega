@@ -52,7 +52,7 @@ export const MONITOR_CHART_HINT = "Point at or tap a chart, or use the arrow key
 const finite = (value: number | null): value is number => value !== null && Number.isFinite(value);
 const round = (value: number) => Math.round(value * 100) / 100;
 const partial = (point: MonitorPoint | undefined) => point?.partial === true;
-const tickText: CSSProperties = { fontSize: 11, lineHeight: "14px", color: "var(--muted)", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
+const tickText: CSSProperties = { fontSize: 13, lineHeight: "14px", color: "var(--muted)", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
 
 /** 0 at the bottom of the domain, 1 at the top, computed in halves so huge spans stay finite. */
 function share(value: number, scale: ChartScale): number {
@@ -164,7 +164,7 @@ export function MonitorChartGrid({ charts, bucketKey = charts, narrow = false, s
       {charts.map((chart) => <LineChart key={chart.id} chart={chart} at={selection?.at ?? null} onAt={onAt} narrow={narrow}
         navigation={navigation} onLatencyPercentile={onLatencyPercentile} renderBucketActions={renderBucketActions} />)}
     </div>
-    <p id="monitor-chart-hint" className="muted" style={{ margin: 0, fontSize: 12 }}>{MONITOR_CHART_HINT}
+    <p id="monitor-chart-hint" className="muted" style={{ margin: 0, fontSize: 13 }}>{MONITOR_CHART_HINT}
       {renderBucketActions !== undefined && !bucketActionsDisabled && " Click, tap, or press Enter or Space to hold a bucket. Tab to its actions."}
       {charts.some((chart) => chart.latencyPercentile !== undefined) && " On Latency, press L to pick a percentile."}
       {escapeRef !== undefined && " Escape clears a hold or returns to a chart. Escape on a chart without a hold closes Monitor."}</p>
@@ -303,11 +303,11 @@ export function LineChart({ chart, height = 160, narrow = false, zone = chart.zo
     const x = chosen === null ? 0 : xOf(chosen) / WIDTH * 100;
     const heldReadout = held && showTooltip;
     const tooltip = <div id={readoutId} data-testid={`monitor-readout-${id}`} role={showTooltip ? "tooltip" : undefined} aria-live="polite" aria-atomic="true"
-      style={{ minWidth: 0, overflowWrap: "anywhere", boxSizing: "border-box", fontSize: 12, lineHeight: "15px",
+      style={{ minWidth: 0, overflowWrap: "anywhere", boxSizing: "border-box", fontSize: 13, lineHeight: "15px",
         fontVariantNumeric: "tabular-nums", color: "var(--text)", ...(heldReadout ? {} : {
           position: "absolute", top: 6, left: `${x}%`, transform: `translateX(-${x}%)`, pointerEvents: "none", zIndex: 1,
           width: "max-content", maxWidth: "min(264px, 100%)",
-          ...(showTooltip ? { background: "var(--surface)", padding: "6px 8px", border: "1px solid var(--border-strong)", borderRadius: "var(--radius)", boxShadow: "var(--shadow)" } : {})
+          ...(showTooltip ? { background: "var(--surface-2)", padding: "6px 8px", border: "1px solid var(--border-strong)", borderRadius: "var(--radius)", boxShadow: "var(--shadow)" } : {})
         }) }}>
       {showTooltip && chosenPoint !== undefined && <>
         <div style={{ fontWeight: 600 }}>{heldReadout && "Held: "}<span data-readout-bucket="">
@@ -373,7 +373,7 @@ export function LineChart({ chart, height = 160, narrow = false, zone = chart.zo
             const y = showScale ? yOf(tick) : HEIGHT;
             const axis = tick === 0;
             return <line key={tick} x1="0" x2={WIDTH} y1={y} y2={y} data-axis={axis ? "x" : undefined} vectorEffect="non-scaling-stroke"
-              style={{ stroke: axis ? "var(--border-strong)" : "var(--border)", strokeWidth: 1 }} />;
+              style={{ stroke: axis ? "var(--rest)" : "var(--border)", strokeWidth: 1 }} />;
           })}
           {buckets.map((bucket, index) => partial(bucket) && <rect key={bucket.start} data-partial-band="" x={round(index * band)} y="0"
             width={round(band)} height={HEIGHT} style={{ fill: "var(--surface-2)", opacity: 0.8 }} />)}
@@ -394,7 +394,7 @@ export function LineChart({ chart, height = 160, narrow = false, zone = chart.zo
               const y = yOf(point.value), thin = HEIGHT / plotHeight, markHeight = Math.max(thin, Math.abs(y - baseline));
               const outline = groupBars ? { ...ink, fillOpacity: indexAt === chosen ? 0.45 : 0.3, strokeWidth: 2 } : undefined;
               return <rect key={point.start} data-bar={series.id} x={round(xOf(indexAt) + stride * (index - (drawn.length - 1) / 2) - width / 2)}
-                y={round(Math.min(HEIGHT - markHeight, y, baseline))} width={round(width)} height={round(markHeight)} rx={Math.min(4, width / 2)}
+                y={round(Math.min(HEIGHT - markHeight, y, baseline))} width={round(width)} height={round(markHeight)}
                 vectorEffect={groupBars ? "non-scaling-stroke" : undefined}
                 style={{ fill: ink.stroke, ...outline, opacity: partial(point) ? 0.4 : groupBars || indexAt === chosen ? 1 : 0.8 }} />;
             });
@@ -471,7 +471,7 @@ export function LineChart({ chart, height = 160, narrow = false, zone = chart.zo
     style={{ margin: 0, minWidth: 0, display: "grid", gap: 8, alignContent: "start", padding: "14px 16px", background: "var(--surface)", border: "1px solid var(--border)", borderRadius: "var(--radius-lg)" }}>
     <figcaption style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "4px 8px" }}>
       <span id={titleId} style={{ fontWeight: 600, fontSize: 14, color: "var(--text)" }}>{chart.title}</span>
-      <span className="muted" style={{ fontSize: 12 }}>{chart.unit}</span>
+      <span className="muted" style={{ fontSize: 13 }}>{chart.unit}</span>
       {pickable && <div ref={picker} role="radiogroup" aria-label="Latency percentile" style={{ display: "flex", gap: 2, marginInlineStart: "auto" }}
         data-local-escape={localEscape && pickerFocus !== null ? "" : undefined}
         onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setPickerFocus(null); }}
@@ -501,36 +501,36 @@ export function LineChart({ chart, height = 160, narrow = false, zone = chart.zo
           return <span key={percentile} role="radio" aria-checked={selected} tabIndex={pickerFocus === percentile ? 0 : -1}
             onFocus={() => { navigation?.focus(chart.id); setPickerFocus(percentile); }}
             onClick={(event) => { event.currentTarget.focus(); onLatencyPercentile(percentile); }}
-            style={{ display: "grid", placeItems: "center", padding: "0 5px", cursor: "pointer", fontSize: 12, minHeight: narrow ? 44 : 24,
+            style={{ display: "grid", placeItems: "center", padding: "0 5px", cursor: "pointer", fontSize: 13, minHeight: narrow ? 44 : 24,
               minWidth: narrow ? 44 : 28, background: selected ? "var(--primary-soft)" : "var(--surface)", color: selected ? "var(--primary-ink)" : "var(--text-2)",
               border: `1px solid ${selected ? "var(--primary-line)" : "var(--border-strong)"}`, borderRadius: "var(--radius)" }}>{percentile}</span>;
         })}
       </div>}
     </figcaption>
     {legendSeries.length > 0 && (chart.split || legendSeries.length > 1 || legendSeries.some((series) => series.detail !== undefined)) && (
-      <ul data-legend="" style={{ display: "flex", flexWrap: "wrap", gap: "4px 12px", margin: 0, padding: 0, listStyle: "none", fontSize: 12, color: "var(--text-2)" }}>
+      <ul data-legend="" style={{ display: "flex", flexWrap: "wrap", gap: "4px 12px", margin: 0, padding: 0, listStyle: "none", fontSize: 13, color: "var(--text-2)" }}>
         {legendSeries.map((series, index) => <li key={series.id} style={{ display: "inline-flex", alignItems: "center", gap: 4, minWidth: 0, maxWidth: "100%" }}>
           <Swatch ink={seriesStroke(series, index, chart.split)} />
           <span style={{ overflowWrap: "anywhere" }}>{series.label}{series.detail !== undefined && <span className="muted">{` (${series.detail})`}</span>}</span>
         </li>)}
       </ul>
     )}
-    {short && !chart.hideShortRangeHint && <p className="muted" style={{ margin: 0, fontSize: 12 }}>{chart.bucket === "5m" ? "Pick a longer range to see a line."
+    {short && !chart.hideShortRangeHint && <p className="muted" style={{ margin: 0, fontSize: 13 }}>{chart.bucket === "5m" ? "Pick a longer range to see a line."
       : chart.bucket === "hour" ? "Pick 5 minutes to see a line." : "Pick Hour to see a line."}</p>}
-    {chart.axis !== undefined && <p data-testid={`monitor-axis-${chart.id}`} className="muted" style={{ margin: 0, fontSize: 12, overflowWrap: "anywhere" }}>{chart.axis}</p>}
+    {chart.axis !== undefined && <p data-testid={`monitor-axis-${chart.id}`} className="muted" style={{ margin: 0, fontSize: 13, overflowWrap: "anywhere" }}>{chart.axis}</p>}
     {!chart.panels?.length ? drawPlot(chart.series, chart.scale, "", height, chart.title) : chart.panels.map((panel, index) => (
       <section key={panel.key} data-testid={`monitor-panel-${chart.id}-${index + 1}`} aria-label={`${chart.title}: ${panel.key}`}
         style={{ display: "grid", gap: 4, minWidth: 0 }}>
         <p style={{ margin: 0, fontSize: 13, display: "flex", flexWrap: "wrap", gap: "0 8px", alignItems: "baseline" }}>
           <span style={{ fontWeight: 600, color: "var(--text)", overflowWrap: "anywhere" }}>{panel.key}</span>
-          <span className="muted" style={{ fontSize: 12 }}>{`window mean ${panel.mean.toFixed(2)} over ${panel.count.toLocaleString("en-US")} ${panel.count === 1 ? "score" : "scores"}`}</span>
+          <span className="muted" style={{ fontSize: 13 }}>{`window mean ${panel.mean.toFixed(2)} over ${panel.count.toLocaleString("en-US")} ${panel.count === 1 ? "score" : "scores"}`}</span>
         </p>
-        <p data-testid={`monitor-axis-${chart.id}-${index + 1}`} className="muted" style={{ margin: "0 0 6px", fontSize: 12, overflowWrap: "anywhere" }}>{panel.axis}</p>
+        <p data-testid={`monitor-axis-${chart.id}-${index + 1}`} className="muted" style={{ margin: "0 0 6px", fontSize: 13, overflowWrap: "anywhere" }}>{panel.axis}</p>
         {drawPlot(panel.series, panel.scale, `-${index + 1}`, narrow ? 96 : 110, `${chart.title}: ${panel.key}`, panel.key)}
       </section>
     ))}
-    {chart.note && <p className="muted" style={{ margin: 0, fontSize: 12 }}>{chart.note}</p>}
-    {chart.partialNote !== undefined && <p className="muted" data-testid={`monitor-partial-${chart.id}`} style={{ margin: 0, fontSize: 12 }}>{chart.partialNote}</p>}
+    {chart.note && <p className="muted" style={{ margin: 0, fontSize: 13 }}>{chart.note}</p>}
+    {chart.partialNote !== undefined && <p className="muted" data-testid={`monitor-partial-${chart.id}`} style={{ margin: 0, fontSize: 13 }}>{chart.partialNote}</p>}
     <p className="sr-only" id={summaryId}>{chart.summary}</p>
     <div className="sr-only">
       <table>

@@ -8,7 +8,7 @@ import {
 } from "@omega/core";
 import { noteConnectedAddress } from "./connected-address.js"; import { noteAddedProviderAddress } from "../managed-settings.js";
 import { loadCustomProviders } from "./with-overlay.js";
-import { liveOverlayModelLimits, overlayBackendUnavailable, overlayModelRoute, overlayProviderHeaders, overlayProviderKey } from "../../connect/model-registry-providers.js";
+import { liveOverlayModelLimits, nameUnlistedModels, overlayBackendUnavailable, overlayModelRoute, overlayProviderHeaders, overlayProviderKey } from "../../connect/model-registry-providers.js";
 import type { CustomProviderDef } from "./types.js";
 import { providerAccountHeld, withProviderCredential } from "../../connect/provider-credential.js";
 import { OmegaProviderStore } from "../../providers/provider-store.js";
@@ -42,6 +42,8 @@ export async function resolveCustomProviderBackend(
   options: ResolveCustomProviderBackendOptions,
 ): Promise<CustomProviderBackendResolution> {
   const env = options.env ?? process.env;
+  // An own address that was saved without a model runs on the one that is named here.
+  if (options.read === undefined && options.model !== undefined) nameUnlistedModels(options.vendor, [options.model], env);
   const definition = loadCustomProviders(env, options.read)
     .find((provider) => provider.id.toLowerCase() === options.vendor.toLowerCase());
   if (definition === undefined) {
@@ -98,6 +100,7 @@ export async function resolveCustomProviderBackend(
           ...(capabilities.strictTools !== undefined ? { strictTools: capabilities.strictTools } : {}),
           ...(capabilities.reasoningField !== undefined ? { reasoningField: capabilities.reasoningField } : {}),
           env,
+          ...toolPictures(model, env),
           keepsTurnHints: true,
           ...(/gemini/iu.test(model) ? { thoughtSignatureFallback: true } : {}),
           ...(options.totalTimeoutMs !== undefined ? { totalTimeoutMs: options.totalTimeoutMs } : {}),
@@ -119,6 +122,7 @@ export async function resolveCustomProviderBackend(
           ...(capabilities.strictTools !== undefined ? { strictTools: capabilities.strictTools } : {}),
           ...(capabilities.reasoningField !== undefined ? { reasoningField: capabilities.reasoningField } : {}),
           keepsTurnHints: true,
+          ...toolPictures(model, env),
           // Gemini 3.x rejects replayed function calls whose first content block lacks a
           // thought_signature — Omega's synthesized workflow tool calls have none. The provider's
           // fallback fills the documented bypass sentinel for unsigned calls only; scoped to
@@ -129,7 +133,7 @@ export async function resolveCustomProviderBackend(
           ...(options.streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs: options.streamIdleTimeoutMs } : {}), ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
           ...localServerCallOptions(own), // none in place of a default: loading a model has no fixed time
         });
-  noteConnectedAddress(definition.id, definition.baseUrl); noteAddedProviderAddress(definition.id, definition.baseUrl);
+  noteConnectedAddress(definition.id, definition.baseUrl); noteAddedProviderAddress(definition.id, definition.baseUrl ?? (definition.kind === "anthropic" ? "https://api.anthropic.com" : undefined));
   // A local server states the window it really holds; the one the person wrote down for the model stays.
   if (provider instanceof ChatCompletionsCompatibleProvider && definition.baseUrl !== undefined && route?.limits?.contextTokens === undefined) {
     const limits = withServedContextWindow(provider.limits, own);
@@ -138,7 +142,7 @@ export async function resolveCustomProviderBackend(
   const { credentialRef } = definition;
   return {
     ok: true,
-    provider: withProviderCredential(
+    provider: noteAddedEndpoint(definition.id, withProviderCredential(
       provider instanceof ChatCompletionsCompatibleProvider ? withLocalServerPatience(provider, own) : provider,
       definition.keyless === true
         ? undefined
@@ -150,11 +154,12 @@ export async function resolveCustomProviderBackend(
               place: credentialRef,
               held: () => providerAccountHeld(new OmegaProviderStore({ env }), credentialRef, key),
             },
-    ),
+    )),
     model,
     definition,
     source: "env",
   };
 }
 import { withServedContextWindow } from "../../connect/served-context-window.js";
-import { localServerCallOptions, withLocalServerPatience } from "../../connect/local-server-patience.js";
+import { toolPictures } from "../../connect/tool-pictures.js";
+import { localServerCallOptions, withLocalServerPatience } from "../../connect/local-server-patience.js"; import { noteAddedEndpoint } from "../../connect/added-endpoint.js";

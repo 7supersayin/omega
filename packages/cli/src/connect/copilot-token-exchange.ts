@@ -38,9 +38,13 @@ const COPILOT_EXCHANGE_FAILED =
   "Failed to exchange the GitHub OAuth token for a GitHub Copilot API token at /copilot_internal/v2/token. " +
   "Check that this GitHub account has a Copilot subscription, or run `omega login github-copilot --oauth` again.";
 
-/** `message` as 1.9.0 worded it: one sentence for every refusal. What a script reads on stdout keeps it. */
+/**
+ * `message` as 1.9.0 worded it: one sentence for every refusal of Copilot, and without the note of core for a used-up plan
+ * (model-provider-http-error.ts). What a script reads on stdout keeps it.
+ */
 export function copilotRefusalIn190(message: string): string {
-  return [COPILOT_SIGN_IN_ENDED, COPILOT_NO_PLAN, COPILOT_RATE_LIMIT].reduce((text, now) => text.replace(now, COPILOT_EXCHANGE_FAILED), message);
+  return [COPILOT_SIGN_IN_ENDED, COPILOT_NO_PLAN, COPILOT_RATE_LIMIT].reduce((text, now) => text.replace(now, COPILOT_EXCHANGE_FAILED), message)
+    .replace(/ Plan usage limit reached(?: for this model)?\.$/u, "");
 }
 
 /** The GitHub API origin that serves `/copilot_internal/v2/token`: `api.github.com`, or `api.<host>` for GitHub Enterprise. */
@@ -99,7 +103,7 @@ export function createCopilotOAuthFetch(options: CopilotOAuthFetchOptions): type
   let exchangeStatus: number | undefined;
 
   const exchangeCopilotToken = async (signal?: AbortSignal): Promise<boolean> => {
-    const fetchOnce = async (githubToken: string): Promise<Response> => await baseFetch(tokenUrl, {
+    const fetchOnce = async (githubToken: string): Promise<Response> => await tokenRequestFetch(baseFetch)(tokenUrl, {
       method: "GET",
       headers: {
         authorization: `token ${githubToken}`,
@@ -191,3 +195,4 @@ export function createCopilotOAuthFetch(options: CopilotOAuthFetchOptions): type
     return response;
   }) as typeof fetch;
 }
+import { tokenRequestFetch } from "./token-request-fetch.js";

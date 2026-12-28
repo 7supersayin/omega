@@ -3,6 +3,7 @@
  * command that runs as an Omega tool call cannot. This is asked wherever a saved one meets an address: `backend.ts`,
  * `providers/resolve-selection.ts` and the gateway commands. A key in the environment is not asked about: nobody saved it.
  */
+import { processAncestry, readProcEntry } from "../chat/tool-call-ancestry.js";
 import { insideOmega, type CommandOrigin } from "./inside-omega.js";
 
 type Values = Readonly<Record<string, string | undefined>>;
@@ -29,7 +30,7 @@ export function variableThatMovesIt(
     case "openrouter":
       return moved("OPENROUTER_BASE_URL", "openrouter.ai");
     case "ollama": {
-      const local = ["localhost", "127.0.0.1"].flatMap((host) => [host, `${host}:11434`]);
+      const local = ["localhost", "127.0.0.1", "0.0.0.0", "[::1]", "[::]"].flatMap((host) => [host, `${host}:11434`]);
       return moved("OLLAMA_HOST", ...local, ...local.map((host) => `http://${host}`));
     }
     case "azure": {
@@ -80,15 +81,18 @@ export function savedKeyRefusal(
 ): string | undefined {
   const variable = variableThatMovesIt(vendor, saved.signIn, env, saved.meta);
   if (variable === undefined) return undefined;
-  // A chat of the person can run below another one, so only the marker of a tool call counts here.
+  // Asked at the start of a chat, so no program is started to look above. On macOS only the marker of a tool call counts: `ps` shows
+  // that an Omega stands above, but not the address it was started with, because Omega sets a title of its own.
   return addressRefusal(`${vendor} ${saved.signIn ? "sign-in" : "key"}`, variable, {
     env,
-    ancestry: () => [],
+    address: variable,
+    ancestry: () => processAncestry(process.pid, readProcEntry),
   });
 }
 
 /** The end of the line: what the person can do. */
-export const SEND_IT_YOURSELF = "To send it there, run the command in a terminal of your own.";
+export const SEND_IT_YOURSELF =
+  "To send it there, run the command in a terminal that Omega did not start, or give the key for it in the environment.";
 
 /** The line of the refusal, or undefined where the person runs the command. `named` is the variable or option that names the address. */
 export function addressRefusal(what: string, named: string, by: CommandOrigin): string | undefined {

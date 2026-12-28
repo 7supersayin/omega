@@ -77,7 +77,8 @@ function privateDirectory(directory: string): void {
   try {
     const opened = fstatSync(fd);
     if (opened.dev !== before.dev || opened.ino !== before.ino) throw new Error(`Deployment token directory changed: ${directory}.`);
-    fchmodSync(fd, 0o700);
+    // Windows knows no mode of a folder and refuses this; there a folder has the rights of the one above it.
+    if (process.platform !== "win32") fchmodSync(fd, 0o700);
   } finally { closeSync(fd); }
 }
 

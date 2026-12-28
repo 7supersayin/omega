@@ -125,7 +125,7 @@ mem_5 workspace Vendor Kestrel is on net-45 terms.
 
 <details><summary>Source</summary>
 
-`put` is `packages/cli/src/memory-command.ts:495-563`, and it refuses an `--importance` that is not a number from 0 to 1, `packages/cli/src/memory-command.ts:2160-2175`. The content flags are `contentFromArgs`, `packages/cli/src/memory-command.ts:2739-2752`.
+`put` is `packages/cli/src/memory-command.ts:495-563`, and it refuses an `--importance` that is not a number from 0 to 1, `packages/cli/src/memory-command.ts:2162-2177`. The content flags are `contentFromArgs`, `packages/cli/src/memory-command.ts:2741-2754`.
 
 </details>
 
@@ -133,7 +133,7 @@ mem_5 workspace Vendor Kestrel is on net-45 terms.
 
 `omega memory list` prints the records whose fields match every filter you pass. It applies no recall law, so it shows tenant-bound records that a query without their tenant cannot reach.
 
-A record that a later record of the same tenant corrects ends with `(replaced by <id>)`, the id of the newest record that replaces it, for example `mem_3a08 user Dana lives in Lisbon. (replaced by mem_7d21)`. The link is the newer record's `metadata.supersedes`, which the chat's `remember` writes when it is given `replaces`. Recall serves the newer record; `list` shows both, and `--json` prints the records as stored (`packages/cli/src/memory-command.ts:526`, `packages/cli/src/memory-command.ts:3859-3862`, `packages/memory/src/memory-supersession.ts:88-107`).
+A record that a later record of the same tenant corrects ends with `(replaced by <id>)`, the id of the newest record that replaces it, for example `mem_3a08 user Dana lives in Lisbon. (replaced by mem_7d21)`. The link is the newer record's `metadata.supersedes`, which the chat's `remember` writes when it is given `replaces`. Recall serves the newer record; `list` shows both, and `--json` prints the records as stored (`packages/cli/src/memory-command.ts:526`, `packages/cli/src/memory-command.ts:3862-3865`, `packages/memory/src/memory-supersession.ts:88-107`).
 
 With none of `--org-id`, `--workspace-id`, `--owner-id`, `--user-id`, `--agent-id` or `--session-id`, `list` shows every tenant's records. Its first line says so: `Listing records of ALL tenants (no --org-id, --workspace-id, --owner-id, --user-id, --agent-id or --session-id given).` With `--json` there is no such line. The result carries `"allTenants": true` instead, and `"allTenants": false` when a tenant flag narrows the list (`packages/cli/src/memory-command.ts:585-590`, `packages/cli/src/memory-list-tenants.ts:11-13`).
 
@@ -286,7 +286,7 @@ With `--tenancy multi-tenant` it also refuses an owner, workspace, agent or sess
 
 ## `erase`
 
-`omega memory erase` erases every record of one user, workspace or set of sessions as one request, and writes one receipt per record. It takes no record id: name the records with at least one selector. A record that matches any selector is selected.
+`omega memory erase` erases every record of one user, workspace or set of sessions as one request, and writes one receipt per record. It takes no record id: name the records with at least one selector. A record that matches any selector is selected. So `--workspace-id <project>` with `--sessions <a>` erases the whole project, not only one chat of it.
 
 <!-- fields -->
 | Name | Type | Default | Description |
@@ -303,6 +303,7 @@ With `--tenancy multi-tenant` it also refuses an owner, workspace, agent or sess
 | `--transcripts` | flag | off | Also erase the saved `omega chat` sessions the selection names, one receipt per session as `<recordId>.json` in `--receipt-dir`: the sessions whose `userId` is `--user`, the sessions of the chat project `--workspace-id`, and the `--sessions` ids that name no other user. With `--org-id` it is refused (`MEMORY_ERASE_FLAG_REFUSED`, exit 2): a saved session carries no org. The `--json` answer adds `sessionStore`, `sessionsMatched`, `sessions`, `sessionsErased`, `sessionsVerified` and `sessionReceipts`; a session with saved tool output lists the files as `savedOutputs`. The local records of past turns, the input history and an unsent message stay in their files; the last line names them when they still hold what was typed ([Erase a user's data](../how-to/memory/erase-a-users-data.md)). A session store that is, or holds, a link in place of its records or tool-output folder is refused (`MEMORY_ERASE_STORE`, exit 1) before anything is erased. A session receipt that reads `verified=false` also makes the exit status 3. |
 | `--session-store <path>` | file path | `.omega/chat-sessions.json` | The `omega chat` session store `--transcripts` erases from, relative to the current directory. |
 | `--dry-run` | flag | off | Print the matching count and the first three ids, then `… N more (all with --verbose)` when more match; erase nothing and write no receipt. With `--verbose`, print every id. |
+| `--yes` | flag | off | Do not ask. With two or more selectors Omega shows a person at a terminal how much goes and asks before it erases; Enter is a no. A script that you start yourself at a terminal is asked too. Without a terminal, in a CI run and with `--json` nobody is asked. |
 | `--verify-receipts` | flag | off | Erase nothing: re-check every receipt JSON in `--receipt-dir` against `--store` as the store reads at the call (the id is absent, no live record or operation-log entry holds content or a tag with the receipt's keyed digest, and the receipt itself reads `verified=true`). One line per receipt that fails, then `N receipts re-checked: M verified`; exit 0 when all verify, 3 otherwise. Takes `--receipt-dir`, `--store` and `--json` only. A missing or empty folder is the `MEMORY_ERASE_RECEIPT_DIR` refusal and a missing store `MEMORY_ERASE_STORE` (exit 1). |
 | `--verbose` | flag | off | Print every receipt line (with `--dry-run`, every id) in place of the first three. |
 | `--json` | flag | off | Print `store`, `selection`, `dryRun`, `matched`, `erased`, `verified`, `receiptDir` and `receipts`. Its own refusal prints `{"refusal": {"kind", "code", "cause", "next", "docs", "retryable"}}` (kind `input`, `retryable: false`; the cause masks a key-shaped value and drops terminal control sequences) on stdout in place of its two stderr lines (the cause, then `Next:`). An unknown flag gets the shared `unknown-flag` refusal. |
@@ -506,7 +507,7 @@ memory conflict policy: review_required (critical); 1 pending gates, 0 failed ga
 
 <details><summary>Source</summary>
 
-The gates and their defaults are `MemoryConflictPolicyReviewOptions`, `packages/memory/src/stores/memory.ts:1705-1747`. The CLI rejects a negative budget and a cluster size below 1, `packages/cli/src/memory-command.ts:2276-2301`. The actions allowed per kind are `packages/memory/src/stores/memory.ts:13144-13146`.
+The gates and their defaults are `MemoryConflictPolicyReviewOptions`, `packages/memory/src/stores/memory.ts:1705-1747`. The CLI rejects a negative budget and a cluster size below 1, `packages/cli/src/memory-command.ts:2278-2303`. The actions allowed per kind are `packages/memory/src/stores/memory.ts:13144-13146`.
 
 </details>
 
@@ -722,7 +723,7 @@ Omitted memories due to budget: 3
 
 <details><summary>Source</summary>
 
-The projection filter is `matchesProjectionRecord`, `packages/memory/src/stores/memory.ts:12993-13007`. `export` snapshots before it writes the bundle, `packages/memory/src/stores/memory.ts:3854-3871`. `apply` restores only after the review passes, `packages/cli/src/memory-command.ts:1414-1439`, and `replay` builds a read-only agent from the flags, `packages/cli/src/memory-command.ts:2659-2681`.
+The projection filter is `matchesProjectionRecord`, `packages/memory/src/stores/memory.ts:12993-13007`. `export` snapshots before it writes the bundle, `packages/memory/src/stores/memory.ts:3854-3871`. `apply` restores only after the review passes, `packages/cli/src/memory-command.ts:1416-1441`, and `replay` builds a read-only agent from the flags, `packages/cli/src/memory-command.ts:2661-2683`.
 
 </details>
 
@@ -822,7 +823,7 @@ A cycle inside its interval prints `skipped` and the time of the next run. A run
 
 <details><summary>Source</summary>
 
-The cycle flags are read in `packages/cli/src/memory-command.ts:1736-1797`. A scheduled receipt requires eval evidence by default, per the TSDoc of `MemoryConsolidationCycleOptions.receipt`, `packages/memory/src/stores/memory-consolidation-types.ts:956-961`.
+The cycle flags are read in `packages/cli/src/memory-command.ts:1738-1799`. A scheduled receipt requires eval evidence by default, per the TSDoc of `MemoryConsolidationCycleOptions.receipt`, `packages/memory/src/stores/memory-consolidation-types.ts:956-961`.
 
 </details>
 
@@ -908,7 +909,7 @@ Once another record is written, the store differs from the snapshot the plan was
 
 <details><summary>Source</summary>
 
-The defaults are the TSDoc of `MemoryConsolidationReceiptOptions`, `MemoryConsolidationApplyRehearsalOptions` and `MemoryConsolidationApplyOptions`, `packages/memory/src/stores/memory-consolidation-types.ts:236-535`. The CLI reads these flags in `packages/cli/src/memory-command.ts:2412-2503`.
+The defaults are the TSDoc of `MemoryConsolidationReceiptOptions`, `MemoryConsolidationApplyRehearsalOptions` and `MemoryConsolidationApplyOptions`, `packages/memory/src/stores/memory-consolidation-types.ts:236-535`. The CLI reads these flags in `packages/cli/src/memory-command.ts:2414-2505`.
 
 </details>
 
@@ -1047,7 +1048,7 @@ memory consolidation rollback memconrollback_1: ready/dry_run
 
 <details><summary>Source</summary>
 
-The defaults are the TSDoc of `MemoryConsolidationUndoRehearsalOptions` and `MemoryConsolidationRollbackApplyOptions`, `packages/memory/src/stores/memory-consolidation-types.ts:580-768`. The CLI reads these flags in `packages/cli/src/memory-command.ts:2505-2590`, saves the proof receipt in `packages/cli/src/memory-command.ts:2101-2138`, and records the result unless `--no-record`, `packages/cli/src/memory-command.ts:2068-2073`.
+The defaults are the TSDoc of `MemoryConsolidationUndoRehearsalOptions` and `MemoryConsolidationRollbackApplyOptions`, `packages/memory/src/stores/memory-consolidation-types.ts:580-768`. The CLI reads these flags in `packages/cli/src/memory-command.ts:2507-2592`, saves the proof receipt in `packages/cli/src/memory-command.ts:2103-2140`, and records the result unless `--no-record`, `packages/cli/src/memory-command.ts:2070-2075`.
 
 </details>
 

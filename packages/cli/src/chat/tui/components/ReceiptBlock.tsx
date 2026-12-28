@@ -1,4 +1,5 @@
 import { Box, Text, useStdout } from "ink";
+import { cellRows, cellWidth } from "../../cell-width.js";
 import type { WithTheme } from "../types.js";
 import { isJsonReceipt, isJsonReceiptLine } from "../json-receipt.js";
 import { wrapReceiptLine } from "../receipt-layout.js";
@@ -19,9 +20,6 @@ import { wrapReceiptLine } from "../receipt-layout.js";
  *    the continuation hangs under the value column and no atom is split.
  */
 
-/** Body lines sit under the speaker column; `MessageLine` shares this indent for every role. */
-export const TRANSCRIPT_BODY_INDENT = 2;
-
 /** Floor for a degenerate terminal width — below this the primitive returns rows untouched anyway. */
 const MIN_COLUMNS = 20;
 
@@ -34,19 +32,10 @@ export interface ReceiptBlockProps extends WithTheme {
   readonly fullscreen?: boolean;
 }
 
-function splitLineHard(line: string, width: number): string[] {
-  if (line.length <= width) return [line];
-  const chunks: string[] = [];
-  for (let i = 0; i < line.length; i += width) {
-    chunks.push(line.slice(i, i + width));
-  }
-  return chunks;
-}
-
 export function ReceiptBlock({ theme, text, columns, fullscreen = false }: ReceiptBlockProps) {
   const { stdout } = useStdout();
   const cols = Math.max(MIN_COLUMNS, columns ?? stdout?.columns ?? 80);
-  const width = cols - TRANSCRIPT_BODY_INDENT;
+  const width = pageColumns(cols);
   const wholeDocument = isJsonReceipt(text);
   const rows: { readonly text: string; readonly logical: boolean }[] = [];
   let wrappedJsonInFullscreen = false;
@@ -54,8 +43,8 @@ export function ReceiptBlock({ theme, text, columns, fullscreen = false }: Recei
   for (const line of text.split("\n")) {
     if (wholeDocument || isJsonReceiptLine(line)) {
       if (fullscreen) {
-        if (line.length > width) wrappedJsonInFullscreen = true;
-        for (const physical of splitLineHard(line, width)) {
+        if (cellWidth(line) > width) wrappedJsonInFullscreen = true;
+        for (const physical of cellRows(line, width)) {
           rows.push({ text: physical, logical: false });
         }
       } else {
@@ -69,7 +58,7 @@ export function ReceiptBlock({ theme, text, columns, fullscreen = false }: Recei
   }
 
   return (
-    <Box marginTop={1} paddingLeft={TRANSCRIPT_BODY_INDENT} flexDirection="column">
+    <Box marginTop={1} flexDirection="column">
       {rows.map((row, index) =>
         row.text.length === 0 ? (
           // A blank row still needs a child or Ink collapses it, but it must carry no color: a
@@ -78,7 +67,7 @@ export function ReceiptBlock({ theme, text, columns, fullscreen = false }: Recei
         ) : (
           <Text
             key={index}
-            color={theme.muted}
+            color={readInEveryWindow(theme.muted)}
             // Pre-wrapped rows fit by construction, so "wrap" is a no-op that degrades safely if a
             // width estimate is ever off. JSON rows stay single-line in scrollback (`wrap="end"`),
             // and wrap safely inside --fullscreen so Box overflow="hidden" does not clip them.
@@ -94,3 +83,6 @@ export function ReceiptBlock({ theme, text, columns, fullscreen = false }: Recei
     </Box>
   );
 }
+
+// Imported last (hoisted) so the lines above keep their numbers.
+import { readInEveryWindow } from "../theme.js"; import { pageColumns } from "../page.js";

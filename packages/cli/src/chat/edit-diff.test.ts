@@ -4,6 +4,7 @@ import {
   renderEditDiffCard,
   renderReadOnlyEditDiffCard
 } from "./edit-diff.js";
+import { lineColours } from "./line-colours.js";
 
 describe("chat edit diff", () => {
   it("returns only the changed middle lines", () => {
@@ -22,13 +23,13 @@ describe("chat edit diff", () => {
   });
 
   it("caps long previews and preserves color wrappers when requested", () => {
-    const before = Array.from({ length: 25 }, (_, index) => `before-${index}`).join("\n");
-    const after = Array.from({ length: 25 }, (_, index) => `after-${index}`).join("\n");
+    const before = Array.from({ length: 125 }, (_, index) => `before-${index}`).join("\n");
+    const after = Array.from({ length: 125 }, (_, index) => `after-${index}`).join("\n");
     const rendered = renderEditDiffCard("large.txt", computeLineDiff(before, after), false, true);
 
-    expect(rendered).toContain("\x1b[90m");
-    expect(rendered).toContain("5 more removed");
-    expect(rendered).toContain("5 more added");
+    expect(rendered).toContain(lineColours().diff.header);
+    expect(rendered).toContain("105 more removed");
+    expect(rendered).toContain("105 more added");
   });
 
   it("keeps credential env checks unmasked without notice, and discloses masked secret spans", () => {
@@ -74,4 +75,24 @@ describe("chat edit diff", () => {
     expect(homeWorkCard).not.toContain("[redacted");
     expect(homeWorkCard).not.toContain("Display masked");
   });
+});
+
+it("says a note about the place once more below a change that is longer than the screen", () => {
+  const card = (count: number, more = ""): string =>
+    renderEditDiffCard(
+      "/home/ana/todo.txt",
+      { removed: [], added: Array.from({ length: count }, (_, at) => `line ${at}${more}`) },
+      false,
+      false,
+      false,
+      undefined,
+      true,
+      ["outside the open folder shop: /home/ana/todo.txt"],
+    );
+  expect(card(5).split("outside the open folder")).toHaveLength(2);
+  for (const long of [card(40), card(1, " and more".repeat(200))]) {
+    const rows = long.trimEnd().split("\n");
+    expect(rows.at(-2)).toContain("outside the open folder shop: /home/ana/todo.txt");
+    expect(rows.at(-1)).toContain("apply this edit?");
+  }
 });

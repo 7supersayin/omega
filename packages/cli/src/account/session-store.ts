@@ -93,8 +93,8 @@ export class OmegaAccountStore {
 
   /** Persist a session atomically (temp 0600 → rename) inside a 0700 dir, replacing any previous one. */
   async save(session: AccountSession): Promise<void> {
-    await mkdir(this.dir, { recursive: true, mode: DIR_MODE });
-    await chmod(this.dir, DIR_MODE).catch(() => undefined);
+    const made = await mkdir(this.dir, { recursive: true, mode: DIR_MODE });
+    if (mayClose(this.dir, made)) await chmod(this.dir, DIR_MODE).catch(() => undefined);
     // A name no other save shares, even in this process: overlapping saves must not open, replace or remove each other's temp file.
     const tmp = `${this.file}.tmp-${process.pid.toString(36)}-${randomUUID()}`;
     try {
@@ -240,3 +240,4 @@ import { credentialOriginUrl, environmentCredential } from "../store-environment
 
 // Imported last (imports are hoisted).
 import { ownField } from "../own-fields.js";
+import { mayClose } from "../chat/omega-dir.js";

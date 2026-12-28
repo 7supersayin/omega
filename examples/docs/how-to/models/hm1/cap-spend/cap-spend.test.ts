@@ -20,10 +20,10 @@ test("step 2: under a cap the run answers, and usage carries the cost at your pr
   assert.ok(caps[1]! < caps[0]!, "the second call has less money left");
 });
 
-test("step 2, annotation 1: with money to spare, each call is capped at reserveOutputTokens, 1,024 by default", async (t) => {
+test("step 2, annotation 1: with money to spare, each call is capped at 1,024 tokens and what a sixteenth of the budget pays for", async (t) => {
   t.mock.method(console, "log", () => {});
   const { requests } = await withReplay({ exchanges: orderTurns() }, () => ask("Where is order A-1042?", 1));
-  assert.deepEqual(requests.map((request) => request.body.max_output_tokens), [1024, 1024]);
+  assert.deepEqual(requests.map((request) => request.body.max_output_tokens), [4148, 4148]);
 });
 
 test("step 3: a cap the next call could pass refuses that call before it is sent", async (t) => {
@@ -34,7 +34,7 @@ test("step 3: a cap the next call could pass refuses that call before it is sent
   assert.equal(result.limit, 0.003);
   assert.ok(result.projected > 0.003, "projected is the spend so far plus the refused call's smallest worst case");
   assert.equal(requests.length, 1, "the tool turn went out; the answer turn never did");
-  assert.match(String(log.mock.calls[0]!.arguments[0]), /^refused \(usd\): No output token fits the remaining USD budget \$0\.003000 /);
+  assert.match(String(log.mock.calls[0]!.arguments[0]), /^refused \(usd\): Cost limit reached \(\$0\.00045 of \$0\.003 used\)\. /);
 });
 
 test("a cap below the first call's worst case refuses the run before any request", async (t) => {

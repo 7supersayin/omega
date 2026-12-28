@@ -1,30 +1,52 @@
 import { Box, Text, useStdout } from "ink";
 import { memo, useEffect, useState } from "react";
-import { TUI_SPINNER_FRAMES } from "../theme.js";
-import { DESIGNER_TUI_THEMES, type DesignerTuiTheme } from "../themes.js";
+import { useSignWidths } from "../ink-widths.js";
+import { cutToCells } from "../../cell-width.js";
 import { DEFAULT_MOTION_LEVEL, subscribeMotion, type MotionLevel } from "../motion.js";
 import { CACHE_TTL_MS, useCacheExpiryClock } from "../cache-expiry-clock.js";
 import { formatChatModelLabel, requestedModelName } from "../../session-model-label.js";
-import { formatCreditBalanceChip, formatToolCountChip } from "./GatewayStatusHeader.js";
 import type { TuiStatus, WithTheme } from "../types.js";
+import { contextShare } from "../../context-left.js";
+import { insideMargins, marginOf } from "../page.js";
+import { rolesOf } from "../theme.js";
+import { Row } from "./surface/Row.js";
+import { barWords } from "./surface/TrueBar.js";
+import type { Tone, Word } from "./surface/Words.js";
+import { modelName } from "../../model-name.js"; import { withVoiceNote } from "../../voice-words.js";
+import { ownField } from "../../../own-fields.js"; import { nameOnScreen } from "../../terminal-text-sanitizer.js";
+import {
+  BETWEEN,
+  CONTEXT_BAR,
+  LIST_BELOW,
+  leftThenRight,
+  opensBelow,
+  NOTHING_RUNS,
+  STAYS,
+  TWO_ROWS_FROM,
+  contextOnScreen,
+  contextPart,
+  firstBottomRow,
+  fitBottomRow,
+  levelWords,
+  needsSentence,
+  type BottomPart,
+  type BottomTone,
+  type RunningNow,
+} from "../bottom-rows.js";
 
-/**
- * The effort tag beside the model: the level in use, shown only when the model takes levels and the level is
- * not the calm default (`medium`) — the line stays essential-only. Exported for tests.
- */
+/** The effort beside the model, when the model takes levels and does not decide it itself. Exported for tests. */
 export function statusEffortTag(status: Pick<TuiStatus, "effort" | "effortLevels" | "effortModelDecides">): string | undefined {
   if (status.effortLevels === undefined || status.effortLevels.length === 0 || status.effortModelDecides === true) return undefined;
   const effort = (status.effort ?? "").trim().toLowerCase();
-  if (effort.length === 0 || effort === "medium" || !status.effortLevels.includes(effort)) return undefined;
-  return effort;
+  return effort.length === 0 || !status.effortLevels.includes(effort) ? undefined : effort;
 }
 
 /**
- * The fast-tier tag: `» fast` while the route's fast tier is on. Words, not colour alone, so it reads under
- * NO_COLOR and in a monochrome skin. Exported for tests.
+ * `fast` while Fast is on, on every model. A word, not colour alone, so it reads under NO_COLOR and in a
+ * monochrome skin. Exported for tests.
  */
-export function statusFastTag(status: Pick<TuiStatus, "fast">): string | undefined {
-  return status.fast?.on === true ? "» fast" : undefined;
+export function statusFastTag(status: Pick<TuiStatus, "fast" | "speed">): string | undefined {
+  return (status.speed ?? status.fast)?.on === true ? "fast" : undefined;
 }
 
 /** Spinner cadence (ms). Fast enough to read as motion, slow enough to spare re-renders. */
@@ -77,9 +99,16 @@ export function cacheExpiryWarning(
  * (it made the model read as a machine id, e.g. `gemini-3.5-flash@vertex`) — it now lives only in
  * `/overview` and `/status`, never in the always-on HUD.
  */
-function modelLabel(model: string): string {
+export function modelLabel(model: string): string {
+  if (model === "openrouter/free") return "OpenRouter free"; // "free" alone would read like a price
   const bare = model.includes("/") ? model.slice(model.indexOf("/") + 1) : model;
   return bare.replace(/^claude[-_]/, "");
+}
+
+/** The name of the model as the second row says it: `Opus 5.6`. */
+export function modelOnScreen(status: Pick<TuiStatus, "model" | "keylessFallback">): string {
+  // Before the first word of the chat's own start, the stand-in without a model stands here.
+  return status.keylessFallback === true || status.model === "echo" ? "none yet" : modelName(modelLabel(status.model));
 }
 
 /** Keep workspace identity readable without letting an absolute home path consume the HUD. */
@@ -88,337 +117,289 @@ export function shortWorkspacePath(workspacePath: string, home = process.env.HOM
   const shortened = home !== undefined && home.length > 0 && (normalized === home || normalized.startsWith(`${home}/`))
     ? `~${normalized.slice(home.length)}`
     : normalized;
-  return shortened.length <= 28 ? shortened : `…${shortened.slice(-27)}`;
+  return nameOnScreen(shortened.length <= 28 ? shortened : `…${shortened.slice(-27)}`);
 }
 
-/** Columns kept free after the workspace identity and the model: separators, context, full-access tag, settled summary. */
-const WORKSPACE_TAIL_RESERVE = 36;
-
-/** The compact workspace/worktree identity shown before the model in the always-on HUD. */
-export function workspaceStatusLabel(status: Pick<TuiStatus, "workspacePath" | "branch" | "backgroundWorktrees">): string | undefined {
-  if (status.workspacePath === undefined && status.branch === undefined && (status.backgroundWorktrees ?? 0) === 0) return undefined;
-  const workspace = status.workspacePath === undefined ? undefined : `⌂ ${shortWorkspacePath(status.workspacePath)}`;
-  const branch = status.branch === undefined ? undefined : `⑂ ${status.branch}`;
-  const worktree = status.branch?.startsWith("omega/worktree/") === true
-    ? `wt:${status.branch.slice("omega/worktree/".length)}`
-    : undefined;
-  const identity = [workspace, branch, worktree].filter((part): part is string => part !== undefined).join(" ");
-  const elsewhere = (status.backgroundWorktrees ?? 0) > 0
-    ? `+${status.backgroundWorktrees} lane${status.backgroundWorktrees === 1 ? "" : "s"} elsewhere`
-    : undefined;
-  return [identity, elsewhere].filter((part): part is string => part !== undefined).join(" · ");
+/** The folder and the branch, for the second row: the name, `shop`, and with `/verbose` the whole way to it. */
+export function workspaceStatusLabel(status: Pick<TuiStatus, "workspacePath" | "branch">, whole = false): { readonly folder?: string; readonly branch?: string } {
+  const { workspacePath, branch } = status;
+  const folder = workspacePath === undefined
+    ? undefined
+    : (whole ? undefined : workspacePath.replace(/[\\/]+$/u, "").split(/[\\/]/u).at(-1)) || shortWorkspacePath(workspacePath);
+  return { ...(folder === undefined ? {} : { folder: nameOnScreen(folder) }), ...(branch === undefined ? {} : { branch: nameOnScreen(branch) }) };
 }
 
-/**
- * Plain words for the permission-mode chip: "default"/"on-request" say nothing to a new user — what
- * they MEAN is that Omega asks before acting. Exported for tests. Unknown modes pass through as-is
- * (mode ids are stable API; only the display copy is translated).
- */
+/** Plain words for a permission level, for a sentence: "default" says nothing to a new user. Exported for tests. */
 export function permissionModeChipLabel(mode: string): string {
-  if (mode === "default" || mode === "on-request") return "asks first";
-  if (mode === "full-access") return "⚠ full access"; // plain words; stays red + bold below — must not be missable
-  return mode; // auto-edit · read-only · plan — already plain words
+  return levelWords(mode);
 }
 
-/** Context-fill color by pressure, using only the three theme context tones. */
-function ctxColor(pct: number, theme: WithTheme["theme"]): string {
-  if (pct >= 95) {
-    return theme.ctxBad;
-  }
-  if (pct >= 80) {
-    return theme.ctxWarn;
-  }
-  return theme.ctxGood;
-}
+/** Below this balance the credit stands first in its row. */
+const LOW_BALANCE_USD = 1;
 
-/** Animated spinner; cycles the given frame set (default braille) while `busy`, clears on unmount/idle. */
-function Spinner({ color, frames = TUI_SPINNER_FRAMES, motion = DEFAULT_MOTION_LEVEL }: { color: string; frames?: readonly string[]; motion?: MotionLevel }) {
-  const cels = frames.length > 0 ? frames : TUI_SPINNER_FRAMES;
-  const [index, setIndex] = useState(0);
-  // Motion-routed (W2-12): motion.ts owns the timer; `off` holds frame 0 (static), `reduced` slows it.
+/** The part of the context that is left, from 0 to 1; undefined while nobody can say it. */
+function contextLeftShare(status: TuiStatus): number | undefined {
+  const now = contextOnScreen(status);
+  return now?.counted === true ? (100 - contextShare(now.spent, now.max)) / 100 : undefined;
+}
+/** Below this it is said stronger, below the second one in red. */
+const LITTLE_LEFT = 0.25;
+const NEARLY_NOTHING_LEFT = 0.1;
+
+const TONES: Readonly<Record<Exclude<BottomTone, "context">, Tone>> = {
+  strong: "bright",
+  quiet: "muted",
+  good: "bright",
+  runs: "bright",
+  warn: "waits",
+  danger: "bad",
+};
+/** How long something runs stands behind its name, quieter than the name. */
+const WITH_TIMES = /(, (?:\d+h )?\d+[smh](?: \d+s)?)(?= · |$)/u;
+const quietTimes = (words: string): readonly Word[] =>
+  words.split(WITH_TIMES).map((text, index) => (index % 2 === 0 ? { text } : { text, tone: "muted", bold: false }));
+/** `5 working · npm run dev, 12m`: helpers in the colour of Omega, commands in that of what runs. */
+const runWords = (words: string): readonly Word[] =>
+  words.split(BETWEEN).flatMap((part, index): readonly Word[] => [
+    ...(index === 0 ? [] : [{ text: BETWEEN, tone: "dim", bold: false } as const]),
+    ...(/^\d+ working$/u.test(part) ? [{ text: part, tone: "omega" } as const] : quietTimes(part)),
+  ]);
+
+/** Behind these the model and what it cost stand at the right end of the second row. */
+const AT_THE_LEFT: ReadonlySet<string> = new Set(["sentence", "label", "folder", "branch", "settle"]);
+
+/** Everything that has a clock in the first row is told anew once a second, at every motion level. */
+const CLOCK_TICK_MS = 1000;
+
+function useClock(active: boolean, motion: MotionLevel, onTick: ((now: number) => void) | undefined): number {
+  const [now, setNow] = useState(() => Date.now());
   useEffect(
-    () => subscribeMotion({ level: motion, baseMs: SPINNER_TICK_MS, onTick: () => setIndex((n) => (n + 1) % cels.length) }),
-    [motion, cels.length],
+    () =>
+      subscribeMotion({
+        level: motion,
+        baseMs: CLOCK_TICK_MS,
+        essential: true,
+        active,
+        onTick: () => {
+          const at = Date.now();
+          setNow(at);
+          onTick?.(at);
+        },
+      }),
+    [motion, active, onTick],
   );
-  return <Text color={color}>{cels[index % cels.length] ?? cels[0]}</Text>;
+  return active ? Math.max(now, Date.now()) : now;
 }
 
-/** A muted ` · ` segment divider. */
-function Sep({ color, backgroundColor }: { color: string; backgroundColor?: string | undefined }) {
-  return <Text color={color} {...(backgroundColor !== undefined ? { backgroundColor } : {})}>{" · "}</Text>;
+interface SecondRow {
+  readonly status: TuiStatus;
+  readonly details: boolean;
+  readonly columns: number;
+  readonly settle: StatusBarSettle | undefined;
+  readonly cacheWarning: string | undefined;
+  readonly running: RunningNow;
 }
 
 /**
- * The bottom status row for the chat TUI — ONE dim line, essential-only (CALM DEFAULT, 2026-07-05):
- * workspace identity · model · (⚠ full access when on) · context%. Everything else — effort, agents,
- * sandbox, token totals, cost, route internals, provider ids — lives behind `/status` and `/overview`,
- * which carry the full truth. The ONE posture kept always-on
- * is the full-access danger tag: it silently auto-approves irreversible actions, so it must scream.
- *
- * `society`/`societyCounts`/`costBudgetUsd`/`frames` remain in the prop type so App.tsx's call site is
- * untouched; only `frames`/`motion` drive rendering now (the rest are intentionally not consumed).
+ * Where the chat works, the model with its effort, how full the chat is and what it cost. After `/statusline off` only where it
+ * works, the model, and what the person has to know. The row above it has no switch: nobody may take away what Omega may do,
+ * what runs and how much context is left.
  */
-export const StatusBar = memo(function StatusBar({ theme, status, columns, frames, motion = DEFAULT_MOTION_LEVEL, keys, settle }: WithTheme & { status: TuiStatus; columns: number; keys?: string; frames?: readonly string[]; society?: boolean; societyCounts?: { readonly agents: number; readonly tools: number }; costBudgetUsd?: number; motion?: MotionLevel; settle?: StatusBarSettle }) {
+function secondBottomRow({ status, details, columns, settle, cacheWarning, running }: SecondRow): readonly BottomPart[] {
+  const parts: BottomPart[] = [];
+  const isShort = status.statusline === false;
+  const add = (id: string, tone: BottomTone, forms: BottomPart["forms"], bold = false): void => {
+    parts.push({ id, tone, forms, bold });
+  };
+  // How the last answer ended stands above it in the chat; here only with /verbose, and never while something still runs.
+  const showSettle = details && !status.busy && settle !== undefined && running.helpers + running.works.length === 0 && SETTLE_SHOWN_OVER.has(status.statusLabel ?? "");
+  const gateway = status.gateway;
+  const low = gateway?.authenticated === true && gateway.balanceUsd !== undefined && gateway.balanceUsd < LOW_BALANCE_USD;
+  const sentence = needsSentence(running, low ? `gateway credit ${fmtCost(gateway.balanceUsd!)}` : undefined);
+  if (sentence !== undefined) parts.push(sentence);
+  // What the person has to know before the next message: signed out, no model. How the last one ended stands in the chat.
+  // Without a model "no model yet" says it already.
+  const isSaid = status.keylessFallback === true && status.statusLabel?.startsWith("signed out") === true;
+  if (!status.busy && !isSaid && (details || status.statusLabel !== "no backend") /* the row above says that it has not started */ && !SETTLE_SHOWN_OVER.has(status.statusLabel ?? "") && !SAID_BY_THE_MODEL.has(status.statusLabel ?? ""))
+    add("label", "quiet", [[status.statusLabel, 75]]);
+  const { folder, branch } = workspaceStatusLabel(status, details);
+  if (folder !== undefined) add("folder", "quiet", [[folder, 50]]);
+  if (branch !== undefined) parts.push({ id: "branch", tone: "quiet", ...(folder === undefined ? {} : { before: ", " }), forms: [[branch, 20]] });
+  if (status.keylessFallback === true) {
+    add("model", "warn", [["no model yet", STAYS]]);
+  } else {
+    // The name, then what was typed for it while that id is current: `Opus 5.6 (from best)`.
+    const compact = modelName(modelLabel(status.model));
+    const typed = requestedModelName(status.model, status.requestedModel);
+    const model = formatChatModelLabel(compact, typed !== undefined && compact.toLowerCase().includes(typed.toLowerCase()) ? undefined : typed);
+    const room = Math.max(12, columns - 20);
+    const short = cutToCells(compact, room);
+    add("model", "strong", [[model, 58], [short, STAYS]]);
+    const effort = statusEffortTag(status);
+    if (effort !== undefined && !isShort) add("effort", "quiet", [[`effort ${effort}`, 30]]);
+    const fast = statusFastTag(status);
+    if (fast !== undefined && !isShort) add("fast", "quiet", [[fast, 32]]);
+  }
+  if (isShort) return parts;
+  if (cacheWarning !== undefined) add("resend", "warn", [[cacheWarning, 5], [`⚠ next turn re-sends ~${fmtTokens(status.contextUsed ?? 0)} tokens`, 45]], true);
+  // The money of the chat, its helpers included; where the price of the model is not known, what it used.
+  if (status.usedUsd !== undefined) {
+    const sum = `${status.usedUsdIsPart === true ? "at least " : ""}${fmtCost(status.usedUsd)}`;
+    add("money", "quiet", status.voiceNotCounted === true ? [[withVoiceNote(sum, status), 39], [`${sum} + voice`, 40]] : [[sum, 40]]);
+  }
+  else if ((status.usedTokens ?? 0) > 0 && status.keylessFallback !== true) add("money", "quiet", [[`${fmtTokens(status.usedTokens!)} tokens in all`, 5], [`${fmtTokens(status.usedTokens!)} tokens`, 40]]);
+  if (gateway !== undefined) {
+    if (gateway.authenticated && gateway.balanceUsd !== undefined && !low) add("credit", "quiet", [[`gateway credit ${fmtCost(gateway.balanceUsd)}`, 36]]);
+    const who = gateway.userName || gateway.userEmail;
+    if (gateway.authenticated) add("account", "quiet", [[`● ${gateway.orgName ? `${who || "Account"} · ${gateway.orgName}` : who || "Gateway"}`, 12]]);
+    else add("account", "warn", [["○ Guest · /login", 26]]);
+  }
+  if (details) {
+    const dreaming = ownField(status, "dreaming");
+    if (dreaming !== undefined)
+      add("dreaming", "quiet", [[ownField(dreaming, "status") === "running" ? "☾ dreaming" : dreaming.enabled ? "☾ dream" : "☾ dream off", 5]]);
+    const tools = status.toolCount !== undefined && status.toolCount > 0 ? `${status.toolCount.toLocaleString("en-US")} tools` : undefined;
+    if (tools !== undefined) add("tools", "quiet", [[`⚡ ${tools}`, 6]]);
+    if ((status.cacheReadInputTokens ?? 0) > 0 || (status.cacheWriteInputTokens ?? 0) > 0)
+      add("cache", "quiet", [[`cache ${fmtTokens(status.cacheReadInputTokens ?? 0)}r/${fmtTokens(status.cacheWriteInputTokens ?? 0)}w${status.cacheHitRate === undefined ? "" : ` · ${Math.round(status.cacheHitRate * 100)}% hit`}${status.cacheMissNotice === undefined ? "" : " · ⚠ drop"}`, 28]]);
+  }
+  if (showSettle)
+    add("settle", settle!.outcome === "failed" ? "danger" : "quiet", [...(settle!.details === undefined ? [] : [[settle!.details, 14] as const]), [settle!.text, 15]]);
+  return parts.map((part) => (AT_THE_LEFT.has(part.id) ? part : { ...part, right: true }));
+}
+
+export interface StatusBarProps extends WithTheme {
+  readonly status: TuiStatus;
+  readonly columns: number;
+  /** The height of the window; a low one gets one row. */
+  readonly rows?: number;
+  /** The keys of a card that owns the keyboard: they stand in place of the second row. */
+  readonly keys?: string;
+  readonly details?: boolean;
+  /** Down opens the list behind the rows now, and the person may not know it yet. */
+  readonly more?: boolean;
+  /** The file that the first line of that list opens. */
+  readonly opens?: string | undefined;
+  readonly settle?: StatusBarSettle;
+  readonly motion?: MotionLevel;
+  /** What runs beside the answer. */
+  readonly running?: RunningNow;
+  /** A sign-in that waits, in words. */
+  readonly signIn?: ((now: number) => string) | undefined;
+  /** When the chat goes on by itself, while it waits for a used-up plan. */
+  readonly goesOnAt?: number | undefined;
+  /** Called once a second while something runs, so that the owner looks again at what runs. */
+  readonly onTick?: (now: number) => void;
+  readonly frames?: readonly string[];
+  readonly society?: boolean;
+  readonly societyCounts?: { readonly agents: number; readonly tools: number };
+  readonly costBudgetUsd?: number;
+}
+
+/**
+ * The rows at the bottom of the chat, always there: what Omega may do, what runs and how much context is left; below it where
+ * the chat works, the model and the money. Never more than two rows, and one in a low window; in a narrow one the parts give
+ * way in the order of bottom-rows.ts, and level, number, context and model stay. `details` (`/verbose`) adds the figures.
+ */
+export const StatusBar = memo(function StatusBar({
+  theme,
+  status,
+  columns,
+  rows,
+  motion = DEFAULT_MOTION_LEVEL,
+  keys,
+  settle,
+  details = false,
+  more = false,
+  opens,
+  running = NOTHING_RUNS,
+  signIn,
+  goesOnAt,
+  onTick,
+}: StatusBarProps) {
+  useSignWidths();
   const { stdout } = useStdout();
   const effectiveColumns = stdout?.isTTY && (stdout.columns ?? 0) > 0 ? Math.min(columns, stdout.columns) : columns;
-  const statusWidth = stdout?.isTTY === true && stdout.columns === effectiveColumns ? ("100%" as const) : Math.max(1, Math.floor(effectiveColumns || 1));
-  // `/statusline off` hides the HUD. The receipt used to say `statusline=off` while the bar stayed on
-  // screen, because nothing downstream of `state.statusline` ever read the flag (OMEGA-QA-020).
-  // The ONE exception is the full-access danger tag: it is a safety posture, not HUD information.
-  // Hiding it with the rest left nothing on screen to say every action was being auto-approved.
-  const { backgroundColor: lightBg, footerTextColor } = resolveStatusBarSurface(theme);
-  const bgProps = lightBg !== undefined ? { backgroundColor: lightBg } : {};
+  const width = Math.max(1, Math.floor(effectiveColumns || 1));
+  const statusWidth = stdout?.isTTY === true && stdout.columns === effectiveColumns ? ("100%" as const) : width;
   const cacheClockMs = useCacheExpiryClock(status);
-  const cacheWarning = cacheExpiryWarning(status, cacheClockMs);
+  const cacheWarning = details ? cacheExpiryWarning(status, cacheClockMs) : undefined;
+  const now = useClock(running.works.length > 0 || running.ended !== undefined || signIn !== undefined, motion, onTick);
 
-  if (status.statusline === false) {
-    if (status.mode !== "full-access" && status.temporaryPermissionMode === undefined) return null;
-    const label = status.temporaryPermissionMode === undefined
-      ? permissionModeChipLabel("full-access")
-      : `⚠ ${permissionModeChipLabel(status.temporaryPermissionMode.mode)} · this task → ${permissionModeChipLabel(status.temporaryPermissionMode.restoreTo)}`;
+  const room = insideMargins(width);
+  const context = contextOnScreen(status);
+  const left = contextLeftShare(status);
+  const isLittle = left !== undefined && left < LITTLE_LEFT;
+  const contextTone: Tone = left !== undefined && left < NEARLY_NOTHING_LEFT ? "bad" : "muted";
+  const row = (parts: readonly BottomPart[]) => (
+    <Row
+      theme={theme}
+      columns={width}
+      pieces={[
+        {
+          at: 0,
+          words: fitBottomRow(leftThenRight(parts), room).flatMap(({ id, tone, bold, before, text }): readonly Word[] => {
+            const words: readonly Word[] =
+              id === "bar"
+                ? barWords({ theme, share: left ?? 0, cells: text.length, tone: contextTone })
+                : id === "running"
+                  ? runWords(text)
+                  : [{ text }];
+            const toneNow = tone === "context" ? contextTone : TONES[tone];
+            return [
+              { text: before, tone: "dim" },
+              ...words.map((word) => ({ tone: toneNow, bold: bold || (tone === "context" && isLittle), ...word })),
+            ];
+          }),
+        },
+      ]}
+    />
+  );
+
+  const low = rows !== undefined && rows < TWO_ROWS_FROM;
+  const first = firstBottomRow({
+    ...status,
+    // The second row says it in a sentence when it is there.
+    running: low || keys !== undefined ? running : { ...running, needsYou: 0 },
+    context: context === undefined ? undefined : contextPart(context, details),
+    signIn: signIn?.(now),
+    goesOnAt,
+    now,
+  }).concat(left === undefined ? [] : [CONTEXT_BAR]);
+  // A card that owns the keyboard shows its own keys here, in place of the model and the chat.
+  if (keys !== undefined)
     return (
-      <Box width={statusWidth}>
-        <Text wrap="truncate-end" color={theme.danger} bold {...bgProps}>{label}</Text>
+      <Box flexDirection="column" width={statusWidth}>
+        {low ? null : row(status.mode === undefined ? [{ id: "level", tone: "quiet", forms: [["nothing runs before you answer", STAYS]] }] : first)}
+        <Box marginLeft={marginOf(width)} width={room}><Text wrap="wrap" color={rolesOf(theme).muted}>{keys}</Text></Box>
       </Box>
     );
-  }
-  // A card that owns the keyboard shows its own keys here, in place of the model and context.
-  if (keys !== undefined) {
-    return (
-      <Box width={statusWidth}>
-        <Text wrap="wrap" color={footerTextColor} {...bgProps}>{keys}</Text>
-      </Box>
-    );
-  }
-  const label = status.statusLabel || (status.busy ? "working" : "ready");
-  // The settled summary goes LAST: the line truncates from the right, so on a narrow terminal it gives
-  // way before the model, the full-access tag or the context figure.
-  const showSettle = !status.busy && settle !== undefined && SETTLE_SHOWN_OVER.has(status.statusLabel ?? "");
-  // The compact id, then the name typed for it while that id is current: `fable-5-1 (from fable)`.
-  const model = formatChatModelLabel(modelLabel(status.model), requestedModelName(status.model, status.requestedModel));
-  // The workspace identity gives way first: on a narrow terminal it would push the model, the context
-  // figure and the settled summary off the clipped line, so it shows only when they still fit after it.
-  const workspaceLabel = workspaceStatusLabel(status);
-  const workspace = workspaceLabel !== undefined
-    && workspaceLabel.length + model.length + WORKSPACE_TAIL_RESERVE <= effectiveColumns
-    ? workspaceLabel
-    : undefined;
-
-  const hasContext =
-    status.keylessFallback !== true &&
-    status.contextMax !== undefined &&
-    status.contextMax > 0 &&
-    status.contextUsed !== undefined;
-  const pct = hasContext ? Math.round((status.contextUsed! / status.contextMax!) * 100) : 0;
-  // The ledger starts with a chars/4 estimate and flips this flag after provider usage anchors it.
-  // Keep the marker explicit: a bare percentage invites users to treat an estimate as exact.
-  const contextPctLabel = hasContext ? `${status.contextSegments?.estimated === true ? "~" : ""}${pct}%` : "";
-
-  // ONE clipped line: a fixed-width Box + a single `truncate-end` Text wrapping every (Text-only) segment. This
-  // GUARANTEES the HUD never wraps mid-word onto a second row. The line is essential-only, so truncation is
-  // a hard safety net only (it would cut the context% tail first, never the spinner/label/model).
+  const second = secondBottomRow({ status, details, columns: room, settle, cacheWarning, running: low ? { ...running, needsYou: 0 } : running });
+  const listBelow = opens !== undefined ? [opensBelow(opens)] : more ? [LIST_BELOW] : [];
+  // In one row the model and the chat give way before anything of the first row but its long words.
+  if (low)
+    return row([...first, ...second.map((part) => ({ ...part, forms: part.forms.map(([text, givesWay]) => [text, givesWay === STAYS ? 47 : givesWay / 10] as const) })), ...listBelow]);
   return (
-    <Box width={statusWidth}>
-      <Text wrap="truncate-end" {...bgProps}>
-      {/* CALM DEFAULT (2026-07-05): the always-on line is essential-only — status · model · context%.
-          Everything else (effort, agents, branch, background, sandbox, token totals) moved to `/status`
-          and `/overview`, which already carry the full truth. The ONE exception that stays always-on is
-          the full-access danger tag: it silently auto-approves irreversible actions, so it must scream. */}
-
-      {/* NO spinner or "working"/"thinking" here (2026-07-05): the WorkingIndicator / StreamingAssistant /
-          society line already own the ONE animated working signal — a status-bar spinner made "thinking"
-          appear twice. The status line stays quiet info; only a terminal non-ready idle state
-          (interrupted/error) surfaces, and that is not the animated working state. */}
-      {showSettle ? null : !status.busy && status.statusLabel !== undefined && status.statusLabel.length > 0 && status.statusLabel !== "ready" ? (
-        <>
-          <Text color={footerTextColor} {...bgProps}>{status.statusLabel}</Text>
-          <Sep color={footerTextColor} backgroundColor={lightBg} />
-        </>
-      ) : null}
-
-      {/* Live Gateway user/org badge when Gateway status is populated on TuiStatus. */}
-      {status.gateway !== undefined ? (
-        <>
-          <Text color={status.gateway.authenticated ? theme.success : theme.warn} bold>
-            {status.gateway.authenticated ? "● " : "○ "}
-          </Text>
-          <Text color={status.gateway.authenticated ? theme.text : theme.warn}>
-            {status.gateway.authenticated
-              ? (status.gateway.orgName
-                  ? `${status.gateway.userName || status.gateway.userEmail || "Account"} · ${status.gateway.orgName}`
-                  : (status.gateway.userName || status.gateway.userEmail || "Gateway"))
-              : "Guest · /login"}
-          </Text>
-          <Sep color={footerTextColor} backgroundColor={lightBg} />
-        </>
-      ) : null}
-
-      {/* Workspace identity stays visible after launch: path + branch, with a count when lanes edit elsewhere. */}
-      {workspace !== undefined ? (
-        <>
-          <Text color={footerTextColor} {...bgProps}>{workspace}</Text>
-          <Sep color={footerTextColor} backgroundColor={lightBg} />
-        </>
-      ) : null}
-
-      {/* Model — compact name only. With no model bound (the keyless fallback) it says how to connect one. */}
-      {status.keylessFallback === true ? (
-        <Text color={theme.warn}>{"offline echo — /login to connect a model"}</Text>
-      ) : (
-        <Text color={theme.text} bold {...bgProps}>{model}</Text>
-      )}
-      {cacheWarning !== undefined ? (
-        <>
-          <Sep color={footerTextColor} backgroundColor={lightBg} />
-          <Text color={theme.warn} bold {...bgProps}>{cacheWarning}</Text>
-        </>
-      ) : null}
-
-      {/* Live Gateway credit balance & real-time session spend (e.g. `$24.82 cr · -$0.014`). */}
-      {status.gateway?.authenticated === true && formatCreditBalanceChip(status.gateway.balanceUsd, status.gateway.sessionSpendUsd) !== undefined ? (
-        <>
-          <Sep color={footerTextColor} backgroundColor={lightBg} />
-          <Text
-            color={
-              (status.gateway.balanceUsd ?? 0) <= 0
-                ? theme.danger
-                : (status.gateway.balanceUsd ?? 0) < 1
-                  ? theme.warn
-                  : theme.success
-            }
-            bold
-          >
-            {formatCreditBalanceChip(status.gateway.balanceUsd, status.gateway.sessionSpendUsd)}
-          </Text>
-        </>
-      ) : null}
-
-      {/* Memory/Dreaming posture badge when populated. */}
-      {status.dreaming !== undefined ? (
-        <>
-          <Sep color={footerTextColor} backgroundColor={lightBg} />
-          <Text color={status.dreaming.status === "running" ? theme.accentBright : footerTextColor} {...bgProps}>
-            {status.dreaming.status === "running"
-              ? "☾ dreaming"
-              : status.dreaming.enabled
-                ? "☾ dream"
-                : "☾ dream off"}
-          </Text>
-        </>
-      ) : null}
-
-      {/* Available tool count badge when populated. */}
-      {formatToolCountChip(status.toolCount) !== undefined ? (
-        <>
-          <Sep color={footerTextColor} backgroundColor={lightBg} />
-          <Text color={footerTextColor} {...bgProps}>{`⚡ ${formatToolCountChip(status.toolCount)}`}</Text>
-        </>
-      ) : null}
-
-      {/* A task-scoped computer-use elevation is temporary, so keep both the danger and the restore target
-          visible while it runs. */}
-      {status.temporaryPermissionMode !== undefined ? (
-        <>
-          <Sep color={footerTextColor} backgroundColor={lightBg} />
-          <Text color={theme.danger} bold {...bgProps}>{`⚠ ${permissionModeChipLabel(status.temporaryPermissionMode.mode)} · this task → ${permissionModeChipLabel(status.temporaryPermissionMode.restoreTo)}`}</Text>
-        </>
-      ) : status.mode === "full-access" ? (
-        <>
-          <Sep color={footerTextColor} backgroundColor={lightBg} />
-          <Text color={theme.danger} bold {...bgProps}>{permissionModeChipLabel(status.mode)}</Text>
-        </>
-      ) : null}
-
-      {/* Model-aware effort (only off the calm default) and the fast tier while it is on: what the next turn
-          is billed and paced at. After the full-access tag, so a narrow terminal truncates these before it. */}
-      {status.keylessFallback !== true && statusEffortTag(status) !== undefined ? (
-        <>
-          <Sep color={footerTextColor} backgroundColor={lightBg} />
-          <Text color={footerTextColor} {...bgProps}>{statusEffortTag(status)}</Text>
-        </>
-      ) : null}
-      {status.keylessFallback !== true && statusFastTag(status) !== undefined ? (
-        <>
-          <Sep color={footerTextColor} backgroundColor={lightBg} />
-          <Text color={theme.accentBright} bold {...bgProps}>{statusFastTag(status)}</Text>
-        </>
-      ) : null}
-
-      {/* Context — a LABELLED percentage, pressure-colored (green/amber/rose). No bar. WOW-4: the bare
-          number read as "5%" of nothing on a first run; every comparable CLI names this figure
-          ("context: 0%" / "ctx --"). Three extra cells buy a first-time reader the meaning. */}
-      {(status.cacheReadInputTokens ?? 0) > 0 || (status.cacheWriteInputTokens ?? 0) > 0 ? (
-        <>
-          <Sep color={footerTextColor} backgroundColor={lightBg} />
-          <Text color={footerTextColor} {...bgProps}>
-            {`cache ${fmtTokens(status.cacheReadInputTokens ?? 0)}r/${fmtTokens(status.cacheWriteInputTokens ?? 0)}w${status.cacheHitRate === undefined ? "" : ` · ${Math.round(status.cacheHitRate * 100)}% hit`}${status.cacheMissNotice === undefined ? "" : " · ⚠ drop"}`}
-          </Text>
-        </>
-      ) : null}
-
-      {hasContext ? (
-        <>
-          <Sep color={footerTextColor} backgroundColor={lightBg} />
-          <Text color={footerTextColor} {...bgProps}>{"ctx "}</Text>
-          <Text color={ctxColor(pct, theme)} {...bgProps}>{contextPctLabel}</Text>
-          {/* Usage against the window the model really has (its catalog or model-registry-overlay size); the tail is
-              what a narrow terminal truncates first. */}
-          <Text color={footerTextColor} {...bgProps}>{` ${contextUsageTail(status.contextUsed!, status.contextMax!)}`}</Text>
-        </>
-      ) : null}
-      {showSettle ? (
-        <>
-          <Sep color={footerTextColor} backgroundColor={lightBg} />
-          <Text color={settle!.outcome === "done" ? theme.success : settle!.outcome === "failed" ? theme.danger : footerTextColor} {...bgProps}>{settle!.text}</Text>
-        </>
-      ) : null}
-      </Text>
+    <Box flexDirection="column" width={statusWidth}>
+      {row([...first, ...listBelow])}
+      {row(second)}
     </Box>
   );
 });
 
-/** `(42k / 200k)`: the context the next call carries against the model's window, as the status bar shows it. */
-export function contextUsageTail(used: number, max: number): string {
-  return `(${fmtTokens(used)} / ${fmtTokens(max)})`;
-}
-
 /**
  * How the last busy period ended, shown at the left of the idle status line until the next one
- * starts: `✓ done in 12s · 3 tools · ~1.2k tokens`, `✗ failed after 4s — rate limited`,
+ * starts: `✓ done in 12s · 3 tools`, `✗ failed after 4s — rate limited`,
  * `■ interrupted after 9s` (use-live-activity.ts). It replaces only the plain closing labels; any
  * other idle label (a login hint, `no backend`) is the more useful thing to show and stays.
  */
 export interface StatusBarSettle {
   readonly text: string;
+  /** The same with the number of tokens, where there is room. */
+  readonly details?: string;
   readonly outcome: "done" | "failed" | "interrupted";
 }
 
-const SETTLE_SHOWN_OVER: ReadonlySet<string> = new Set(["", "ready", "interrupted", "failed", "error", "refused", "declined", "cancelled", "command failed"]);
-
-/**
- * Resolves whether the active theme is a light theme that requires an explicit light surface
- * background canvas behind the footer and key hints so dark text stays readable on dark terminals.
- */
-export function resolveStatusBarSurface(theme: WithTheme["theme"]): {
-  readonly isLightTheme: boolean;
-  readonly backgroundColor: string | undefined;
-  readonly footerTextColor: string;
-} {
-  const maybeDesigner = theme as Partial<DesignerTuiTheme>;
-  if (maybeDesigner.appearance === "light") {
-    return {
-      isLightTheme: true,
-      backgroundColor: Object.hasOwn(maybeDesigner, "surface") ? (maybeDesigner.surface ?? theme.panel) : theme.panel,
-      footerTextColor: theme.text
-    };
-  }
-  const designerTheme = Object.values(DESIGNER_TUI_THEMES).find(
-    (candidate) => candidate.text === theme.text && candidate.muted === theme.muted
-  );
-  const isLightTheme = designerTheme?.appearance === "light";
-  return {
-    isLightTheme,
-    backgroundColor: isLightTheme ? designerTheme?.surface : undefined,
-    footerTextColor: isLightTheme ? theme.text : theme.muted
-  };
-}
+/** The name of the model in the same row says it. */
+const SAID_BY_THE_MODEL: ReadonlySet<string> = new Set(["model switched", "setup complete", "offline echo — /login"]);
+const SETTLE_SHOWN_OVER: ReadonlySet<string> = new Set(["", "ready", "model switched", "interrupted", "failed", "error", "refused", "declined", "cancelled", "command failed"]);

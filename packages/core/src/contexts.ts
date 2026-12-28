@@ -14,7 +14,7 @@ import {
   previousPolicyVersion,
   SUPERSEDED_POLICY_STATUS
 } from "./policy-promotion.js";
-import { projectSemanticGoal } from "./semantic-goal.js";
+import { projectSemanticGoal } from "./semantic-goal.js"; import { notInConversation, ownHitsFirst, ownRecallText, turnRecallQuery } from "./turn-recall-query.js";
 import { reserveFactSlots } from "./recall-fact-slots.js";
 import { DEFAULT_MULTIHOP_CANDIDATE_LIMIT, hasAnswerSubjectSupport, hasAnswerSupport, hasCalendarWeakAnswerSubjectSupport, hasCalendarWeakJointAnswerSubjectSupport, hasJointAnswerSubjectSupport, memoryAnswerBasis, memoryAnswerContract, memoryRecallEvidenceNote, reprojectMultiHopResolvedFacts, resolveExtractedFactClaims, resolveMultiHopFacts, resolveRecalledFacts, type EvidenceGate, type FactResolveExtractor, type MemoryAnswerMode, type MultiHopFactResolveDiagnostics, type ResolvedFactStep, type ResolvedFactsResult } from "@omega/memory/machinery";
 import { memoryQuestionAsksRecommendation, memoryQuestionReasoningRoute, PREFERENCE_CONTRACT_LINE } from "@omega/memory/strategy";
@@ -180,7 +180,7 @@ function defaultAssemblyProfile(memory: Pick<MemoryQuery, "retrieval"> | undefin
 
 export async function assembleContextPack(request: ContextAssemblyRequest): Promise<ContextPack> {
   request = expandObservationalMemoryRequest(request); const digestShare = sessionDigestShareOf(request); if (digestShare !== undefined) return assembleWithSessionDigests(request, digestShare); const memoryPolicy = request.agent.memory ?? { enabled: false, scopes: [] };
-  const query = assemblyRecallText(request.options) ?? projectSemanticGoal(request.input.input);
+  const query = assemblyRecallText(request.options) ?? turnRecallQuery(request.input);
   if (!memoryPolicy.enabled || memoryPolicy.scopes.length === 0) {
     return emptyContextPack(query, request.options);
   }
@@ -235,7 +235,7 @@ export async function assembleContextPack(request: ContextAssemblyRequest): Prom
     const digestsAttached = sessionDigestAttachedLines.has(request); // a playbook its outcomes retired is not offered again
     const hits = rawHits.filter((hit) => !(digestsAttached && sessionDigestOf(hit.record) !== undefined) && !isRetiredPlaybook(hit.record));
     onlyZeroHitSearches &&= (query.limit ?? 0) > 0 && hits.length === 0;
-    return hits;
+    return notInConversation(request.input, hits); // whichever search it is, also the ones that fill free places
   };
   const recallStartedAt = Date.now();
   // A store that is down must not take the run with it: recall degrades to nothing, and the detail says why.
@@ -256,6 +256,16 @@ export async function assembleContextPack(request: ContextAssemblyRequest): Prom
       ...((() => { const d = canonicalContextDay(ownDataValue(request.options, "currentDate")); return d !== undefined ? { now: d } : resolveMaxHops >= 2 ? { now: new Date().toISOString() } : {}; })()),
       limit: searchLimit()
     }; results = await search(primaryQuery);
+    const ownText = assemblyRecallText(request.options) === undefined ? ownRecallText(request.input) : undefined;
+    if (ownText !== undefined) {
+      // An extra search: if it fails, what the wider one found stands.
+      try {
+        const own = await search({ ...primaryQuery, text: ownText }), places = primaryQuery.limit ?? defaultLimit;
+        results = ownHitsFirst(ownText, own, results, Math.min(places, defaultLimit)).slice(0, places);
+      } catch (error) {
+        if (signal?.aborted === true) throw error;
+      }
+    }
     // derived episodes and playbooks never take the slots of the facts that answer the query. Skipped when
     // the caller asked for specific kinds or tags: then it chose what to recall.
     if (primaryQuery.kinds === undefined && primaryQuery.tags === undefined) {
@@ -572,7 +582,7 @@ function withMemoryAnswerContract(pack: ContextPack, request: ContextAssemblyReq
   // The recommendation gate reads the same query; unfired or off is byte-identical to omitted.
   const preference = answerOptionOn(request, "preferenceAnswerContract") && memoryQuestionAsksRecommendation(pack.query).fires;
   const reasonedAbstention = reason && configured === undefined && !recallFailed && memoryQuestionShaped(subject);
-  const sameSourceNewestWins = factResolveExtractorFor(request) !== undefined && factResolveWordingOn(request), policyFor = (entries: ContextPack["entries"]) => answerPolicyFor(request, subject, gateFor(entries), (gate, abstention) => mandatoryMemoryAnswerPolicy(mode, gate, recallFailed, reason, preference, abstention, sameSourceNewestWins, reasoningLineFor(request)), reasonedAbstention, reason && configured === undefined && !recallFailed);
+  const sameSourceNewestWins = factResolveExtractorFor(request) !== undefined && factResolveWordingOn(request), policyFor = (entries: ContextPack["entries"]) => answerPolicyFor(request, subject, gateFor(entries), (gate, abstention) => mandatoryMemoryAnswerPolicy(mode, gate, recallFailed, reason, preference, abstention, sameSourceNewestWins, reasoningLineFor(request)), reasonedAbstention, reason && configured === undefined && !recallFailed) + (answersFromNotesByDefault(request, configured) ? `\n${ORDER_IS_FOR_NOTES_ONLY}` : "");
   let content = policyFor(pack.entries);
   let renderedChars = renderContextPackForBudget({ ...pack, answerPolicy: content }).length;
   if (budgetFirst && pack.entries.length > 0 && Math.ceil(renderedChars / 4) > pack.tokenBudget) {
@@ -2245,8 +2255,8 @@ export function createContextVersionRepairOptimizationPlan(
   const minScoreToPromote = options.minScoreToPromote ?? 0.9;
   const targetMaxOmitted = options.targetMaxOmitted ?? numberStat(comparison.stats, "omittedBefore") ?? 0;
   const targetMaxEstimatedTokens = options.targetMaxEstimatedTokens;
-  const contextStore = options.contextStorePath ?? ".omega/contexts.json";
-  const memoryStore = options.memoryStorePath ?? ".omega/memory.json";
+  const contextStore = quotedToCopy(options.contextStorePath ?? ".omega/contexts.json") ?? "FILE", memoryStore = quotedToCopy(options.memoryStorePath ?? ".omega/memory.json") ?? "FILE";
+  const before = wordToCopy(comparison.before, "CONTEXT"), after = wordToCopy(comparison.after, "CONTEXT"); // for the commands below
   const actions: ContextVersionRepairOptimizationAction[] = [];
   const failedChecks = comparison.checks.filter((check) => check.status === "failed");
   const warningChecks = comparison.checks.filter((check) => check.status === "warning");
@@ -2275,9 +2285,9 @@ export function createContextVersionRepairOptimizationPlan(
         summary: `Restore ${check.label.toLowerCase()} before learning from this repair.`,
         rationale: "A repaired context that crosses identity boundaries can consolidate the wrong agent, workspace, user, or session state.",
         suggestedCommands: [
-          `omega context get ${comparison.before} --store ${contextStore} --json`,
-          `omega context get ${comparison.after} --store ${contextStore} --json`,
-          `omega context repair-compare --store ${contextStore} --before ${comparison.before} --after ${comparison.after} --require-same-session --json`
+          `omega context get ${before} --store ${contextStore} --json`,
+          `omega context get ${after} --store ${contextStore} --json`,
+          `omega context repair-compare --store ${contextStore} --before ${before} --after ${after} --require-same-session --json`
         ],
         metadata: cleanObject({ check: check.kind, before: check.before, after: check.after })
       });
@@ -2290,7 +2300,7 @@ export function createContextVersionRepairOptimizationPlan(
         rationale: "Context repair should move forward in time; stale repair candidates reintroduce drift.",
         suggestedCommands: [
           `omega context list --store ${contextStore} --limit 10 --json`,
-          `omega context diff --store ${contextStore} --from ${comparison.before} --to ${comparison.after} --json`
+          `omega context diff --store ${contextStore} --from ${before} --to ${after} --json`
         ],
         metadata: cleanObject({ before: check.before, after: check.after })
       });
@@ -2302,7 +2312,7 @@ export function createContextVersionRepairOptimizationPlan(
         summary: "Tighten recall ranking, indexing, or summarization before using this repaired context.",
         rationale: "A repair that exceeds its context budget creates attention overload and makes downstream multi-agent handoffs less reliable.",
         suggestedCommands: [
-          `omega context repair-compare --store ${contextStore} --before ${comparison.before} --after ${comparison.after} --max-estimated-tokens ${String(targetMaxEstimatedTokens ?? check.limit ?? numberStat(comparison.stats, "tokensBefore") ?? 0)} --json`
+          `omega context repair-compare --store ${contextStore} --before ${before} --after ${after} --max-estimated-tokens ${String(targetMaxEstimatedTokens ?? check.limit ?? numberStat(comparison.stats, "tokensBefore") ?? 0)} --json`
         ],
         metadata: cleanObject({
           tokensBefore: numberStat(comparison.stats, "tokensBefore"),
@@ -2318,7 +2328,7 @@ export function createContextVersionRepairOptimizationPlan(
         summary: "Expand or reallocate context budget until required repair evidence is no longer omitted.",
         rationale: "A repair that omits more context than the baseline has not proven that the recovered evidence will reach the agent.",
         suggestedCommands: [
-          `omega context repair-compare --store ${contextStore} --before ${comparison.before} --after ${comparison.after} --max-omitted ${String(targetMaxOmitted)} --json`
+          `omega context repair-compare --store ${contextStore} --before ${before} --after ${after} --max-omitted ${String(targetMaxOmitted)} --json`
         ],
         metadata: cleanObject({
           omittedBefore: numberStat(comparison.stats, "omittedBefore"),
@@ -2334,7 +2344,7 @@ export function createContextVersionRepairOptimizationPlan(
         summary: "Restore missing memory/block refs or document why they were intentionally removed.",
         rationale: "Reference loss can be valid pruning, but it must be explicit before the repair can teach future retrieval policy.",
         suggestedCommands: [
-          `omega context diff --store ${contextStore} --from ${comparison.before} --to ${comparison.after} --json`,
+          `omega context diff --store ${contextStore} --from ${before} --to ${after} --json`,
           `omega memory snapshot diff --store ${memoryStore} --workspace-id <workspaceId> --json`
         ],
         metadata: cleanObject({
@@ -2351,7 +2361,7 @@ export function createContextVersionRepairOptimizationPlan(
         rationale: "No optimizer should learn from a repair packet that did not change the context state.",
         suggestedCommands: [
           `omega context list --store ${contextStore} --limit 10 --json`,
-          `omega context repair-compare --store ${contextStore} --before ${comparison.before} --after ${comparison.after} --json`
+          `omega context repair-compare --store ${contextStore} --before ${before} --after ${after} --json`
         ],
         metadata: cleanObject({ changed: comparison.diff.changed })
       });
@@ -2367,7 +2377,7 @@ export function createContextVersionRepairOptimizationPlan(
         summary: "Review token growth and prefer indexed evidence over broad context expansion.",
         rationale: "Warnings indicate the repair may be correct but less efficient; future runs should preserve exact evidence behind compact references.",
         suggestedCommands: [
-          `omega context repair-compare --store ${contextStore} --before ${comparison.before} --after ${comparison.after} --max-omitted ${String(targetMaxOmitted)} --json`
+          `omega context repair-compare --store ${contextStore} --before ${before} --after ${after} --max-omitted ${String(targetMaxOmitted)} --json`
         ],
         metadata: cleanObject({
           tokensBefore: numberStat(comparison.stats, "tokensBefore"),
@@ -2382,7 +2392,7 @@ export function createContextVersionRepairOptimizationPlan(
         summary: "Review removed context refs before accepting the repair as a learning signal.",
         rationale: "A candidate can improve freshness while quietly dropping baseline evidence; the removal must be intentional.",
         suggestedCommands: [
-          `omega context diff --store ${contextStore} --from ${comparison.before} --to ${comparison.after} --json`
+          `omega context diff --store ${contextStore} --from ${before} --to ${after} --json`
         ],
         metadata: cleanObject({
           removedRefs: numberStat(comparison.stats, "removedRefs")
@@ -2413,7 +2423,7 @@ export function createContextVersionRepairOptimizationPlan(
       summary: "Index the added repair evidence behind stable refs before broadening future context.",
       rationale: "Compact indexed evidence preserves exact source material while keeping working context bounded.",
       suggestedCommands: [
-        `omega context get ${comparison.after} --store ${contextStore} --json`,
+        `omega context get ${after} --store ${contextStore} --json`,
         `omega memory project --store ${memoryStore} --json`
       ],
       metadata: cleanObject({ addedRefs, removedRefs })
@@ -2428,7 +2438,7 @@ export function createContextVersionRepairOptimizationPlan(
       summary: "Hold learning promotion until repair evidence is ready and above score threshold.",
       rationale: "Learning from an unready repair would turn context drift into durable memory drift.",
       suggestedCommands: [
-        `omega context repair-compare --store ${contextStore} --before ${comparison.before} --after ${comparison.after} --json`
+        `omega context repair-compare --store ${contextStore} --before ${before} --after ${after} --json`
       ],
       metadata: cleanObject({
         score: comparison.score,
@@ -2445,7 +2455,7 @@ export function createContextVersionRepairOptimizationPlan(
       rationale: "A repair packet proves state movement; a replay proves the agent team behaves better with that state.",
       suggestedCommands: [
         "omega workflow eval <workflow.json> --suite <context-repair-suite.json> --json",
-        `omega context repair-compare --store ${contextStore} --before ${comparison.before} --after ${comparison.after} --json`
+        `omega context repair-compare --store ${contextStore} --before ${before} --after ${after} --json`
       ],
       metadata: cleanObject({
         score: comparison.score,
@@ -3963,7 +3973,7 @@ function isMissingFileError(error: unknown): boolean {
 }
 
 // The own-property read (P-POLL B2, PPOLL-RUNTIME). At the end so that no line above it moves (the docs cite this file by line number).
-import { ownField } from "./own-fields.js";
+import { ownField } from "./own-fields.js"; import { asksForAdvice, ORDER_IS_FOR_NOTES_ONLY, whatItTells } from "./ordinary-question.js";
 
 /** The agent's own memory namespace: one only Object.prototype holds selects no namespace's blocks (P-POLL PP-48, verify repair H1). */
 function agentMemoryNamespace(request: ContextAssemblyRequest): string | undefined {
@@ -4105,7 +4115,7 @@ export async function assembleRepairedContextPack(
     return { pack: await assembleContextPack(request) };
   }
   const { policy, preferred } = request.repairPolicy;
-  const query = assemblyRecallText(request.options) ?? projectSemanticGoal(request.input.input);
+  const query = assemblyRecallText(request.options) ?? turnRecallQuery(request.input);
   const startedAt = Date.now();
   const refIds = [...new Set(preferred.version.refs.filter((ref) => ref.kind === "record").map((ref) => ref.id))];
   const wanted = new Set(refIds);
@@ -4438,10 +4448,10 @@ export interface ContextRepairPolicyCommandPaths {
  */
 export function contextRepairPolicyRepromoteCommand(policy: ContextRepairPolicyRecord, paths: ContextRepairPolicyCommandPaths = {}): string {
   return [
-    "omega context repair-policy-promote", policy.applicationId, "--status promoted", `--policy-id ${policy.policyId}`,
-    ...(paths.contextStore !== undefined ? [`--store ${paths.contextStore}`] : []),
-    ...(paths.applicationStore !== undefined ? [`--application-store ${paths.applicationStore}`] : []),
-    ...(paths.policyStore !== undefined ? [`--policy-store ${paths.policyStore}`] : [])
+    "omega context repair-policy-promote", wordToCopy(policy.applicationId, "APPLICATION"), "--status promoted", `--policy-id ${wordToCopy(policy.policyId, "POLICY")}`,
+    ...(paths.contextStore !== undefined ? [`--store ${quotedToCopy(paths.contextStore) ?? "FILE"}`] : []),
+    ...(paths.applicationStore !== undefined ? [`--application-store ${quotedToCopy(paths.applicationStore) ?? "FILE"}`] : []),
+    ...(paths.policyStore !== undefined ? [`--policy-store ${quotedToCopy(paths.policyStore) ?? "FILE"}`] : [])
   ].join(" ");
 }
 
@@ -6922,6 +6932,14 @@ function isExplicitMemoryRecallQuestion(subject: string): boolean {
   return MEMORY_RECALL_CUE.test(trimmed);
 }
 
+/** A chat whose memory holds the conversation, and that did not switch the answer contract on by a setting of its own. */
+function answersFromNotesByDefault(request: ContextAssemblyRequest, configured: unknown): boolean {
+  const tags = ownDataValue(request.agent.memory, "tags");
+  if (configured !== undefined || !Array.isArray(tags) || !tags.includes("conversation")) return false;
+  return !((request.options !== undefined && ownDataBoolean(request.options, "answerFromRecalledEvidence") === true)
+    || ownDataBoolean(ownDataRetrieval(request.agent.memory), "answerFromRecalledEvidence") === true);
+}
+
 function shouldSkipOpenBookNoSupportContract(
   request: ContextAssemblyRequest,
   pack: ContextPack,
@@ -6929,15 +6947,19 @@ function shouldSkipOpenBookNoSupportContract(
   subject: string,
   gateFor: (entries: ContextPack["entries"]) => EvidenceGate | undefined
 ): boolean {
-  if (configured !== undefined || pack.entries.length === 0) return false;
-  const tags = ownDataValue(request.agent.memory, "tags");
-  const isConversationChat = Array.isArray(tags) && tags.includes("conversation");
-  if (!isConversationChat) return false;
-  const explicitAnswerArm = (request.options !== undefined && ownDataBoolean(request.options, "answerFromRecalledEvidence") === true)
-    || ownDataBoolean(ownDataRetrieval(request.agent.memory), "answerFromRecalledEvidence") === true;
-  if (explicitAnswerArm) return false;
-  return gateFor(pack.entries) === "grounded-no-support" && !isExplicitMemoryRecallQuestion(subject);
+  if (pack.entries.length === 0 || !answersFromNotesByDefault(request, configured)) return false;
+  if (asksForAdvice(subject)) return true;
+  if (isExplicitMemoryRecallQuestion(subject) || recalledEntries(pack.entries).length === 0) return false;
+  // An earlier question, a request and Omega's own answer share words with the question and prove nothing. A digest sums up what was told.
+  const digested = (sessionDigestAttachedLines.get(request)?.length ?? 0) > 0;
+  const told = digested ? pack.entries : pack.entries.flatMap((entry) => {
+    if (ownDataValue(ownDataValue(entry.record, "metadata"), "turnRole") === "assistant") return [];
+    const content = whatItTells(entry.record.content);
+    return content === "" ? [] : [{ ...entry, record: { ...entry.record, content } }];
+  });
+  return gateFor(told) !== "evidence";
 }
 
 export { listAlwaysKindRecords, listLearnedStandingRules, maybeRunMemoryConsolidation, STANDING_RULE_TAGS, type AutoConsolidateOptions } from "./standing-rules-consolidation.js";
 import { parseJsonOfFile } from "@omega/memory/json-fault";
+import { quotedToCopy, wordToCopy } from "./copy-line.js";

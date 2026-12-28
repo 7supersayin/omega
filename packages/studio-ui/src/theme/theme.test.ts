@@ -1,5 +1,5 @@
-// The Future AGI look (STUDIO-10X §3, §6): Inter from this origin, accent #7857FC, the same dark tokens for the system
-// choice and the explicit one, filled buttons readable in both themes (white on #7857FC is 4.6:1), and the theme cycle.
+// The look of Omega's chat on the page: Inter from this origin, one quiet ground with its surfaces, the star's accent, the same dark
+// tokens for the system choice and the explicit one, every word readable on every surface in both themes, and the theme cycle.
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -37,9 +37,12 @@ describe("the theme", () => {
     expect(block("body {")).toContain('"Inter"');
   });
 
-  it("uses the Future AGI accent, with the same dark tokens for the system choice and the explicit one", () => {
-    expect(light["--primary"]).toBe("#7857fc");
-    expect(light["--primary-fill"]).toBe("#7857fc");
+  it("uses the chat's ground, message box and accent, with the same dark tokens for the system choice and the explicit one", () => {
+    expect([light["--bg"], light["--surface-2"], light["--star"]]).toEqual(["#fbfbfd", "#e4e6ef", "#434eb8"]);
+    expect([dark["--bg"], dark["--surface-2"], dark["--star"]]).toEqual(["#111217", "#24262f", "#a4b4ff"]);
+    // A line, a shadow or a round corner is drawn nowhere.
+    for (const theme of [light, dark]) for (const name of ["--border", "--border-strong", "--primary-line", "--warning-line"]) expect(theme[name]).toBe("transparent");
+    expect([light["--radius"], light["--radius-lg"]]).toEqual(["0px", "0px"]);
     expect(systemDark).toEqual(dark);
     expect(Object.keys(dark).sort()).toEqual(Object.keys(light).filter((name) => name !== "--radius" && name !== "--radius-lg").sort());
   });
@@ -54,8 +57,8 @@ describe("the theme", () => {
   });
 
   it("keeps every status and text colour readable on every surface and soft tint (AA), in both themes", () => {
-    const inks = ["--text", "--text-2", "--muted", "--primary-ink", "--info", "--success", "--warning", "--error"];
-    const grounds = ["--bg", "--surface", "--surface-2", "--surface-3", "--primary-soft", "--info-soft", "--success-soft", "--warning-soft", "--error-soft"];
+    const inks = ["--text", "--bright", "--star", "--text-2", "--muted", "--primary-ink", "--info", "--success", "--warning", "--error"];
+    const grounds = ["--bg", "--message", "--surface", "--surface-2", "--surface-3", "--primary-soft", "--info-soft", "--success-soft", "--warning-soft", "--error-soft"];
     for (const [name, theme] of [["light", light], ["dark", dark]] as const) {
       const low = inks.flatMap((ink) => grounds.map((ground) => [ink, ground, contrast(theme[ink]!, theme[ground]!)] as const)).filter(([, , ratio]) => ratio < 4.5);
       expect(low.map(([ink, ground, ratio]) => `${name} ${ink} on ${ground}: ${ratio.toFixed(2)}`)).toEqual([]);

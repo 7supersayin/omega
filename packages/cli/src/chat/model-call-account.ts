@@ -15,6 +15,8 @@ export interface ModelCallRecord {
   readonly providerId: string;
   readonly model: string;
   readonly route?: ModelProvider["route"];
+  /** The server that the person added, by the name they gave it, when it has no route. */
+  readonly endpoint?: string;
   /** The model the provider says answered, when it says so. Shown, never priced by. */
   readonly servedModel?: string;
   /** True when another provider than the chat's active one served the call (a failover, a delegate, a verifier). */

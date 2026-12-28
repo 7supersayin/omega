@@ -20,6 +20,7 @@ import {
   deploymentUrlText,
   terminalText,
 } from "./deploy-endpoint-output.js";
+import { settingsOfDeploy } from "./deploy-kept.js";
 import { ownField, regExpReplace, regExpTest } from "./own-fields.js";
 import { controlPlaneProjectEnvironment } from "./deploy-project-env.js";
 import { wrongRegionMessage } from "./deploy-region.js";
@@ -53,6 +54,11 @@ export async function deployControlPlaneCommand(
   });
   for (const value of Object.values(projectEnv.secrets)) output.remember(value);
   for (const line of projectEnv.notices) io.printError(output.text(line));
+  const givenNames = [
+    ...Object.keys({ ...projectEnv.settings, ...projectEnv.secrets }),
+    ...parsed.secrets,
+  ];
+  for (const line of settingsLeftInShell(givenNames, io.env)) io.printError(output.text(line));
   const sentKeys = Object.keys(projectEnv.secrets);
   let createSent = false;
   const platform = platformSession(parsed, io, output); // a platform deploy keeps no token, so it never opens (or creates) the token store
@@ -69,9 +75,17 @@ export async function deployControlPlaneCommand(
   const buildOverrides = ownField(parsed, "buildOverrides");
   const bundle =
     buildOverrides === undefined ? bundleProject(root) : bundleProject(root, { buildOverrides });
-  const boundedFetch = controlPlaneRedirectFetch(base, platform?.fetch, {
-    refuseRedirectsWithBody: sentKeys.length > 0,
+  const settings = settingsOfDeploy({
+    env: projectEnv.settings,
+    secretRefs: parsed.secrets,
+    secrets: projectEnv.secrets,
+    noStudio: !parsed.studio,
   });
+  const boundedFetch = settings.through(
+    controlPlaneRedirectFetch(base, platform?.fetch, {
+      refuseRedirectsWithBody: sentKeys.length > 0,
+    }),
+  );
   let redirectFailure: ControlPlaneRedirectError | undefined;
   let tokenFile: string | null = null;
   let issued: { accessToken: string; id: string | undefined } | undefined;
@@ -91,6 +105,7 @@ export async function deployControlPlaneCommand(
       ...(region === undefined ? {} : { region }),
       ...(size === undefined ? {} : { size }),
       refusalMessage: (body) =>
+        settings.refusal(body) ??
         wrongRegionMessage(body, token, [
           ...Object.values(projectEnv.secrets),
           ...(credentials.selected === undefined ? [] : [credentials.selected.token]),
@@ -195,6 +210,12 @@ export async function deployControlPlaneCommand(
             )
           : { tokenFile, note: "", legacyTokenCandidate: undefined };
     const availableTokenFile = recovery.tokenFile;
+    const afterwards = await settings.told(view.revision, (revision) => {
+      const status =
+        platform?.statusCommand(name) ??
+        remoteStatusCommand(parsed.controlPlane!, credentials.authenticationFile, name);
+      return `${regExpReplace(status, /^omega deploy status/u, `omega deploy rollback ${revision}`)} --yes`;
+    });
     const tokenNotice =
       tokenFile === null && platform === undefined
         ? "No new access token was returned. Any existing token file for this deployment is unchanged. Check your control plane's token-rotation instructions before requesting a new token." +
@@ -207,6 +228,7 @@ export async function deployControlPlaneCommand(
             ...view,
             displayStatus: deploymentDisplayStatus(view),
             tokenFile: availableTokenFile,
+            ...afterwards.json,
             ...(recovery.legacyTokenCandidate === undefined
               ? {}
               : { legacyTokenCandidate: recovery.legacyTokenCandidate }),
@@ -237,9 +259,11 @@ export async function deployControlPlaneCommand(
           ),
         );
       if (view.studioUrl !== null) io.print(output.text(`  Open in Studio  ${view.studioUrl}`));
+      for (const line of [...afterwards.kept, ...afterwards.gone])
+        io.print(output.text(`  ${line}`));
       // Names only, from the create answer; an empty list means the deploy replaced the earlier secrets with none.
       const stored = view.secretsStored;
-      if (stored !== undefined)
+      if (stored !== undefined && !(settings.leavesOut && stored.length === 0))
         io.print(
           output.text(
             `  Secrets stored  ${stored.length === 0 ? "none (earlier secrets removed)" : stored.join(", ")}`,
@@ -345,3 +369,4 @@ function sentControlPlaneSettings(root: string): boolean {
 }
 import { readJsonFileSync } from "./json-file.js";
 import path from "node:path";
+import { settingsLeftInShell } from "./deploy-provider-settings.js";

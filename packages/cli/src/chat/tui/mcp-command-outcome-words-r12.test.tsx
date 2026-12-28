@@ -20,14 +20,15 @@ vi.mock("../reusable-login.js", async (importOriginal) => ({
 }));
 
 const rendered = vi.hoisted(() => ({ receipts: [] as string[] }));
-vi.mock("./components/ReceiptBlock.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./components/ReceiptBlock.js")>();
+vi.mock("./components/SystemNotice.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./components/SystemNotice.js")>();
   const { createElement } = await import("react");
+  const { screenNotice } = await import("./plain-screen.js");
   return {
     ...actual,
-    ReceiptBlock: (props: Parameters<typeof actual.ReceiptBlock>[0]) => {
-      rendered.receipts.push(props.text);
-      return createElement(actual.ReceiptBlock, props);
+    SystemNotice: (props: Parameters<typeof actual.SystemNotice>[0]) => {
+      rendered.receipts.push(props.message.text, screenNotice(props.message, false));
+      return createElement(actual.SystemNotice, props);
     },
   };
 });
@@ -105,26 +106,22 @@ async function submitCommand(view: { stdin: { write: (text: string) => void }; l
   const { COMPOSER_ALT_ENTER_MS } = await import("./terminal-input.js");
   view.stdin.write(command);
   await vi.waitFor(() => expect((view.lastFrame() ?? "").includes(command), `${id}: draft visible`).toBe(true));
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  // Esc is for the menu, which paints a frame after the text; the Enter waits until it is gone (on a busy machine the two are Alt+Enter).
+  const menu = /(?:· esc(?: dismiss)?|Esc back)[\s─…╯│]*$/mu;
+  await vi.waitFor(() => expect(menu.test(view.lastFrame() ?? ""), `${id}: menu painted`).toBe(true));
   view.stdin.write(String.fromCharCode(27));
-  await vi.waitFor(() => expect(!/run command/i.test(view.lastFrame() ?? ""), `${id}: menu dismissed`).toBe(true));
+  await vi.waitFor(() => expect(!menu.test(view.lastFrame() ?? ""), `${id}: menu dismissed`).toBe(true));
   await new Promise((resolve) => setTimeout(resolve, COMPOSER_ALT_ENTER_MS + 10));
   view.stdin.write("\r");
 }
+/** The lines are as long as a page, not as the window. */
+const inOneLine = (text: string): string => text.replace(/\s+/gu, " ");
+
 function shownTextEquals(frame: string, expected: string): boolean {
   const exactReceipt = rendered.receipts.some((receipt) =>
     Buffer.from(receipt, "utf8").equals(Buffer.from(expected, "utf8"))
   );
-  const expectedRows = expected.split("\n");
-  const rows = frame.split("\n");
-  const first = expectedRows[0] ?? "";
-  const exactPaint = rows.some((row, index) => {
-    if (!row.endsWith(first)) return false;
-    const indent = row.slice(0, row.length - first.length);
-    return /^ *$/.test(indent)
-      && expectedRows.every((line, offset) => rows[index + offset] === indent + line);
-  });
-  return exactReceipt && exactPaint;
+  return exactReceipt && inOneLine(frame).includes(inOneLine(expected));
 }
 for (const kind of ["reconnect", "probe"] as const) {
   for (const marked of [true, false]) {
@@ -175,9 +172,10 @@ for (const kind of ["reconnect", "probe"] as const) {
       await submitCommand(view, command, id);
       await vi.waitFor(() => expect(rejected, `${id}: refusal reaches real App catch`).toBe(true), { timeout: 30_000 });
       const { safeTuiError } = await import("./error-safety.js");
-      const ordinaryText = kind === "reconnect" ? safeTuiError("TUI-MCP-004", "MCP reconnect") : safeTuiError("TUI-MCP-003", "MCP probe");
+      const { screenFailure } = await import("./plain-screen.js");
+      const ordinaryText = screenFailure(kind === "reconnect" ? safeTuiError("TUI-MCP-004", "MCP reconnect") : safeTuiError("TUI-MCP-003", "MCP probe"));
       const screen = () => view.lastFrame() ?? "";
-      await vi.waitFor(() => expect(screen().includes(refusalText) || screen().includes(ordinaryText), `${id}: command response rendered`).toBe(true));
+      await vi.waitFor(() => expect([refusalText, ordinaryText].some((text) => inOneLine(screen()).includes(inOneLine(text))), `${id}: command response rendered`).toBe(true));
       expect(nominal === marked, `${id}: nominal cause preserved`).toBe(true);
       expect(registry.isHeldSecretAdmissionRefused() === marked, `${id}: real latch agrees with admission refusal`).toBe(true);
       const expected = marked

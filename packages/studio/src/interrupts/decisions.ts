@@ -6,12 +6,13 @@
 // row waits again and no receipt exists. A `tool` interrupt is a call still waiting inside a running attempt: the
 // decision goes to that call (tool-approvals/), and the run carries on in the same attempt.
 
-import { createId, type AgentWorkflow } from "@omega/core";
+import { createId, workflowApprovalRequest, type AgentWorkflow } from "@omega/core";
 import { bridgeReplayCheckpointId, isBridgeWorkflow } from "@omega/studio-adapter-bridge";
 import {
   STUDIO_LOCAL_ACTOR, StudioProtocolError, type StudioInterrupt, type StudioInterruptResolveRequest, type StudioReceipt,
   type StudioInterruptsResolveRequest
 } from "@omega/studio-protocol";
+import { runRow } from "../runs/run-row.js";
 import type { StudioExecution, StudioExecutionRequest } from "../run-execution.js";
 import { admitRunAction, startAdmittedExecution } from "../routes/run-actions.js";
 import { studioServerAuthUser, type ServeAuthUser } from "../receipts/auth-user.js";
@@ -19,6 +20,7 @@ import type { StudioRouteContext, StudioServerState } from "../routes/route.js";
 import type { StudioReceiptLog } from "../receipts/receipt-log.js";
 import { studioRunOwnerAlive, studioRunOwnerLease } from "../runs/interrupted-recovery.js";
 import { assertNativeHeadForResume } from "../runs/continue.js";
+import { refuseOlderRun } from "../runs/newest-run.js";
 import { joinStudioRun } from "../threads/run-join.js";
 import { toolAnswer, toolDecisionSummary, toolResponseOf } from "../tool-approvals/decide.js";
 import { editedArguments, type StudioToolApprovals } from "../tool-approvals/registry.js";
@@ -95,6 +97,9 @@ export class StudioDecisions {
       if (row.status === "resolving") {
         const winner = this.deciding.get(interruptId);
         if (winner === undefined) {
+          // Held by a server that is gone: the row waits again. Held by one that lives: the person can try again shortly.
+          await this.interrupts.syncRun(row.runId);
+          if ((await this.rows.get(interruptId))?.status !== "resolving") continue;
           throw new StudioProtocolError("idempotency_in_flight", "Another decision on this interrupt is being taken; retry shortly", 409,
             { interruptId, retryable: true });
         }
@@ -103,6 +108,8 @@ export class StudioDecisions {
       }
       if (row.status === "resolved") throw alreadyResolved(row);
       if (row.status === "withdrawn") {
+        const open = await this.stillOpenAs(state, row);
+        if (open !== undefined) { interruptId = open; continue; }
         throw new StudioProtocolError("invalid_run", `Run ${row.runId} no longer waits here: it went on without this decision`, 409,
           { interruptId, runId: row.runId });
       }
@@ -121,7 +128,12 @@ export class StudioDecisions {
       if (!(claimed instanceof Promise ? await claimed : claimed)) continue;
       const work = this.decide(state, row, request, receiptId, actor, undefined, dispatch, route, goto, remote);
       this.deciding.set(row.id, work);
-      try { return await work; } finally { this.deciding.delete(row.id); }
+      let failure: unknown;
+      try { return await work; } catch (error) { failure = error; } finally { this.deciding.delete(row.id); }
+      // Another approval of the run may have been decided first: then the same question is open under a new id.
+      const open = await this.stillOpenAs(state, row).catch(() => undefined);
+      if (open === undefined) throw failure;
+      interruptId = open;
     }
   }
 
@@ -146,7 +158,11 @@ export class StudioDecisions {
     const ids = request.resolutions.map((item) => item.interruptId);
     if (ids.length === 0 || new Set(ids).size !== ids.length) refuse("A batch needs distinct interrupt ids; nothing was decided", 422);
     const found = new Map<string, StudioInterruptRow | undefined>();
-    for (const id of ids) found.set(id, await this.rows.get(id));
+    for (const id of ids) {
+      const row = await this.rows.get(id);
+      if (row?.status === "resolving" && !this.deciding.has(id)) await this.interrupts.syncRun(row.runId);
+      found.set(id, row?.status === "resolving" ? await this.rows.get(id) : row);
+    }
     const rows = ids.map((id) => {
       const row = found.get(id);
       if (row === undefined || !Object.hasOwn(row, "status") || row.status !== "pending") {
@@ -195,7 +211,9 @@ export class StudioDecisions {
             first.runId,
             admitted.threadId,
             first.checkpointId,
-            expectedIds
+            expectedIds,
+            () => refuseOlderRun(state.devStore, first.runId, admitted.threadId!),
+            admitted.edit
           );
         }
         if (!await this.rows.claimMany(claims, this.now())) refuse("An interrupt changed before the batch could be taken; nothing was decided");
@@ -312,7 +330,7 @@ export class StudioDecisions {
   /** A tool call that waits in another server's attempt can only be decided while that attempt is alive: its owner runs the run and still holds its lease. */
   private async assertRemoteToolWaits(state: StudioServerState, row: StudioInterruptRow): Promise<void> {
     const index = state.devStore.runStore.index;
-    const entry = await index.get(row.runId);
+    const entry = await runRow(index, row.runId);
     const asked = entry?.status === "running" ? studioRunOwnerLease(index, Object.hasOwn(entry, "owner") ? entry.owner : undefined) : undefined;
     const lease = asked === undefined ? undefined : await asked;
     if (entry?.status === "running" && studioRunOwnerAlive(entry.owner, lease)) return;
@@ -369,7 +387,9 @@ export class StudioDecisions {
               row.runId,
               admitted.threadId,
               sent.request.checkpointId,
-              expectedIds
+              expectedIds,
+              () => refuseOlderRun(state.devStore, row.runId, admitted.threadId!),
+              admitted.edit
             );
           }
         }
@@ -383,6 +403,19 @@ export class StudioDecisions {
   }
 
   private now(): string { return this.clock().toISOString(); }
+
+  /** The id under which an approval that was not decided is open now, when that is another one than the row's. */
+  private async stillOpenAs(state: StudioServerState, row: StudioInterruptRow): Promise<string | undefined> {
+    if (row.kind !== "approval") return undefined;
+    // Still `resolving`: the run took the decision and only its receipt could not be written. It is not taken again.
+    const left = (await this.rows.get(row.id))?.status;
+    if (left !== "pending" && left !== "withdrawn") return undefined;
+    const record = await state.devStore.runs.get(row.runId);
+    const id = record === undefined ? undefined : workflowApprovalRequest([record], row.runId, row.id)?.id;
+    if (id === undefined || id === row.id) return undefined;
+    await this.interrupts.syncRun(row.runId);
+    return (await this.rows.get(id))?.runId === row.runId ? id : undefined;
+  }
 
   /**
    * The display name (else email) of the serve user who took the decision with this receipt, while this server runs; undefined
@@ -434,7 +467,7 @@ async function answerAfterInterrupt(
 
 /** The graph the run runs (its index row's, or its stored record's): which pauses are a bridged LangGraph run's own. */
 export async function workflowOfRun(state: StudioServerState, runId: string): Promise<AgentWorkflow | undefined> {
-  return (await state.devStore.runStore.index.get(runId))?.workflow ?? (await state.devStore.runs.get(runId))?.workflow;
+  return (await runRow(state.devStore.runStore.index, runId))?.workflow ?? (await state.devStore.runs.get(runId))?.workflow;
 }
 
 /** The 409 a decision gets once another one won: it names the winning receipt. */

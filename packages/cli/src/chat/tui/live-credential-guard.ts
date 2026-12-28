@@ -1,4 +1,4 @@
-import { randomBytes, scryptSync } from "node:crypto";
+import { createHmac, randomBytes, scryptSync } from "node:crypto";
 import { resolveOneKeyGateway } from "@omega/core";
 import { loadAuthKeyring, normalizeProviderId } from "../../auth/keyring.js";
 import {
@@ -49,12 +49,26 @@ export function isCredentialCheckedVendor(vendor: string | undefined): boolean {
 
 const SESSION_FINGERPRINT_SALT = randomBytes(16);
 
+/**
+ * The fingerprints made last, under a keyed digest of what they were made from (never the credential itself). The
+ * credential is still read before every message; only the slow digest of an unchanged one is not made again.
+ */
+const madeFingerprints = new Map<string, string>();
+const KEPT_FINGERPRINTS = 8;
+
 function hashFingerprint(parts: readonly string[]): string {
-  return scryptSync(parts.join("\u0000"), SESSION_FINGERPRINT_SALT, 32, {
+  const material = parts.join("\u0000");
+  const name = createHmac("sha256", SESSION_FINGERPRINT_SALT).update(material).digest("hex");
+  const known = madeFingerprints.get(name);
+  if (known !== undefined) return known;
+  const fingerprint = scryptSync(material, SESSION_FINGERPRINT_SALT, 32, {
     N: 1024,
     r: 8,
     p: 1,
   }).toString("hex");
+  if (madeFingerprints.size >= KEPT_FINGERPRINTS) madeFingerprints.clear();
+  madeFingerprints.set(name, fingerprint);
+  return fingerprint;
 }
 
 function registerSafeSecrets(values: readonly string[]): void {

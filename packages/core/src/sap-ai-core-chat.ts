@@ -29,7 +29,7 @@
  * closure, so `JSON.stringify` and `util.inspect` of the provider never show its secret.
  */
 import { maskModelRequestForProvider as maskModelRequestSecrets } from "./provider-secret-mask.js"; import { ChatCompletionsCompatibleProvider, readServerSentEventData, withHiddenSecretFields } from "./models.js";
-import { globalModelFetch } from "./model-http-fetch.js";
+import { globalModelFetch } from "./model-http-fetch.js"; import { shareImageCosts } from "./request-image-tokens.js";
 import { modelServerEndpoints } from "./trace-context/active-embedding-recorder.js";
 import { capDefaultModelOutputAllowance } from "./default-output-allowance.js";
 import { modelCallDeadlineOptions, type ModelCallDeadlineOptions } from "./model-call-deadline.js";
@@ -199,7 +199,7 @@ export class SapAiCoreChatProvider implements ModelProvider {
     this.hardBudget = {
       estimateInputTokens: (request: ModelRequest) =>
         this.inner.hardBudget.estimateInputTokens(request) + envelope + 64 * textPartCount(request.messages.at(-1))
-    };
+    }; shareImageCosts(this.hardBudget, this.inner.hardBudget);
   }
 
   /** The `id` given in the options, or `sap-ai-core:<model>`. */
@@ -370,7 +370,7 @@ async function unwrapCompletion(response: Response, providerId: string): Promise
  */
 function unwrapStream(response: Response, providerId: string, signal: AbortSignal | undefined): Response {
   if (!response.body) return response;
-  const events = readServerSentEventData(response.body, signal)[Symbol.asyncIterator]();
+  const { events, close } = closableEvents(response.body, signal);
   const encoder = new TextEncoder();
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
@@ -397,7 +397,7 @@ function unwrapStream(response: Response, providerId: string, signal: AbortSigna
       }
     },
     async cancel() {
-      await events.return?.();
+      await close();
     }
   });
   return new Response(body, { status: response.status, headers: { "content-type": "text/event-stream" } });
@@ -434,3 +434,15 @@ import { pathSegment } from "./path-segment.js";
 import { keepModelFetchOnHost } from "./model-no-send.js";
 import { parseModelJson, readModelJson, sentHeadersMasked } from "./sent-key-mask.js";
 import { markKeepsToHost } from "./same-host-fetch.js";
+
+/** The events of `body`, and a `close` that also ends a read that waits on the server: `return` alone would queue behind it. */
+function closableEvents(body: ReadableStream<Uint8Array>, signal: AbortSignal | undefined) {
+  const stop = new AbortController();
+  const either = signal === undefined ? stop.signal : AbortSignal.any([signal, stop.signal]);
+  const events = readServerSentEventData(body, either)[Symbol.asyncIterator]();
+  const close = async () => {
+    stop.abort();
+    await events.return?.();
+  };
+  return { events, close };
+}

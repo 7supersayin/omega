@@ -388,6 +388,30 @@ test("--github downloads SHA256SUMS.txt + omega-cli-<ver>.tar.gz, verifies sha25
   });
 });
 
+test("a blank OMEGA_RELEASE_PUBLIC_KEY is named before any request, and an uninstall does not ask about it", async () => {
+  await withTemp(async (dir) => {
+    const server = await releaseServer(dir, "1.0.0");
+    try {
+      const install = (extra, ...args) => run("sh", [INSTALLER, ...args], { cwd: dir, env: isolated(dir, { OMEGA_RELEASE_BASE_URL: server.url, OMEGA_GITHUB_BASE_URL: server.url, ...extra }) });
+      for (const OMEGA_RELEASE_PUBLIC_KEY of ["", "   ", "\n", " \t\r\n"]) {
+        for (const args of [[], ["--github"]]) {
+          const result = await install({ OMEGA_RELEASE_PUBLIC_KEY }, ...args);
+          assert.equal(result.code, 1);
+          assert.match(result.stderr, /OMEGA_RELEASE_PUBLIC_KEY is set but blank\. Set it to the path of your Ed25519 public key file \(PEM\), or unset it/);
+        }
+      }
+      assert.deepEqual(server.requests, []);
+      assert.equal(existsSync(path.join(dir, "share", "omega")), false);
+      assert.equal((await install({})).code, 0);
+      const removed = await install({ OMEGA_RELEASE_PUBLIC_KEY: "" }, "--uninstall");
+      assert.equal(removed.code, 0, removed.stderr);
+      assert.equal(existsSync(path.join(dir, "share", "omega")), false);
+    } finally {
+      await server.close();
+    }
+  });
+});
+
 test("--source github --version and OMEGA_INSTALL_SOURCE=github resolve pinned releases and accept @future-agi/omega bundles", async () => {
   await withTemp(async (dir) => {
     const server = await githubReleaseServer(dir, "1.0.0", { pkgName: "@future-agi/omega" });
@@ -722,6 +746,37 @@ test("a version without the daily check gets no file for it and no line about it
       assert.equal(existsSync(path.join(dir, "share", "omega", ".omega-daily-check")), false);
     } finally {
       await server.close();
+    }
+  });
+});
+
+test("a no to the daily check outlives a version that does not have the check", async () => {
+  await withTemp(async (dir) => {
+    const file = path.join(dir, "share", "omega", ".omega-daily-check");
+    const older = await releaseServer(path.join(dir, "older"), "0.0.6");
+    const newer = await releaseServer(path.join(dir, "newer"), "0.0.7", { hasDailyCheck: true });
+    const install = async (shell, server, ...args) => {
+      const result = await run(shell, [INSTALLER, "--base-url", server.url, ...args], { cwd: dir, env: isolated(dir) });
+      assert.equal(result.code, 0, result.stderr);
+      if (server === older) assert.doesNotMatch(result.stdout, /daily|once a day/);
+      return existsSync(file) ? (await readFile(file, "utf8")).split("\n")[1] : undefined;
+    };
+    try {
+      for (const shell of SHELLS) {
+        for (const first of [newer, older]) {
+          await rm(path.join(dir, "share"), { recursive: true, force: true });
+          assert.equal(await install(shell, first, "--no-daily-check"), "off");
+          assert.equal(await install(shell, older), "off");
+          assert.equal(await install(shell, newer), "off");
+        }
+        await rm(path.join(dir, "share"), { recursive: true, force: true });
+        assert.equal(await install(shell, newer), "on");
+        assert.equal(await install(shell, older), undefined);
+        assert.equal(await install(shell, newer), "on");
+      }
+    } finally {
+      await older.close();
+      await newer.close();
     }
   });
 });

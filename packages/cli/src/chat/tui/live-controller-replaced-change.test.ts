@@ -11,7 +11,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLiveTuiController } from "./live-controller.js";
 import type { ChatTuiController, TuiEventHandlers, TuiMessage, TuiStatus } from "./types.js";
 
-/** Another chat, or an editor, can change a file between this chat's read and its whole-file write. The write replaces that change, so the person is told. */
+/**
+ * Another chat, or an editor, can change a file between this chat's read and its whole-file write. The write waits then until the file is
+ * read again. When it changes once more after that, the write replaces that change, and the person is told.
+ */
 
 const SIDE_AGENTS = [
   "harness-skeptic",
@@ -42,18 +45,18 @@ describe("the TUI line when a whole-file write replaced a change this chat had n
     OMEGA_BRAIN_DIR: path.join(workspace, "brain"),
   });
 
-  /** One turn: the model reads the file, `between` runs, and the model writes the whole file. */
-  async function readThenWrite(between: () => void) {
+  /** One turn: the model reads the file and writes the whole of it, `looks` times. `between` runs before each write. */
+  async function readThenWrite(between: () => void, looks = 1) {
     await writeFile(path.join(workspace, "notes.txt"), "one\ntwo\n");
     const requests: string[] = [];
-    const calls: readonly ToolCall[] = [
-      { id: "read-1", name: "file_read", arguments: { path: "notes.txt" } },
+    const calls: readonly ToolCall[] = Array.from({ length: looks }, (_look, at): ToolCall[] => [
+      { id: `read-${at}`, name: "file_read", arguments: { path: "notes.txt" } },
       {
-        id: "write-1",
+        id: `write-${at}`,
         name: "file_write",
         arguments: { path: "notes.txt", content: "one\nTWO\n" },
       },
-    ];
+    ]).flat();
     let next = 0;
     const provider = functionModel({
       id: "fixture",
@@ -62,7 +65,7 @@ describe("the TUI line when a whole-file write replaced a change this chat had n
         if (SIDE_AGENTS.includes(request.agent.id)) return SKEPTIC;
         requests.push(JSON.stringify(request));
         if (next >= calls.length) return "Done.";
-        if (next === 1) between();
+        if (next % 2 === 1) between();
         next += 1;
         return { toolCalls: [calls[next - 1]!] };
       },
@@ -99,28 +102,45 @@ describe("the TUI line when a whole-file write replaced a change this chat had n
       () => expect(status.filter((item) => item.settledTurn === true).length).toBe(1),
       { timeout: 30_000 },
     );
-    expect(await readFile(path.join(workspace, "notes.txt"), "utf8")).toBe("one\nTWO\n");
     return {
+      left: await readFile(path.join(workspace, "notes.txt"), "utf8"),
       told: messages
         .filter(
           (message) => message.role === "system" && message.text.includes("had changed since"),
         )
         .map((message) => message.text),
+      waits: requests.some((request) => request.includes("has changed since you read it")),
       modelTold: requests.some((request) => request.includes("changedSinceRead")),
     };
   }
 
-  it("says which file it was, once, and the model is told too", async () => {
-    const { told, modelTold } = await readThenWrite(() =>
-      writeFileSync(path.join(workspace, "notes.txt"), "one\ntwo\nfrom another chat\n"),
+  const other = "one\ntwo\nfrom another chat\n";
+  it("is not needed after one change: nothing is written, and the model is told to read again", async () => {
+    const { left, told, waits, modelTold } = await readThenWrite(() =>
+      writeFileSync(path.join(workspace, "notes.txt"), other),
     );
+    expect([left, told, waits, modelTold]).toEqual([other, [], true, false]);
+  }, 60_000);
+
+  it("says which file it was, once, and that /undo has it, when it changed again after that look", async () => {
+    let row = 0;
+    const { left, told, modelTold } = await readThenWrite(
+      () => writeFileSync(path.join(workspace, "notes.txt"), `${other}${(row += 1)}\n`),
+      2,
+    );
+    expect(left).toBe("one\nTWO\n");
     expect(told).toEqual([
-      "notes.txt had changed since this chat last read it, for example in another chat. This write replaced that version. The lines it removed are on its card, only the first ones when there are many.",
+      "notes.txt had changed since this chat last read it, for example in another chat. This write replaced that version; /undo brings it back. The lines it removed are on its card, only the first ones when there are many.",
     ]);
     expect(modelTold).toBe(true);
   }, 60_000);
 
   it("says nothing when nobody else changed the file", async () => {
-    expect(await readThenWrite(() => {})).toEqual({ told: [], modelTold: false });
+    expect(await readThenWrite(() => {})).toEqual({
+      left: "one\nTWO\n",
+      told: [],
+      waits: false,
+      modelTold: false,
+    });
   }, 60_000);
 });

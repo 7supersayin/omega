@@ -5,7 +5,7 @@ A run request can name a webhook destination. The server records the end of each
 
 <details><summary>Source</summary>
 
-- `packages/agent-server/src/serve/agent-server.ts:289`, `packages/agent-server/src/serve/agent-server.ts:398-404` and `packages/agent-server/src/serve/agent-server.ts:558-559`: Startup loads delivery configuration, opens the persistent notice store and starts the configured sender.
+- `packages/agent-server/src/serve/agent-server.ts:297`, `packages/agent-server/src/serve/agent-server.ts:407-413` and `packages/agent-server/src/serve/agent-server.ts:570-571`: Startup loads delivery configuration, opens the persistent notice store and starts the configured sender.
 - `packages/studio/src/runs/run-index.ts`: `StudioRunIndex.settle` and `inOneWrite`: Terminal state changes and notice queueing share one transaction.
 
 </details>
@@ -30,7 +30,7 @@ Do not also configure `OMEGA_RUN_EVENTS_URL`, `OMEGA_RUN_EVENTS_KEY_ID`, `OMEGA_
 - `packages/agent-server/src/serve/run-events/config.ts:27-34`: Direct mode accepts 1-32 canonical HTTPS origins with bounded lengths.
 - `packages/agent-server/src/serve/run-events/config.ts:74-126`: Exclusive delivery modes, one-shot credential consumption, stamp validation and worker-environment stripping.
 - `packages/agent-server/src/serve/run-events/config.ts:131-144`: A single final newline is removed; absent, empty or unremovable signing files are unusable.
-- `packages/agent-server/src/serve/agent-server.ts:288-296`, `packages/agent-server/src/serve/agent-server.ts:354-357`: Credential loading and environment filtering occur before worker startup.
+- `packages/agent-server/src/serve/agent-server.ts:296-304`, `packages/agent-server/src/serve/agent-server.ts:362-365`: Credential loading and environment filtering occur before worker startup.
 
 </details>
 
@@ -40,9 +40,9 @@ Direct mode refuses endpoint IDs (`whep_...`) with `webhook_unavailable`; they r
 
 <details><summary>Source</summary>
 
-- `packages/studio/src/threads/run-start.ts:522-539`: Admission requires enabled delivery, a notice-compatible workflow ID and an allowed destination.
+- `packages/studio/src/threads/run-start.ts:533-550`: Admission requires enabled delivery, a notice-compatible workflow ID and an allowed destination.
 - `packages/studio/src/runs/run-index.ts` (`StudioRunNotices.allowsWebhook`): Direct destinations must be HTTPS URLs on an exact allowlisted origin; null destinations remain admissible.
-- `packages/agent-server/src/serve/run-events/sender.ts:213-248`: Persisted destinations are rechecked, refused destinations are rejected and redirects are disabled.
+- `packages/agent-server/src/serve/run-events/sender.ts:223-258`: Persisted destinations are rechecked, refused destinations are rejected and redirects are disabled.
 - `packages/studio/src/runs/run-index.ts` (`StudioRunNotices.queueFor`): Direct mode queues no callback without a string destination; only terminal or settled waiting/paused states are notified.
 - `packages/agent-server/src/serve/run-events/config.ts:98-109`: Check runs and invalid revision/environment stamps produce no notice configuration.
 
@@ -64,7 +64,7 @@ Unlike [LangSmith's `webhooks.headers` env templates](https://docs.langchain.com
 
 - `packages/agent-server/src/serve/run-events/config.ts:74-126`: One-shot consumption, direct-only configuration, environment stripping and memory-only credential attachment.
 - `packages/agent-server/src/serve/run-events/config.ts:146-195`: Header shape, duplicate detection, reserved names, ASCII values and byte limits; errors omit values.
-- `packages/agent-server/src/serve/run-events/sender.ts:213-279`: Destination checks precede headers, fixed headers win, and failures record only transport/status-derived codes.
+- `packages/agent-server/src/serve/run-events/sender.ts:223-289`: Destination checks precede headers, fixed headers win, and failures record only transport/status-derived codes.
 
 </details>
 
@@ -76,7 +76,7 @@ The JSON protocol is **`omega-run-callback/v1`**, distinct from the central cont
 
 <details><summary>Source</summary>
 
-- `packages/agent-server/src/serve/run-events/sender.ts:231-248`: The sender signs the stored UTF-8 body and sends JSON with the notice ID, without central credentials in direct mode.
+- `packages/agent-server/src/serve/run-events/sender.ts:241-258`: The sender signs the stored UTF-8 body and sends JSON with the notice ID, without central credentials in direct mode.
 - `packages/studio/src/runs/run-index.ts` (`StudioRunNotices.queueFor`): Direct notices use their own protocol and snapshot matching terminal core-run output, or null, into the persisted body.
 
 </details>
@@ -91,12 +91,12 @@ The stored protocol prevents changing modes from reinterpreting an old central o
 
 <details><summary>Source</summary>
 
-- `packages/agent-server/src/serve/run-events/sender.ts:16-28`: Retry, expiry, purge and pending-cap constants.
-- `packages/agent-server/src/serve/run-events/sender.ts:213-221`: Stored protocol mismatches defer delivery without a request instead of converting modes.
-- `packages/agent-server/src/serve/run-events/sender.ts:260-301`: Direct 2xx versus central 202 acknowledgement, permanent rejection, transport-derived codes, jittered backoff and housekeeping.
-- `packages/agent-server/src/serve/run-events/sender.ts:361-368`: Retry-After accepts seconds or dates, capped at 15 minutes.
+- `packages/agent-server/src/serve/run-events/sender.ts:17-31`: Retry, expiry, purge and pending-cap constants.
+- `packages/agent-server/src/serve/run-events/sender.ts:223-231`: Stored protocol mismatches defer delivery without a request instead of converting modes.
+- `packages/agent-server/src/serve/run-events/sender.ts:270-311`: Direct 2xx versus central 202 acknowledgement, permanent rejection, transport-derived codes, jittered backoff and housekeeping.
+- `packages/agent-server/src/serve/run-events/sender.ts:371-378`: Retry-After accepts seconds or dates, capped at 15 minutes.
 - `packages/studio/src/runs/run-index.ts`: `StudioRunNotices.due`, `sent`, `rejected`, `retryLater`, `expire`, `capPending` and `purge`: Environment-scoped delivery, saved acknowledgement status, insertion-age expiry, pending-cap eviction and settled-notice purge.
-- `packages/agent-server/src/serve/agent-server.ts:612-626`: Shutdown attempts a bounded flush before closing the store.
+- `packages/agent-server/src/serve/agent-server.ts:624-638`: Shutdown attempts a bounded flush before closing the store.
 
 </details>
 
@@ -104,7 +104,7 @@ The stored protocol prevents changing modes from reinterpreting an old central o
 
 When an attempt settles to `waiting` for human input or `paused` at a breakpoint, direct mode queues one wait callback in the same write, only if the run has a webhook URL. Central run events do not send this callback. Adopting a stored paused run or releasing a claim that did not run sends nothing.
 
-The body uses `omega-run-callback/v1`, its own UUIDv7 `notice_id`, `event: "run.waiting"` and the same run identity and webhook fields as terminal callbacks. `run.status` is `waiting` or `paused`; `run.ended_at` is the settlement time, and `run.error`, `run.output` and `usage` are null. `run.checkpoint` is null when no checkpoint was saved; otherwise it contains the last saved checkpoint's `id`, `superstep` and `state`. State is included when its compact JSON is at most **64 KiB (65,536 UTF-8 bytes)**. Above that cap, `state` is null and `run.checkpoint.state_omitted` is `"too_large"`.
+The body uses `omega-run-callback/v1`, its own UUIDv7 `notice_id`, `event: "run.waiting"` and the same run identity and webhook fields as terminal callbacks. `run.status` is `waiting` or `paused`; `run.ended_at` is the settlement time, and `run.error` and `run.output` are null. `usage` is [what the run used](#what-the-run-used) until then. `run.checkpoint` is null when no checkpoint was saved; otherwise it contains the last saved checkpoint's `id`, `superstep` and `state`. State is included when its compact JSON is at most **64 KiB (65,536 UTF-8 bytes)**. Above that cap, `state` is null and `run.checkpoint.state_omitted` is `"too_large"`.
 
 A wait callback does not replace the attempt's end callback: cancelling that same paused or waiting attempt still sends a separate `run.failed` callback with `run.status: "cancelled"`. Continue/resume starts a new attempt, which may have its own wait and end callbacks. Retries reuse each notice's original ID and body with the same signing and delivery rules above. Run views order by attempt, then wait before end; network arrival order is not guaranteed.
 
@@ -133,11 +133,11 @@ The run request names fields in camelCase, and the notice in snake_case: `webhoo
 
 <details><summary>Source</summary>
 
-- `packages/studio-protocol/src/thread.ts:433-439`: The run request exposes camelCase webhook and webhookContext fields.
-- `packages/studio-protocol/src/thread.ts:439-472`: Run-request parsing invokes webhook validation.
+- `packages/studio-protocol/src/thread.ts:436-442`: The run request exposes camelCase webhook and webhookContext fields.
+- `packages/studio-protocol/src/thread.ts:442-475`: Run-request parsing invokes webhook validation.
 - `packages/studio-protocol/src/webhook.ts:11-88`: Destination/context limits, endpoint IDs, HTTPS URL validation and field-specific refusals.
 - `packages/studio-protocol/src/run-notice.ts:129-165`: Serialization preserves webhook/context values under the notice contract.
-- `packages/studio/src/threads/run-start.ts:551-562`: Background acceptance returns 202 and the current run view, not a callback-delivery result.
+- `packages/studio/src/threads/run-start.ts:562-573`: Background acceptance returns 202 and the current run view, not a callback-delivery result.
 
 </details>
 
@@ -147,7 +147,7 @@ The same `Idempotency-Key` with a different webhook is a different request: the 
 
 <details><summary>Source</summary>
 
-- `packages/studio/src/threads/run-start.ts:232-250`: Run idempotency fingerprints include the request body before webhook fields are removed from execution input.
+- `packages/studio/src/threads/run-start.ts:240-258`: Run idempotency fingerprints include the request body before webhook fields are removed from execution input.
 - `packages/studio/src/threads/idempotency.ts:89-125`: A key reused for a different canonical request returns 422 idempotency_conflict.
 
 </details>
@@ -172,7 +172,7 @@ Each `invalid_run` refusal names the field in `details.field`. No refusal repeat
 
 <details><summary>Source</summary>
 
-- `packages/studio/src/threads/run-start.ts:515-539`: Disabled delivery, direct endpoint IDs, workflow IDs and origin restrictions are enforced before run start.
+- `packages/studio/src/threads/run-start.ts:526-550`: Disabled delivery, direct endpoint IDs, workflow IDs and origin restrictions are enforced before run start.
 - `packages/studio-protocol/src/webhook.ts:36-88`: Invalid webhook/context refusals identify fields without echoing supplied values.
 
 </details>
@@ -205,6 +205,27 @@ Notices are kept in the run store; a restart that reuses that store can read pen
 - `packages/studio/src/runs/run-index.ts`: `StudioRunIndex.settle` and `inOneWrite`: The final-state write and notice insertion are atomic.
 - `packages/studio/src/runs/run-index.ts` (`StudioRunNotices.queueFor`): Shutdown interruption, terminal/direct-wait filtering, per-kind deduplication, queue time and direct output snapshots.
 - `packages/studio-protocol/src/run-notice.ts:120-198`: Terminal status/event mapping, omitted central payload fields, UUIDv7 notice IDs and failure codes.
+
+</details>
+
+### What the run used
+
+`usage` is the run's total from its start until the notice, over all its attempts:
+
+| Field | Meaning |
+| --- | --- |
+| `model_calls` | The model calls that Studio recorded: those of the run's agents, and of the agents they call as tools, hand off to or ask. |
+| `input_tokens` | The prompt tokens the providers reported. Omega's own providers include those read from or written to a prompt cache. |
+| `output_tokens` | The generated tokens they reported, reasoning included. |
+| `total_tokens` | All tokens they reported. |
+
+A run that is continued sends a new total with each notice. Keep the one with the highest `run.attempt`, and of one attempt the end, not the wait. Do not add them up. A run copied with its thread counts only what it used after the copy. The totals that Studio shows for a run leave out the agents it asked, so `usage` can be higher.
+
+A call whose provider reported no tokens, such as a failed one, counts in `model_calls` only. `usage` is null when no recorded call reported any: Studio does not record the calls of a Python agent, or those your own code makes to a model.
+
+<details><summary>Source</summary>
+
+- `packages/studio/src/runs/run-notice-usage.ts`: One count for both run stores, from the model calls in the run's own log and in those of the agents it asked.
 
 </details>
 
@@ -246,12 +267,11 @@ While central delivery lacks a usable credential, a run with a pending notice, o
 > **Limits.**
 > - Central delivery requires a control-plane run-events address. A standalone server can deliver direct callbacks only with the explicit origin allowlist and dedicated signing-file configuration above; without either delivery mode, it delivers none and refuses a run that names one.
 > - A failed attempt's notice says `internal`; it does not distinguish a model error, a tool error or a timeout.
-> - Every notice says the run was started through the API (`run.trigger.kind` is `api`), and has no usage (`usage` is null).
+> - Every notice says the run was started through the API (`run.trigger.kind` is `api`).
 
 <details><summary>Source</summary>
 
-- `packages/studio/src/runs/run-index.ts` (`StudioRunNotices.queueFor`): Served terminal notices default to an API trigger with no cron ID and supply no usage facts; direct waits use the same defaults.
-- `packages/studio-protocol/src/run-notice.ts:129-159`: Notice usage defaults to null.
+- `packages/studio/src/runs/run-index.ts` (`StudioRunNotices.queueFor`): Served terminal notices default to an API trigger with no cron ID; direct waits use the same defaults.
 - `packages/studio-protocol/src/run-notice.ts:191-198`: Failed attempts share the internal error code rather than exposing error messages.
 
 </details>

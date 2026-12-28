@@ -1,0 +1,260 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CONSENT_SHORTCUT_ARM_MS } from "../consent-gesture.js";
+import { createTrackedInkRenderer } from "../ink-test-renderer.test-helper.js";
+import { Text } from "ink";
+import { defaultTuiTheme, plainTuiTheme } from "../theme.js";
+import { PickList, searchRows, type PickListProps, type PickRow } from "./PickList.js";
+import { rowsInFrame } from "./list-frame.test-helper.js";
+import { ListFrame, ListRow } from "./ListFrame.js";
+
+const { render, cleanup } = createTrackedInkRenderer();
+afterEach(cleanup);
+
+const DOWN = "\u001b[B";
+const UP = "\u001b[A";
+const ESC = "\u001b";
+const FRUIT: readonly PickRow[] = ["Apple", "Banana", "Cherry"].map((words) => ({
+  id: words.toLowerCase(),
+  words,
+}));
+
+function list(props: Partial<PickListProps> = {}) {
+  const onPick = vi.fn(() => "closed" as const);
+  const onBack = vi.fn();
+  const element = (more: Partial<PickListProps> = {}) => (
+    <PickList
+      theme={defaultTuiTheme}
+      title="Which one?"
+      rows={FRUIT}
+      columns={80}
+      terminalRows={30}
+      onPick={onPick}
+      onBack={onBack}
+      {...props}
+      {...more}
+    />
+  );
+  const view = render(element());
+  return {
+    ...view,
+    onPick,
+    onBack,
+    again: (more: Partial<PickListProps>) => view.rerender(element(more)),
+    frame: () => view.lastFrame() ?? "",
+  };
+}
+const marked = (frame: string): string =>
+  rowsInFrame(frame)
+    .find((line) => line.includes("❯"))
+    ?.replace("❯", "")
+    .trim() ?? "";
+
+describe("PickList", () => {
+  it("has a title, its lines and one hint", () => {
+    const { frame } = list();
+    expect(frame()).toContain("Which one?");
+    expect(marked(frame())).toBe("Apple");
+    expect(frame()).toContain("Enter chooses · Esc back");
+    expect(rowsInFrame(frame()).slice(1)).toEqual(["Which one?", "❯ Apple", "Banana", "Cherry", "Up and Down choose · Enter chooses · Esc back"]);
+    expect(frame()).not.toMatch(/\b1\./u);
+  });
+
+  it("behind the Enter that opened it, an Enter takes nothing until the list has stood for a moment", async () => {
+    const { stdin, frame, onPick } = list({ afterEnter: true });
+    stdin.write("\r");
+    await vi.waitFor(() => expect(frame()).toContain("this had only just opened"));
+    expect(onPick).not.toHaveBeenCalled();
+    await new Promise((resolve) => setTimeout(resolve, CONSENT_SHORTCUT_ARM_MS + 50));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onPick).toHaveBeenCalledWith("apple", ""));
+  });
+
+  it("behind that Enter an arrow or a letter shows that the next one is meant for the list", async () => {
+    for (const [key, id, typed] of [
+      [DOWN, "banana", ""],
+      ["ch", "cherry", "ch"],
+    ] as const) {
+      const { stdin, frame, onPick, unmount } = list({ afterEnter: true });
+      stdin.write(key);
+      await vi.waitFor(() => expect(marked(frame()).toLowerCase()).toBe(id));
+      stdin.write("\r");
+      await vi.waitFor(() => expect(onPick).toHaveBeenCalledWith(id, typed));
+      unmount();
+    }
+  });
+
+  it("Up and Down move, from the first line to the last one and back, and Enter takes the marked line", async () => {
+    const { stdin, frame, onPick } = list();
+    stdin.write(UP);
+    await vi.waitFor(() => expect(marked(frame())).toBe("Cherry"));
+    stdin.write(DOWN);
+    await vi.waitFor(() => expect(marked(frame())).toBe("Apple"));
+    stdin.write(DOWN);
+    stdin.write(DOWN);
+    await vi.waitFor(() => expect(marked(frame())).toBe("Cherry"));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onPick).toHaveBeenCalledWith("cherry", ""));
+  });
+
+  it("typing leaves the lines that hold it; Esc takes the text away first and goes back second", async () => {
+    const { stdin, frame, onBack, onPick } = list();
+    stdin.write("an");
+    await vi.waitFor(() => expect(frame()).toContain("Search: an"));
+    expect(marked(frame())).toBe("Banana");
+    expect(frame()).not.toContain("Cherry");
+    stdin.write(ESC);
+    await vi.waitFor(() => expect(frame()).toContain("Cherry"));
+    expect(onBack).not.toHaveBeenCalled();
+    stdin.write("cherry\r"); // typed ahead in one read: Enter takes what the text found
+    await vi.waitFor(() => expect(onPick).toHaveBeenCalledWith("cherry", "cherry"));
+  });
+
+  it("Esc without typed text goes back", async () => {
+    const { stdin, onBack } = list();
+    stdin.write(ESC);
+    await vi.waitFor(() => expect(onBack).toHaveBeenCalledOnce());
+  });
+
+  it("digits are text: a name can begin with one, and no line is taken by a number nobody sees", async () => {
+    const { stdin, frame, onPick } = list({ rows: [...FRUIT, { id: "4o", words: "gpt-4o" }] });
+    stdin.write("4");
+    await vi.waitFor(() => expect(marked(frame())).toBe("gpt-4o"));
+    expect(onPick).not.toHaveBeenCalled();
+  });
+
+  it("never shows a pasted key", async () => {
+    const { stdin, frame } = list();
+    stdin.write("\u001b[200~sk-ant-api03-FAKEfakeFAKEfakeFAKEfake\u001b[201~");
+    await vi.waitFor(() => expect(frame()).toContain("looks like a key"));
+    expect(frame()).not.toContain("FAKEfake");
+    expect(frame()).toContain("Cherry");
+  });
+
+  it("shows nothing of a key that comes letter by letter, or in pieces", async () => {
+    for (const pieces of [[..."sk-ant-api03-FAKEfake"], ["sk-ant-", "api03-FAKE", "fakeFAKE"]]) {
+      const { stdin, frame, frames, unmount } = list();
+      for (const piece of pieces) stdin.write(piece);
+      await vi.waitFor(() => expect(frame()).toContain("looks like a key"));
+      await new Promise((done) => setTimeout(done, 60));
+      expect(frames.join("\n")).not.toMatch(/ant|api03|FAKE/u);
+      unmount();
+    }
+  });
+
+  it("keeps the mark on its line when another one comes above it", async () => {
+    const { stdin, frame, again, onPick } = list();
+    stdin.write(DOWN);
+    await vi.waitFor(() => expect(marked(frame())).toBe("Banana"));
+    again({ rows: [{ id: "new", words: "New one" }, ...FRUIT] });
+    await vi.waitFor(() => expect(frame()).toContain("New one"));
+    expect(marked(frame())).toBe("Banana");
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onPick).toHaveBeenCalledWith("banana", ""));
+  });
+
+  it("shows as many lines as fit, with the mark always among them and the last lines below", async () => {
+    const rows = Array.from({ length: 60 }, (_, i) => ({ id: `${i}`, words: `Line ${i}.` }));
+    const { stdin, frame } = list({
+      rows,
+      terminalRows: 24,
+      lastRows: [{ id: "more", words: "Something else" }],
+    });
+    expect(frame().split("\n").length).toBeLessThanOrEqual(18);
+    expect(frame()).toContain("Something else");
+    for (let i = 0; i < 30; i += 1) stdin.write(DOWN);
+    await vi.waitFor(() => expect(marked(frame())).toBe("Line 30."));
+    expect(frame().split("\n").length).toBeLessThanOrEqual(18);
+  });
+
+  it.each([
+    [12, 3, 3],
+    [12, 4, 2],
+    [24, 9, 9],
+    [24, 13, 13],
+    [24, 14, 12],
+  ])("in %s rows, %s lines: %s of them are on the screen", (terminalRows, all, seen) => {
+    const rows = Array.from({ length: all }, (_, i) => ({ id: `${i}`, words: `Line ${i}.` }));
+    const { frame } = list({ rows, terminalRows });
+    expect(frame().match(/Line \d/gu)).toHaveLength(seen);
+    expect(/ \d+ more/u.test(frame())).toBe(seen < all);
+    expect(frame().split("\n").length).toBeLessThanOrEqual(terminalRows - (terminalRows < 16 ? 4 : 6));
+  });
+
+  it("says how many more it has and that typing finds one, wherever the mark stands, and not while something is typed", async () => {
+    const rows = Array.from({ length: 60 }, (_, i) => ({ id: `${i}`, words: `Line ${i}.` }));
+    const { stdin, frame } = list({ rows, terminalRows: 24 });
+    const shown = frame().split("\n").filter((line) => /Line \d/u.test(line)).length;
+    const more = `${60 - shown} more · type a name to find one`;
+    expect(frame()).toContain(more);
+    expect(frame()).not.toContain("Type to search");
+    for (let i = 0; i < 59; i += 1) stdin.write(DOWN);
+    await vi.waitFor(() => expect(marked(frame())).toBe("Line 59."));
+    expect(frame()).toContain(more);
+    stdin.write("line 5");
+    await vi.waitFor(() => expect(frame()).toContain("Search: line 5"));
+    expect(frame()).not.toContain("type a name");
+    expect(marked(frame())).toBe("Line 5.");
+  });
+
+  it("says that typing searches it when all of a long list is on the screen", () => {
+    const rows = Array.from({ length: 12 }, (_, i) => ({ id: `${i}`, words: `Line ${i}.` }));
+    const { frame } = list({ rows, terminalRows: 60 });
+    expect(frame()).toContain("Type to search");
+    expect(frame()).not.toContain("more");
+  });
+
+  it("a step back shows it as it was left: with the typed text", async () => {
+    const onTyped = vi.fn();
+    const { frame, stdin } = list({ typed: "ch", onTyped });
+    expect(frame()).toContain("Search: ch");
+    expect(marked(frame())).toBe("Cherry");
+    stdin.write("e");
+    await vi.waitFor(() => expect(onTyped).toHaveBeenLastCalledWith("che"));
+  });
+
+  it("a click takes no line, because where it falls is not known", async () => {
+    const { stdin, onPick } = list();
+    stdin.write("\u001b[<0;1;1M");
+    await new Promise((done) => setTimeout(done, 60));
+    expect(onPick).not.toHaveBeenCalled();
+  });
+
+  it("starts at the line it is told to", () => {
+    expect(marked(list({ startAt: "cherry" }).frame())).toBe("Cherry");
+  });
+
+  it("opened by itself, it takes no Enter that comes with other typing", async () => {
+    const { stdin, frame, onPick } = list({ openedItself: true });
+    stdin.write("\r");
+    await vi.waitFor(() => expect(frame()).not.toContain("Enter chooses · Esc back"));
+    expect(onPick).not.toHaveBeenCalled();
+  });
+});
+
+describe("searchRows", () => {
+  it("takes every word, in any order, those that begin with it first", () => {
+    const rows = [
+      { id: "1", words: "openai/gpt-6", more: "OpenRouter" },
+      { id: "2", words: "gpt-6", more: "OpenAI" },
+    ];
+    expect(searchRows(rows, "gpt").map(({ id }) => id)).toEqual(["2", "1"]);
+    expect(searchRows(rows, "router gpt").map(({ id }) => id)).toEqual(["1"]);
+    expect(searchRows(rows, "  ")).toBe(rows);
+  });
+});
+
+describe("a line with samples of colours beside its words", () => {
+  it("leaves both sides of the frame, and stands under the words of the others", () => {
+    const { lastFrame } = render(
+      <ListFrame theme={plainTuiTheme} title="Colours" columns={60} rows={24} foot={<Text>Esc back</Text>}>
+        <ListRow theme={plainTuiTheme} isMarked={false} words="ice" more={<Text>███ silver</Text>} />
+        <ListRow theme={plainTuiTheme} isMarked words="plain" more={<Text>no colours</Text>} />
+        <ListRow theme={plainTuiTheme} isMarked={false} words="words only" />
+      </ListFrame>,
+    );
+    const rows = (lastFrame() ?? "").split("\n").filter((row) => /ice|no colours|words only/u.test(row));
+    expect(rows.map((row) => /^│❯?/u.exec(row.trimStart())?.[0])).toEqual(["│", "│❯", "│"]);
+    expect(rows.map((row) => row.trimEnd().at(-1))).toEqual(["│", "│", "│"]);
+    expect(new Set([rows[0]!.indexOf("ice"), rows[1]!.indexOf("plain"), rows[2]!.indexOf("words only")]).size).toBe(1);
+  });
+});

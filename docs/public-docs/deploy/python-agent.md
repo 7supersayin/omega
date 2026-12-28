@@ -79,7 +79,7 @@ Export a `pydantic_ai.Agent` as `agent` from `production_testing.py`, for exampl
 
 ### AutoGen
 
-Export a native `AssistantAgent` as `agent` in `quickstart.py`; select `quickstart.agent`, not the display name. The weather tool returns fixed example data.
+Export a native `AssistantAgent` as `agent` in `quickstart.py`; select `quickstart.agent`, not the display name. The example is AutoGen's own and names `gpt-4o`, which OpenAI ends on 14 January 2027: put the name of a model in it that your account has. The weather tool returns fixed example data.
 
 <!-- include: sdks/python/omega_bridge/fixtures/autogen/project/quickstart.py#L1-L29 -->
 ```python

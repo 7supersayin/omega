@@ -42,7 +42,7 @@ Each provider in the [models.dev](https://models.dev) catalog whose protocol Ome
 
 <details><summary>Source</summary>
 
-The fallthrough from the hand-written routes: `packages/core/src/models.ts:7222-7236`; which prefixes are hand-written: `packages/core/src/models.ts:10199-10207`. The catalog provider is built in `packages/core/src/models.ts:10133-10179`. The package table: `packages/core/src/model-registry/models-dev-protocol.ts:55-76`. The base URL, including the Anthropic root, whose published `/v1` the Messages provider adds back: `packages/core/src/model-registry/models-dev-protocol.ts:89-101`. URL and key variables: `packages/core/src/model-registry/models-dev-protocol.ts:103-122`. Reserved prefixes: `packages/core/src/model-registry/models-dev-routes.ts:14-19`. Providers refused although Omega speaks their protocol: `packages/core/src/model-registry/models-dev-routes.ts:21-27`. The route, Omega's endpoint when models.dev lists none, and the key list: `packages/core/src/model-registry/models-dev-routes.ts:76-101`. URL variables and the key at build time: `packages/core/src/model-registry/models-dev-routes.ts:103-137`. Each routed prefix is asserted by `packages/core/src/model-registry/models-dev-routes.test.ts`.
+The fallthrough from the hand-written routes: `packages/core/src/models.ts:7225-7239`; which prefixes are hand-written: `packages/core/src/models.ts:10211-10219`. The catalog provider is built in `packages/core/src/models.ts:10145-10191`. The package table: `packages/core/src/model-registry/models-dev-protocol.ts:55-76`. The base URL, including the Anthropic root, whose published `/v1` the Messages provider adds back: `packages/core/src/model-registry/models-dev-protocol.ts:89-101`. URL and key variables: `packages/core/src/model-registry/models-dev-protocol.ts:103-122`. Reserved prefixes: `packages/core/src/model-registry/models-dev-routes.ts:14-19`. Providers refused although Omega speaks their protocol: `packages/core/src/model-registry/models-dev-routes.ts:21-27`. The route, Omega's endpoint when models.dev lists none, and the key list: `packages/core/src/model-registry/models-dev-routes.ts:76-101`. URL variables and the key at build time: `packages/core/src/model-registry/models-dev-routes.ts:103-137`. Each routed prefix is asserted by `packages/core/src/model-registry/models-dev-routes.test.ts`.
 
 </details>
 
@@ -326,9 +326,18 @@ These providers are in the catalog, but `createProviderFromModel` does not build
 
 The same list, with each provider's models.dev fields, is in `packages/core/src/model-registry/models-dev-other-protocols.json`.
 
+## Token limits
+
+Omega ships the token limits that models.dev lists (context window, input and output) for the models of the providers it serves, in `packages/core/src/model-registry/models-dev-limits.ts`. They need no download, and a program does not load them before it builds a model.
+
+They fill in only what nothing else states. A number you set, one the provider reports, and one in Omega's own model catalog all win, and `provider.limits` marks a shipped number with `source: "inferred"`. Omega uses them for two things:
+
+- A [spend budget](../../production/cost-and-budgets.md#spendbudget) sizes each call's output cap from the model's output limit, so a new model is not cut at 1,024 tokens. When the provider refuses the call because that is too much for the model's window, your credit or your plan, Omega sends it once more with 1,024.
+- [`modelContextWindow`](../../components/context-engineering-options.md#modelcontextwindow) lowers the window of a model that takes less than Omega would assume. A shipped window that would raise it is left out: set `windowMax` to use more of a large window.
+
 ## Refresh the snapshot
 
-The snapshot is a dated copy of `https://models.dev/api.json`; tests read only the snapshot. To take a new one, build `@omega/core`, then run the generator. It writes the snapshot and the list of providers with no route.
+The snapshot is a dated copy of `https://models.dev/api.json`; tests read only the snapshot. To take a new one, build `@omega/core`, then run the generator. It writes the snapshot, the list of providers with no route and the token limits.
 
 Not run by CI:
 
@@ -338,11 +347,11 @@ node packages/core/scripts/gen-models-dev-providers.mjs
 pnpm --filter ./packages/core build && pnpm --filter ./packages/core test
 ```
 
-`--from <file>` reads a saved `api.json` instead of fetching one, `--date <YYYY-MM-DD>` sets the date stamped into the snapshot, and `--out <dir>` writes both files somewhere other than `packages/core/src/model-registry`. The tests check that the snapshot is what the classifier produces from its own fields.
+`--from <file>` reads a saved `api.json` instead of fetching one, `--date <YYYY-MM-DD>` sets the date stamped into the snapshot, and `--out <dir>` writes the three files somewhere other than `packages/core/src/model-registry`. The tests check that the snapshot is what the classifier produces from its own fields.
 
 <details><summary>Source</summary>
 
-The generator: `packages/core/scripts/gen-models-dev-providers.mjs:1-76`, and its tests: `packages/core/src/model-registry/models-dev-generator.test.ts`. The consistency tests: `packages/core/src/model-registry/models-dev-protocol.test.ts`.
+The generator: `packages/core/scripts/gen-models-dev-providers.mjs:1-101`, and its tests: `packages/core/src/model-registry/models-dev-generator.test.ts`. The consistency tests: `packages/core/src/model-registry/models-dev-protocol.test.ts`.
 
 </details>
 

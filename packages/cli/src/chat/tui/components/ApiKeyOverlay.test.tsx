@@ -1,15 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   API_KEY_OVERLAY_VENDORS,
-  API_KEY_OVERLAY_VISIBLE_VENDORS,
   ApiKeyOverlay,
-  apiKeyOverlayAction,
-  apiKeyVendorWindowStart
+  apiKeyOverlayAction
 } from "./ApiKeyOverlay.js";
 import { CONNECT_VENDORS, VENDOR_PROFILES } from "../../../connect/backend.js";
 import { defaultTuiTheme } from "../theme.js";
 import { createTrackedInkRenderer } from "../ink-test-renderer.test-helper.js";
 
+const opened = vi.hoisted((): string[] => []);
+vi.mock("../../../open-browser.js", async (original) => ({
+  ...(await original<typeof import("../../../open-browser.js")>()),
+  defaultOpenBrowser: (url: string) => { opened.push(url); },
+}));
 const { render, cleanup: cleanupInkRenders } = createTrackedInkRenderer();
 afterEach(cleanupInkRenders);
 
@@ -72,30 +75,135 @@ describe("ApiKeyOverlay (render + masking)", () => {
     await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledWith("anthropic", "sk-ant-abc123"));
   });
 
-  it("a key whose prefix belongs to one provider is saved for that provider, not for the first row", async () => {
+  it("a key pasted right behind a wrong paste, of which the field shows nothing, is taken at the first Enter", async () => {
     const onSubmit = vi.fn();
     const { stdin, lastFrame } = render(<ApiKeyOverlay theme={defaultTuiTheme} onSubmit={onSubmit} />);
-    stdin.write("gsk_test");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("▸  Groq"));
+    stdin.write("\x1b[200~this is not a key\x1b[201~");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(lastFrame() ?? "").not.toContain("•");
+    stdin.write("\x1b[200~gsk_test\x1b[201~");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Groq"));
+    await new Promise((resolve) => setTimeout(resolve, 400));
     stdin.write("\r");
     await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledWith("groq", "gsk_test"));
   });
 
-  it("keeps the provider the user picked, whatever the key looks like", async () => {
+  it("a key whose first letters name its company asks nothing more, and says which one it is", async () => {
     const onSubmit = vi.fn();
     const { stdin, lastFrame } = render(<ApiKeyOverlay theme={defaultTuiTheme} onSubmit={onSubmit} />);
-    stdin.write("\x1b[B");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("▸  OpenAI"));
     stdin.write("gsk_test");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("•"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Groq"));
     stdin.write("\r");
-    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledWith("openai", "gsk_test"));
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledWith("groq", "gsk_test"));
   });
 
-  it("starts on the provider whose key was refused", () => {
-    const frame = render(<ApiKeyOverlay theme={defaultTuiTheme} startVendor="mistral" onSubmit={() => {}} />).lastFrame() ?? "";
-    expect(frame).toContain("▸  Mistral");
-    expect(frame).toContain("enter an API key");
+  it("asks for the company of any other key, by name; typing finds it", async () => {
+    const onSubmit = vi.fn();
+    const { stdin, lastFrame } = render(<ApiKeyOverlay theme={defaultTuiTheme} terminalRows={30} onSubmit={onSubmit} />);
+    stdin.write("zz-0000-key");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("•"));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Which company is this key from?"));
+    expect(onSubmit).not.toHaveBeenCalled(); // nothing was sent anywhere
+    const names = (lastFrame() ?? "").split("\n").slice(4, 12).map((line) => line.replace("❯", "").trim());
+    expect(names).toEqual([...names].sort((one, other) => one.localeCompare(other, "en")));
+    stdin.write("mistr");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ Mistral"));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledWith("mistral", "zz-0000-key"));
+  });
+
+  it("Esc in that list goes back to the field, which still holds the key; Esc there leaves", async () => {
+    const onCancel = vi.fn();
+    const { stdin, lastFrame } = render(<ApiKeyOverlay theme={defaultTuiTheme} onSubmit={vi.fn()} onCancel={onCancel} />);
+    stdin.write("zz-0000-key");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("•"));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Which company"));
+    stdin.write("\u001b");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("•".repeat("zz-0000-key".length)));
+    expect(onCancel).not.toHaveBeenCalled();
+    stdin.write("\u001b");
+    await vi.waitFor(() => expect(onCancel).toHaveBeenCalledOnce());
+  });
+
+  it("keeps a long key and its company in one row of a narrow window", async () => {
+    const { stdin, lastFrame } = render(<ApiKeyOverlay theme={defaultTuiTheme} columns={60} terminalRows={30} onSubmit={vi.fn()} />);
+    stdin.write(`sk-ant-api03-${"a".repeat(90)}`);
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/^ *•+▏ {2}Anthropic \(Claude\)/mu));
+    expect((lastFrame() ?? "").split("\n").filter((row) => row.includes("•"))).toHaveLength(1);
+  });
+
+  it("a key of another company is not taken for the one that was asked for without a word", async () => {
+    const onSubmit = vi.fn();
+    const { stdin, lastFrame } = render(<ApiKeyOverlay theme={defaultTuiTheme} vendor="openai" onSubmit={onSubmit} />);
+    stdin.write("sk-ant-test");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("•"));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("This looks like a key of Anthropic (Claude), not of OpenAI."));
+    expect(onSubmit).not.toHaveBeenCalled();
+    stdin.write("\u001b");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("•".repeat("sk-ant-test".length)));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ Use it for Anthropic (Claude)"));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledWith("anthropic", "sk-ant-test"));
+  });
+
+  it("a second paste takes the place of the key that came before the field, and other text goes behind it", async () => {
+    const onSubmit = vi.fn();
+    const early = ["sk-ant", "early", "0001"].join("-");
+    const again = ["sk-ant", "again", "0002-longer"].join("-");
+    const { stdin, lastFrame, unmount } = render(<ApiKeyOverlay theme={defaultTuiTheme} takeEarlyText={() => early} onSubmit={onSubmit} />);
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("•".repeat(early.length)));
+    stdin.write(`\u001b[200~${again}\u001b[201~`);
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain(`${"•".repeat(again.length)}▏`));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledWith("anthropic", again));
+    unmount();
+    const second = render(<ApiKeyOverlay theme={defaultTuiTheme} takeEarlyText={() => early} onSubmit={onSubmit} />);
+    await vi.waitFor(() => expect(second.lastFrame() ?? "").toContain("•".repeat(early.length)));
+    second.stdin.write("2");
+    await vi.waitFor(() => expect(second.lastFrame() ?? "").toContain(`${"•".repeat(early.length + 1)}▏`));
+  });
+
+  it("a paste that is cut in two around the opening of the field stays whole", async () => {
+    const onSubmit = vi.fn();
+    const key = ["sk-ant", "api03", "aB3".repeat(8)].join("-");
+    for (const cut of [10, 20, 30]) {
+      const { stdin, lastFrame, unmount } = render(<ApiKeyOverlay theme={defaultTuiTheme} takeEarlyText={() => key.slice(0, cut)} onSubmit={onSubmit} />);
+      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("•".repeat(cut)));
+      stdin.write(key.slice(cut));
+      await vi.waitFor(() => expect(lastFrame() ?? "").toContain(`${"•".repeat(key.length)}▏`));
+      unmount();
+    }
+  });
+
+  it("a key that was typed into a message asks for its company at once; Esc leads to the field that holds it", async () => {
+    const onSubmit = vi.fn();
+    const field = () => <ApiKeyOverlay theme={defaultTuiTheme} asksCompany takeEarlyText={() => "zz-0000-key"} onSubmit={onSubmit} />;
+    const { stdin, lastFrame, unmount } = render(field());
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Which company is this key from?"));
+    stdin.write("\u001b");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("•".repeat("zz-0000-key".length)));
+    unmount();
+    const second = render(field());
+    await vi.waitFor(() => expect(second.lastFrame() ?? "").toContain("Which company"));
+    second.stdin.write("mistr");
+    await vi.waitFor(() => expect(second.lastFrame() ?? "").toContain("❯ Mistral"));
+    second.stdin.write("\r");
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledWith("mistral", "zz-0000-key"));
+  });
+
+  it("a refused key is asked for again, with its company marked in the question for it", async () => {
+    const onSubmit = vi.fn();
+    const { stdin, lastFrame } = render(<ApiKeyOverlay theme={defaultTuiTheme} startVendor="mistral" onSubmit={onSubmit} />);
+    stdin.write("zz-0000-key");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("•"));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ Mistral"));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledWith("mistral", "zz-0000-key"));
   });
 
   it("Ctrl-C closes the overlay (it is never typed into the key)", async () => {
@@ -108,11 +216,11 @@ describe("ApiKeyOverlay (render + masking)", () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
-  it("shows vendors + a masked key field; the typed key is NEVER echoed", async () => {
+  it("is one field, and the typed key is NEVER echoed", async () => {
     const onSubmit = vi.fn();
     const { lastFrame, stdin } = render(<ApiKeyOverlay theme={defaultTuiTheme} onSubmit={onSubmit} />);
-    expect(lastFrame() ?? "").toContain("enter an API key");
-    expect(lastFrame() ?? "").toContain("Anthropic");
+    expect((lastFrame() ?? "").split("\n").filter((line) => /\p{L}/u.test(line))).toHaveLength(4);
+    expect(lastFrame() ?? "").toContain("Paste an API key");
     stdin.write("sk-ant-supersecret");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("•")); // masked dots appear
     expect(lastFrame() ?? "").not.toContain("supersecret"); // the real key is never shown
@@ -123,7 +231,7 @@ describe("ApiKeyOverlay (render + masking)", () => {
   it("an Enter written right behind the key's last character still submits the key", async () => {
     // The handler read the key from the last render, so an Enter in the same tick met an empty key and was dropped.
     const onSubmit = vi.fn();
-    const { stdin } = render(<ApiKeyOverlay theme={defaultTuiTheme} onSubmit={onSubmit} />);
+    const { stdin } = render(<ApiKeyOverlay theme={defaultTuiTheme} vendor="anthropic" onSubmit={onSubmit} />);
     const key = ["abc", "def", "0000"].join("-");
     stdin.write(key);
     stdin.write("\r"); // no wait for the mask in between
@@ -132,8 +240,8 @@ describe("ApiKeyOverlay (render + masking)", () => {
 });
 
 /**
- * TUI-B06 (audit FR-03): the field offered 8 vendors while `/model` lists 34 providers. It now offers every
- * vendor that takes a key, six rows at a time, and a `/model` pick opens it for the picked vendor alone.
+ * TUI-B06 (audit FR-03): the field offered 8 vendors while `/model` lists 34 providers. The question for the company
+ * offers every vendor that takes a key, and a `/model` pick opens the field for the picked vendor alone.
  */
 describe("ApiKeyOverlay — every key vendor, and one vendor's field (FR-03)", () => {
   // Not secret-shaped: a test value, built from parts.
@@ -144,43 +252,15 @@ describe("ApiKeyOverlay — every key vendor, and one vendor's field (FR-03)", (
     expect(API_KEY_OVERLAY_VENDORS.find((v) => v.id === "doubleword")?.label).toBe("Doubleword");
   });
 
-  it("windows the list so the field keeps its height: the highlight stays visible", () => {
-    expect(API_KEY_OVERLAY_VISIBLE_VENDORS).toBe(6);
-    expect(apiKeyVendorWindowStart(0, 31)).toBe(0);
-    expect(apiKeyVendorWindowStart(12, 31)).toBe(9);
-    expect(apiKeyVendorWindowStart(30, 31)).toBe(25);
-    expect(apiKeyVendorWindowStart(3, 4)).toBe(0);
-  });
-
-  it("↓ scrolls to the last vendor and Enter stores the key for it", async () => {
-    const onSubmit = vi.fn();
-    const { lastFrame, stdin } = render(<ApiKeyOverlay theme={defaultTuiTheme} onSubmit={onSubmit} />);
-    const first = lastFrame() ?? "";
-    expect(first).toContain(`↓ ${API_KEY_OVERLAY_VENDORS.length - API_KEY_OVERLAY_VISIBLE_VENDORS} more`);
-    expect(first).not.toMatch(/↑ \d+ more/);
-    expect(first).toContain("↑/↓ or tab pick vendor · paste key (hidden) · enter save · esc or ctrl-c cancel");
-    const vendor = API_KEY_OVERLAY_VENDORS.at(-1)!;
-    for (let i = 1; i < API_KEY_OVERLAY_VENDORS.length; i += 1) { stdin.write("\x1b[B"); }
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain(` ${vendor.label} `));
-    const last = lastFrame() ?? "";
-    expect(last).toContain(`↑ ${API_KEY_OVERLAY_VENDORS.length - API_KEY_OVERLAY_VISIBLE_VENDORS} more`);
-    expect(last).not.toMatch(/↓ \d+ more/);
-    expect(last.split("\n").length).toBeLessThanOrEqual(first.split("\n").length);
-    stdin.write(testKey);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("•"));
-    stdin.write("\r");
-    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledWith(vendor.id, testKey));
-  });
-
   it("opened for one vendor: names it and the model, shows no list, and a leading digit is part of the key", async () => {
     const onSubmit = vi.fn();
     const { lastFrame, stdin } = render(
       <ApiKeyOverlay theme={defaultTuiTheme} vendor="together" switchTo="meta-llama/Llama-3.3-70B-Instruct-Turbo" onSubmit={onSubmit} />
     );
     const frame = lastFrame() ?? "";
-    expect(frame).toContain("Together AI needs an API key");
-    expect(frame).toContain("paste it to switch to meta-llama/Llama-3.3-70B-Instruct-Turbo");
-    expect(frame).toContain("paste key (hidden) · enter save and switch · esc or ctrl-c cancel");
+    expect(frame).toContain("Paste an API key");
+    expect(frame.replace(/\s+/gu, " ")).toContain("A key of Together AI, for meta-llama/Llama-3.3-70B-Instruct-Turbo.");
+    expect(frame).toContain("Enter saves · Esc back");
     expect(frame).not.toContain("Anthropic");
     stdin.write("\x1b[B"); // no list: ↓ changes nothing
     stdin.write("2");
@@ -190,9 +270,9 @@ describe("ApiKeyOverlay — every key vendor, and one vendor's field (FR-03)", (
     await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledWith("together", `2${testKey}`));
   });
 
-  it("typing a key starting with 2 in the multi-vendor picker keeps Anthropic selected and submits full key (BUG-005)", async () => {
+  it("a key that starts with a digit is kept whole (BUG-005)", async () => {
     const onSubmit = vi.fn();
-    const { lastFrame, stdin } = render(<ApiKeyOverlay theme={defaultTuiTheme} onSubmit={onSubmit} />);
+    const { lastFrame, stdin } = render(<ApiKeyOverlay theme={defaultTuiTheme} vendor="anthropic" onSubmit={onSubmit} />);
     stdin.write("2");
     stdin.write("abc9def");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("•".repeat(8)));
@@ -204,7 +284,29 @@ describe("ApiKeyOverlay — every key vendor, and one vendor's field (FR-03)", (
     const onSubmit = vi.fn();
     const { lastFrame, stdin } = render(<ApiKeyOverlay theme={defaultTuiTheme} onSubmit={onSubmit} />);
     stdin.write("\r");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("paste or type an API key before pressing Enter"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Paste the key first."));
     expect(onSubmit).not.toHaveBeenCalled();
+  });
+});
+
+describe("the key field of a person who has no key yet", () => {
+  it("says where the key is made and what it costs; Enter opens the page only while the field is empty", async () => {
+    const onSubmit = vi.fn();
+    const makeAt = { name: "Google AI Studio", page: "https://aistudio.google.com/apikey", says: "Free with a Google account." };
+    const { stdin, lastFrame } = render(<ApiKeyOverlay theme={defaultTuiTheme} columns={80} vendor="google" makeAt={makeAt} onSubmit={onSubmit} />);
+    expect((lastFrame() ?? "").replace(/[│\s]+/gu, " ")).toContain("Google AI Studio makes one: Enter opens https://aistudio.google.com/apikey in your browser.");
+    expect(lastFrame()).toContain("Free with a Google account.");
+    stdin.write("\r");
+    await vi.waitFor(() => expect(opened).toEqual([makeAt.page]));
+    await vi.waitFor(() => expect(lastFrame()).toContain("Opened in your browser. Nothing there? Copy the address above."));
+    expect(lastFrame()).toContain("Enter opens the page · Esc back");
+    expect(onSubmit).not.toHaveBeenCalled();
+    stdin.write("AQ.made-up");
+    await vi.waitFor(() => expect(lastFrame()).toContain("•"));
+    expect(lastFrame()).toContain("Enter saves · Esc back");
+    expect(lastFrame()).not.toContain("Opened in your browser.");
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledWith("google", "AQ.made-up"));
+    expect(opened).toHaveLength(1);
   });
 });

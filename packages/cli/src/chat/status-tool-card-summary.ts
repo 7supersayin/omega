@@ -6,6 +6,7 @@ import {
   stringField,
   truncateText,
 } from "./utils.js";
+import { keptFromModelLines } from "./forgotten-records.js";
 import { ORCHESTRATION_OUTCOME_TOOL_NAME, orchestrationScriptOutcomeLines } from "./orchestration-script-outcome.js";
 
 export function statusToolCardDetail(name: string, content: JsonObject): string | undefined {
@@ -42,9 +43,48 @@ function statusToolSummaryLines(name: string, content: JsonObject): readonly str
       return safetyStatusLines(content);
     case ORCHESTRATION_OUTCOME_TOOL_NAME:
       return orchestrationScriptOutcomeLines(name, content);
+    case "forget":
+      return forgetCardLines(content);
     default:
       return [];
   }
+}
+
+/** The card of the chat's `forget` tool: what was erased, in the memory's own words, or that nothing was. */
+export function forgetCardLines(content: JsonObject): readonly string[] {
+  const count = numberField(content, "forgotten");
+  if (count === undefined) return [];
+  const quoted = (value: unknown): string => `“${truncateText(oneLine(String(value)), 160)}”`;
+  const list = (field: string): JsonObject[] => (Array.isArray(content[field]) ? content[field] : []).filter(isJsonObject);
+  const unverified = new Set(list("proof").flatMap((item, index) => (item["verified"] === false ? [index] : [])));
+  const erased = Array.isArray(content["erased"]) ? content["erased"] : [], failed = list("failed"), left = list("stillStored").length, more = numberField(content, "moreStored") ?? 0;
+  const undo = stringField(content, "undo"), gone = undo === undefined ? "erased for good" : "erased";
+  return [
+    ...(erased.length > 0 ? erased.map((text, index) => `${unverified.has(index) ? "erased, not confirmed" : gone}: ${quoted(text)}`)
+      : count > 0 ? [`${gone}: ${count} ${count === 1 ? "memory" : "memories"}`]
+        : content["reason"] === "which_memory" ? ["nothing erased: it is not clear which memory is meant"]
+          : failed.length === 0 ? [`nothing erased: ${content["ok"] === false ? "memory could not be read" : "no memory matches"}`] : []),
+    ...goneWithIt(numberField(content, "copiesErased") ?? 0, numberField(content, "earlierRequestsKeptOut") ?? 0),
+    ...failed.map((item) => `not erased: ${truncateText(oneLine(stringField(item, "reason") ?? "the delete failed"), 160)}`),
+    ...(left > 0 ? [more > 0 ? `still stored: ${left} and ${more} more memories say the same` : `still stored: ${left} other ${left === 1 ? "memory says" : "memories say"} the same`] : []),
+    ...keptFromModelLines(numberField(content, "keptFromModel")),
+    ...(undo !== undefined && count > 0 ? [`${undo} brings ${count === 1 ? "this memory" : "these memories"} back, as long as this chat is open`] : []),
+    ...forgottenSummariesLines(numberField(content, "summariesErased"), undo !== undefined)
+  ];
+}
+
+/** What went with a memory that the agent erased: its copies in what memory kept of messages and tasks, and the requests that later chats were given as earlier work. */
+function goneWithIt(copies: number, requests: number): readonly string[] {
+  return [
+    ...(copies > 0 ? [`${copies === 1 ? "1 copy" : `${copies} copies`} of it that memory had kept ${copies === 1 ? "is" : "are"} gone, too; the chats keep what was written`] : []),
+    ...(requests > 0 ? [`given to no chat from now on: ${requests === 1 ? "1 earlier request" : `${requests} earlier requests`} of yours with it`] : [])
+  ];
+}
+
+/** The one line of the collapsed card: the first line of the full card, or the counts when only a part was erased. */
+export function forgetCardSummary(content: JsonObject): string | undefined {
+  const count = numberField(content, "forgotten") ?? 0, failed = Array.isArray(content["failed"]) ? content["failed"].length : 0;
+  return count > 0 && failed > 0 ? `${count} erased${stringField(content, "undo") === undefined ? " for good" : ""}, ${failed} not erased` : forgetCardLines(content)[0];
 }
 
 function societyStatusLines(content: JsonObject): readonly string[] {
@@ -344,3 +384,5 @@ function yesNoUnknown(value: boolean | undefined): string {
   }
   return value ? "y" : "n";
 }
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { forgottenSummariesLines } from "../dream-summaries.js";

@@ -2,7 +2,7 @@ import { chmod, mkdir, rename, writeFile } from "node:fs/promises";
 import { hostname as osHostname } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { withFileStoreLock } from "./file-store-lock.js";
+import { isOwnFolder, withPrivateStoreLock } from "./own-folder.js";
 import { encodeStoreText, readStoreText, recordStoreWrite } from "./store-encryption.js";
 import { modelRequestDispatchState, retryAfterMsFromHeaders } from "./model-provider-http-error.js";
 import { isModelTransportFinal, modelErrorHttpStatus } from "./model-retry.js";
@@ -588,7 +588,7 @@ export class FileDurableRunStore implements DurableRunStore {
   constructor(private readonly filePath: string) {}
 
   async create(run: DurableRunCreate): Promise<DurableRunRecord> {
-    return withFileStoreLock(this.filePath, "durable run store", async () => {
+    return withPrivateStoreLock(this.filePath, "durable run store", async () => {
       await this.load();
       const record = createDurableRunRecord(run);
       this.records.set(record.id, record);
@@ -610,7 +610,7 @@ export class FileDurableRunStore implements DurableRunStore {
   }
 
   async update(id: string, patch: DurableRunPatch): Promise<DurableRunRecord> {
-    return withFileStoreLock(this.filePath, "durable run store", async () => {
+    return withPrivateStoreLock(this.filePath, "durable run store", async () => {
       await this.load();
       const current = requireKnownRun(this.records.get(id), id);
       const updated = patchDurableRunRecord(current, patch);
@@ -621,7 +621,7 @@ export class FileDurableRunStore implements DurableRunStore {
   }
 
   async checkpoint(id: string, checkpoint: Omit<DurableRunCheckpoint, "id" | "createdAt">): Promise<DurableRunRecord> {
-    return withFileStoreLock(this.filePath, "durable run store", async () => {
+    return withPrivateStoreLock(this.filePath, "durable run store", async () => {
       await this.load();
       const current = requireKnownRun(this.records.get(id), id);
       const updated = checkpointDurableRunRecord(current, checkpoint);
@@ -632,7 +632,7 @@ export class FileDurableRunStore implements DurableRunStore {
   }
 
   async park(id: string, status: "paused" | "waiting_for_input", reason: string, metadata?: JsonObject): Promise<DurableRunRecord> {
-    return withFileStoreLock(this.filePath, "durable run store", async () => {
+    return withPrivateStoreLock(this.filePath, "durable run store", async () => {
       await this.load();
       const parked = parkedDurableRunRecord(requireKnownRun(this.records.get(id), id), status, reason, metadata);
       this.records.set(id, parked);
@@ -642,7 +642,7 @@ export class FileDurableRunStore implements DurableRunStore {
   }
 
   async heartbeat(id: string, expectedStartedAt: string | undefined): Promise<DurableRunRecord> {
-    return withFileStoreLock(this.filePath, "durable run store", async () => {
+    return withPrivateStoreLock(this.filePath, "durable run store", async () => {
       await this.load();
       const current = requireKnownRun(this.records.get(id), id);
       if (current.status !== "running" || current.startedAt !== expectedStartedAt) return current;
@@ -654,7 +654,7 @@ export class FileDurableRunStore implements DurableRunStore {
   }
 
   async claim(id: string, patch: DurableRunPatch, expectedStatus?: DurableRunStatus): Promise<DurableRunClaimResult> {
-    return withFileStoreLock(this.filePath, "durable run store", async () => {
+    return withPrivateStoreLock(this.filePath, "durable run store", async () => {
       await this.load();
       const current = requireKnownRun(this.records.get(id), id);
       assertClaimable(current, expectedStatus);
@@ -672,7 +672,7 @@ export class FileDurableRunStore implements DurableRunStore {
     patch: DurableRunPatch,
     staleBefore?: number
   ): Promise<DurableRunRecord | undefined> {
-    return withFileStoreLock(this.filePath, "durable run store", async () => {
+    return withPrivateStoreLock(this.filePath, "durable run store", async () => {
       await this.load();
       const recovered = recoveredDurableRunRecord(requireKnownRun(this.records.get(id), id), expectedStartedAt, checkpoint, patch, staleBefore);
       if (recovered === undefined) return undefined;
@@ -684,7 +684,7 @@ export class FileDurableRunStore implements DurableRunStore {
 
   async createIfAbsent(run: DurableRunCreate, isDuplicate: DurableRunDuplicateCheck): Promise<DurableRunRecord | undefined> {
     // Check and create under the store's cross-process file lock.
-    return withFileStoreLock(this.filePath, "durable run store", async () => {
+    return withPrivateStoreLock(this.filePath, "durable run store", async () => {
       await this.load();
       if (isDuplicate(Array.from(this.records.values()))) {
         return undefined;
@@ -726,13 +726,13 @@ export class FileDurableRunStore implements DurableRunStore {
 
   private async flush(): Promise<void> {
     // Durable run records can hold chat transcripts (the chat-sessions store is a
-    // FileDurableRunStore). Keep both the directory and the file owner-only so a
-    // shared/multi-user machine can't read another user's session state.
+    // FileDurableRunStore). Keep the file owner-only, and the directory too where it
+    // is Omega's own, so no other user of the machine can read the session state.
     const dir = path.dirname(this.filePath);
     await mkdir(dir, { recursive: true, mode: 0o700 });
     // mkdir's mode is unreliable (umask masking + recursive quirks), so tighten
-    // the dir explicitly even if it pre-existed with looser perms.
-    await chmod(dir, 0o700).catch(() => undefined);
+    // the dir explicitly. A folder that was there before may serve others too.
+    if (isOwnFolder(dir)) await chmod(dir, 0o700).catch(() => undefined);
     const tmpPath = `${this.filePath}.${process.pid}.tmp`;
     const records = Array.from(this.records.values()).map(withoutDurableRunSignal).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     const text = encodeStoreText(`${JSON.stringify([...records, ...this.foreign], null, 2)}\n`, { label: "durable-runs", file: this.filePath });
@@ -2039,7 +2039,7 @@ function retryDeferred(record: DurableRunRecord): boolean {
 // Runtime policy denials, run limits and operator/caller aborts are terminal, independent of the retry budget.
 const TERMINAL_RUN_ERRORS = new Set(["AbortError", "OmegaModelRefusalError", "OmegaGuardrailBlockedError",
   "OmegaGuardrailUnenforcedError", "OmegaSpendBudgetExceededError", "OmegaRunLimitExceededError", "ToolPermissionRequiredError",
-  "CallLimitExceededError", "OmegaPauseTurnLimitError", "OmegaFinalResponseRequiredError"]);
+  "CallLimitExceededError", "OmegaPauseTurnLimitError", "OmegaOutputLimitRepeatedError", "OmegaFinalResponseRequiredError"]);
 // The runtime journal's refusal to execute a started step again: its external effect is indeterminate, so a fresh
 // attempt (whose model may vary the call) could repeat the effect. The runtime throws it as a plain Error.
 const INDETERMINATE_JOURNAL_STEP =

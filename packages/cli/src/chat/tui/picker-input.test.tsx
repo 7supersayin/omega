@@ -1,16 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Text } from "ink";
+import { Text, useInput } from "ink";
 import type { ReactElement } from "react";
 import type { ChatSessionSummary } from "../session-controls.js";
 import { CommandPalette } from "./components/CommandPalette.js";
 import { Configurator } from "./components/Configurator.js";
 import { GatewayModelPicker } from "./components/GatewayModelPicker.js";
-import { ModelPicker } from "./components/ModelPicker.js";
+import { PickList } from "./components/PickList.js";
 import { ResourceManager } from "./components/ResourceManager.js";
 import { SessionPicker } from "./components/SessionPicker.js";
 import { ToolsExplorerOverlay } from "./components/ToolsExplorerOverlay.js";
 import { createTrackedInkRenderer } from "./ink-test-renderer.test-helper.js";
-import { usePickerInput } from "./picker-input.js";
+import { KeepsPaste, usePasteForMessage, usePickerInput } from "./picker-input.js";
 import { defaultTuiTheme as theme } from "./theme.js";
 
 const { render, cleanup } = createTrackedInkRenderer();
@@ -44,20 +44,18 @@ const pickers: readonly PickerCase[] = [
     ),
   },
   {
-    name: "model picker (providers)",
+    name: "list of models, plans and companies",
     search: "/",
     mount: (pick, other) => (
-      <ModelPicker
+      <PickList
         theme={theme}
-        options={NAMES.map((vendor) => ({
-          vendor,
-          label: vendor,
-          defaultModel: "m",
-          configured: true,
-          via: "connect",
-        }))}
-        onSelect={pick}
-        onCancel={other}
+        title="Which one?"
+        rows={NAMES.map((id) => ({ id, words: id }))}
+        onPick={(id) => {
+          pick(id);
+          return "closed";
+        }}
+        onBack={other}
       />
     ),
   },
@@ -303,5 +301,40 @@ describe("text with line breaks in it", () => {
 
   it("is text and Enter when the break is only at its end", async () => {
     expect(await heard(true, "one\r", "\r")).toEqual(['text "one"', "Enter", "Enter"]);
+  });
+});
+
+describe("a paste into a page without a field", () => {
+  const START = "\u001b[200~";
+  const END = "\u001b[201~";
+  const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 50));
+
+  it("goes to the message as one text, and no letter of it is a key of the page", async () => {
+    const kept: string[] = [];
+    const keys: string[] = [];
+    function Page() {
+      usePickerInput((ch, _key, pasted) => {
+        if (pasted) return "for-message";
+        keys.push(ch);
+        return undefined;
+      });
+      return null;
+    }
+    function OwnHandler() {
+      const isPaste = usePasteForMessage();
+      useInput((input) => {
+        if (!isPaste(input)) keys.push(`own ${input}`);
+      });
+      return null;
+    }
+    for (const screen of [<Page key="page" />, <OwnHandler key="own" />]) {
+      const view = render(<KeepsPaste.Provider value={(text) => kept.push(text)}>{screen}</KeepsPaste.Provider>);
+      await settle();
+      for (const piece of [START, "kill\r\n\tit", END, "k"]) view.stdin.write(piece);
+      await settle();
+      view.unmount();
+    }
+    expect(kept).toEqual(["kill\n\tit", "kill\n\tit"]);
+    expect(keys).toEqual(["k", "own k"]);
   });
 });

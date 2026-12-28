@@ -38,6 +38,7 @@ export interface StreamEventBatcher {
 
 export interface StreamEventBatcherOptions {
   readonly intervalMs?: number;
+  readonly now?: () => number;
   readonly setTimer?: (callback: () => void, ms: number) => unknown;
   readonly clearTimer?: (handle: unknown) => void;
 }
@@ -53,6 +54,8 @@ export function createStreamEventBatcher(
   let thinking: TuiThinking | undefined;
   let label: string | undefined;
   let timer: unknown;
+  const now = options.now ?? (() => performance.now());
+  let sentAt = Number.NEGATIVE_INFINITY;
 
   const flush = (): void => {
     if (timer !== undefined) {
@@ -65,6 +68,7 @@ export function createStreamEventBatcher(
     text = "";
     thinking = undefined;
     label = undefined;
+    sentAt = now();
     if (pendingThinking !== undefined) sinks.thinking(pendingThinking);
     if (pendingLabel !== undefined) sinks.statusLabel(pendingLabel);
     if (pendingText.length > 0) sinks.delta(pendingText);
@@ -75,7 +79,8 @@ export function createStreamEventBatcher(
       timer = setTimer(() => {
         timer = undefined;
         flush();
-      }, intervalMs);
+        // The first event after a pause waits for the ones of the same moment only, not for a whole frame.
+      }, Math.max(0, Math.min(intervalMs, sentAt + intervalMs - now())));
     }
   };
 

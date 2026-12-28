@@ -9,6 +9,7 @@ import { answerShape, answerText } from "../render/answer-shape.js";
 import { modelWord } from "../graph/node-words.js";
 import { askCallTimeoutMs, askOutcomeWords } from "../calls/ask-words.js";
 import { approvalWords, TOOL_STATUS_WORDS } from "../calls/call-words.js";
+import { cutArguments } from "../story/call-meta.js";
 
 /** Where a step is among its turn's steps, numbered as the map numbers them (graph/map-moment.ts nodeStepPlace). */
 export interface StepPlace {
@@ -34,10 +35,14 @@ export function toldText(calls: readonly StudioNodeCall[]): string | undefined {
   return system === undefined || system === "" ? undefined : system;
 }
 
-/** What an agent step was given: its first model call's own messages (the person's or the workflow's), as text. */
+/**
+ * What an agent step was given: its first model call's own messages (the person's or the workflow's), as text. In a chat
+ * those are the messages since the last reply; the conversation before them is in the call's prompt.
+ */
 export function givenByCall(calls: readonly StudioNodeCall[]): string | undefined {
   const prompt = modelCalls(calls)[0]?.content?.prompt;
-  const said = prompt?.filter((message) => message.role === "user").map((message) => message.content).join("\n\n").trim();
+  const latest = prompt?.slice(prompt.map((message) => message.role).lastIndexOf("assistant") + 1);
+  const said = (latest?.some((message) => message.role === "user") === true ? latest : prompt)?.filter((message) => message.role === "user").map((message) => message.content).join("\n\n").trim();
   return said === undefined || said === "" ? undefined : said;
 }
 
@@ -45,6 +50,13 @@ export function givenByCall(calls: readonly StudioNodeCall[]): string | undefine
 export function inputWords(input: unknown): string | undefined {
   const text = answerText(answerShape(input)).trim();
   return text === "" ? undefined : text;
+}
+
+/** What a tool's step called its tool with, from its own call: the input of the step's record is what the step before it returned. */
+export function calledWith(calls: readonly StudioNodeCall[]): string | undefined {
+  const call = toolCalls(calls).find((item) => item.source === "node");
+  if (call === undefined || call.arguments === null) return undefined;
+  return cutArguments(call.arguments) ?? inputWords(call.arguments) ?? "No arguments.";
 }
 
 export interface UsedWords {

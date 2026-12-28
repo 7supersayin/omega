@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   CHAT_COMMAND_CATEGORY_LABELS,
   CHAT_COMMAND_TURN_EFFECT_LABELS,
@@ -110,8 +110,9 @@ describe("resolveTuiSlash", () => {
     expect(resolveTuiSlash("/login openai")).toEqual({ kind: "login", requested: "openai" });
   });
 
-  it("maps /mode to the mode action with the parsed target (no arg = show)", () => {
+  it("maps /mode to the mode action with the parsed target (none without one), and /permissions alone to the list of levels", () => {
     expect(resolveTuiSlash("/mode")).toEqual({ kind: "mode" });
+    expect(resolveTuiSlash("/permissions")).toEqual({ kind: "permissions", text: "/permissions" });
     expect(resolveTuiSlash("/mode plan")).toEqual({ kind: "mode", target: "plan" });
     expect(resolveTuiSlash("/mode FULL-ACCESS")).toEqual({ kind: "mode", target: "full-access" }); // lowercased
   });
@@ -120,8 +121,17 @@ describe("resolveTuiSlash", () => {
     expect(resolveTuiSlash("/commands")).toEqual({ kind: "help" });
     expect(resolveTuiSlash("/commands --category operator")).toEqual({ kind: "passthrough", text: "/commands --category operator" });
     expect(resolveTuiSlash("/help operator")).toEqual({ kind: "passthrough", text: "/help operator" });
+    expect(resolveTuiSlash("/fast")).toEqual({ kind: "speed", text: "/fast" });
+    expect(resolveTuiSlash("/effort")).toEqual({ kind: "effort", text: "/effort" });
+    expect(resolveTuiSlash("/effort high")).toEqual({ kind: "passthrough", text: "/effort high" });
+    expect(resolveTuiSlash("/fast on")).toEqual({ kind: "passthrough", text: "/fast on" });
     expect(resolveTuiSlash("/permissions --json")).toEqual({ kind: "passthrough", text: "/permissions --json" });
     expect(resolveTuiSlash("/permissions queue --json")).toEqual({ kind: "passthrough", text: "/permissions queue --json" });
+    for (const rest of ["rules", "revoke 3", "status --json", "grants"])
+      expect(resolveTuiSlash(`/permissions ${rest}`)).toEqual({ kind: "passthrough", text: `/permissions ${rest}` });
+    // Any other word is a wish for another level: the list has them, and asks once more before the highest.
+    for (const word of ["full", "full-access", "auto", "ask less"])
+      expect(resolveTuiSlash(`/permissions ${word}`)).toEqual({ kind: "permissions", text: `/permissions ${word}` });
   });
 
   it("maps /talk to the talk action (with target, or undefined to list/clear)", () => {
@@ -449,7 +459,7 @@ import { routeChatSubmit, type TuiSubmitHandlers } from "./slash.js";
 function spyHandlers(): TuiSubmitHandlers & { calls: Record<string, unknown[]> } {
   const calls: Record<string, unknown[]> = {};
   const mk = (k: string) => (...a: unknown[]) => { calls[k] = a; };
-  return { calls, help: mk("help"), modelPicker: mk("modelPicker"), onboarding: mk("onboarding"), clear: mk("clear"), exit: mk("exit"), interrupt: mk("interrupt"), verbosity: mk("verbosity") as (m: "toggle" | "compact" | "verbose") => void, sessions: mk("sessions"), continueTurn: mk("continueTurn"), theme: mk("theme") as (n?: string) => void, skin: mk("skin") as (n?: string) => void, indicator: mk("indicator") as (n?: string) => void, keys: mk("keys"), workflowMode: mk("workflowMode") as (m?: "auto" | "direct" | "organism" | "society" | "elastic") => void, societyMode: mk("societyMode") as (m: "toggle" | "on" | "off" | "auto" | "elastic") => void, talk: mk("talk") as (t?: string) => void, processes: mk("processes"), memory: mk("memory"), memorySearch: mk("memorySearch") as (q?: string) => void, remember: mk("remember") as (f: string) => void, forget: mk("forget") as (q?: string) => void, correction: mk("correction") as (c: "/correct" | "/learn", p?: string) => void, skills: mk("skills"), societyConfig: mk("societyConfig") as (v?: "depth" | "agents", n?: number) => void, overview: mk("overview"), mode: mk("mode") as (t?: string) => void, browserMode: mk("browserMode") as (t?: "auto" | "approve" | "status" | "toggle") => void, login: mk("login"), mcpAdd: mk("mcpAdd") as (a: readonly string[]) => void, mcpReconnect: mk("mcpReconnect") as (t: string | undefined) => void, mcpKey: mk("mcpKey") as (e: string) => void, schedule: mk("schedule") as (a: readonly string[]) => void, importConfig: mk("importConfig") as (t?: string) => void, diff: mk("diff") as (a: readonly string[]) => void, undo: mk("undo"), redo: mk("redo"), backendSlash: mk("backendSlash") as (c: string) => void, task: mk("task") as (t: string) => void };
+  return { calls, help: mk("help"), modelPicker: mk("modelPicker"), onboarding: mk("onboarding"), clear: mk("clear"), exit: mk("exit"), interrupt: mk("interrupt"), verbosity: mk("verbosity") as (m: "toggle" | "compact" | "verbose") => void, sessions: mk("sessions"), continueTurn: mk("continueTurn"), theme: mk("theme") as (n?: string) => void, skin: mk("skin") as (n?: string) => void, indicator: mk("indicator") as (n?: string) => void, keys: mk("keys"), workflowMode: mk("workflowMode") as (m?: "auto" | "direct" | "organism" | "society" | "elastic") => void, societyMode: mk("societyMode") as (m: "toggle" | "on" | "off" | "auto" | "elastic") => void, talk: mk("talk") as (t?: string) => void, team: mk("team") as (job?: string, word?: string) => void, processes: mk("processes"), memory: mk("memory"), memorySearch: mk("memorySearch") as (q?: string) => void, remember: mk("remember") as (f: string) => void, forget: mk("forget") as (q?: string) => void, correction: mk("correction") as (c: "/correct" | "/learn", p?: string) => void, skills: mk("skills"), societyConfig: mk("societyConfig") as (v?: "depth" | "agents", n?: number) => void, overview: mk("overview"), mode: mk("mode") as (t?: string) => void, browserMode: mk("browserMode") as (t?: "auto" | "approve" | "status" | "toggle") => void, login: mk("login"), mcpAdd: mk("mcpAdd") as (a: readonly string[]) => void, mcpReconnect: mk("mcpReconnect") as (t: string | undefined) => void, mcpKey: mk("mcpKey") as (e: string) => void, schedule: mk("schedule") as (a: readonly string[]) => void, importConfig: mk("importConfig") as (t?: string) => void, diff: mk("diff") as (a: readonly string[]) => void, undo: mk("undo"), redo: mk("redo"), backendSlash: mk("backendSlash") as (c: string) => void, task: mk("task") as (t: string) => void };
 }
 
 describe("/cls — the TUI's own screen clear", () => {
@@ -611,12 +621,28 @@ describe("routeChatSubmit", () => {
     expect(h.calls.talk).toEqual([undefined]);
   });
 
-  it("routes /mode to the mode handler with the parsed target (undefined = cycle)", () => {
+  it("routes /mode to the mode handler with the parsed target, and the bare names to the list of levels", () => {
     const h = spyHandlers();
     expect(routeChatSubmit("/mode plan", h)).toBe("mode");
     expect(h.calls.mode).toEqual(["plan"]);
+    const opened = vi.fn();
+    expect(routeChatSubmit("/mode", { ...h, permissions: opened })).toBe("mode");
+    expect(routeChatSubmit("/permission-mode", { ...h, permissions: opened })).toBe("mode");
+    expect(routeChatSubmit("/permissions", { ...h, permissions: opened })).toBe("permissions");
+    expect(opened).toHaveBeenCalledTimes(3);
+    // A word never opens the list: it goes to the native handler, which sets the level or refuses the word.
+    for (const word of ["yolo", "bypass", "all", "stealth", "plan", "full-access", "full-access --task", "status", "cycle"]) {
+      for (const name of ["/mode", "/permission-mode", "/PERMISSION-MODE"]) {
+        routeChatSubmit(`${name} ${word}`, { ...h, permissions: opened });
+        expect(h.calls.mode, `${name} ${word}`).toEqual([word]);
+      }
+    }
+    expect(opened).toHaveBeenCalledTimes(3);
+    // Where no level can be set, both say what they said before.
     routeChatSubmit("/mode", h);
     expect(h.calls.mode).toEqual([undefined]);
+    routeChatSubmit("/permissions", h);
+    expect(h.calls.backendSlash).toEqual(["/permissions"]);
   });
   it("routes the bare /society to backendSlash (not the toggle)", () => {
     const h = spyHandlers();
@@ -837,10 +863,10 @@ describe("native command arguments — each command does what its usage line say
     expect(h.calls.backendSlash).toEqual(["/resume 2"]);
   });
 
-  it("/resume with more than one target is a usage hint", () => {
-    const action = resolveTuiSlash("/resume 2 3");
-    expect(action.kind).toBe("usage");
-    expect(action.kind === "usage" ? action.text : "").toContain("/resume [<n>|<session-id>]");
+  it("/resume takes all that stands behind it as the name of the chat, which can have blanks", () => {
+    expect(resolveTuiSlash("/resume one two")).toEqual({ kind: "resumeSession", target: "one two" });
+    expect(resolveTuiSlash('/continue "one  two" --json')).toEqual({ kind: "resumeSession", target: '"one  two"', json: true });
+    expect(resolveTuiSlash("/resume --json 2")).toEqual({ kind: "resumeSession", target: "2", json: true });
   });
 
   it("the argument hints never leak into the palette usage (picking a no-arg verb RUNS it)", async () => {

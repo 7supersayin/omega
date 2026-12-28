@@ -19,8 +19,8 @@ import secrets
 import sys
 import _pg_reads as P
 
-SELECTION_SHA256 = "b3887e43bd6873d04f4665d22331948b4aba21923b443639e8695bc80f940d58"
-IDENTITY_TRANSPORT_SHA256 = "2ba0552923ae501e25b7ba781c87739dc60b6e81725c7cc9d46035ba05c5291a"
+SELECTION_SHA256 = "0664f471cb7c3dd71c3c188614efb0e22ab212d2f80fcd90d0b4337b22ac7282"
+IDENTITY_TRANSPORT_SHA256 = "0ba9d48791df95df9c11cdd43a4d3c549585386df5ab3dd824eb504f00528850"
 S = IDENTITY_TRANSPORT = None
 GRAPHS = {"chosen": "./selected.py:agent"}
 HEAD = '''from typing import Annotated, TypedDict
@@ -294,9 +294,9 @@ def envelope(**fields):
     return {"__omega_command__": fields}
 
 
-def request(runtime, *, resume=None, identity=False, thread="stable"):
+def request(runtime, *, resume=None, identity=False, thread="stable", given=INPUT):
     body = {"runId": "scope-" + secrets.token_hex(12), "entryId": "chosen", "threadId": thread,
-            "input": INPUT, "previous": None, "history": [], "resume": resume, "traceparent": "", "contentLane": True}
+            "input": given, "previous": None, "history": [], "resume": resume, "traceparent": "", "contentLane": True}
     if identity:
         body["checkpointIdentity"] = True
         status, frames = IDENTITY_TRANSPORT.run(runtime, body)
@@ -788,7 +788,7 @@ def cases():
                     self.assertEqual(status, 200)
                     self.assertEqual(self.terminal(frames)["output"], oracle["values"])
                     self.assertEqual(frames[0]["next"], oracle["next"])
-                    status, frames = request(runtime, resume=None)
+                    status, frames = request(runtime, resume=None, given={})  # An empty input goes on with the edit.
                     self.assertEqual(self.terminal(frames)["output"], oracle["final"])
 
         def test_namespace_edit_commit_is_recoverable_from_its_namespace_history_then_root_answer_matches_native(self):
@@ -835,8 +835,10 @@ def cases():
             before = asyncio.run(persisted(root))
             status, frames = request(runtime, identity=True, resume=envelope(checkpoint_ns=namespace, **fields))
             self.assertEqual(status, 200)
-            self.assertIn(self.terminal(frames, "error")["code"], codes, frames)
+            error = self.terminal(frames, "error")
+            self.assertIn(error["code"], codes, frames)
             self.assertEqual(asyncio.run(persisted(root)), before)
+            return error
 
         def plan_run(self, source, plan, *, check_heads=True):
             """Run the plan on the bridge and on the SDK alone: each edit's values and next, then the plain resume."""
@@ -913,7 +915,10 @@ def cases():
                     first = deepest.split("|")[0]
                     self.refused_edit(runtime, root, deepest, update=EDIT, as_node="last")  # A root node, not the subgraph's.
                     self.refused_edit(runtime, root, deepest, update=EDIT, as_node="mid")  # The outer level's node.
-                    self.refused_edit(runtime, root, deepest, update={"nope": 1}, as_node="sa")  # Not a channel of the target.
+                    error = self.refused_edit(runtime, root, deepest, update={"nope": 1}, as_node="sa")  # Not a channel of the target.
+                    # It names the target's own fields, never the one that was sent.
+                    self.assertTrue(error["message"].startswith("This nested graph has no such field. It has: "), error)
+                    self.assertNotIn("nope", error["message"])
                     self.refused_edit(runtime, root, first + "|inner:00000000-0000-0000-0000-000000000000", update=EDIT, as_node="sa")
                     self.refused_edit(runtime, root, deepest, update=EDIT, as_node="sa", checkpoint_id="not-the-root-head")
                     status, frames = request(runtime, resume="R")
@@ -1129,7 +1134,7 @@ def cases():
                     status, frames = request(runtime, identity=True, resume=envelope(update=edit, as_node="first"))
                     self.assertEqual(self.terminal(frames)["output"], oracle["values"])
                     self.assertEqual(frames[0]["next"], oracle["next"])
-                    status, frames = request(runtime, resume=None)
+                    status, frames = request(runtime, resume=None, given={})  # An empty input goes on with the edit.
                     self.assertEqual(self.terminal(frames)["output"], oracle["final"])
 
         def test_checkpoint_identity_on_every_run_of_a_breakpoint_graph(self):
@@ -1147,7 +1152,7 @@ def cases():
                         status, frames = request(runtime, identity=True, resume=envelope(update=edit, as_node="first"))
                         self.assertEqual(self.terminal(frames)["output"], oracle["values"])
                         self.assertEqual([frame["kind"] for frame in frames], ["checkpoint", "final"], frames)
-                        status, frames = request(runtime, identity=True, resume=None)
+                        status, frames = request(runtime, identity=True, resume=None, given={})
                         self.assertEqual(status, 200)
                         self.assertTrue(any(frame["kind"] == "checkpoint" for frame in frames), frames)
                         self.assertEqual(self.terminal(frames)["output"], oracle["final"])

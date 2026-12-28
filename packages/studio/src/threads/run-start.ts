@@ -22,7 +22,9 @@ import {
 import { keepReplicaIncarnation, startStudioExecution, type StudioExecutionContext } from "../run-execution.js";
 import { assertAdapterBreakpoints, assertStudioBreakpoints } from "../runs/breakpoint-source.js";
 import { applyMultitaskStrategy, busyRunsOf } from "../runs/multitask.js";
-import { studioScheduler } from "../runs/schedule.js";
+import { studioScheduler, takePlace } from "../runs/schedule.js";
+import { endRunGoneOnFrom } from "../runs/superseded-run.js";
+import { entryExecution } from "../runs/entry-execution.js";
 import type { StudioStoredRunPolicy } from "../runs/durability.js";
 import { withStudioPreset } from "../presets/resolve.js";
 import { assertServerChatTurn } from "../chat/server-turns.js";
@@ -45,6 +47,7 @@ import { threadIdUnavailable } from "./deleted-thread-ids.js";
 import { stampedMetadata, studioProjectScope, studioThreadCreateDecision, studioThreadScope, studioThreadStamp, studioCheckpointReadDecision } from "./thread-stamp.js";
 import { sqliteWrite } from "../store/sqlite.js";
 import { studioServerAuthUser, withStudioServerAuthUser } from "../receipts/auth-user.js";
+import { assertThreadIdIsFree, requestForCaller, signedInBy } from "../receipts/run-caller.js";
 import { withStudioAskHandleBinding } from "../runs/ask-handle-scope.js";
 import { acceptAdmissionTicket, REVISION_TICKET_HEADER } from "../store/revision-tickets.js";
 import { linkKeptPauseThread } from "./kept-pause-thread.js";
@@ -165,10 +168,15 @@ export async function startStudioV1Run(
   let thread = threadId === null ? undefined : creating ? threadToCreate(context, threadId, external && await state.devStore.records.threads.deletedId(threadId))
     : external ? await threadFromRecords(state, threadId) : threadFromState(state, threadId);
   const entryId = runEntry(state, thread, request.entry);
+  // Whom the run is for is settled here for every start, before a key, a thread or another run is touched.
+  const started = await requestForCaller(context, threadId, request, { isStored: rerunOf !== undefined, isBridge: isBridgeEntry(state, entryId) });
+  request = started.request;
+  if (creating) await assertThreadIdIsFree(context, threadId!);
   const { traceparent, tracestate } = extractTraceContext(req.headers);
   const traceState = formatTracestate(tracestate);
-  const served = executionContext(state, entryId), execution = keepReplicaIncarnation<StudioExecutionContext>({
+  const served = entryExecution(state, entryId), execution = keepReplicaIncarnation<StudioExecutionContext>({
     ...served, // A queued run stamps the incarnation current when it starts: the copy keeps the live accessor.
+    ...signedInBy(started.caller),
     ...(traceparent === undefined ? {} : { traceParent: {
       traceId: traceparent.traceId, spanId: traceparent.parentId, sampled: isTraceSampled(traceparent),
       ...(traceState === "" ? {} : { traceState })
@@ -259,7 +267,7 @@ export async function startStudioV1Run(
   };
   // Who started it (run-starter.ts), stamped into its policy with the run.
   const startedBy = studioRunStarter(context, request, rerunOf !== undefined);
-  let runId: string | undefined;
+  let runId: string | undefined, place: (() => void) | undefined;
   let release: ThreadRelease | undefined;
   // A start that waits for its run and asks for it (`Prefer: respond-early`) names the run as soon as it exists, in the
   // response head (LangGraph's clients read the run from the head while it goes on); the body is the run as it ended, or
@@ -337,7 +345,7 @@ export async function startStudioV1Run(
       // The webhook first: it is in place before anything can end the run and queue its notice.
       if (runWebhook !== undefined) state.devStore.policies.setWebhook(id, runWebhook);
       const stored: StudioStoredRunPolicy = { runId: id, ...policy, ...seedEvidence, ...(rerunOf === undefined ? {} : { rerunOf }), ...(startedBy === undefined ? {} : { startedBy }), ...extra,
-        ...(askPrincipal === undefined ? {} : { askPrincipal }), createdAt };
+        ...(askPrincipal === undefined ? {} : { askPrincipal }), ...(started.caller === undefined ? {} : { signedIn: { kind: started.caller.kind, id: started.caller.id } }), createdAt };
       // A thread this run creates is written with the run's link, both or neither. On a run store URL (Postgres) the
       // same three writes are one transaction there, and the policy and key are written after it.
       if (state.devStore.runStoreExternal) {
@@ -382,7 +390,7 @@ export async function startStudioV1Run(
       if (key !== undefined) state.devStore.idempotency.attach(key, "run", id);
     };
     const scheduler = studioScheduler(state, startStudioExecution);
-    if (deferredSeed || scheduler.mustWait({ ...(afterSeconds === undefined ? {} : { afterSeconds }), afterThread })) {
+    if (deferredSeed || (place = takePlace(scheduler, { ...(afterSeconds === undefined ? {} : { afterSeconds }), afterThread })) === undefined) {
       // Accepted now, started later: the run has its id, row, link and policy from this moment.
       const queuedId = createId("workflow_run");
       const queuedStamp = threadId === null && bridge ? studioThreadStamp(context) : undefined;
@@ -410,7 +418,7 @@ export async function startStudioV1Run(
         ...(durability === undefined ? {} : { durability }),
         threadId,
         onRunId: (id) => {
-          runId = id;
+          runId = id; place?.();
           const after = () => { recorded?.(id); release?.(); waiting?.follow(id); announce(id, "running"); };
           const written = record(id, immediateStamp === undefined ? {} : { keptStamp: immediateStamp });
           if (written !== undefined) return written.then(after);
@@ -423,8 +431,11 @@ export async function startStudioV1Run(
       // A stateless bridge run that ended at interrupt() kept its pause as a thread: give it a stamped row (K3b, K3-A1).
       const keptStamp = immediateStamp;
       const linkKept = () => { if (threadId === null && bridge && runId !== undefined) linkKeptPauseThread(state, runId, keptStamp); };
-      if (background) { await started.started; void started.completed.then(linkKept, () => undefined); }
-      else { try { await started.completed; linkKept(); } finally { waiting?.done(); } }
+      // A LangGraph run without an input goes on from where the thread's last run waits, so that run ends here.
+      const goneOn = threadId !== null && bridge && sessioned.input === null
+        ? started.started.then((run) => endRunGoneOnFrom(state, threadId, run.id)).catch(() => undefined) : undefined;
+      if (background) { await started.started; await goneOn; void started.completed.then(linkKept, () => undefined); }
+      else { try { await started.completed; await goneOn; linkKept(); } finally { waiting?.done(); } }
     }
   } catch (error) {
     // The run's own error is the answer: a key store that fails here must not replace it (the key expires on its own).
@@ -432,7 +443,7 @@ export async function startStudioV1Run(
     else if (key !== undefined) await state.devStore.records.idempotency.complete(key, background ? 202 : 200).catch(() => undefined);
     throw error;
   } finally {
-    release?.();
+    release?.(); place?.();
   }
   if (key !== undefined) await state.devStore.records.idempotency.complete(key, background ? 202 : 200);
   await answerStudioRun(context, runId!, background);
@@ -582,6 +593,10 @@ export function waitingRequest(context: StudioRouteContext): { follow(runId: str
 }
 
 // A thread runs its own entry; a stateless run names one or gets the project's default.
+/** Whether an entry (the default one without a name) runs in a bridge's process. */
+export const isBridgeEntry = (state: StudioServerState, entryId: string | undefined): boolean =>
+  state.entries.get(entryId ?? state.defaultEntryId ?? "")?.kind === "bridge";
+
 function runEntry(state: StudioServerState, thread: StudioThreadRow | undefined, requested: string | undefined): string {
   if (thread?.entryId !== null && thread?.entryId !== undefined) {
     if (requested !== undefined && requested !== thread.entryId) {
@@ -593,22 +608,6 @@ function runEntry(state: StudioServerState, thread: StudioThreadRow | undefined,
   const id = requested ?? state.defaultEntryId;
   if (id === undefined) throw new StudioProtocolError("invalid_request", "Name the entry to run: this project has no default runnable entry", 400);
   return id;
-}
-
-function executionContext(state: StudioServerState, entryId: string): StudioExecutionContext {
-  const entry = state.entries.get(entryId);
-  if (entry === undefined) throw new StudioProtocolError("entry_not_found", `No entry has the id ${JSON.stringify(entryId)}`, 404, { entryId });
-  const context = state.executions.get(entryId);
-  if (context !== undefined) return context;
-  if (entry.body === undefined) {
-    throw new StudioProtocolError("entry_unavailable", `Entry ${JSON.stringify(entryId)} failed to load: ${entry.loadError?.message ?? ""}`, 409, {
-      entryId, loadError: { ...(entry.loadError ?? { code: "module_failed", message: "unknown error", hint: null }) }
-    });
-  }
-  const reason = entry.kind === "agent"
-    ? "its module exports no `app` (createOmega) to chat with the agent"
-    : "its module exports no `app` (createOmega) to run its workflow with";
-  throw new StudioProtocolError("entry_unavailable", `Entry ${JSON.stringify(entryId)} cannot run here: ${reason}`, 409, { entryId });
 }
 
 /** What every refusal of a bridge run says first. */

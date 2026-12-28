@@ -8,7 +8,7 @@
 // `model-keys`) a send still asks, and the sheet says what the deployment needs, but offers no key to give: the
 // deployment takes credentials from its environment only. A failure card offers no sheet there.
 
-import { createContext, lazy, Suspense, useCallback, useContext, useMemo, useRef, useState, type ReactElement } from "react";
+import { createContext, Suspense, useCallback, useContext, useMemo, useRef, useState, type ReactElement } from "react"; import { lazyPart } from "../app/lazy-part.js";
 import { useConnection } from "../connection/ConnectionProvider.js";
 import { ChunkRetry, SheetClose, chunkLine } from "../app/chunk-frame.js";
 import { importChunk, lazyChunk, type ChunkShellState } from "../app/lazy-chunk.js";
@@ -17,7 +17,8 @@ import { useModalFocus } from "../app/useModalFocus.js";
 import type { GatedAddModelSheetProps } from "./AddModelSheet.js";
 import "./add-model.css";
 
-const LazyDeploymentNeedSheet = lazy(() => import("./DeploymentNeedSheet.js").then((module) => ({ default: module.DeploymentNeedSheet })));
+const LazyChooseAgainSheet = lazyPart("Choose once more", () => import("../presets/ChooseAgainSheet.js").then((module) => module.ChooseAgainSheet), true);
+const LazyDeploymentNeedSheet = lazyPart("What this agent needs", () => import("./DeploymentNeedSheet.js").then((module) => module.DeploymentNeedSheet), true);
 
 /** The Add a model sheet's frame while its chunk is held, or when it did not load: Close stops the send. */
 function AddModelShell({ agent, done, failed, retry, beneath }: GatedAddModelSheetProps & ChunkShellState): ReactElement {
@@ -38,10 +39,11 @@ function AddModelShell({ agent, done, failed, retry, beneath }: GatedAddModelShe
   </div>;
 }
 
-/** The Add a model sheet (AddModelSheet.tsx), loaded after the page's initial load. Its styles stay in the first stylesheet. */
+/** The Add a model sheet (AddModelSheet.tsx), loaded when it is first opened. Its styles stay in the first stylesheet. */
 const AddModelSheet = lazyChunk<GatedAddModelSheetProps>((retry) => importChunk(retry, "addmodelsheet", () => import("./AddModelSheet.js"))
-  .then((module) => module.AddModelSheet), { label: "Add a model", Shell: AddModelShell });
+  .then((module) => module.AddModelSheet), { label: "Add a model", whenShown: true, Shell: AddModelShell });
 import { readModelNeed, readsKeyStatus, takesKeys, type StudioModelNeed } from "./model-access.js";
+import { hasToChoose, keepShown, type ChooseAgain } from "../presets/choose-again.js";
 
 /** The agent a send or a retry is for: its id and the name the page shows. */
 export interface ModelGateEntry { readonly id: string; readonly label: string }
@@ -51,7 +53,14 @@ export interface ModelGate {
   readonly beforeSend: ((entry: ModelGateEntry) => Promise<boolean>) | undefined;
   /** Opens the sheet from a failure card (missing or refused credentials); true once it has a key or another model. */
   readonly addModel: ((entry: ModelGateEntry) => Promise<boolean>) | undefined;
+  /**
+   * Before anything goes out with the model or preset chosen on the page, and before `beforeSend`: whether to go on, once the person has
+   * chosen again (presets/choose-again.ts). It asks no server and never fails. Undefined where there is nothing to ask, as always under omega dev.
+   */
+  readonly chooseAgain?: (entry: ModelGateEntry) => Promise<boolean> | undefined;
 }
+
+interface Choosing extends Pick<Open, "opener" | "beneath" | "resolve"> { readonly entry: ModelGateEntry; readonly before: ChooseAgain }
 
 interface Open {
   readonly agent: string;
@@ -90,19 +99,38 @@ export function useModelGate(): { readonly gate: ModelGate; readonly sheet: Reac
   }, [connection]);
   const beforeSend = useCallback((entry: ModelGateEntry) => ask(entry, false), [ask]);
   const addModel = useCallback((entry: ModelGateEntry) => ask(entry, true), [ask]);
-  const finish = (go: boolean) => {
-    setOpen(undefined);
-    open?.resolve(go);
-    const opener = open?.opener;
+  const [choosing, setChoosing] = useState<Choosing | undefined>();
+  const asked = useRef<((go: boolean) => void) | undefined>(undefined);
+  const chooseAgain = useCallback((entry: ModelGateEntry): Promise<boolean> | undefined => {
+    const before = hasToChoose(entry.id, entry.label);
+    if (before === undefined) return undefined;
+    // Pressed twice before the sheet stood: one message waits for the answer, the first one stays where it was written.
+    asked.current?.(false);
+    const opener = document.activeElement, beneath = !ownsModalFocus(opener?.closest('[aria-modal="true"]'));
+    return new Promise<boolean>((resolve) => { asked.current = resolve; setChoosing({ entry, before, resolve, opener, beneath }); });
+  }, []);
+  const chose = (go: boolean) => {
+    if (go && choosing !== undefined) keepShown(choosing.entry.id);
+    asked.current = undefined;
+    setChoosing(undefined);
+    done(choosing, go);
+  };
+  const finish = (go: boolean) => { setOpen(undefined); done(open, go); };
+  const done = (sheet: Pick<Open, "opener" | "resolve"> | undefined, go: boolean) => {
+    sheet?.resolve(go);
+    const opener = sheet?.opener;
     if (go || !(opener instanceof HTMLElement)) return;
     // Home re-enables its example after the gate resolves. Wait for that commit without moving focus from another control.
     const restore = () => { if (opener.isConnected && document.activeElement === document.body) opener.focus(); };
     requestAnimationFrame(() => { if (opener.matches(":disabled")) requestAnimationFrame(restore); else restore(); });
   };
-  const sheet = open === undefined ? null : canGiveKeys
+  const sheet = choosing !== undefined
+    ? <Suspense fallback={null}><LazyChooseAgainSheet entryId={choosing.entry.id} label={choosing.entry.label} before={choosing.before} beneath={choosing.beneath}
+      go={() => chose(true)} close={() => chose(false)} /></Suspense>
+    : open === undefined ? null : canGiveKeys
     ? <AddModelSheet agent={open.agent} need={open.need} refused={open.refused} done={finish} beneath={open.beneath} />
     : <Suspense fallback={null}><LazyDeploymentNeedSheet agent={open.agent} need={open.need} done={finish} /></Suspense>;
-  const gate = useMemo<ModelGate>(() => (!able ? NONE : canGiveKeys ? { beforeSend, addModel } : { beforeSend, addModel: undefined }),
-    [able, canGiveKeys, beforeSend, addModel]);
+  const gate = useMemo<ModelGate>(() => ({ ...(!able ? NONE : canGiveKeys ? { beforeSend, addModel } : { beforeSend, addModel: undefined }), chooseAgain }),
+    [able, canGiveKeys, beforeSend, addModel, chooseAgain]);
   return { gate, sheet };
 }

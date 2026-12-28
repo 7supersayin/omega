@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AcpServer,
   createDefaultAcpBackend,
@@ -352,6 +352,48 @@ describe("the editor server's model", () => {
       writeFileSync(file, JSON.stringify({ models: { denylist: ["openrouter/*"] } }));
       await expect(running.runPrompt(prompt)).rejects.toThrow(/by managed policy/u);
     } finally {
+      setManagedSettingsSystemPathForTests(undefined);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("goes on with no other model at a server of the person's own while such rules are in force", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "omega-acp-own-"));
+    const file = path.join(root, "managed-settings.json");
+    const asked: string[] = [];
+    const fetch = (async (_input: unknown, init?: RequestInit) => {
+      if (init?.body === undefined) return new Response("no", { status: 404 });
+      const { model } = JSON.parse(String(init.body)) as { model: string };
+      asked.push(model);
+      if (model !== "gpt-4o-mini")
+        return Response.json({ choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }] });
+      return Response.json({ error: { message: "The model does not exist.", code: "model_not_found" } }, { status: 404 });
+    }) as typeof globalThis.fetch;
+    const run = async (): Promise<unknown> => {
+      asked.length = 0;
+      return await permittedAcpBackend(
+        { OMEGA_HOME: root, OMEGA_MODEL_BASE_URL: "http://127.0.0.1:9/v1", OMEGA_MODEL_API_KEY: "stub" },
+        (options) => resolveOmegaAcpProvider({ ...options, fetch }),
+        ({ provider }) => ({
+          runPrompt: async () => {
+            const messages = [{ role: "user" as const, content: "hi" }];
+            await provider!.generate({ messages, tools: [], modalities: ["text"] } as never);
+            return { stopReason: "end_turn" };
+          },
+        }),
+      ).runPrompt({} as Parameters<AcpAgentBackend["runPrompt"]>[0]).catch((error: Error) => error.message);
+    };
+    const log = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    try {
+      setManagedSettingsSystemPathForTests(file);
+      writeFileSync(file, "{}");
+      expect(await run()).toEqual({ stopReason: "end_turn" });
+      expect(asked).toEqual(["gpt-4o-mini", "gpt-6-luna"]);
+      writeFileSync(file, JSON.stringify({ models: { denylist: ["gpt-6-luna"] } }));
+      expect(await run()).toContain("model_not_found");
+      expect(asked).toEqual(["gpt-4o-mini"]);
+    } finally {
+      log.mockRestore();
       setManagedSettingsSystemPathForTests(undefined);
       rmSync(root, { recursive: true, force: true });
     }

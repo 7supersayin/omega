@@ -90,6 +90,17 @@ describe("per-user notice cache (~/.omega/update-check.json)", () => {
     expect(readdirSync(env.OMEGA_HOME!).filter((name) => name.includes(".tmp-"))).toEqual([]);
   });
 
+  it.skipIf(process.platform === "win32")("makes a missing home for this user only, whatever the umask leaves open", () => {
+    const home = path.join(tempHomeEnv().OMEGA_HOME!, "not-there-yet");
+    const umask = process.umask(0o002); // the default on Ubuntu and Fedora
+    try {
+      expect(persistUpdateCheckState({ lastCheck: 123 }, { OMEGA_HOME: home })).toBe(true);
+    } finally {
+      process.umask(umask);
+    }
+    expect(statSync(home).mode & 0o777).toBe(0o700);
+  });
+
   it("missing cache reads as undefined (first run)", () => {
     expect(readUpdateCheckState(tempHomeEnv())).toBeUndefined();
   });
@@ -550,7 +561,11 @@ describe("F-123 — no default release server: a bundle install makes no network
     const background = captureOut(env);
     expect(await runUpdateCommand(["--check", "--background"], background.io, REGISTRY)).toBe(0);
     expect(background.text()).toBe("");
-    expect(fetchSpy.mock.calls.map((call) => String(call[0]))).toEqual(["https://registry.npmjs.org/%40futureagi%2Fomega/latest"]);
+    expect(fetchSpy.mock.calls.map((call) => String(call[0]))).toEqual([
+      "https://registry.npmjs.org/%40futureagi%2Fomega/latest",
+      "https://registry.npmjs.org/@futureagi/omega/-/omega-0.2.0.tgz", // is its file there? A HEAD request
+      "https://registry.npmjs.org/%40futureagi%2Fomega/0.2.0", // and was it taken back?
+    ]);
     expect(formatRollbackInstruction(decideRollback(REGISTRY, { version: "0.1.0", priorVersion: "0.0.9" }))).toContain("npm i -g @futureagi/omega@0.0.9");
   });
 
@@ -590,6 +605,26 @@ describe("F-123 — no default release server: a bundle install makes no network
     expect(String(fetchSpy.mock.calls[0]![0])).toBe("https://r.example/stable/latest.json");
     expect(text()).toContain("omega 0.2.0 is available");
     expect(code).toBe(0);
+  });
+
+  it("warns when an invalid channel falls back to stable: on the terminal, and on stderr for a script, whose stdout stays as it was", async () => {
+    const warning = 'omega update — invalid release channel "../etc"; using "stable" instead.\n';
+    const check = async (isTTY: boolean, channel?: string) => {
+      const fetchSpy = manifestFetchSpy();
+      vi.stubGlobal("fetch", fetchSpy);
+      const { io, text } = captureOut({ ...tempHomeEnv(), OMEGA_RELEASE_BASE_URL: "https://r.example", ...(channel === undefined ? {} : { OMEGA_RELEASE_CHANNEL: channel }) });
+      let err = "";
+      const stderr = { write: (value: string) => { err += value; return true; } };
+      expect(await runUpdateCommand(["--check"], { ...io, stdout: { ...io.stdout, isTTY }, stderr }, BUNDLE)).toBe(0);
+      expect(String(fetchSpy.mock.calls[0]![0])).toBe("https://r.example/stable/latest.json");
+      return { out: text(), err };
+    };
+    const plain = await check(false);
+    expect(plain.err).toBe("");
+    expect(await check(false, "../etc")).toEqual({ out: plain.out, err: warning });
+    const shown = await check(true, "../etc");
+    expect(shown.out.startsWith(warning)).toBe(true);
+    expect(shown.err).toBe("");
   });
 
   it("with OMEGA_RELEASE_BASE_URL set, `--yes` on install.sh's install against an up-to-date manifest reports up to date (no download)", async () => {

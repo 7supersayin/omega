@@ -11,6 +11,7 @@
 // its body's finished marks and matched edges in the checkpoint (core's bounded loops), so the path taken is every
 // edge matched by the moment, over the strip's checkpoints, and a step that ran by then reads as it ran.
 
+import { nativeDoneBy } from "../threads/native-points.js";
 import type { StudioCheckpoint, StudioGraphDocument } from "@omega/studio-protocol/client";
 import type { RunModel } from "../run/run-model.js";
 import { statusesAtCheckpoint, stepCheckpoints } from "../run/run-model.js";
@@ -24,7 +25,7 @@ export interface MapSelection {
 }
 
 export interface MapMoment {
-  /** Top-level statuses at the moment; undefined for the declared graph (no run shown). */
+  /** Top-level statuses at the moment; undefined for the declared graph (no run shown, or one that kept no steps of it). */
   readonly statuses: Readonly<Record<string, NodeStatus>> | undefined;
   /** Edges taken by the moment (matched in any checkpoint up to it: a loop's reset clears them from the next one). */
   readonly taken: ReadonlySet<string>;
@@ -43,7 +44,19 @@ export interface MapMoment {
 const EMPTY: ReadonlySet<string> = new Set();
 const ENDED: ReadonlySet<string> = new Set(["succeeded", "failed", "cancelled"]);
 
-type GraphLike = Pick<StudioGraphDocument, "nodes" | "edges">;
+type GraphLike = Pick<StudioGraphDocument, "nodes" | "edges"> & Partial<Pick<StudioGraphDocument, "kind">>;
+
+/**
+ * True when a bridged framework's run ended and no step record of it is a step of this graph: such a turn is kept as one
+ * step, so nothing here says which steps ran, and "Not run" on all of them would be false. An Omega workflow's run keeps
+ * every step that ran, so its graph's other steps (renamed or added since) did not run in it.
+ */
+export function stepsNotKept(model: RunModel | undefined, graph: Omit<GraphLike, "edges"> | undefined): boolean {
+  const steps = model?.view?.steps ?? [];
+  if (model === undefined || graph?.kind !== "bridge" || !ENDED.has(model.status) || steps.length === 0) return false;
+  const known = new Set(graph.nodes.map((node) => node.id));
+  return !steps.some((step) => known.has(step.nodeId)) && !Object.keys(model.nodes).some((id) => known.has(id));
+}
 
 /** The strip's checkpoint for a superstep (the one an earlier node's record ended in). */
 function checkpointAt(steps: readonly StudioCheckpoint[], superstep: number): number {
@@ -149,7 +162,7 @@ function runningEdges(model: RunModel, graph: GraphLike, taken: ReadonlySet<stri
 const RECORD_STATUS: Readonly<Record<string, NodeStatus>> = { succeeded: "done", failed: "failed", waiting: "waiting" };
 
 export function mapMoment(model: RunModel | undefined, graph: GraphLike, selection: MapSelection): MapMoment {
-  if (model === undefined) {
+  if (model === undefined || stepsNotKept(model, graph)) {
     return { statuses: undefined, taken: EMPTY, running: EMPTY, dimmed: EMPTY, records: new Map(), superstep: undefined, earlierAt: undefined };
   }
   const steps = stepCheckpoints(model);
@@ -161,6 +174,7 @@ export function mapMoment(model: RunModel | undefined, graph: GraphLike, selecti
   const checkpoint = steps[index]!;
   const records = recordsBy(model, checkpoint.superstep);
   const statuses = statusesAtCheckpoint(checkpoint);
+  for (const id of nativeDoneBy(steps, index)) statuses[id] ??= "done";
   for (const [id, { record }] of records) if (statuses[id] === undefined && RECORD_STATUS[record.status] !== undefined) statuses[id] = RECORD_STATUS[record.status]!;
   // What ran (or runs) later: a node with a later record, or one the run shows under way, that had not run by then.
   const later = new Set<string>();

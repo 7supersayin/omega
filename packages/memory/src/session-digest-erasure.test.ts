@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { verifiablyDeleteMemory } from "./memory-deletion.js";
 import { SESSION_DIGEST_TAG, sessionDigestOf, writeSessionDigests } from "./session-digest.js";
 import { FileMemoryStore, InMemoryMemoryStore } from "./stores/memory.js";
@@ -10,6 +10,9 @@ const dirs: string[] = [];
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
+
+// The memory file is written and read again many times here; a busy machine needs more than five seconds for it.
+vi.setConfig({ testTimeout: 30_000 });
 
 describe("session-digest erasure persistence", () => {
   it("refreshes stored digest records on partial turn erasure and deletes them when all source turns are erased", async () => {

@@ -72,7 +72,8 @@ def case_sdk_id_boundary(ctx):
             snapshots = asyncio.run(history.sdk_snapshots(ctx.load_project().agent,
                                                           transport.directory(child, thread), thread))
             # Oldest first, exactly the SDK's own root checkpoints of this run, and nothing else.
-            check([set(frame) for frame in emitted] == [{"kind", "checkpointId", "next"}] * len(emitted))
+            # A checkpoint that holds messages also says how many and which is the newest; validate_frame checks their shape.
+            check([set(frame) - {"messages"} for frame in emitted] == [{"kind", "checkpointId", "next"}] * len(emitted))
             check([frame["checkpointId"] for frame in emitted] == [item["checkpoint_id"] for item in reversed(snapshots)])
             check([frame["next"] for frame in emitted] == [item["next"] for item in reversed(snapshots)])
             check(any(frame["next"] and frame["next"] != ["__start__"] for frame in emitted[:-1]))

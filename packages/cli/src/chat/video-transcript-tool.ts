@@ -15,6 +15,8 @@ import {
   type WebPageFetch,
   type WebPageResponse,
 } from "@omega/core";
+import { youTubePage } from "./tool-rule-commands.js";
+import { fetchHeldToRules } from "./tool-rules-in-force.js";
 
 const MAX_AUDIO_BYTES = 26_214_400;
 const VIDEO_TRANSCRIPT_INPUT_SCHEMA: JsonObject = {
@@ -183,7 +185,7 @@ function errorResult(error: unknown): JsonObject {
 export function createVideoTranscriptTool(
   options: VideoTranscriptToolOptions = {},
 ): ToolDefinition {
-  const fetchImpl = (options.fetch ?? globalThis.fetch) as unknown as WebPageFetch;
+  const plainFetch = (options.fetch ?? globalThis.fetch) as unknown as WebPageFetch;
   return {
     name: "video_transcript",
     description:
@@ -230,13 +232,12 @@ export function createVideoTranscriptTool(
           error: "video_transcript: 'languages' must be an array of language codes.",
         };
       }
+      const { fetch, refusal } = fetchHeldToRules(plainFetch, youTubePage(rawUrl) ?? rawUrl);
       try {
         try {
           parseYouTubeVideoId(rawUrl);
           const documents = await loadYouTubeTranscript(rawUrl, {
-            ...(options.fetch !== undefined
-              ? { fetch: options.fetch as unknown as WebPageFetch }
-              : {}),
+            fetch,
             ...(languages !== undefined ? { languages: languages as string[] } : {}),
             ...(timestamps !== undefined ? { timestamps } : {}),
             ...(context.signal !== undefined ? { signal: context.signal } : {}),
@@ -259,7 +260,7 @@ export function createVideoTranscriptTool(
           };
         }
         const audio = await readAudioResponse(
-          fetchImpl,
+          fetch,
           rawUrl,
           context.signal,
           options.fetch === undefined,
@@ -279,7 +280,10 @@ export function createVideoTranscriptTool(
           documents: transcriptDocumentsJson(documents),
         };
       } catch (error) {
-        return errorResult(error);
+        const forbidden = refusal();
+        return forbidden === undefined
+          ? errorResult(error)
+          : { ok: false, error: `video_transcript: ${forbidden}` };
       }
     },
   };

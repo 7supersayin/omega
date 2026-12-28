@@ -110,7 +110,7 @@ class CuttingProvider implements ModelProvider {
     const part =
       this.parts?.[Math.min(this.chatRequests.length, this.parts.length) - 1] ??
       (this.chatRequests.length <= this.cuts
-        ? { text: PARTIAL, silent: this.goesSilent }
+        ? { text: `${PARTIAL} `, silent: this.goesSilent }
         : undefined);
     if (part !== undefined) {
       if (part.text !== "") yield { kind: "model.stream.delta", content: part.text };
@@ -159,7 +159,7 @@ afterEach(async () => {
   vi.unstubAllEnvs();
 });
 
-async function fixture(extraArgs: readonly string[] = []) {
+async function fixture(extraArgs: readonly string[] = [], stepsOpen = false) {
   const workspace = await createGitTestWorkspace("omega-stream-cut-");
   const home = await mkdtemp(path.join(tmpdir(), "omega-stream-cut-home-"));
   vi.stubEnv("OMEGA_HOME", home);
@@ -191,7 +191,9 @@ async function fixture(extraArgs: readonly string[] = []) {
     c.handlers.onApproval = (request) => controller.resolveApproval(request.id, "once");
     return controller.start(c.handlers);
   };
-  const view = render(<ChatApp controller={wrapped} initialStatus={STATUS} columns={160} />);
+  const view = render(
+    <ChatApp controller={wrapped} initialStatus={STATUS} columns={160} stepsOpen={stepsOpen} />,
+  );
   await vi.waitFor(() => expect(c?.status.some((s) => s.sessionReady)).toBe(true), {
     timeout: 20_000,
   });
@@ -216,11 +218,12 @@ describe("a reply cut mid-stream after it was painted", () => {
     const frame = f.lastFrame() ?? "";
     expect(frame).not.toContain(PARTIAL);
     expect(occurrences(frame, FULL)).toBe(1);
-    expect(frame).toContain(NOTICE);
-    // One plain notice says what happened; no blank row, no cut-off marker on the replaced reply.
+    // The working row said it while it lasted: nothing of it stays. /verbose has the notice.
+    expect(frame).not.toContain(NOTICE);
     const system = f.c.messages.filter((m) => m.role === "system");
-    expect(system.filter((m) => m.text.includes(NOTICE))).toHaveLength(1);
-    expect(system.some((m) => m.text.trim().length === 0)).toBe(false);
+    expect(system.filter((m) => m.text.includes(NOTICE)).map((m) => m.verboseOnly)).toEqual([true]);
+    // An empty text only takes the half answer away, it is no row.
+    expect(system.some((m) => m.text.trim().length === 0 && m.liveStream !== "discard")).toBe(false);
     const assistant = f.c.messages
       .filter((m) => m.role === "assistant")
       .map((m) => m.text)
@@ -242,7 +245,7 @@ describe("a reply cut mid-stream after it was painted", () => {
   }, 60_000);
 
   it("closes a tool card the cut attempt streamed as not run, then shows the resent reply", async () => {
-    const f = await fixture();
+    const f = await fixture([], true);
     f.provider.toolCallBeforeCut = true;
     f.controller.submit("explain the fixture");
     await vi.waitFor(() => expect(f.lastFrame()).toContain(PARTIAL), { timeout: 15_000 });
@@ -366,7 +369,7 @@ describe("a long part, then a short one, and no answer after that", () => {
     async (_, [first, second, third]) => {
       const f = await fixture();
       f.provider.parts = [
-        { text: PARTIAL, silent: first },
+        { text: `${PARTIAL} `, silent: first },
         { text: SHORT, silent: second },
         { text: "", silent: third },
       ];
@@ -393,7 +396,7 @@ describe("the turn is stopped while the answer that replaces a cut one is on its
     kept: string,
     gone?: string,
   ): Promise<void> => {
-    await vi.waitFor(() => expect(f.lastFrame()).toContain("interrupted"), { timeout: 15_000 });
+    await vi.waitFor(() => expect(f.lastFrame()).toMatch(/interrupted|stopped/iu), { timeout: 15_000 });
     await vi.waitFor(() => expect(occurrences(f.lastFrame() ?? "", kept)).toBe(1));
     if (gone !== undefined) expect(f.lastFrame()).not.toContain(gone);
     await expectInSession(f, kept, gone);
@@ -422,7 +425,7 @@ describe("the turn is stopped while the answer that replaces a cut one is on its
 
   it("a shorter new part gives way to the longer one", async () => {
     const f = await fixture();
-    f.provider.replacementStops = "NEW_BIT";
+    f.provider.replacementStops = "NEW_BIT "; // a word stands on the screen as soon as it is whole
     f.controller.submit("explain the fixture");
     await vi.waitFor(() => expect(f.lastFrame()).toContain(PARTIAL), { timeout: 15_000 });
     f.provider.painted.open();
@@ -435,7 +438,7 @@ describe("the turn is stopped while the answer that replaces a cut one is on its
   it("a longer new part stays, and the half answer does not come back", async () => {
     const longer = "THE_NEW_ANSWER_IS_ALREADY_LONGER_THAN_THE_OLD_ONE";
     const f = await fixture();
-    f.provider.replacementStops = longer;
+    f.provider.replacementStops = `${longer} `;
     f.controller.submit("explain the fixture");
     await vi.waitFor(() => expect(f.lastFrame()).toContain(PARTIAL), { timeout: 15_000 });
     f.provider.painted.open();

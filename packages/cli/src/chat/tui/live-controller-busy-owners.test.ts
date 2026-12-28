@@ -247,7 +247,7 @@ describe("settle lane — the fold's busy period keeps its own label and yields 
     const requestsBefore = provider.requests.length;
 
     controller.dispatchSlash!("/retry");
-    await vi.waitFor(() => expect(c.messages.some((m) => m.id.startsWith("cmd-") && m.text.includes("retry"))).toBe(true), { timeout: 10_000 });
+    await vi.waitFor(() => expect(c.messages.some((m) => m.id.startsWith("cmd-") && m.text.includes("Asking again: hi four"))).toBe(true), { timeout: 10_000 });
     await sleep(200);
 
     expect(queue.snapshot().items.map((item) => item.input)).toEqual(["hi four"]);

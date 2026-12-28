@@ -1002,7 +1002,7 @@ function readOverlayIn(
   }
   let text: string;
   try {
-    text = readTextFileSync(file);
+    text = readPlainTextSync(file);
     onText?.(text);
   } catch (error) {
     return {
@@ -1010,7 +1010,9 @@ function readOverlayIn(
       path: file,
       format,
       exists: true,
-      errors: [`could not be read: ${(error as NodeJS.ErrnoException).code ?? "read error"}`],
+      errors: [
+        `could not be read: ${error instanceof PlainFileError ? error.message : ((error as NodeJS.ErrnoException).code ?? "read error")}`,
+      ],
     };
   }
   if (text.length > 4 * 1024 * 1024)
@@ -1303,6 +1305,16 @@ export function isModelHidden(
   const entry = registry.models.find(
     (model) => model.provider.toLowerCase() === vendor.toLowerCase() && model.id === modelId,
   );
+  return isHiddenAs(entry, vendor, modelId, registry);
+}
+
+/** `entry`: the first one that the registry has for the model, if any. */
+function isHiddenAs(
+  entry: MergedOverlayModel | undefined,
+  vendor: string,
+  modelId: string,
+  registry: MergedModelRegistry,
+): boolean {
   if (entry?.hidden !== undefined) return entry.hidden;
   const qualified = `${vendor.toLowerCase()}/${modelId}`;
   return registry.hide.some((pattern) => {
@@ -1311,16 +1323,25 @@ export function isModelHidden(
   });
 }
 
+/** What {@link overlayModelsForVendor} found, by vendor: a list of models asks for each vendor several times, and a service can have thousands. */
+const visibleModels = new WeakMap<MergedModelRegistry, Map<string, readonly MergedOverlayModel[]>>();
+
 /** The visible overlay models of a vendor (built-in vendor or overlay provider), in file order. */
 export function overlayModelsForVendor(
   vendor: string,
   registry: MergedModelRegistry = loadModelRegistry(),
 ): readonly MergedOverlayModel[] {
   const wanted = vendor.toLowerCase();
-  return registry.models.filter(
-    (model) =>
-      model.provider.toLowerCase() === wanted && !isModelHidden(vendor, model.id, registry),
-  );
+  const known = visibleModels.get(registry) ?? new Map<string, readonly MergedOverlayModel[]>();
+  visibleModels.set(registry, known);
+  const before = known.get(wanted);
+  if (before !== undefined) return before;
+  const own = registry.models.filter((model) => model.provider.toLowerCase() === wanted);
+  const first = new Map<string, MergedOverlayModel>();
+  for (const model of own) if (!first.has(model.id)) first.set(model.id, model);
+  const visible = own.filter((model) => !isHiddenAs(first.get(model.id), vendor, model.id, registry));
+  known.set(wanted, visible);
+  return visible;
 }
 
 /** `modelId -> [inputPer1MUsd, outputPer1MUsd]` for the vendor's overlay models that state a price. */
@@ -1761,3 +1782,4 @@ export function withoutTrailingSlashes(url: string): string {
 // Imported last (hoisted) so the lines above keep their numbers.
 import { readFileSync } from "node:fs";
 import { byteOrderMark, decodeTextFile, parseJsonText, readTextFileSync } from "../json-file.js";
+import { PlainFileError, readPlainTextSync } from "../plain-file.js";

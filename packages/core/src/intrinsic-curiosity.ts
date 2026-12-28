@@ -172,10 +172,16 @@ const NOVELTY_KNN_K = 3;
  */
 function computeNovelty(embedding: readonly number[], archive: NoveltyArchive): number {
   if (archive.entries.length === 0) return 1.0;
-  const similarities = archive.entries
-    .map((e) => cosineSimilarity(embedding, e.embedding))
-    .sort((a, b) => b - a)
-    .slice(0, NOVELTY_KNN_K);
+  // Only the nearest few count: they are kept in order while the archive is walked once, instead of sorting all of it.
+  const similarities: number[] = [];
+  for (const entry of archive.entries) {
+    const similarity = cosineSimilarity(embedding, entry.embedding);
+    let place = similarities.length;
+    while (place > 0 && similarity > similarities[place - 1]!) place -= 1;
+    if (place >= NOVELTY_KNN_K) continue;
+    similarities.splice(place, 0, similarity);
+    if (similarities.length > NOVELTY_KNN_K) similarities.pop();
+  }
   const meanSim = similarities.reduce((s, x) => s + x, 0) / similarities.length;
   // Distance = 1 - similarity; similarity in [-1,1] → clamp to [0,1].
   return clamp01(1 - Math.max(0, meanSim));

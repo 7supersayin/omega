@@ -57,7 +57,6 @@ import {
 } from "./model-registry-overlay.js";
 import { isCoreModelVendor } from "../backend-name-refusal.js";
 import { earlierReleaseEnd, unchangedSinceEarlierRelease } from "../first-start.js";
-import { regExpTest } from "../own-fields.js";
 import { FAST_VENDORS } from "../startup-fast-path.js";
 import {
   CONNECT_VENDORS,
@@ -300,6 +299,8 @@ export interface ProjectProviderEntry {
   /** Over every field that decides where a request goes or what it carries; not the label or the default model. */
   readonly digest: string;
   readonly conflict?: string;
+  /** For one refused because of whose key it reads: the command that makes it the person's own ({@link makeOwnCommand}). */
+  readonly makeOwn?: string;
 }
 
 /**
@@ -356,6 +357,7 @@ export function projectProviderEntry(
   if (replaced !== undefined)
     digest = `${IN_PLACE_OF}${projectProviderDigest(id, replaced)}: ${digest}`;
   // A provider of theirs in providers.json is the one used, whatever the project's file says.
+  let makeOwn: string | undefined;
   let conflict =
     ownFileProblem(registry, env) ?? (isInProvidersFile(id, env) ? ownIdConflict(id) : undefined);
   if (conflict === undefined) {
@@ -363,6 +365,7 @@ export function projectProviderEntry(
       replaces !== undefined
         ? replacementConflict(id, provider, replaces, registry, env)
         : keyConflict(provider, registry, env);
+    if (conflict !== undefined && replaces === undefined) makeOwn = makeOwnCommand(id, provider);
     // One that sends a key which is not the project's own stays in use where an earlier version already used exactly it.
     // Its digest says so, so no other answer about the provider allows it.
     const earlier = `${EARLIER_VERSION}${digest}`;
@@ -394,8 +397,46 @@ export function projectProviderEntry(
     ...(replaces !== undefined ? { replaces: connectedAddress(replaces) } : {}),
     covered: replaces === undefined && coveredByFolderTrust(id, provider),
     digest,
-    ...(conflict !== undefined ? { conflict } : {}),
+    ...(conflict !== undefined ? { conflict, ...(makeOwn !== undefined ? { makeOwn } : {}) } : {}),
   };
+}
+
+/**
+ * The command with which the person takes over a project's provider that reads a key which is not its own. Its values come
+ * from the project's file, so it is there only when every shell, and `providers add` itself, reads each of them as it is
+ * written, and when it gives exactly the connection that the project's entry has. Never for one of Omega's own secrets.
+ */
+function makeOwnCommand(id: string, provider: OverlayProvider): string | undefined {
+  const { auth, baseUrl, defaultModel } = provider;
+  const headers = Object.entries(provider.headers ?? {});
+  if (auth !== undefined && "credential" in auth) return undefined;
+  if (providerVariables(provider).some(isOmegaSecretName)) return undefined;
+  if (connectedAddress(baseUrl) !== baseUrl || /\/chat\/completions$/iu.test(baseUrl))
+    return undefined;
+  // A fixed value that starts like this would become a variable.
+  if (headers.some(([, value]) => typeof value === "string" && value.startsWith("env:")))
+    return undefined;
+  const variable = auth !== undefined && "env" in auth ? auth.env : undefined;
+  const options: (readonly [string, string])[] = [
+    ["--openai-compatible", baseUrl],
+    ["--id", id],
+    ...(variable !== undefined ? [["--auth-env", variable] as const] : []),
+    ...headers.map(
+      ([name, value]) =>
+        ["--header", `${name}=${typeof value === "string" ? value : `env:${value.env}`}`] as const,
+    ),
+    ...(defaultModel !== undefined ? [["--default-model", defaultModel] as const] : []),
+  ];
+  if (!options.every(([, value]) => wordToCopy(value, "") === value)) return undefined;
+  return `omega providers add ${options.flat().join(" ")}${variable === undefined ? " --keyless" : ""}`;
+}
+
+/** Why a refused entry is not used, with the whole command when there is one, below what the person says yes to with it. */
+export function projectProviderRefusal(entry: ProjectProviderEntry): string | undefined {
+  const { baseUrl, conflict, makeOwn, variables } = entry;
+  return makeOwn === undefined
+    ? conflict
+    : `${conflict}. Only if ${baseUrl} may have your ${variables.length > 1 ? "keys" : "key"} in ${variables.map((name) => `$${name}`).join(" and ")}: "${makeOwn}"`;
 }
 
 type Confirmed = Record<string, Record<string, string>>;
@@ -489,7 +530,7 @@ const EARLIER_CAPABILITIES: ReadonlySet<string> = new Set(["tools", "vision", "r
 
 /** Whether an earlier version could read this file: with any of these in it, that version refused the whole file and used nothing from it. */
 function readByEarlierRelease({ path: file, format, doc }: OverlayFileState): boolean {
-  const mark = byteOrderMark(readFileSync(file));
+  const mark = byteOrderMark(readPlainFileSync(file));
   if (mark === "utf16" || (mark === "utf8" && format === "json")) return false;
   const models = doc?.models ?? [];
   return (
@@ -811,4 +852,5 @@ export function projectProviderLine(entry: ProjectProviderEntry): string {
 
 // Imported last (hoisted) so the lines above keep their numbers.
 import { byteOrderMark } from "../json-file.js";
+import { readPlainFileSync } from "../plain-file.js";
 import { wordToCopy } from "../copy-line.js";

@@ -332,7 +332,10 @@ export const VENDOR_PROFILES: Record<ConnectVendor, VendorProfile> = {
   },
   "github-copilot": {
     label: "GitHub Copilot",
-    defaultModel: "gpt-4o",
+    // For an account whose list can not be read. The newest model that every paid plan has, that is not kept off for companies at first, and
+    // that answers at the address of the chat:
+    // docs.github.com/en/copilot/reference/ai-models/supported-models, read 2026-12-26.
+    defaultModel: "claude-sonnet-5.6",
     apiKeyEnv: "GITHUB_TOKEN",
     modelEnv: "OMEGA_GITHUB_COPILOT_MODEL",
     kind: "openai-compatible",
@@ -455,7 +458,7 @@ export function vendorEnvApiKey(
 
 /** Normalize an Anthropic base URL so `AnthropicMessagesProvider` appends `/v1/messages` without double `/v1`. */
 export function normalizeAnthropicBaseUrl(raw: string): string {
-  const trimmed = raw.trim().replace(/\/+$/u, "");
+  const trimmed = withoutTrailingSlashes(raw.trim());
   return trimmed.replace(/\/v1(?:\/messages)?$/iu, "");
 }
 
@@ -503,3 +506,7 @@ export function vendorAtAddress(address: string | undefined): ConnectVendor | "g
   const host = new URL(url).hostname.toLowerCase().replace(/\.+$/u, "");
   return VENDOR_HOSTS.find(([own]) => host === own || host.endsWith(`.${own}`))?.[1];
 }
+
+// Imported last (hoisted) so the lines above keep their numbers (docs cite them). edge-runs.ts imports nothing, so the
+// startup paths that reach this file (chat/help-text.ts, chat/tui/fast-boot.tsx) still load no @omega/core.
+import { withoutTrailingSlashes } from "../edge-runs.js";

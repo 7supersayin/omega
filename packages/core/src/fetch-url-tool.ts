@@ -258,6 +258,7 @@ export function createFetchUrlTool(settings: FetchUrlToolSettings): ToolDefiniti
         }
         let from: string | undefined;
         for (let redirects = 0; ; redirects += 1) {
+          const forbidden = await redirectRefusedByHost(url.href, requested); if (forbidden !== undefined) throw new Error(forbidden);
           const hop = await admit(url, from, context.signal);
           const evidence = { url: requested, ...(from !== undefined ? { finalUrl: url.href } : {}) };
           if ("failedLookup" in hop) {
@@ -378,6 +379,6 @@ async function abortable<T>(operation: Promise<T>, signal: AbortSignal | undefin
 }
 
 // The own-options copy (P-POLL). At the end so that no line above it moves (the docs cite this file by line number).
-import { ownOptions } from "./own-options.js";
+import { ownOptions } from "./own-options.js"; import { redirectRefusedByHost } from "./call-cannot-run.js";
 // The read of a call's input field that never takes one from Object.prototype (declared-field.ts, PPOLL-B2-R4A-b).
 import { declaredField } from "./declared-field.js";

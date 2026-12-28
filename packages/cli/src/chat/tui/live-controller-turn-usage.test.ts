@@ -12,6 +12,7 @@ import path from "node:path";
 import { createProviderFromModel, InMemoryDurableRunStore, InMemoryMemoryStore } from "@omega/core";
 import { restoreChatUsageAccounting } from "../session-controls.js";
 import type { ChatHardBudgetController } from "../hard-budget.js";
+import { SILENT_UNDER_LIMIT, SPOKEN_FROM_NOW_ON } from "../limit-question.js";
 import { createLiveTuiController } from "./live-controller.js";
 import type { ChatTuiController, TuiEventHandlers, TuiMessage, TuiStatus } from "./types.js";
 
@@ -52,7 +53,7 @@ interface Wire {
   /** The same reply to a request that did not ask for a stream. */
   readonly whole: (text: string, usage: Record<string, unknown>) => Record<string, unknown>;
   /** What happens to a reply whose stream is cut, and whether it can have reported its usage by then. */
-  readonly cut: "sent again" | "sent again after usage" | "always sent again after usage";
+  readonly cut: "sent again" | "whole after usage" | "always sent again after usage";
 }
 interface WireReply {
   readonly text: string;
@@ -67,7 +68,8 @@ type Step =
   | "half-then-hang"
   | "start-then-cut"
   | "usage-then-cut"
-  | "refuse";
+  | "refuse"
+  | "refuse-unnamed";
 
 const data = (value: unknown, event?: string): string =>
   `${event === undefined ? "" : `event: ${event}\n`}data: ${typeof value === "string" ? value : JSON.stringify(value)}\n\n`;
@@ -343,7 +345,7 @@ const WIRES: readonly Wire[] = [
     }),
     events: chatEvents,
     whole: chatCompletion,
-    cut: "sent again after usage",
+    cut: "whole after usage",
   },
   {
     name: "Gemini with reasoning",
@@ -359,7 +361,7 @@ const WIRES: readonly Wire[] = [
     }),
     events: chatEvents,
     whole: chatCompletion,
-    cut: "sent again after usage",
+    cut: "whole after usage",
   },
   {
     name: "OpenRouter with a billed cost",
@@ -381,7 +383,7 @@ const WIRES: readonly Wire[] = [
     }),
     events: chatEvents,
     whole: chatCompletion,
-    cut: "sent again after usage",
+    cut: "whole after usage",
   },
 ];
 
@@ -422,9 +424,10 @@ class Vendor {
     }
     const step = this.steps[this.requests] ?? this.steps.at(-1)!;
     this.requests += 1;
-    if (step === "refuse") {
+    if (step === "refuse" || step === "refuse-unnamed") {
+      const message = step === "refuse" ? "messages: bad field" : "bad field";
       return new Response(
-        JSON.stringify({ error: { type: "invalid_request_error", message: "bad field" } }),
+        JSON.stringify({ error: { type: "invalid_request_error", message } }),
         {
           status: 400,
           headers: { "content-type": "application/json" },
@@ -569,6 +572,8 @@ afterEach(async () => {
 });
 
 interface ChatOptions {
+  /** The screen can show a question. */
+  readonly canAsk?: true;
   readonly equal?: boolean;
   /** `--max-budget-usd`, always on so the cap's own total can be read. */
   readonly cap?: number;
@@ -608,6 +613,7 @@ async function chat(wire: Wire, steps: Step[], options: ChatOptions = {}) {
     ],
     workspaceRoot: root,
   });
+  if (options.canAsk === true) c.handlers.onAccessQuestion = () => {};
   c.handlers.onApproval = (request) => {
     controller.resolveApproval(request.id, "once");
   };
@@ -754,9 +760,15 @@ const RESENT_AFTER_USAGE_THEN_ESC: Case = {
   stop: true,
   answered: 2,
 };
+/** On Chat Completions the finish reason and the usage come last: a connection that breaks behind them breaks no answer. */
+const CUT_ONCE_WHOLE: Case = {
+  name: "a stream cut after the finish reason and the usage",
+  steps: ["tool", "usage-then-cut"],
+  answered: 2,
+};
 const CUTS: Record<Wire["cut"], readonly Case[]> = {
   "sent again": RESENT,
-  "sent again after usage": [...RESENT, RESENT_AFTER_USAGE, RESENT_AFTER_USAGE_THEN_ESC],
+  "whole after usage": [...RESENT, CUT_ONCE_WHOLE],
   "always sent again after usage": [RESENT_AFTER_USAGE, RESENT_AFTER_USAGE_THEN_ESC],
 };
 
@@ -786,11 +798,30 @@ describe.each(WIRES)("what a turn is counted at: $name", (wire) => {
 
 const ANTHROPIC = WIRES[0]!;
 const CHAT = WIRES.find((wire) => wire.name === "Chat Completions")!;
+const OPENROUTER = WIRES.find((wire) => wire.model.startsWith("openrouter:"))!;
+
+// Both get a `prompt_cache_key`. A server may refuse it without naming it, so one refused request goes out again without it.
+describe.each([CHAT, OPENROUTER])("a refusal that names no cause: $name", (wire) => {
+  it("is sent once more, one time in all, and neither refusal is counted", async () => {
+    const t = await chat(wire, ["tool", "refuse-unnamed"]);
+    await t.turn("read note.txt and tell me what it says");
+    expect(t.vendor.requests).toBe(3);
+    expect(t.vendor.billed).toHaveLength(1);
+    await expectBilled(t);
+    const usage = (await t.read("/usage --json", '"calls"')).usage as {
+      calls: { lead: { requests: number } };
+    };
+    expect(usage.calls.lead.requests).toBe(1);
+    await t.turn("go on");
+    expect(t.vendor.requests).toBe(4);
+    await expectBilled(t);
+  }, 90_000);
+});
 
 describe.each([ANTHROPIC, CHAT])("calls outside the reply are counted too: $name", (wire) => {
   it("the check after a file edit", async () => {
     const t = await chat(wire, ["edit", "text"]);
-    await t.turn("add a line to new.txt");
+    await t.turn("add a line to new.txt and double-check it");
     expect(t.vendor.side).toBeGreaterThan(0);
     await expectBilled(t);
   }, 90_000);
@@ -931,6 +962,146 @@ describe("the budgets after an interrupted turn", () => {
   }, 90_000);
 });
 
+describe("a chat that is opened again", () => {
+  it("goes on from all it has cost, a message that was stopped in the middle included", async () => {
+    const sessionStore = new InMemoryDurableRunStore();
+    const first = await chat(ANTHROPIC, ["tool", "tool", "hang"], {
+      equal: true,
+      sessionStore,
+      args: ["--session", "stopped"],
+    });
+    const used = (of: typeof first) =>
+      of.c.status.filter((status) => status.usedTokens !== undefined).at(-1);
+    await first.turn("read note.txt twice", true);
+    const before = used(first)!;
+    expect(before.usedUsd).toBeGreaterThan(0.01); // two answered requests, and what the third one began
+    await first.controller.shutdown?.();
+    const again = await chat(ANTHROPIC, ["text"], {
+      equal: true,
+      sessionStore,
+      root: first.root,
+      args: ["--session", "stopped"],
+    });
+    expect(used(again)?.usedTokens).toBe(before.usedTokens);
+    expect(used(again)?.usedUsd).toBeCloseTo(before.usedUsd!, 8);
+  }, 90_000);
+});
+
+describe("a spoken reply", () => {
+  const model = "gpt-realtime-2.1-mini";
+  const usage = { inputTokens: 100, outputTokens: 50 };
+  const children = async (t: Awaited<ReturnType<typeof chat>>) =>
+    ((await t.read("/cost --json", "omega-chat-cost")).cost as { children?: unknown[] }).children;
+
+  it("counts in /cost and --cost-budget-usd at its own price", async () => {
+    const t = await chat(ANTHROPIC, ["text"], { equal: true, args: ["--cost-budget-usd", "0.019"] });
+    await t.turn("hello");
+    t.controller.addSpeechCost!({ model, usage: { ...usage, costUsd: 0.002 } });
+    const counted = await t.counted();
+    expect(counted).toMatchObject({ input: 2100, output: 250 });
+    expect([counted.usd, counted.cap]).toEqual([expect.closeTo(0.011, 6), expect.closeTo(0.011, 6)]);
+    expect(await children(t)).toContainEqual(expect.objectContaining({ id: "speech", model, usd: 0.002 }));
+    await t.turn("go on"); // two turns alone cost $0.018
+    expect(t.c.messages.map((m) => m.text).join("\n")).toMatch(/budget exceeded/i);
+  }, 90_000);
+
+  it("is not asked for any more once --max-budget-usd is spent, by speech too", async () => {
+    const t = await chat(ANTHROPIC, ["text"], { equal: true, cap: 0.01 });
+    await t.turn("hello");
+    expect(t.controller.maySpeak!()).toBe(true);
+    t.controller.addSpeechCost!({ model, usage: { ...usage, costUsd: 0.002 } });
+    expect(t.controller.maySpeak!()).toBe(false);
+  }, 90_000);
+
+  it("is not made with a voice whose price is not known, while there is a limit, and the chat says so once", async () => {
+    const why = "Replies are not read aloud: made up for this test.";
+    const t = await chat(ANTHROPIC, ["text"], { equal: true, cap: 1 });
+    expect([1, 2, 3].map(() => t.controller.maySpeak!(() => why))).toEqual([false, false, false]);
+    expect(t.c.messages.filter(({ text }) => text === why)).toHaveLength(1);
+    expect(t.controller.maySpeak!(() => undefined)).toBe(true);
+  }, 90_000);
+
+  it("reads replies aloud with such a voice once the person has chosen it under Down, in this chat only, and says that it is not counted", async () => {
+    const t = await chat(ANTHROPIC, ["text"], { equal: true, cap: 1, canAsk: true, args: ["--session", "here"] });
+    const why = "made up for this test";
+    const money = (silent?: string) => t.controller.money!(silent)!;
+    const labels = (silent?: string) => money(silent).question.choices.map(({ label }) => label).join("\n");
+    const told = () => t.c.messages.filter(({ text }) => text === SILENT_UNDER_LIMIT).length;
+    expect(labels()).not.toContain("Read replies aloud"); // no voice, or one with a price
+    expect(labels(why)).toContain("Read replies aloud"); // before the first reply too
+    expect([1, 2].map(() => t.controller.maySpeak!(() => why))).toEqual([false, false]);
+    expect(told()).toBe(1);
+    t.controller.speakUncounted!();
+    expect(t.c.messages.at(-1)?.text).toBe(SPOKEN_FROM_NOW_ON);
+    expect(money(why).line).toMatch(/, voice not counted$/u);
+    expect(labels(why)).not.toContain("Read replies aloud");
+    expect(t.controller.maySpeak!(() => why)).toBe(true);
+    expect(t.controller.maySpeak!(() => undefined)).toBe(true); // a voice with a price: it is counted again
+    expect(money().line).not.toContain("not counted");
+    expect(labels()).not.toContain("Read replies aloud");
+    await t.turn("hello");
+    t.controller.dispatchSlash!("/new");
+    await t.quiet();
+    expect(t.controller.maySpeak!(() => why)).toBe(false);
+    expect(told()).toBe(2);
+    expect(labels(why)).toContain("Read replies aloud");
+  }, 90_000);
+
+  it("says at every sum of the chat that it is not counted, also when the chat is opened again, and no more in a new one", async () => {
+    const sessionStore = new InMemoryDurableRunStore();
+    const args = ["--session", "spoken"];
+    const t = await chat(ANTHROPIC, ["text"], { equal: true, sessionStore, args, canAsk: true });
+    await t.turn("hello");
+    const used = (of = t) => of.c.status.filter((status) => status.usedTokens !== undefined).at(-1);
+    const said = async (command: string, of = t) => {
+      const from = of.c.messages.length;
+      of.controller.dispatchSlash!(command);
+      await of.quiet();
+      return of.c.messages.slice(from).map(({ text }) => text).join("\n");
+    };
+    expect(await said("/cost")).not.toContain("voice");
+    t.controller.addSpeechCost!({ model, usage: { ...usage, costUsd: 0.002 } });
+    expect(used()).toMatchObject({ usedTokens: 2350, voiceNotCounted: false });
+    expect(used()!.usedUsd).toBeCloseTo(0.011, 8); // a voice that tells its price is in the sum
+    t.controller.addSpeechCost!({ model: "gpt-realtime-9", usage });
+    expect(used()).toMatchObject({ usedTokens: 2500, voiceNotCounted: true });
+    expect(used()!.usedUsd).toBeCloseTo(0.011, 8);
+    expect(await said("/cost")).toMatch(/this chat: .* about \$0\.0110, voice not counted\n/u);
+    expect(await said("/status")).toContain("voice not counted");
+    expect(t.controller.money!()?.line).toMatch(/, voice not counted$/u); // it has spoken, also when it is off now
+    expect((await t.read("/cost --json", "omega-chat-cost")).cost).toMatchObject({ voiceNotCounted: true });
+    const health = await t.read("/health --json", "sharedHealth");
+    expect(health).toMatchObject({ health: { cost: { voiceNotCounted: true } }, sharedHealth: { cost: { voiceNotCounted: true } } });
+    await t.turn("go on");
+    await t.controller.shutdown?.();
+
+    const again = await chat(ANTHROPIC, ["text"], { equal: true, sessionStore, root: t.root, args });
+    expect(used(again)).toMatchObject({ voiceNotCounted: true });
+    expect(await said("/cost", again)).toContain(", voice not counted");
+    again.controller.dispatchSlash!("/new");
+    await again.quiet();
+    expect(await said("/cost", again)).not.toContain("voice");
+    expect(used(again)?.voiceNotCounted).not.toBe(true);
+  }, 90_000);
+
+  it("is named where a voice does not even tell how much it spoke", async () => {
+    const t = await chat(ANTHROPIC, ["text"], { equal: true });
+    await t.turn("hello");
+    t.controller.addSpeechCost!({ model: "speech" });
+    expect((await t.read("/cost --json", "omega-chat-cost")).cost).toMatchObject({ voiceNotCounted: true, usd: 0.009 });
+  }, 90_000);
+
+  it("says so when its price is not known, and names no dollars for it", async () => {
+    const t = await chat(ANTHROPIC, ["text"], { equal: true });
+    await t.turn("hello");
+    t.controller.addSpeechCost!({ model: "gpt-realtime-9", usage });
+    expect((await t.counted()).usd).toBeCloseTo(0.009, 6);
+    expect(await children(t)).toContainEqual(expect.objectContaining({ id: "speech", unpricedReasons: ["price unknown for this model"] }));
+    t.controller.addSpeechCost!({ model: "speech" }); // its voice did not tell
+    expect((await t.read("/budget --json", '"uncountedCalls"')).budget).toMatchObject({ uncountedCalls: 2 });
+  }, 90_000);
+});
+
 describe("a session saved with a total from an earlier version", () => {
   it("opens with that total and adds only what is spent from then on", async () => {
     const sessionStore = new InMemoryDurableRunStore();
@@ -965,12 +1136,50 @@ describe("a session saved with a total from an earlier version", () => {
       args: ["--session", "old"],
     });
     expect(await again.counted()).toMatchObject({ input: 4000, output: 400, usd: 0.018 });
+    // The row at the bottom goes on from it too.
+    const used = () => again.c.status.filter((status) => status.usedTokens !== undefined).at(-1);
+    expect(used()).toMatchObject({ usedTokens: 4400, usedUsd: 0.018 });
     await again.turn("hello again");
+    expect(used()).toMatchObject({ usedTokens: 6600 });
+    expect(used()!.usedUsd).toBeCloseTo(0.027, 8);
     expect(await again.counted()).toMatchObject({
       input: 6000,
       output: 600,
       usd: 0.027,
       cap: 0.009,
     });
+  }, 90_000);
+
+  it("keeps what it has cost when one message had no price, and says that it is not all", async () => {
+    const sessionStore = new InMemoryDurableRunStore();
+    const first = await chat(ANTHROPIC, ["text"], {
+      equal: true,
+      sessionStore,
+      args: ["--session", "mixed"],
+    });
+    await first.turn("hello");
+    await first.controller.shutdown?.();
+    const record = (await sessionStore.list()).find(
+      (entry) => restoreChatUsageAccounting(entry) !== undefined,
+    )!;
+    const [key, totals] = Object.entries(record.metadata!).find(
+      ([, value]) => value !== null && typeof value === "object" && "unpricedTurns" in value,
+    )!;
+    const cost = restoreChatUsageAccounting(record)!.usd;
+    expect(cost).toBeGreaterThan(0);
+    await sessionStore.update(record.id, {
+      metadata: { ...record.metadata, [key]: { ...(totals as object), unpricedTurns: 1 } },
+    });
+    const again = await chat(ANTHROPIC, ["text"], {
+      equal: true,
+      sessionStore,
+      root: first.root,
+      args: ["--session", "mixed"],
+    });
+    const used = () => again.c.status.filter((status) => status.usedTokens !== undefined).at(-1);
+    expect(used()).toMatchObject({ usedUsd: cost, usedUsdIsPart: true });
+    await again.turn("hello again");
+    expect(used()!.usedUsd).toBeGreaterThan(cost);
+    expect(used()!.usedUsdIsPart).toBe(true);
   }, 90_000);
 });

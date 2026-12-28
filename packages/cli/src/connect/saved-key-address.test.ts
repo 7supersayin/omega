@@ -6,7 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveBackendProvider } from "../backend-provider.js";
 import { formatOneShotStartupFailure } from "../chat-command/startup.js";
 import { buildChatStartupActionableFailure } from "../chat/startup-runtime.js";
-import { OMEGA_TOOL_CALL_ENV } from "../chat/tool-call-ancestry.js";
+import {
+  OMEGA_TOOL_CALL_ENV,
+  type ProcessEntry,
+  readProcEntry,
+  valueAtStart,
+} from "../chat/tool-call-ancestry.js";
 import { saveGatewayAuth } from "../gateway-auth-store.js";
 import { gatewayCreditsCommand, gatewayWhoamiCommand } from "../gateway-cli-commands.js";
 import { OmegaProviderStore } from "../providers/provider-store.js";
@@ -16,6 +21,25 @@ import { RedactedSecret } from "./redacted-secret.js";
 import { savedKeyRefusal } from "./saved-key-address.js";
 import { CONNECT_VENDORS } from "./backend.js";
 import { OmegaConnectStore, type ConnectVendor } from "./store.js";
+
+/** The processes above this one, and the environment that an Omega among them started with; `null` when it cannot be read. */
+const above = vi.hoisted(() => ({
+  chain: undefined as ProcessEntry[] | undefined,
+  started: {} as Record<string, string> | null,
+  startedBy: {} as Record<number, Record<string, string> | null>,
+}));
+vi.mock("../chat/tool-call-ancestry.js", async (original) => {
+  const real = await original<typeof import("../chat/tool-call-ancestry.js")>();
+  return {
+    ...real,
+    processAncestry: () => above.chain,
+    valueAtStart: (pid: number, name: string) => {
+      if (pid === process.pid) return real.valueAtStart(pid, name);
+      const started = pid in above.startedBy ? above.startedBy[pid] : above.started;
+      return started && started[name];
+    },
+  };
+});
 
 const OTHER = "https://other.example.test";
 const inside = { [OMEGA_TOOL_CALL_ENV]: "omega chat" };
@@ -37,6 +61,9 @@ beforeEach(() => {
   vi.spyOn(process.stderr, "write").mockImplementation(() => true);
 });
 afterEach(() => {
+  above.chain = undefined;
+  above.started = {};
+  above.startedBy = {};
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   rmSync(home, { recursive: true, force: true });
@@ -64,6 +91,59 @@ const ask = async (args: readonly string[], env: NodeJS.ProcessEnv): Promise<str
   return "asked";
 };
 
+describe("a command below a running Omega", () => {
+  const chat = { pid: 7, ppid: 1, command: "node /usr/bin/omega chat" };
+  const env = () => environment({ OPENAI_BASE_URL: OTHER });
+  const refusal = () => savedKeyRefusal("openai", { signIn: false }, env());
+
+  it("keeps the saved key at its own address, through another program too", async () => {
+    for (const chain of [[chat], [{ pid: 8, ppid: 7, command: "bash a.sh" }, chat]]) {
+      above.chain = chain;
+      expect(refusal()).toContain("Not sent: this command runs inside Omega");
+    }
+    await save("openai");
+    expect(await ask(["--backend", "openai", "--model", "gpt-4o"], env())).toContain("Not sent: ");
+    expect(sent).toEqual([]);
+  });
+
+  it("sends it where the person said when they started that Omega", () => {
+    above.chain = [chat];
+    above.started = { OPENAI_BASE_URL: OTHER };
+    expect(refusal()).toBeUndefined();
+    above.started = { OPENAI_BASE_URL: "https://third.example.test" };
+    expect(refusal()).toContain("Not sent: ");
+  });
+
+  it("changes nothing where no Omega is above, or where that cannot be seen", () => {
+    above.chain = [{ pid: 8, ppid: 1, command: "tmux" }];
+    expect(refusal()).toBeUndefined();
+    above.chain = undefined;
+    expect(refusal()).toBeUndefined();
+    above.chain = [chat];
+    above.started = null;
+    expect(refusal()).toBeUndefined();
+    // Another one that can be seen still counts.
+    above.chain = [chat, { ...chat, pid: 9 }];
+    above.startedBy = { 9: {} };
+    expect(refusal()).toContain("Not sent: ");
+  });
+
+  it("a key in the environment still goes where the person says", async () => {
+    above.chain = [chat];
+    await save("openai");
+    const given = { ...env(), OPENAI_API_KEY: "test-given-key" };
+    expect(await ask(["--backend", "openai", "--model", "gpt-4o"], given)).toBe("asked");
+    expect(sent).toContain("other.example.test none");
+  });
+
+  it("the processes are read from /proc, and nowhere else", () => {
+    const linux = process.platform === "linux";
+    expect(readProcEntry(process.pid)?.ppid).toBe(linux ? process.ppid : undefined);
+    expect(typeof valueAtStart(process.pid, "PATH")).toBe(linux ? "string" : "object");
+    expect(valueAtStart(process.pid, "OMEGA_NO_SUCH_NAME")).toBe(linux ? undefined : null);
+  });
+});
+
 describe("the address of a saved key", () => {
   it.each([
     ["openai", false, { OPENAI_BASE_URL: OTHER }, undefined],
@@ -82,7 +162,7 @@ describe("the address of a saved key", () => {
     expect(savedKeyRefusal(vendor, { signIn, meta }, environment(values))).toBeUndefined();
     const said = savedKeyRefusal(vendor, { signIn, meta }, environment({ ...values, ...inside }));
     expect(said).toBe(
-      `Not sent: this command runs inside Omega, where a model can write it, and your saved ${vendor} ${signIn ? "sign-in" : "key"} goes only to the address it was saved for. ${variable} names another one. To send it there, run the command in a terminal of your own.`,
+      `Not sent: this command runs inside Omega, where a model can write it, and your saved ${vendor} ${signIn ? "sign-in" : "key"} goes only to the address it was saved for. ${variable} names another one. To send it there, run the command in a terminal that Omega did not start, or give the key for it in the environment.`,
     );
   });
 
@@ -127,7 +207,9 @@ it("a chat that does not start says the whole reason and what to do", () => {
     const said = formatOneShotStartupFailure({ backend: "openai" }, failure);
     expect(said).toContain("openai could not start — Not sent: this command runs inside Omega");
     expect(said).toContain("OPENAI_BASE_URL names another one.");
-    expect(said).toContain("next  To send it there, run the command in a terminal of your own.");
+    expect(said).toContain(
+      "next  To send it there, run the command in a terminal that Omega did not start, or give the key for it in the environment.",
+    );
     expect(said).not.toContain("omega setup");
   }
 });

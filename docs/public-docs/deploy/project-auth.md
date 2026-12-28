@@ -5,7 +5,7 @@ A native `omega.studio.json` can select the authentication policy used by `omega
 
 ## Declare and export the policy
 
-Add `"auth": { "path": "./auth.mjs:auth" }` beside the manifest's `entries` field. The path names a project-relative `.mjs` file and its named JavaScript export, separated by a colon. For a nested file, use a declaration such as `"./security/auth.mjs:auth"`.
+Add `"auth": { "path": "./auth.mjs:auth", "actsForUsers": false }` beside the manifest's `entries` field. `actsForUsers: false` belongs in every new project: a signed-in caller's runs are then only for names that the sign-in returns ([Whom a run is for](run-api.md#whom-a-run-is-for)). In a project that already runs, read that section before you add it. The path names a project-relative `.mjs` file and its named JavaScript export, separated by a colon. For a nested file, use a declaration such as `"./security/auth.mjs:auth"`.
 
 A minimal `auth.mjs` export is `export const auth = { authenticate: async () => null };`. This deliberately refuses every protected request. Replace the function with your application's identity verification before admitting callers; do not trust an identity header supplied by the caller without verifying it.
 

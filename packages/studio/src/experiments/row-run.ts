@@ -6,10 +6,11 @@
 
 import { createId } from "@omega/core";
 import type { StudioRunRequest, StudioRunStatus } from "@omega/studio-protocol";
+import { runRow } from "../runs/run-row.js";
 import { assertServerChatTurn } from "../chat/server-turns.js";
 import { startStudioExecution, type StudioExecutionContext } from "../run-execution.js";
 import type { StudioServerState } from "../routes/route.js";
-import { studioScheduler } from "../runs/schedule.js";
+import { studioScheduler, takePlace } from "../runs/schedule.js";
 import type { StudioThreadRow } from "../threads/thread-store.js";
 
 const POLL_MS = 100;
@@ -62,9 +63,12 @@ export async function runExperimentRow(
     onRunId(runId);
   };
   const scheduler = studioScheduler(state, startStudioExecution);
-  if (!scheduler.mustWait({ afterThread: false })) {
-    const started = startStudioExecution(execution, { kind: "run", request }, { onRunId: (runId) => link(runId, new Date().toISOString()) });
-    await started.completed;
+  const place = takePlace(scheduler, { afterThread: false });
+  if (place !== undefined) {
+    try {
+      const started = startStudioExecution(execution, { kind: "run", request }, { onRunId: (runId) => { place(); return link(runId, new Date().toISOString()); } });
+      await started.completed;
+    } finally { place(); }
     return options.signal?.aborted ? "cancelled" : "stopped";
   }
   const runId = createId("workflow_run");
@@ -75,7 +79,7 @@ export async function runExperimentRow(
   state.devStore.policies.set({ runId, queuedBy: { pid: process.pid, server: execution.server, ...(execution.incarnation === undefined ? {} : { incarnation: execution.incarnation }) }, createdAt });
   await scheduler.enqueue({ runId, threadId, createdAt, execution, request, afterThread: false });
   for (;;) {
-    const status = (await state.devStore.runStore.index.get(runId))?.status;
+    const status = (await runRow(state.devStore.runStore.index, runId))?.status;
     if (!EXECUTING.has(status)) return options.signal?.aborted ? "cancelled" : "stopped";
     if (options.signal?.aborted) return "cancelled";
     if (status === "queued" && state.reads.registry.closing) return "closed-before-start";

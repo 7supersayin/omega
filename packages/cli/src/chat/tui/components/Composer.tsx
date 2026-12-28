@@ -1,7 +1,8 @@
 import { Box, Text, cellsAtMost, renderToString, useInput, useStdout, type DOMElement, type Key } from "ink";
 import stringWidth from "string-width";
+import { useSignWidths } from "../ink-widths.js";
+import { asCounted, cellWidth, followWideSigns } from "../../cell-width.js"; import { insideMargins } from "../page.js";
 import { HardwareCursor } from "./HardwareCursor.js";
-import { busyComposerHint } from "../busy-input-policy.js";
 import { slashQuestionHint } from "../../slash-question-channel.js";
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import type { WithTheme } from "../types.js";
@@ -18,25 +19,22 @@ import {
   type TerminalInputEvent
 } from "../terminal-input.js";
 import { useLiveState } from "../live-state.js";
-import { splitPickerChunk, type PickerChunkStep } from "../picker-input.js";
 import { completeSlash } from "../complete.js";
 import {
-  describeSlashArgEnter,
-  describeSlashMenuEnter,
   resolveSlashArgEnter,
   resolveSlashMenuEnter,
-  resolveSlashNoMatchEnter
+  resolveSlashNoMatchEnter,
+  markedSlashArg,
+  slashMenuEnterTakes,
+  slashOpensACard
 } from "../slash-menu-enter.js";
+import { CHOICE_HINT, GROUPS_HINT, SEARCH_HINT, SEND_HINT } from "./choice-hint.js";
 import {
   SlashMenu,
   SlashCommandHint,
   SlashNoMatchesHint,
-  SLASH_PANEL_ROWS,
   activeSlashCommandHint,
   slashMenuAction,
-  slashMenuEntryTabId,
-  slashMenuNextCategory,
-  slashMenuRowBudget,
   type SlashMenuEntry
 } from "./SlashMenu.js";
 import { MENTION_READ_LIMIT_MS, keyBehindEnter, mentionEnterSends, mentionEnterWaits, mentionMenuAction } from "./mention-menu.js";
@@ -47,40 +45,45 @@ import {
   type SlashArgChoiceOverrides,
   type SlashArgSources
 } from "../slash-args.js";
-import { computeSlashMenus, slashTabPieces, type SlashMenus } from "../slash-menu-state.js";
+import { computeSlashMenus, slashTabPieces, type SlashMenus } from "../slash-menu-state.js"; import { SLASH_MENU_ALL_TABS } from "../slash-menu-words.js";
 import { slashRecency } from "../slash-fuzzy.js";
+import { upLines } from "../up-lines.js";
 import { slashCommandRequiresArgument } from "../slash-command-preview.js";
-import { historySearchAction, historySearchHint, type HistorySearchState } from "../history-search.js";
+import { historySearchAction, type HistorySearchState } from "../history-search.js"; import { HistoryMenu } from "./HistoryMenu.js"; import { TYPE_TO_SEARCH } from "./found-words.js";
 import { applyVimKey, vimModeHint, VIM_INSERT, type VimState } from "../vim-mode.js";
 import { clipboardEmptyMessage, type TuiClipboardContent, type TuiClipboardReader } from "../clipboard.js";
 import { bindingMatches, type KeyBindingSpec } from "../keymap.js";
 import {
   activeMentionToken,
   completeMentionPathEntries,
-  completeSkillMentions,
+  markedMention, mentionRows, type MentionRows, whyInRows,
+  completeSkillMentions, mentionInMessage,
+  searchedPath,
   splitMentionPath,
   type ChatCompletionListPathEntries,
   type ChatCompletionPathEntry
-} from "../../input-completion.js";
+} from "../../input-completion.js"; import { QUESTION_NEW_MS } from "../question-times.js"; import { draftOnScreen, nameOnScreen } from "../../terminal-text-sanitizer.js"; import { keysHidden, LOOKS_LIKE_A_KEY, withHiddenKeys } from "../../hidden-keys.js"; import type { FoundPaths, ProjectFiles } from "../../project-files.js";
 import type { ChatInputCostPreview } from "../../input-cost-preview.js"; import { formatInputCostPreview } from "../../input-cost-text.js";
 import {
-  collapsePaste,
   collapsePasteAtCursor,
   expandPasteAtCursor,
+  pasteInsert,
+  pastePlaceholderSpans,
   pastesIn,
   placeholderSpanAfter,
   placeholderSpanBefore,
   renumberPastes,
   splitPastePlaceholders,
-  type CollapsedPaste
+  type CollapsedPaste,
+  type PasteInsert
 } from "../paste-collapse.js";
 import { createKillRing, kill, yankLatest, type KillRing } from "../kill-ring.js";
 import { isWordDeleteChord, isWordLeftChord, isWordRightChord, wordLeft, wordRight } from "../composer-word-motion.js";
 import { createComposerHistory, record, undo, redo, type ComposerHistory } from "../composer-history.js";
-import { bidiCursorLogicalOffset, bidiCursorVisualOffset, bidiLayout, moveBidiCursor } from "../bidi.js";
+import { bidiCursorLogicalOffset, bidiCursorVisualOffset, bidiLayout, moveBidiCursor, resolveTuiBidiMode } from "../bidi.js";
+import { regExpReplace, regExpTest } from "../../../own-fields.js";
+import { isLowWindow, placeholderIn } from "../page.js"; import { rolesOf } from "../theme.js"; import { pieceWords, roomToWrite, WriteBox, type KeptMessage } from "./surface/WriteBox.js"; import type { BoxNote } from "../box-words.js"; import { toneColour, type Tone } from "./surface/Words.js";
 
-/** The prompt glyph drawn before the first input line. `theme.userPrefix` is its COLOR. */
-const PROMPT_GLYPH = "›";
 /** Blinking cursor block appended after the text. */
 const CURSOR_GLYPH = "▍";
 /**
@@ -104,9 +107,6 @@ const INK_INVERSE_SUPPORTED = probeInkInverseSupport();
  * abandoned stops repainting the tree. Any keystroke re-arms the full window.
  */
 const COMPOSER_BLINK_REST_AFTER_MS = 30_000;
-/** Continuation lines align under the first character after the prompt glyph + space. */
-const CONTINUATION_INDENT = "  ";
-
 /** One VISUAL (post-wrap) composer line: its text + the cursor column WITHIN it (when the cursor sits on this line). */
 export interface ComposerVisualLine {
   readonly text: string;
@@ -119,57 +119,17 @@ export interface ComposerVisualLine {
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 /**
- * Terminal cell width of one code point. Wide/fullwidth CJK and emoji occupy two columns; combining
- * marks and zero-width joiners occupy none. Used so wrap and ↑/↓ land on the column the operator
- * sees, not the UTF-16 index (HEAD wrapped "你好世界" as 4 cells — it is 8).
+ * The cells a terminal moves its cursor by for one letter: here the exact number is asked, not the most. Emoji of several
+ * parts are drawn in two cells; in Hindi or Tamil the signs beside a letter have cells of their own.
  */
-function codePointCellWidth(cp: number): number {
-  if (cp === 0) return 0;
-  if (cp === 0x09) return 2; // Ink draws a tab as two spaces
-  if (cp < 0x20 || (cp >= 0x7f && cp < 0xa0)) return 0;
-  if (
-    (cp >= 0x300 && cp <= 0x36f)
-    || (cp >= 0x1ab0 && cp <= 0x1aff)
-    || (cp >= 0x20d0 && cp <= 0x20ff)
-    || (cp >= 0xfe00 && cp <= 0xfe0f)
-    || (cp >= 0xfe20 && cp <= 0xfe2f)
-    || (cp >= 0xe0100 && cp <= 0xe01ef)
-    || cp === 0x200b || cp === 0x200c || cp === 0x200d || cp === 0xfeff
-  ) {
-    return 0;
-  }
-  if (
-    (cp >= 0x1100 && cp <= 0x115f)
-    || cp === 0x2329 || cp === 0x232a
-    || (cp >= 0x2e80 && cp <= 0xa4cf && cp !== 0x303f)
-    || (cp >= 0xac00 && cp <= 0xd7a3)
-    || (cp >= 0xf900 && cp <= 0xfaff)
-    || (cp >= 0xfe10 && cp <= 0xfe19)
-    || (cp >= 0xfe30 && cp <= 0xfe6f)
-    || (cp >= 0xff00 && cp <= 0xff60)
-    || (cp >= 0xffe0 && cp <= 0xffe6)
-    || (cp >= 0x1aff0 && cp <= 0x1affe)
-    || (cp >= 0x1b000 && cp <= 0x1b16f)
-    || (cp >= 0x1f200 && cp <= 0x1faff)
-    || (cp >= 0x20000 && cp <= 0x3fffd)
-  ) {
-    return 2;
-  }
-  return 1;
-}
-
 function graphemeCellWidth(g: string): number {
-  let max = 0;
-  let sum = 0;
-  for (const ch of g) {
-    const w = codePointCellWidth(ch.codePointAt(0) ?? 0);
-    max = Math.max(max, w);
-    sum += w;
-  }
-  return max >= 2 ? 2 : sum;
+  if (g === "\t") return 2; // Ink draws a tab as two spaces
+  const joined = stringWidth(asCounted(g));
+  return joined === 1 ? cellsAtMost(g) : joined;
 }
 
-function displayWidth(text: string): number {
+/** The columns the terminal's cursor moves by for `text`. */
+export function displayWidth(text: string): number {
   let w = 0;
   for (const seg of GRAPHEMES.segment(text)) {
     w += graphemeCellWidth(seg.segment);
@@ -215,31 +175,84 @@ function indexAtBidiDisplayCol(line: string, col: number): number {
   return bidiCursorLogicalOffset(layout, visualIndex);
 }
 
+/**
+ * The rows of a line: broken behind a space, so that words stay whole; a word longer than a row, and text without spaces, where the row is
+ * full. The space at the end of a full row stands in the cell that is kept behind the text. Joined, the rows are the line.
+ */
 function wrapByDisplayWidth(line: string, width: number): string[] {
   if (!Number.isFinite(width)) return [line];
   if (line.length === 0) return [""];
+  if (regExpTest(PLAIN, line)) return wrapPlain(line, width);
   const chunks: string[] = [];
   let current = "";
   let currentWidth = 0;
-  for (const seg of GRAPHEMES.segment(line)) {
-    const gw = wrapCellWidth(seg.segment);
-    if (current.length > 0 && currentWidth + gw > width) {
-      chunks.push(current);
-      current = seg.segment;
-      currentWidth = gw;
-    } else {
-      current += seg.segment;
-      currentWidth += gw;
+  /** The part of the row that may stay behind when the next letter does not fit: up to its last space or wide letter. */
+  let kept = 0;
+  let keptWidth = 0;
+  for (const { segment } of GRAPHEMES.segment(line)) {
+    const cells = wrapCellWidth(segment);
+    if (current.length > 0 && currentWidth + cells > width) {
+      if (segment === " " && currentWidth === width) {
+        chunks.push(`${current} `);
+        current = "";
+        currentWidth = kept = keptWidth = 0;
+        continue;
+      }
+      const cut = kept > 0 ? kept : current.length;
+      chunks.push(current.slice(0, cut));
+      currentWidth -= kept > 0 ? keptWidth : currentWidth;
+      current = current.slice(cut);
+      kept = keptWidth = 0;
+    }
+    current += segment;
+    currentWidth += cells;
+    if (segment === " " || cells > 1) {
+      kept = current.length;
+      keptWidth = currentWidth;
     }
   }
-  chunks.push(current);
+  if (current.length > 0) chunks.push(current);
   return chunks;
 }
 
+/** The same for {@link PLAIN} text, without looking at each letter: an opened paste has thousands of lines. */
+function wrapPlain(line: string, width: number): string[] {
+  const rows: string[] = [];
+  let start = 0;
+  while (line.length - start > width) {
+    const space = line.lastIndexOf(" ", start + width);
+    const end = space >= start && space + 1 - start > 0 ? space + 1 : start + width;
+    rows.push(line.slice(start, end));
+    start = end;
+  }
+  if (start < line.length) rows.push(line.slice(start));
+  return rows;
+}
+
+/** Printable ASCII: each character is one cell, and nothing in it is reordered. */
+const PLAIN = /^[\x20-\x7e]*$/u;
+/** The rows of the other lines of the draft, by width, bidi mode and text. Emptied when full: it only has to hold one draft. */
+const rowsWithoutCursor = new Map<string, readonly ComposerVisualLine[]>();
+followWideSigns(() => rowsWithoutCursor.clear());
+const MOST_KEPT_LINES = 5_000;
+
+/** The rows of a line in which the cursor does not stand. An opened paste has thousands of them, and each key asks for all. */
+function lineRowsWithoutCursor(line: string, width: number): readonly ComposerVisualLine[] {
+  if (regExpTest(PLAIN, line)) return line.length <= width ? [{ text: line }] : wrapPlain(line, width).map((text) => ({ text }));
+  const key = `${width} ${resolveTuiBidiMode()} ${line}`;
+  let rows = rowsWithoutCursor.get(key);
+  if (rows === undefined) {
+    rows = wrapByDisplayWidth(line, width).map((text) => ({ text: bidiLayout(text).text }));
+    if (rowsWithoutCursor.size >= MOST_KEPT_LINES) rowsWithoutCursor.clear();
+    if (line.length <= 1_000) rowsWithoutCursor.set(key, rows);
+  }
+  return rows;
+}
+
 /**
- * S10 — width-aware soft-wrap with a HANGING INDENT. Splits `value` on explicit newlines, then hard-wraps each
- * logical line into chunks of `width` DISPLAY CELLS (CJK/emoji are 2, so a 4-cell box holds two
- * ideographs, not four). Maps the `cursor` (a global index into `value`) to its visual line + column
+ * S10 — width-aware soft-wrap with a HANGING INDENT. Splits `value` on explicit newlines, then wraps each
+ * logical line into rows of `width` DISPLAY CELLS (CJK/emoji are 2, so a 4-cell box holds two
+ * ideographs, not four), words whole. Maps the `cursor` (a global index into `value`) to its visual line + column
  * so the block renders in the right place. `width <= 0` disables wrapping (one visual line per
  * logical line — the no-`columns` fallback). Pure + testable; pre-wrapping into short lines means
  * Ink never re-wraps them, so the layout is fully controlled.
@@ -250,33 +263,35 @@ export function composerVisualLines(value: string, cursor: number, width: number
   const out: ComposerVisualLine[] = [];
   let offset = 0; // global char index where the current logical line starts
   for (const line of logical) {
-    const cursorInLine = cursor >= offset && cursor <= offset + line.length;
+    if (cursor < offset || cursor > offset + line.length) {
+      for (const row of lineRowsWithoutCursor(line, w)) out.push(row);
+      offset += line.length + 1;
+      continue;
+    }
     const chunks = wrapByDisplayWidth(line, w);
     let cursorChunk = -1;
     let cursorColInChunk = 0;
-    if (cursorInLine) {
-      const col = cursor - offset; // string index into this logical line
-      if (w === Infinity) {
-        cursorChunk = 0;
-        cursorColInChunk = col;
-      } else {
-        let acc = 0;
-        cursorChunk = 0;
-        for (let ci = 0; ci < chunks.length; ci += 1) {
-          const next = acc + (chunks[ci]?.length ?? 0);
-          if (col < next || ci === chunks.length - 1) {
-            cursorChunk = ci;
-            cursorColInChunk = col - acc;
-            break;
-          }
-          acc = next;
+    const col = cursor - offset; // string index into this logical line
+    if (w === Infinity) {
+      cursorChunk = 0;
+      cursorColInChunk = col;
+    } else {
+      let acc = 0;
+      cursorChunk = 0;
+      for (let ci = 0; ci < chunks.length; ci += 1) {
+        const next = acc + (chunks[ci]?.length ?? 0);
+        if (col < next || ci === chunks.length - 1) {
+          cursorChunk = ci;
+          cursorColInChunk = col - acc;
+          break;
         }
-        // Caret past a chunk that exactly fills the box → a fresh visual line, ASCII and CJK alike.
-        if (col === line.length && chunks.length > 0 && wrapCellWidth(chunks[chunks.length - 1] ?? "") === w) {
-          chunks.push("");
-          cursorChunk = chunks.length - 1;
-          cursorColInChunk = 0;
-        }
+        acc = next;
+      }
+      // Caret past a chunk that exactly fills the box → a fresh visual line, ASCII and CJK alike.
+      if (col === line.length && chunks.length > 0 && wrapCellWidth(chunks[chunks.length - 1] ?? "") >= w) {
+        chunks.push("");
+        cursorChunk = chunks.length - 1;
+        cursorColInChunk = 0;
       }
     }
     chunks.forEach((logicalText, ci) => {
@@ -289,6 +304,21 @@ export function composerVisualLines(value: string, cursor: number, width: number
   }
   return out;
 }
+
+/** Rows of the terminal that stay free for the frame, the hint and the status line below a long draft. */
+const ROWS_BESIDE_DRAFT = 10;
+
+/**
+ * Which rows of the draft are drawn: all that fit the terminal, else the ones around the cursor. A box taller than the
+ * terminal pushed the chat out of it, and each key wrote all of its rows again, 2,000 of them in 0.4 s.
+ */
+export function draftWindow(total: number, cursorRow: number, terminalRows: number | undefined): { readonly start: number; readonly end: number } {
+  const most = terminalRows === undefined ? total : Math.max(3, terminalRows - ROWS_BESIDE_DRAFT);
+  if (total <= most) return { start: 0, end: total };
+  const start = Math.min(Math.max(0, Math.max(0, cursorRow) - Math.floor(most / 2)), total - most);
+  return { start, end: start + most };
+}
+const hiddenRowsText = (count: number, where: "above" | "below"): string => `${count.toLocaleString("en-US")} more line${count === 1 ? "" : "s"} ${where}`;
 
 /** One styled run within a visual composer line (plain text, atomic paste token, or active mid-line cursor cell). */
 export interface ComposerLineRun {
@@ -372,6 +402,10 @@ export interface ComposerSubmitOptions {
 export interface ComposerDraftStore {
   readonly subscribe: (listener: () => void) => () => void;
   readonly getPaintedText: () => string;
+  /** Where the cursor stood in this text in the box before, which this one takes the place of. Absent, or another text: its end. */
+  readonly cursorIn?: (text: string) => number | undefined;
+  /** Is told how to ask this box for its text and its cursor. */
+  readonly follow?: (place: () => { readonly text: string; readonly cursor: number }) => void;
 }
 
 const NOOP_SUBSCRIBE = (): (() => void) => () => {};
@@ -444,16 +478,13 @@ export interface ComposerProps extends WithTheme {
   readonly placeholder?: string;
   readonly busy?: boolean;
   /**
-   * OMEGA-QA-003 — whether a MODEL turn is in flight, i.e. whether ⌃S would register a steer. Defaults
-   * to true so a surface that does not know keeps the historical wording.
-   */
-  readonly modelTurnSteerable?: boolean;
-  /**
    * OMEGA-QA-011 — a slash command's question is open and the composer is answering it, so Enter
    * submits the answer and Esc cancels the command rather than driving a turn.
    */
   readonly answeringQuestion?: boolean;
   readonly history?: readonly string[];
+  /** So many lines at its beginning are from earlier chats: Up offers no command among them. */
+  readonly olderHistory?: number;
   /** Known slash command names for Tab completion + the candidate hint row. */
   readonly commands?: readonly string[];
   /** Slash commands with summaries — drives the vertical dropdown menu. Falls back to `commands`. */
@@ -463,6 +494,8 @@ export interface ComposerProps extends WithTheme {
    * They open the same value picker as the built-in lists (`/effort`, `/theme`, …).
    */
   readonly argumentChoices?: SlashArgSources;
+  /** The value of a command that is in use now (`/effort` → `medium`): its line is the marked one when the list opens. */
+  readonly argumentNow?: (command: string) => string | undefined;
   /**
    * The names the chat answers that no list offers: the maintainer commands and their aliases (the menus, palette and Tab
    * completion offer them only with OMEGA_MAINTAINER=1; OT-FIX-TUI-1-d) and the hidden retired names (`/profile`, `/yolo`).
@@ -478,6 +511,8 @@ export interface ComposerProps extends WithTheme {
    * absent, the `@`-mention dropdown is simply never shown — typed `@paths` still attach on submit.
    */
   readonly listPathEntries?: ChatCompletionListPathEntries;
+  /** Searches the whole project for the letters typed after `@`. */
+  readonly findPaths?: ProjectFiles["find"];
   /** Bare, slash-safe skill names to offer beside file paths in the `@`-mention menu. */
   readonly skillMentionNames?: readonly string[];
   /** Whether this controller can accept local file attachments. Defaults to true for local TUI mounts. */
@@ -493,6 +528,18 @@ export interface ComposerProps extends WithTheme {
   readonly cursorInInputRef?: RefObject<boolean>;
   /** Terminal width — sizes the bordered input box to fill the row. */
   readonly columns?: number;
+  /** The height of the window: a low one has no empty rows in the box. */
+  readonly rows?: number | undefined;
+  /** The text is a message that came back: it stands there marked, as one thing that Enter sends and a letter replaces (refused-message.ts). */
+  readonly isReturned?: boolean;
+  /** The messages that wait. */
+  readonly kept?: readonly KeptMessage[];
+  /** What a key does now or has just done, for a moment, in the last row of the box. */
+  readonly said?: string | undefined;
+  /** It is a warning, not only a hint. */
+  readonly isSaidStrongly?: boolean;
+  /** What it says for as long as nothing nearer is to be said. */
+  readonly note?: BoxNote | undefined;
   /**
    * I7 — reports reverse-history-search open/closed so App's global handler can stand down (Esc and
    * Ctrl-G belong to the search while it's active; Ink runs every active useInput for each key).
@@ -519,12 +566,18 @@ export interface ComposerProps extends WithTheme {
    * insert verbatim (no ledger to keep the token's promise true).
    */
   readonly onPasteCollapsed?: (paste: CollapsedPaste) => void;
+  /** A pasted text, big or small, landed in the draft. */
+  readonly onPasted?: (text: string, atStart: boolean) => void;
+  /** Lines without a paste mark went into the box. They can be a message that was typed with its Enter: nothing was sent. */
+  readonly onLinesKept?: () => void;
   /** Existing paste payloads, used by Ctrl-L to expand and Ctrl-Shift-L to collapse at the cursor. */
   readonly pasteLedger?: () => readonly CollapsedPaste[];
   /** The draft now shows text from elsewhere (history, undo): these are the pastes behind its tokens. */
   readonly onPastesRestored?: (pastes: readonly CollapsedPaste[]) => void;
   /** The pastes behind the tokens of `history[index]`. */
   readonly historyPastes?: (index: number) => readonly CollapsedPaste[];
+  /** Ctrl-L where no paste stands under the cursor: the whole screen is drawn anew. */
+  readonly onDrawAgain?: () => void;
   /**
    * W2-13 — a bare `?` typed into an EMPTY composer pops the state-aware quick-help sheet. Only an
    * empty buffer triggers it (a `?` mid-text is left untouched); absent ⇒ `?` types verbatim.
@@ -536,6 +589,10 @@ export interface ComposerProps extends WithTheme {
    * keypress, in an order Ink does not fix, so it asks after the fact and stands down.
    */
   readonly onEscapeConsumed?: () => void;
+  /** Down below the last line of the message, with no older message shown: what stands under the box. */
+  readonly onBelow?: () => void;
+  /** Up, Down, Enter and Esc belong to rows above the box for now: it shows no cursor. Every letter comes here and gives them back. */
+  readonly isAside?: boolean;
   /** Return true when plain Ctrl-Z suspended the terminal; otherwise it undoes, as Ctrl-Shift-Z always does. */
   readonly onSuspend?: () => boolean;
   /**
@@ -549,7 +606,7 @@ export interface ComposerProps extends WithTheme {
    * window before it clears, and the next key can come before that timer runs. True means App has just
    * cleared the draft, so this key acts on an empty line.
    */
-  readonly settleDueEscape?: () => boolean;
+  readonly settleDueEscape?: () => boolean; /** ↑ in an empty box: take the last message that waits back out, to change it. */ readonly takeWaiting?: () => string | undefined;
   /**
    * F2 — a line App put back into the composer because the command registry did not know its first
    * token (`/fix the bug`). While the draft is still exactly this text, the footer offers ⏎ to send
@@ -558,8 +615,13 @@ export interface ComposerProps extends WithTheme {
   readonly messageDraft?: string;
   /** What the footer says about `messageDraft`, for a message that was not sent for another reason than a key in it. */
   readonly messageDraftNote?: string;
-  /** Called when a `/` typed into the untouched `messageDraft` takes its place. */
+  /**
+   * There while `messageDraft` is a message that came back, and stands in the box like marked text: what is typed or pasted
+   * takes its place, which is said here. It comes back when the box is emptied again.
+   */
   readonly onMessageDraftReplaced?: () => void;
+  /** An arrow, Backspace or another key that changes text was pressed in it: from now on it is a draft like any other. */
+  readonly onMessageDraftEdited?: () => void;
 }
 
 const DEFAULT_SEARCH_BINDING: KeyBindingSpec = { ctrl: true, meta: false, input: "r" };
@@ -625,30 +687,57 @@ function lineEnd(v: string, c: number): number {
   const nl = v.indexOf("\n", c);
   return nl === -1 ? v.length : nl;
 }
-/** Same visual column on the previous logical line, clamped to that line's display width.
- *  End-of-line stays end-of-line so ↑ then ↓ on uneven lines does not lose the tail. */
-function cursorOnPreviousLine(v: string, c: number): number {
-  const start = lineStart(v, c);
-  if (start === 0) return c;
-  const prevStart = lineStart(v, start - 1);
-  const prevEnd = start - 1;
-  if (c === lineEnd(v, c)) return prevEnd;
-  const thisLine = v.slice(start, lineEnd(v, c));
-  const prevLine = v.slice(prevStart, prevEnd);
-  return prevStart + indexAtBidiDisplayCol(prevLine, bidiDisplayColAtIndex(thisLine, c - start));
+/** Where the cursor stands among the rows of its line, as the box draws them. */
+interface CursorRow {
+  readonly rows: readonly string[];
+  readonly row: number;
+  /** Index into the draft of the first letter of that row. */
+  readonly begins: number;
+  /** The column of the cursor in its row. */
+  readonly column: number;
 }
-
-/** Same visual column on the next logical line, clamped to that line's display width. */
-function cursorOnNextLine(v: string, c: number): number {
+function cursorRowIn(v: string, c: number, width: number): CursorRow {
   const start = lineStart(v, c);
   const end = lineEnd(v, c);
-  if (end >= v.length) return c;
-  const nextStart = end + 1;
-  const nextEnd = lineEnd(v, nextStart);
-  if (c === end) return nextEnd;
-  const thisLine = v.slice(start, end);
-  const nextLine = v.slice(nextStart, nextEnd);
-  return nextStart + indexAtBidiDisplayCol(nextLine, bidiDisplayColAtIndex(thisLine, c - start));
+  const rows = wrapByDisplayWidth(v.slice(start, end), width);
+  if (c === end && wrapCellWidth(rows.at(-1) ?? "") >= width) rows.push(""); // behind a full row the cursor has a row of its own
+  let row = 0;
+  let begins = start;
+  while (row < rows.length - 1 && c >= begins + rows[row]!.length) {
+    begins += rows[row]!.length;
+    row += 1;
+  }
+  return { rows, row, begins, column: bidiDisplayColAtIndex(rows[row]!, c - begins) };
+}
+/** The place in `row` under `column`. The end of a row that goes on below is the beginning of the next one, so there it is one letter less. */
+function placeInRow(row: string, column: number, goesOn: boolean): number {
+  const at = indexAtBidiDisplayCol(row, column);
+  return goesOn && at >= row.length ? graphemeBefore(row, row.length) : at;
+}
+/**
+ * The same column one row higher, as the box draws the rows: a long sentence has several, with no line break in it. Undefined on the
+ * first row. The end of a line stays the end, so that Up and then Down on uneven lines does not lose the tail.
+ */
+function cursorOneRowUp(v: string, c: number, width: number): number | undefined {
+  const { rows, row, begins, column } = cursorRowIn(v, c, width);
+  if (row > 0) {
+    const above = rows[row - 1]!;
+    return begins - above.length + placeInRow(above, column, true);
+  }
+  if (begins === 0) return undefined;
+  const end = begins - 1;
+  if (c === lineEnd(v, c)) return end;
+  const last = wrapByDisplayWidth(v.slice(lineStart(v, end), end), width).at(-1) ?? "";
+  return end - last.length + placeInRow(last, column, false);
+}
+/** The same one row lower; undefined on the last row. */
+function cursorOneRowDown(v: string, c: number, width: number): number | undefined {
+  const { rows, row, begins, column } = cursorRowIn(v, c, width);
+  if (row < rows.length - 1) return begins + rows[row]!.length + placeInRow(rows[row + 1]!, column, row + 1 < rows.length - 1);
+  const end = lineEnd(v, c);
+  if (end >= v.length) return c < end && wrapCellWidth(rows[row]!) >= width ? end : undefined; // behind a full row the end has its own
+  const below = wrapByDisplayWidth(v.slice(end + 1, lineEnd(v, end + 1)), width);
+  return c === end && below.length === 1 ? lineEnd(v, end + 1) : end + 1 + placeInRow(below[0]!, column, below.length > 1);
 }
 
 function hasNonAscii(input: string): boolean {
@@ -664,6 +753,9 @@ function graphemeBefore(v: string, c: number): number {
   }
   return prev;
 }
+
+/** Nobody types so many signs between two looks at the keyboard: some terminals give a paste without a mark, as one piece. */
+const TYPED_AT_ONCE = 12;
 
 /**
  * I5 — the insertable text when `input` is a PASTE chunk. Ink coalesces a paste into ONE `useInput`
@@ -756,19 +848,30 @@ const PLAIN_KEY: InputKey = {
 };
 /** A synthesized Return, used when the terminal coalesced Enter into the text chunk. */
 const RETURN_KEY: InputKey = { ...PLAIN_KEY, return: true };
-/** A synthesized Backspace, for one typed into a text chunk ({@link typedErasures}). */
+/** A synthesized Backspace, for one typed into a text chunk ({@link typedKeys}). */
 const ERASE_KEY: InputKey = { ...PLAIN_KEY, backspace: true };
+/** Ctrl held, for a line key such as Ctrl-U typed into a text chunk ({@link typedKeys}). */
+const CTRL_KEY: InputKey = { ...PLAIN_KEY, ctrl: true };
+
+/** Backspace, and Ctrl with A, E, K, U, W or Y: the keys that move in the line or change it, by the byte each sends. */
+const LINE_KEY = /([\b\x7f\x01\x05\x0b\x15\x17\x19])/u;
 
 /**
- * The keys of a typed chunk that carries Backspace, in order (pure), or undefined when the chunk is to
- * be read whole: no Backspace in it, an escape sequence or a paste marker, or a line break before its
- * end (a paste from a terminal that does not bracket it, where the bytes are content).
+ * The keys of a typed chunk that carries Backspace or another key for the line, in order (pure), or undefined when the
+ * chunk is to be read whole: no such key in it, an escape sequence or a paste marker, or a line break before its end (a
+ * paste from a terminal that does not bracket it, where the bytes are content). What is typed while the chat starts, or
+ * on a slow link, arrives like this.
  */
-export function typedErasures(chunk: string): readonly PickerChunkStep[] | undefined {
-  const typed = chunk.endsWith("\r") ? chunk.slice(0, -1) : chunk;
-  return /[\b\x7f]/u.test(typed) && !/[\r\n\x1b]/u.test(typed) && !carriesPasteMarker(typed)
-    ? splitPickerChunk(chunk)
-    : undefined;
+export function typedKeys(chunk: string): readonly { readonly input: string; readonly key: InputKey }[] | undefined {
+  const sent = chunk.endsWith("\r");
+  const typed = sent ? chunk.slice(0, -1) : chunk;
+  if (chunk.length < 2 || !regExpTest(LINE_KEY, typed) || /[\r\n\x1b]/u.test(typed) || carriesPasteMarker(typed)) return undefined;
+  const keys = typed.split(LINE_KEY).filter((part) => part.length > 0).map((part) => {
+    if (!regExpTest(LINE_KEY, part)) return { input: part, key: PLAIN_KEY };
+    if (part === "\b" || part === "\x7f") return { input: "", key: ERASE_KEY };
+    return { input: String.fromCharCode(part.charCodeAt(0) + 0x60), key: CTRL_KEY }; // \x15 is Ctrl-U
+  });
+  return sent ? [...keys, { input: "\r", key: RETURN_KEY }] : keys;
 }
 
 /** A synthesized Tab, for a Tab a fast typist's terminal delivered inside a text chunk (`/mo⇥`). */
@@ -783,7 +886,7 @@ const NEWLINE_KEY: InputKey = { ...PLAIN_KEY, return: true, shift: true };
  * opens the full picker, which is what Enter should do.
  */
 function slashCommandWantsArgument(entry: SlashMenuEntry): boolean {
-  return slashCommandRequiresArgument(entry) || slashArgChoices(entry.name).length > 0;
+  return !slashOpensACard(entry) && (slashCommandRequiresArgument(entry) || slashArgChoices(entry.name).length > 0);
 }
 
 /** A printable run is any non-empty input that isn't an escape/control sequence. */
@@ -808,7 +911,7 @@ function isPrintable(input: string): boolean {
  *  - paste chunks (multi-char with newlines/tabs) → inserted verbatim at the cursor (I5)
  *  - Backspace/Delete → remove the grapheme before the cursor (I11)
  *  - Return → newline when `key.shift` OR value ends with a backslash; otherwise submit + clear
- *  - Up/Down → move between lines in a multiline draft; on the first/last line, cycle `history`
+ *  - Up/Down → move between the rows of the draft; on the first/last row, cycle `history`
  *  - Ctrl+U → clear the line
  * Any edit resets the history cursor so the next Up starts from the newest entry again.
  */
@@ -820,9 +923,12 @@ export function applyComposerKey(
   commands: readonly string[] = [],
   options: {
     readonly collapsePastes?: boolean;
+    readonly isCommand?: (name: string) => boolean;
     readonly forcePaste?: boolean;
     readonly newlineBinding?: KeyBindingSpec;
     readonly submitBinding?: KeyBindingSpec;
+    /** The cells of one row of the box, which Up and Down go by; without it a line is one row. */
+    readonly rowWidth?: number;
   } = {}
 ): ComposerKeyResult {
   const result = applyComposerKeyStep(state, input, key, history, commands, options);
@@ -853,6 +959,8 @@ function applyComposerKeyStep(
      * and the token's "sent in full" would be a lie, so the fail-safe default inserts verbatim.
      */
     readonly collapsePastes?: boolean;
+    /** Whether a name such as `/plan` is a command: a big paste that starts with one keeps the name in the draft. */
+    readonly isCommand?: (name: string) => boolean;
     /**
      * T2 — the terminal PROVED this input is pasted content (it arrived between bracketed-paste
      * markers), so insert it verbatim without consulting {@link pasteChunkText}. That heuristic can
@@ -862,12 +970,17 @@ function applyComposerKeyStep(
     readonly forcePaste?: boolean;
     readonly newlineBinding?: KeyBindingSpec;
     readonly submitBinding?: KeyBindingSpec;
+    /** The cells of one row of the box, which Up and Down go by; without it a line is one row. */
+    readonly rowWidth?: number;
   } = {}
 ): ComposerKeyResult {
   const { value, historyIndex } = state;
-  const collapsePastes = options.collapsePastes === true;
+  const inserted = (text: string): PasteInsert => options.collapsePastes === true
+    ? pasteInsert(text, value, options.isCommand ?? ((name) => commands.includes(name)))
+    : { text };
   const newlineBinding = options.newlineBinding ?? DEFAULT_NEWLINE_BINDING;
   const submitBinding = options.submitBinding ?? DEFAULT_SUBMIT_BINDING;
+  const rowWidth = options.rowWidth !== undefined && options.rowWidth > 0 ? options.rowWidth : Infinity;
   const cursor = clampCursor(value, state.cursor);
   const keep: ComposerKeyResult = { value, historyIndex, cursor };
 
@@ -892,8 +1005,7 @@ function applyComposerKeyStep(
   if (!key.ctrl && !key.meta) {
     const pasted = options.forcePaste === true ? input : pasteChunkText(input);
     if (pasted !== undefined) {
-      const collapsed = collapsePastes ? collapsePaste(pasted, value) : undefined;
-      const insert = collapsed?.placeholder ?? pasted;
+      const { text: insert, paste: collapsed } = inserted(pasted);
       const next = value.slice(0, cursor) + insert + value.slice(cursor);
       const result: ComposerKeyResult = { value: next, historyIndex: 0, cursor: cursor + insert.length };
       return collapsed !== undefined ? { ...result, collapsedPaste: collapsed } : result;
@@ -944,7 +1056,7 @@ function applyComposerKeyStep(
     return { value: next, historyIndex: 0, cursor: cursor + 1 };
   }
   if ((slashEnter || bindingMatches(submitBinding, input, key)) && !(
-    key.return && value.endsWith("\\")
+    key.return && value.slice(0, cursor).endsWith("\\")
   )) {
     return { value: "", historyIndex: 0, cursor: 0, submit: value };
   }
@@ -969,9 +1081,13 @@ function applyComposerKeyStep(
   // newlining (owner report: "newline didn't work"). Option/Alt+Enter (`key.meta`, an ESC+CR sequence)
   // IS distinguishable across iTerm2/Terminal.app/most emulators, so it's the reliable newline key.
   if (key.return) {
-    if (key.shift || key.meta || value.endsWith("\\")) {
+    if (key.shift || key.meta) {
       const next = value.slice(0, cursor) + "\n" + value.slice(cursor);
       return { value: next, historyIndex: 0, cursor: cursor + 1 };
+    }
+    // The line break takes the place of the backslash: it asked for the break and is no part of the message.
+    if (value.slice(0, cursor).endsWith("\\")) {
+      return { value: `${value.slice(0, cursor - 1)}\n${value.slice(cursor)}`, historyIndex: 0, cursor };
     }
     return { value: "", historyIndex: 0, cursor: 0, submit: value };
   }
@@ -1007,12 +1123,12 @@ function applyComposerKeyStep(
   // Multiline first, history second — including a RECALLED multiline history entry. ↑ used to
   // always load older history, which wiped the draft the operator was still editing (Option/Alt+Enter
   // then ↑ to fix the previous line) AND jumped off a recalled multi-line prompt before they could
-  // move between its lines. While the cursor is not on the first/last logical line, ↑/↓ keep the
-  // text and move; only the first line's ↑ and the last line's ↓ walk the history list.
+  // move between its lines. While the cursor is not on the first/last ROW of the box, ↑/↓ keep the
+  // text and move; only the first row's ↑ and the last row's ↓ walk the history list. A long sentence
+  // has several rows without a line break in it: ↑ on its last row used to put an older message in its place.
   if (key.upArrow) {
-    if (lineStart(value, cursor) > 0) {
-      return { value, historyIndex, cursor: cursorOnPreviousLine(value, cursor) };
-    }
+    const above = cursorOneRowUp(value, cursor, rowWidth);
+    if (above !== undefined) { return { value, historyIndex, cursor: above }; }
     if (history.length === 0) { return keep; }
     const nextIndex = Math.min(historyIndex + 1, history.length);
     const entry = history[history.length - nextIndex] ?? value;
@@ -1026,9 +1142,8 @@ function applyComposerKeyStep(
     };
   }
   if (key.downArrow) {
-    if (lineEnd(value, cursor) < value.length) {
-      return { value, historyIndex, cursor: cursorOnNextLine(value, cursor) };
-    }
+    const below = cursorOneRowDown(value, cursor, rowWidth);
+    if (below !== undefined) { return { value, historyIndex, cursor: below }; }
     if (historyIndex <= 0) { return { value, historyIndex: 0, cursor }; }
     const nextIndex = historyIndex - 1;
     if (nextIndex === 0) {
@@ -1058,17 +1173,16 @@ function applyComposerKeyStep(
   // Printable input → insert at the cursor. W1-13 — a huge single-line paste has no newlines/tabs
   // (so it missed pasteChunkText above) and lands here as one multi-char chunk: collapse it too.
   if (isPrintable(input)) {
-    const collapsed = collapsePastes ? collapsePaste(input, value) : undefined;
-    if (collapsed !== undefined) {
-      const next = value.slice(0, cursor) + collapsed.placeholder + value.slice(cursor);
-      return { value: next, historyIndex: 0, cursor: cursor + collapsed.placeholder.length, collapsedPaste: collapsed };
-    }
-    const next = value.slice(0, cursor) + input + value.slice(cursor);
-    return { value: next, historyIndex: 0, cursor: cursor + input.length };
+    const { text: insert, paste: collapsed } = inserted(input);
+    const next = value.slice(0, cursor) + insert + value.slice(cursor);
+    return { value: next, historyIndex: 0, cursor: cursor + insert.length, ...(collapsed !== undefined ? { collapsedPaste: collapsed } : {}) };
   }
 
   return keep;
 }
+
+/** Loaded with the first search behind `@`: until then no row has to be compared. */
+let matchPaths: typeof import("../../match-paths.js").matchPaths | undefined;
 
 /**
  * Controlled multiline terminal input. Renders a prompt prefix, the current value (prefix on the
@@ -1085,18 +1199,26 @@ export const Composer = memo(function Composer({
   holdsEnter,
   placeholder = "",
   busy = false,
-  modelTurnSteerable = true,
   answeringQuestion = false,
   history = NO_HISTORY,
+  olderHistory = 0,
   commands = [],
   commandEntries = [],
   argumentChoices,
+  argumentNow,
   unlistedCommandTokens = NO_UNLISTED_COMMAND_TOKENS,
   answersCommand,
   sentToServer,
   listPathEntries,
+  findPaths,
   skillMentionNames = [],
   columns,
+  rows,
+  isReturned = false,
+  kept,
+  said,
+  isSaidStrongly = false,
+  note,
   onHistorySearchActive,
   readClipboard,
   vimEnabled = false,
@@ -1105,23 +1227,30 @@ export const Composer = memo(function Composer({
   newlineBinding = DEFAULT_NEWLINE_BINDING,
   submitBinding = DEFAULT_SUBMIT_BINDING,
   onPasteCollapsed,
+  onPasted,
+  onLinesKept,
   pasteLedger,
   onPastesRestored,
   historyPastes,
+  onDrawAgain,
   onQuickHelp,
   onEscapeConsumed,
+  onBelow,
+  isAside = false,
   onSuspend,
   sendWaitingEnter,
-  settleDueEscape,
+  settleDueEscape, takeWaiting,
   messageDraft,
   messageDraftNote,
   onMessageDraftReplaced,
+  onMessageDraftEdited,
   attachmentsEnabled = true,
   previewInputCost,
   hardwareCursor = false,
   cursorInInputRef,
   slashArgChoiceOverrides
 }: ComposerProps) {
+  useSignWidths();
   const useExternalDraft = draftStore !== undefined && uncontrolledDraft;
   const externalValue = useSyncExternalStore(
     useExternalDraft ? draftStore.subscribe : NOOP_SUBSCRIBE,
@@ -1137,18 +1266,25 @@ export const Composer = memo(function Composer({
     wakeCaretRef.current?.();
   }
   const [historyIndex, setHistoryIndexState] = useState(0);
-  const cursorRowRef = useRef<DOMElement | null>(null);
+  const wordsRef = useRef<DOMElement | null>(null);
+  /** How wide the rows of the text are drawn now: Up and Down go by them. */
+  const rowWidthRef = useRef(Infinity);
   const [cursorOn, setCursorOn] = useState(true);
-  const [cursor, setCursorState] = useState(value.length);
+  const cursorKeptIn = (text: string): number | undefined => (useExternalDraft ? draftStore.cursorIn?.(text) : undefined);
+  /** The draft as App and this box write it, at once; undefined for a box whose text comes with the props. */
+  const draftNow = (): string | undefined => (useExternalDraft ? draftStore.getPaintedText() : undefined);
+  /** What the draft was when this box wrote or took it last. */
+  const knownDraft = useRef(draftNow());
+  const [cursor, setCursorState] = useState(() => cursorKeptIn(value) ?? value.length);
   // Every `useLiveState` below is state a KEYPRESS FOLDS — held ↓ in a dropdown, a burst of query
   // characters, a vim operator — so each keypress must read what the previous one wrote, not what
   // React last painted. `pathEntries` and `cursorOn` are paint-only and stay plain state.
   const [menuSel, setMenuSel, liveMenuSel] = useLiveState(0);
+  const [menuTab, setMenuTab, liveMenuTab] = useLiveState(0);
   // OMEGA-QA-041 — whether the user has moved the slash-menu highlight for the CURRENT query.
   // Enter may only run a highlighted row the user actually chose; otherwise it runs what they typed.
   const [, setMenuNavigated, liveMenuNavigated] = useLiveState(false);
   const [menuDismissed, setMenuDismissed, liveMenuDismissed] = useLiveState(false);
-  const [slashCategory, setSlashCategory, liveSlashCategory] = useLiveState<string | undefined>(undefined);
   const [slashNoMatchSel, setSlashNoMatchSel, liveSlashNoMatchSel] = useLiveState(0);
   // GATE-TUI-001..004 — did the operator MOVE the highlight on the no-match panel? Enter applies a
   // suggestion only when they did; otherwise it runs what they typed.
@@ -1158,11 +1294,21 @@ export const Composer = memo(function Composer({
   // Did the user MOVE the value-picker highlight for the current value query? Enter runs the chosen
   // value only then; otherwise it runs what was typed (see `resolveSlashArgEnter`).
   const [, setSlashArgNavigated, liveSlashArgNavigated] = useLiveState(false);
+  /** The most rows a list has had since it opened; 0 while none is open, and in a chat that has enough rows above. */
+  const markedArg = ({ command, partial }: { readonly command: string; readonly partial: string }, values: Parameters<typeof markedSlashArg>[0]["values"], index: number): number => {
+    const taken = markedSlashArg({ command, partial, values, index, navigated: liveSlashArgNavigated(), openSet: argumentChoices?.(command) !== undefined });
+    const inUse = taken < 0 && partial.length === 0 ? argumentNow?.(command) : undefined;
+    return inUse === undefined ? taken : values.findIndex(({ value }) => value === inUse);
+  };
+  // The line Enter completed from a part of a value (`/mode f`), not sent yet: Esc takes it back.
+  const slashArgFilled = useRef<string | undefined>(undefined);
   const [mentionSel, setMentionSel, liveMentionSel] = useLiveState(0);
   const [mentionDismissed, setMentionDismissed, liveMentionDismissed] = useLiveState(false);
   // The entries of ONE directory. They answer for that directory only: the draft may already name another.
   // A directory that cannot be read, or not in time, has none. Another `dir`, or `undefined`: not read yet.
   const [pathListing, setPathListing, livePathListing] = useLiveState<{ readonly dir: string; readonly entries: readonly ChatCompletionPathEntry[] } | undefined>(undefined);
+  /** What the search through the project has found, and for which letters. */
+  const [foundPaths, setFoundPaths, liveFoundPaths] = useLiveState<(FoundPaths & { readonly asked: string }) | undefined>(undefined);
   const [inputCostPreview, setInputCostPreview] = useState<ChatInputCostPreview | undefined>(undefined);
   // A one-line footer message about the LAST key (e.g. an empty ⌃V); cleared by the next key.
   const [footerNotice, setFooterNotice] = useState<string | undefined>(undefined);
@@ -1195,7 +1341,7 @@ export const Composer = memo(function Composer({
     historyIndex: number;
     /** W5-01 — the live draft parked while history recall borrows the line (see {@link ComposerState}). */
     draft: string | undefined;
-  }>({ value, cursor: value.length, historyIndex: 0, draft: undefined });
+  }>({ value, cursor, historyIndex: 0, draft: undefined });
   // Cursor/history writes go through these so every existing call site keeps the ref in step with
   // the state it sets — the ref is authoritative, the state is for painting.
   const setCursor = (next: number): void => {
@@ -1274,6 +1420,7 @@ export const Composer = memo(function Composer({
     draftRef.current = { ...draftRef.current, value: next, draft: undefined };
     emittedRef.current = [...emittedRef.current, next].slice(-EMITTED_MEMORY);
     onChange(next);
+    knownDraft.current = draftNow();
     shownPastes.current = livePastes();
   };
   // The parent wrote the draft: adopt it. W5-01 — an externally written draft also ends any
@@ -1284,7 +1431,7 @@ export const Composer = memo(function Composer({
   // the Esc steer-flush, the $EDITOR round-trip and the rewind, and none of those used to be
   // undoable: an idle Esc on a long draft, or a double-tapped Esc after the flush had put queued
   // follow-ups back in the composer, destroyed the text with no way back. ⌃⇧Z now restores it.
-  const adoptExternalDraft = (next: string): void => {
+  const adoptExternalDraft = (next: string, at = next.length): void => {
     const replaced = draftRef.current;
     if (replaced.value.length > 0 && replaced.value !== next) {
       editHistory.current = record(editHistory.current, { value: replaced.value, cursor: replaced.cursor, pastes: shownPastes.current });
@@ -1292,7 +1439,14 @@ export const Composer = memo(function Composer({
     shownPastes.current = livePastes();
     draftRef.current = { ...draftRef.current, value: next, draft: undefined };
     emittedRef.current = [];
-    setCursor(next.length);
+    knownDraft.current = draftNow();
+    setCursor(at);
+  };
+  // App can write the draft between two keys of one read: Ctrl-C right behind a paste clears a text that React has not
+  // drawn yet, and an empty box that stays empty tells nothing. So each key first asks whether the draft is another one.
+  const adoptWhatWasWritten = (): void => {
+    const now = draftNow();
+    if (now !== undefined && now !== knownDraft.current) adoptExternalDraft(now, cursorKeptIn(now));
   };
   // App puts a message that it does not send back while it is submitted. That is the text the box had, so React has no
   // change to tell of, and the next key would find an empty draft.
@@ -1313,11 +1467,22 @@ export const Composer = memo(function Composer({
     }
     // Our own edits are already in the ref and must NOT be clobbered by a lagging render of an
     // older value — hence the list rather than a bare compare.
-    adoptExternalDraft(value);
+    // A box that takes the place of another one with the same text (the first screen's) keeps the cursor of that one.
+    adoptExternalDraft(value, cursorKeptIn(value));
   }, [value]);
+  const follow = useExternalDraft ? draftStore.follow : undefined;
+  useLayoutEffect(() => {
+    follow?.(() => ({ text: draftRef.current.value, cursor: draftRef.current.cursor }));
+  }, [follow]);
   // F2 — App hands a line back together with `messageDraft`. When that lands in the same batch as
   // the composer's own submit-clear, React sees the draft prop UNCHANGED (it is the text that was
   // just submitted), the effect above never runs, and the text is on screen but not in the draft.
+  const isMessageBack = onMessageDraftReplaced !== undefined;
+  /** When the message came back: the Enter that answered the question before, held or pressed twice, does not send it. */
+  const returnedAt = useRef(0);
+  useLayoutEffect(() => {
+    if (isMessageBack) returnedAt.current = Date.now();
+  }, [isMessageBack, messageDraft]);
   useEffect(() => {
     if (messageDraft !== undefined && value === messageDraft && draftRef.current.value !== messageDraft) {
       adoptExternalDraft(messageDraft);
@@ -1334,6 +1499,23 @@ export const Composer = memo(function Composer({
   const mentionDir = mention !== undefined && mention.completable
     ? splitMentionPath(mention.path).dir
     : undefined;
+
+  // The rest of the project is searched beside the folder, and nothing waits for it: the rows come when they are there.
+  const searched = findPaths === undefined ? undefined : searchedPath(mention);
+  useEffect(() => {
+    if (findPaths === undefined || searched === undefined) return;
+    let cancelled = false;
+    const search = async (): Promise<void> => {
+      for (let complete = false; !complete && !cancelled; ) {
+        matchPaths ??= (await import("../../match-paths.js")).matchPaths;
+        const found = await findPaths(searched);
+        complete = found.complete;
+        if (!cancelled) setFoundPaths({ ...found, asked: searched });
+      }
+    };
+    void search().catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [findPaths, searched]);
 
   // Fetch the directory listing ONCE per directory (keyed on `mentionDir`); typing within the same dir keeps
   // the key stable, so we filter the cached entries in-memory rather than re-listing on every keystroke.
@@ -1423,81 +1605,85 @@ export const Composer = memo(function Composer({
   // Recent use of each command, read from the composer's own history: ties in the menu go to what the
   // user actually runs, and bare "/" lists those first. Empty history ⇒ the catalog's order.
   const recency = useMemo(() => slashRecency(history), [history]);
+  const up = useMemo(() => upLines(history, olderHistory), [history, olderHistory]);
 
   // Slash cards: which one is open and what it lists, as a pure function of the draft and of what the
   // user did to the menu (see slash-menu-state.ts). The key handler recomputes it from the LIVE draft.
   // The model-aware `/effort` and `/fast` menus (slashArgChoiceOverrides) win for their commands; every other
   // command asks the run-time source (`/model` ids). Only `argumentChoices` makes a list open (see openSet).
   const argSources = slashArgSourcesWithOverrides(slashArgChoiceOverrides, argumentChoices);
-  const slashInputs = (draft: string, dismissed: boolean, category: string | undefined, argDismissed: boolean) => ({
+  const slashInputs = (draft: string, dismissed: boolean, argDismissed: boolean, tab: number) => ({
     value: draft,
+    tab: SLASH_MENU_ALL_TABS[tab]!.id,
     commandEntries,
     knownCommandTokens: sentToServer === undefined ? knownCommands : { has: (token: string) => !sentToServer(token) && knownCommands.has(token) },
     recency,
     ...(argSources !== undefined ? { argumentChoices: argSources } : {}),
     menuDismissed: dismissed,
-    slashCategory: category,
     slashArgDismissed: argDismissed
   });
   const painted = useMemo(
-    () => computeSlashMenus(slashInputs(value, menuDismissed, slashCategory, slashArgDismissed)),
-    [value, commandEntries, knownCommands, recency, argSources, menuDismissed, slashCategory, slashArgDismissed]
+    () => computeSlashMenus(slashInputs(value, menuDismissed, slashArgDismissed, menuTab)),
+    [value, menuTab, commandEntries, knownCommands, recency, argSources, menuDismissed, slashArgDismissed]
   );
   // The handler's copy: one recompute per keystroke at most, reused while the draft and flags are unchanged.
   const liveMenusCache = useRef<{ readonly key: readonly unknown[]; readonly menus: SlashMenus } | undefined>(undefined);
   const liveSlashMenus = (): SlashMenus => {
-    const key = [draftRef.current.value, liveMenuDismissed(), liveSlashCategory(), liveSlashArgDismissed(), commandEntries, knownCommands, recency, argSources];
+    const key = [draftRef.current.value, liveMenuDismissed(), liveSlashArgDismissed(), liveMenuTab(), commandEntries, knownCommands, recency, argSources];
     const cached = liveMenusCache.current;
     if (cached !== undefined && cached.key.length === key.length && cached.key.every((part, index) => part === key[index])) {
       return cached.menus;
     }
-    const menus = computeSlashMenus(slashInputs(key[0] as string, key[1] as boolean, key[2] as string | undefined, key[3] as boolean));
+    const menus = computeSlashMenus(slashInputs(key[0] as string, key[1] as boolean, key[2] as boolean, key[3] as number));
     liveMenusCache.current = { key, menus };
     return menus;
   };
   const {
-    rawMenuMatches,
-    slashCategories,
-    activeSlashCategory,
     menuMatches,
     slashNoMatchToken,
     slashNoMatchSuggestions,
     slashArg,
     slashArgMatches,
-    slashArgAll,
     slashOpen,
     slashArgOpen
   } = painted;
   const menuIndex = Math.min(menuSel, Math.max(0, menuMatches.length - 1));
   const slashNoMatchIndex = Math.min(slashNoMatchSel, Math.max(0, slashNoMatchSuggestions.length - 1));
   const slashArgIndex = Math.min(slashArgSel, Math.max(0, slashArgMatches.length - 1));
-  const slashArgContextEntry = slashArg !== undefined
-    ? activeSlashCommandHint(`${slashArg.command} `, commandEntries)
-    : undefined;
 
   // Mention dropdown: file paths from the cached directory listing plus active learned skills.
   // The key handler asks again for the live draft: Enter can come before the list for it is drawn.
-  const mentionMatchesFor = (active: typeof mention, dismissed: boolean, text: string, cursor: number, listing: typeof pathListing): readonly string[] => {
-    if (active === undefined || dismissed) { return []; }
-    const listed = listing !== undefined && active.completable && splitMentionPath(active.path).dir === listing.dir
+  const folderRowsFor = (active: NonNullable<typeof mention>, listing: typeof pathListing): readonly string[] =>
+    completeMentionPathEntries(active, listing !== undefined && active.completable && splitMentionPath(active.path).dir === listing.dir
       ? listing.entries
-      : [];
-    return [...new Set([
-      ...completeMentionPathEntries(active, listed)[0],
-      ...completeSkillMentions(text.slice(0, cursor), skillMentionNames)[0]
-    ])];
+      : [])[0];
+  const mentionMatchesFor = (active: typeof mention, dismissed: boolean, text: string, cursor: number, listing: typeof pathListing): MentionRows => {
+    if (active === undefined || dismissed) { return []; }
+    // At the next letter the rows found before stay, as far as they still fit, until the new ones are there.
+    const asked = findPaths === undefined ? undefined : searchedPath(active);
+    const foundPaths = liveFoundPaths();
+    const found = asked === undefined || foundPaths === undefined ? []
+      : foundPaths.asked === asked ? foundPaths.entries
+      : matchPaths!(foundPaths.entries.map((entry) => ({ ...entry, path: entry.name })), asked, foundPaths.entries.length);
+    return mentionRows(active, listing, found, completeSkillMentions(text.slice(0, cursor), skillMentionNames)[0]);
   };
   /** Is the folder of this `@path` still to be read? */
   const mentionUnreadIn = (active: typeof mention): boolean =>
     listPathEntries !== undefined && active?.completable === true && splitMentionPath(active.path).dir !== livePathListing()?.dir;
   const mentionMatches = mentionMatchesFor(mention, mentionDismissed, value, curCursor, pathListing);
-  const mentionIndex = Math.min(mentionSel, Math.max(0, mentionMatches.length - 1));
+  const mentionIndex = markedMention(mention?.token, mentionMatches, mentionSel);
 
   // A single discriminated menu mode keeps the one `useInput` owner from double-handling keys. Precedence:
   // slash COMMAND menu (typing `/cmd`, no space) → slash ARGUMENT menu (`/cmd <value>`, after the space) →
   // `@` mention menu → none. These are naturally near-exclusive (command menu needs no space; arg needs one;
   // mention needs no leading `/`), but the explicit ordering guarantees exactly one owner.
   const mentionOpen = !slashOpen && !slashArgOpen && mentionMatches.length > 0;
+  /** Since when the `@` menu stands on the screen. */
+  const mentionShownAt = useRef<number | undefined>(undefined);
+  useEffect(() => { mentionShownAt.current = mentionOpen ? Date.now() : undefined; }, [mentionOpen]);
+  const foundNothing = !mentionOpen && !mentionDismissed && searched !== undefined && foundPaths?.asked === searched && foundPaths.complete
+    ? foundPaths.nothing : undefined;
+  const whyHere = mentionOpen ? whyInRows(mention, pathListing?.entries ?? [], foundPaths?.entries ?? []) : undefined;
   const startsSlash = value.startsWith("/");
   const slashHintEntry = startsSlash && !menuDismissed && !slashArgDismissed && !slashOpen && !slashArgOpen && !mentionOpen
     ? activeSlashCommandHint(value, commandEntries)
@@ -1531,16 +1717,14 @@ export const Composer = memo(function Composer({
       : undefined;
     // W1-13 — a big clipboard paste collapses to an atomic token, exactly like a terminal paste
     // (only when a ledger listener exists — otherwise the payload would have nowhere to live).
-    const collapsed = clipText !== undefined && onPasteCollapsed !== undefined
-      ? collapsePaste(clipText, value)
-      : undefined;
-    const insert = collapsed !== undefined
-      ? collapsed.placeholder
-      : clipText !== undefined
-        ? clipText
-        : content.kind === "image" && attachmentsEnabled
-          ? `@${JSON.stringify(content.path)} `
-          : "";
+    const { text: pastedText, paste: collapsed }: Partial<PasteInsert> = clipText === undefined
+      ? {}
+      : onPasteCollapsed !== undefined ? pasteInsert(clipText, value, knownCommands.has) : { text: clipText };
+    const insert = pastedText !== undefined
+      ? pastedText
+      : content.kind === "image" && attachmentsEnabled
+        ? `@${JSON.stringify(content.path)} `
+        : "";
     if (insert.length === 0) {
       // Say so: a ⌃V that silently does nothing reads as a broken key.
       setFooterNotice(content.kind === "image"
@@ -1552,6 +1736,7 @@ export const Composer = memo(function Composer({
     emitChange(next);
     setCursor(curCursor + insert.length);
     if (collapsed !== undefined) { onPasteCollapsed?.(collapsed); }
+    if (clipText !== undefined) { onPasted?.(clipText, curCursor === 0); }
   };
 
   /** An Enter that came before the folder of the draft's `@path` was read, with the draft it was pressed on. */
@@ -1575,7 +1760,7 @@ export const Composer = memo(function Composer({
     if (enter === undefined || mention === undefined) { return; }
     const matches = mentionMatchesFor(mention, false, value, cursor, livePathListing());
     if (mentionEnterWaits(mention.token, matches, earlyWalk.current)) {
-      setFooterNotice(`${mention.token}: enter picks from the list, esc then enter sends it as typed`);
+      setFooterNotice(`${mention.token}: Enter takes the marked file · Esc, then Enter sends it as you wrote it`);
       return;
     }
     handleChunk(enter.input, enter.key, false, true);
@@ -1583,6 +1768,7 @@ export const Composer = memo(function Composer({
 
   /** `asTyped`: this Enter sends the draft as it stands, whatever the `@` list has for it. */
   const handleChunk = (input: string, key: InputKey, forcePaste = false, asTyped = false): void => {
+    if (isAside && !forcePaste && (key.upArrow || key.downArrow || key.return || key.escape)) { return; }
     if (earlyEnter.current !== undefined) {
       const behind = keyBehindEnter(input, key, forcePaste || isPrintable(input), vimEnabled && liveVim().mode === "insert");
       const enter = behind === "wait" ? undefined : takeEarlyEnter();
@@ -1604,31 +1790,43 @@ export const Composer = memo(function Composer({
         ? { ...key, return: true }
         : key;
     const vim = liveVim();
+    if (onMessageDraftReplaced !== undefined && messageDraft !== undefined && value === messageDraft && (forcePaste || !(vimEnabled && vim.mode === "normal"))) {
+      const isTyped = !key.ctrl && !key.meta && !key.escape && !key.return && !key.tab && isPrintable(input);
+      if ((forcePaste && input.length > 0) || (isTyped && !/^[\s/]/u.test(input))) {
+        onMessageDraftReplaced();
+        emitChange("");
+        setCursor(0);
+        handleChunk(input, key, forcePaste, asTyped);
+        return;
+      }
+      if ((newlinePressed || submitPressed || key.return) && Date.now() - returnedAt.current < RETURNED_ENTER_MS) {
+        setFooterNotice("Your message came back just now. Enter once more sends it.");
+        return;
+      }
+      // A blank goes on with the message, and so does a key that changes it.
+      if (isTyped ? /^\s/u.test(input) : !submitPressed && !key.return && !key.escape && !key.downArrow && !key.tab) onMessageDraftEdited?.();
+    }
     // A collapsed paste is inspectable in place: Ctrl-L expands the token under the cursor, and
     // Ctrl-Shift-L collapses an unchanged payload back to its token. The ledger remains intact, so
     // submit still carries the complete paste after either form.
-    if (key.ctrl && !key.meta && input.toLowerCase() === "l" && pasteLedger !== undefined) {
+    if (key.ctrl && !key.meta && input.toLowerCase() === "l" && (pasteLedger !== undefined || onDrawAgain !== undefined)) {
+      const pastes = pasteLedger?.() ?? [];
       const edit = key.shift
-        ? collapsePasteAtCursor(value, curCursor, pasteLedger())
-        : expandPasteAtCursor(value, curCursor, pasteLedger());
+        ? collapsePasteAtCursor(value, curCursor, pastes)
+        : expandPasteAtCursor(value, curCursor, pastes) ?? collapsePasteAtCursor(value, curCursor, pastes);
       if (edit !== undefined) {
         if (edit.paste !== undefined) { onPasteCollapsed?.(edit.paste); }
         emitChange(edit.text);
         setCursor(edit.cursor);
-        setFooterNotice(key.shift
-          ? "paste collapsed — Enter still sends it in full"
-          : "paste expanded — edit it, then Ctrl-Shift-L collapses it again");
+        setFooterNotice(edit.paste === undefined ? "Enter sends all of it · Ctrl+L folds it again" : "It goes out in full · Ctrl+L opens it");
+      } else if (key.shift) {
+        setFooterNotice("There is no pasted text here to fold");
       } else {
-        setFooterNotice(key.shift
-          ? "Ctrl-Shift-L collapses an unchanged expanded paste"
-          : "Ctrl-L expands a paste token under the cursor");
+        onDrawAgain?.(); // as in a shell: another program has written over the screen
       }
       return;
     }
     const {
-      rawMenuMatches,
-      slashCategories,
-      defaultSlashCategory,
       menuMatches,
       slashNoMatchToken,
       slashNoMatchSuggestions,
@@ -1647,7 +1845,7 @@ export const Composer = memo(function Composer({
     // Selections clamp against the live list — a held ↓ must step once per press.
     const menuIndex = Math.min(liveMenuSel(), Math.max(0, menuMatches.length - 1));
     const slashArgIndex = Math.min(liveSlashArgSel(), Math.max(0, slashArgMatches.length - 1));
-    const mentionIndex = Math.min(liveMentionSel(), Math.max(0, mentionMatches.length - 1));
+    const mentionIndex = markedMention(mention?.token, mentionMatches, liveMentionSel());
     const slashNoMatchIndex = Math.min(liveSlashNoMatchSel(), Math.max(0, slashNoMatchSuggestions.length - 1));
     const historySearch = liveHistorySearch();
     // I7 — reverse history search owns ALL keys while active (opened with Ctrl-R below). Accepting
@@ -1739,22 +1937,11 @@ export const Composer = memo(function Composer({
     // When a dropdown is open it owns navigation/apply/dismiss keys; everything else falls through to
     // normal editing. One useInput owner — no competing key handlers.
     if (slashOpen) {
-      // ←/→ browse the group tabs only on a bare "/": once a query is typed they move the cursor in it,
-      // as they do everywhere else in the composer.
-      if ((key.leftArrow || key.rightArrow) && slashCategories.length > 1 && value.trim() === "/") {
-        // Live category too: two ←/→ inside one commit window must step two tabs, not one.
-        const chosen = liveSlashCategory();
-        const liveCategory = chosen !== undefined && slashCategories.includes(chosen) ? chosen : defaultSlashCategory;
-        const currentCategory = liveCategory ?? (menuMatches[menuIndex] !== undefined ? slashMenuEntryTabId(menuMatches[menuIndex], rawMenuMatches) : undefined);
-        const nextCategory = slashMenuNextCategory(rawMenuMatches, currentCategory, key.rightArrow ? 1 : -1);
-        if (nextCategory !== undefined) {
-          setSlashCategory(nextCategory);
-          setMenuSel(0);
-          // A tab switch lands on the group's first row without choosing it: Enter fills a browse row
-          // there (never the typed text, OMEGA-QA-041) and runs one only after ↑/↓ chose it.
-          setMenuNavigated(false);
-          return;
-        }
+      if (value === "/" && (key.leftArrow || key.rightArrow) && !key.ctrl && !key.meta && !key.shift) {
+        const tabs = SLASH_MENU_ALL_TABS.length;
+        setMenuTab((liveMenuTab() + (key.rightArrow ? 1 : tabs - 1)) % tabs);
+        setMenuSel(0);
+        return;
       }
       // A digit that continues a real command name (`/m1…`) is typing, not a 1-9 quick-pick.
       const digitIsTyping = /^\d$/.test(input) && [...knownCommandTokens].some((token) => token.startsWith(`${value.toLowerCase()}${input}`));
@@ -1763,7 +1950,9 @@ export const Composer = memo(function Composer({
       if (action.kind === "dismiss") {
         // F2 — a menu the bare `/` opened is closed by taking the `/` back. Leaving it behind made
         // the next message (`fix the bug`) arrive as `/fix the bug` and die as "Unknown command".
-        if (value.trim() === "/") {
+        // So does the beginning of a name (`/mo`): the next command would be typed behind it.
+        const begun = value.trim().toLowerCase();
+        if (/^\/\S*$/u.test(begun) && !knownCommandTokens.has(begun)) {
           emitChange("");
           setCursor(0);
         } else {
@@ -1804,7 +1993,6 @@ export const Composer = memo(function Composer({
           });
           setMenuSel(0);
           setMenuNavigated(false);
-          setSlashCategory(undefined);
           if (outcome.kind === "run") {
             emitChange("");
             setCursor(0);
@@ -1822,9 +2010,19 @@ export const Composer = memo(function Composer({
       // (↑/↓ then Enter, or a digit) submits the full command — the one-keystroke forms flow. An
       // un-navigated Enter runs what was typed and Tab fills without sending; see `resolveSlashArgEnter`.
       const digits = slashArgDigitsPick(slashArgChoices(slashArg.command, argSources));
-      const action = slashMenuAction(input, menuKey, slashArgIndex, slashArgMatches.length, { digits });
+      const action = slashMenuAction(input, menuKey, markedArg(slashArg, slashArgMatches, slashArgIndex), slashArgMatches.length, { digits });
       if (action.kind === "move") { setSlashArgSel(action.index); setSlashArgNavigated(true); return; }
-      if (action.kind === "dismiss") { setSlashArgDismissed(true); onEscapeConsumed?.(); return; }
+      if (action.kind === "dismiss") {
+        // Left behind, it began the next command: `/mode full-access/mode plan`.
+        if (value === slashArgFilled.current) {
+          emitChange("");
+          setCursor(0);
+        }
+        slashArgFilled.current = undefined;
+        setSlashArgDismissed(true);
+        onEscapeConsumed?.();
+        return;
+      }
       if (action.kind === "apply") {
         const picked = slashArgMatches[action.index];
         if (picked !== undefined) {
@@ -1840,6 +2038,7 @@ export const Composer = memo(function Composer({
           });
           setSlashArgSel(0);
           setSlashArgNavigated(false);
+          slashArgFilled.current = outcome.kind === "fill" && menuKey.return === true ? outcome.text : undefined;
           if (outcome.kind === "run") {
             emitChange("");
             setCursor(0);
@@ -1856,7 +2055,7 @@ export const Composer = memo(function Composer({
       const action = mentionMenuAction(input, menuKey, mentionIndex, mentionUnread ? 1 : mentionMatches.length);
       if (mentionUnread && action.kind === "apply") {
         if (menuKey.return !== true) {
-          setFooterNotice("the folder was still being read — press tab again");
+          setFooterNotice("The folder is still being read. Press Tab again.");
         } else {
           earlyEnter.current = { value, cursor: curCursor, input, key };
         }
@@ -1864,7 +2063,14 @@ export const Composer = memo(function Composer({
       }
       if (mentionUnread && action.kind === "move" && earlyEnter.current === undefined) { earlyWalk.current = true; }
       const picked = action.kind === "apply" ? mentionMatches[action.index] : undefined;
-      if (action.kind === "move") { setMentionSel(action.index); return; }
+      // "ask @john" and Enter: the search finds johnson.ts while the key goes down, and nobody can have meant a row that has
+      // stood for so short a time. Tab still takes it.
+      if (picked !== undefined && menuKey.return === true && liveMentionSel() === 0 && !folderRowsFor(mention, livePathListing()).includes(picked)
+        && (mentionIndex < 0 || Date.now() - (mentionShownAt.current ?? Infinity) < QUESTION_NEW_MS)) {
+        handleChunk(input, key, false, true);
+        return;
+      }
+      if (action.kind === "move") { setMentionSel(action.index + 1); return; }
       if (action.kind === "dismiss") {
         // F2 — a lone `@` opened this list; Esc takes the `@` back rather than leaving it to be sent.
         if (mention.token === "@") {
@@ -1885,10 +2091,10 @@ export const Composer = memo(function Composer({
           // Replace the active `@token` (mid-string safe). A directory keeps the menu open so the next
           // listing drills in; a file gets a trailing space that terminates the mention and closes the menu.
           const mentionStart = curCursor - mention.token.length;
-          const insert = picked.endsWith("/") ? picked : `${picked} `;
+          const insert = mentionInMessage(picked);
           emitChange(value.slice(0, mentionStart) + insert + value.slice(curCursor));
           setCursor(mentionStart + insert.length);
-          setMentionSel(0);
+          setMentionSel(picked.endsWith("/") && liveMentionSel() > 0 ? 1 : 0); // who goes into a folder with the arrows is choosing
         }
         return;
       }
@@ -1909,7 +2115,7 @@ export const Composer = memo(function Composer({
         onEscapeConsumed?.();
         return;
       }
-      const action = slashMenuAction(input, menuKey, slashNoMatchIndex, slashNoMatchSuggestions.length);
+      const action = slashMenuAction(input, menuKey, liveSlashNoMatchNavigated() ? slashNoMatchIndex : -1, slashNoMatchSuggestions.length);
       if (action.kind === "move") {
         setSlashNoMatchSel(action.index);
         setSlashNoMatchNavigated(true);
@@ -1934,7 +2140,6 @@ export const Composer = memo(function Composer({
         setMenuSel(0);
         setSlashNoMatchSel(0);
         setSlashNoMatchNavigated(false);
-        setSlashCategory(undefined);
         if (outcome.kind === "run") {
           if (outcome.text.length === 0) {
             return;
@@ -2061,10 +2266,14 @@ export const Composer = memo(function Composer({
       // "passthrough" (insert mode) → the standard composer path below.
     }
 
+    if (onBelow !== undefined && key.downArrow && !key.ctrl && !key.meta && !key.shift && historyIndex <= 0 && cursorOneRowDown(value, curCursor, rowWidthRef.current) === undefined) {
+      onBelow();
+      return;
+    }
     // W5-01 — the parked draft rides in the ref for the same reason the draft itself does: two keys
     // inside one commit window (↑ then ↓ from a fast hand) must see what the first one parked, not
     // what React last painted.
-    const parkedDraft = draftRef.current.draft;
+    const parkedDraft = draftRef.current.draft; const waited = key.upArrow && !key.ctrl && !key.meta && !key.shift && value === "" && historyIndex === 0 ? takeWaiting?.() : undefined; if (waited !== undefined) { emitChange(waited); setCursor(waited.length); return; }
     const result = applyComposerKey(
       {
         value,
@@ -2074,15 +2283,20 @@ export const Composer = memo(function Composer({
       },
       input,
       key,
-      history,
+      up.lines,
       commands,
       {
         collapsePastes: onPasteCollapsed !== undefined,
+        isCommand: knownCommands.has,
         forcePaste,
         newlineBinding,
-        submitBinding
+        submitBinding,
+        rowWidth: rowWidthRef.current
       }
     );
+    const pasted = key.ctrl || key.meta ? undefined : forcePaste ? input : pasteChunkText(input);
+    if (pasted !== undefined) { onPasted?.(pasted, curCursor === 0); }
+    else if (!key.ctrl && !key.meta && input.length >= TYPED_AT_ONCE) { onPasted?.(input, false); }
     // W1-13 — a collapsed paste's payload goes to App's ledger BEFORE any state lands, so the
     // token in the draft is never without its payload.
     if (result.collapsedPaste !== undefined) {
@@ -2097,7 +2311,7 @@ export const Composer = memo(function Composer({
     if (result.historyIndex !== historyIndex) {
       if (historyIndex === 0) { parkedPastes.current = livePastes(); }
       if (result.historyIndex > 0) {
-        onPastesRestored?.(historyPastes?.(history.length - result.historyIndex) ?? []);
+        onPastesRestored?.(historyPastes?.(up.places[up.lines.length - result.historyIndex] ?? -1) ?? []);
       } else if (key.downArrow) {
         onPastesRestored?.(parkedPastes.current);
       }
@@ -2124,9 +2338,9 @@ export const Composer = memo(function Composer({
         if (liveMentionDismissed()) { setMentionDismissed(false); }
       }
       setMenuSel(0);
+      setMenuTab(0);
       setMenuNavigated(false);
       setSlashNoMatchSel(0);
-      setSlashCategory(undefined);
       setSlashArgSel(0); setSlashArgNavigated(false); // a new value query starts un-navigated, like the menu
       setMentionSel(0);
     }
@@ -2181,6 +2395,7 @@ export const Composer = memo(function Composer({
         handleTyped(input, key);
       } else if (event.kind === "paste") {
         handleChunk(event.text, PLAIN_KEY, true);
+        if (event.unmarked === true && !pasteRecoveryActive()) onLinesKept?.();
       } else if (event.kind === "text") {
         handleTyped(event.text, PLAIN_KEY);
       } else if (event.kind === "newline") {
@@ -2234,6 +2449,7 @@ export const Composer = memo(function Composer({
       clearTimeout(flushTimer.current);
       flushTimer.current = undefined;
     }
+    adoptWhatWasWritten();
     // Never on an Esc: App may already have armed the clear for THIS keypress, and a menu that is about
     // to use the key has not said so yet. A repeated Esc re-arms the clear in App anyway.
     if (!key.escape && settleDueEscape?.() === true) {
@@ -2264,8 +2480,16 @@ export const Composer = memo(function Composer({
       applyEvents([{ kind: "newline" }], "", NEWLINE_KEY);
       return;
     }
-    const events = decoder.current.push(input);
-    applyEvents(pasteRecoveryActive() ? keepPasteTailInDraft(events, input) : events, input, key);
+    const isWriting = draftRef.current.value.length > 0 && !decoder.current.isPasting();
+    let events = decoder.current.push(input);
+    if (pasteRecoveryActive()) {
+      events = keepPasteTailInDraft(events, input);
+    } else if (isWriting && /[^\r]\n$/u.test(input)) {
+      // On a slow connection ⌃J arrives in one read with the letters before it. It is still ⌃J. Only a whole line into
+      // an empty draft is sent: a program that drives the chat writes it like that.
+      events = events.map((event) => (event.kind === "submit" ? { kind: "newline" } : event));
+    }
+    applyEvents(events, input, key);
     // A terminal that opens a paste and never closes it must not swallow the user's typing forever:
     // arm a short timer that flushes whatever was buffered as a paste.
     if (decoder.current.isPasting()) {
@@ -2279,33 +2503,35 @@ export const Composer = memo(function Composer({
     }
   };
   useInput((input, key) => {
-    // Typing and Backspace read as one chunk (`fixx`, Backspace, Enter on a slow link) are the keys they
-    // were typed as.
-    const steps = decoder.current.isPasting() || pasteRecoveryActive() ? undefined : typedErasures(input);
-    if (steps === undefined) {
+    // Typing and Backspace or Ctrl-U read as one chunk (`fixx`, Backspace, Enter on a slow link) are the keys
+    // they were typed as.
+    const typed = decoder.current.isPasting() || pasteRecoveryActive() ? undefined : typedKeys(input);
+    if (typed === undefined) {
       onKey(input, key);
       return;
     }
-    for (const step of steps) {
-      if (step.kind === "text") { onKey(step.text, PLAIN_KEY); }
-      else if (step.kind === "erase") { onKey("", ERASE_KEY); }
-      else { onKey("\r", RETURN_KEY); }
-    }
+    for (const step of typed) { onKey(step.input, step.key); }
   });
 
   useEffect(() => {
     if (sendWaitingEnter === undefined) { return; }
     sendWaitingEnter.current = (input, key) => {
       if (key.eventType === "release" || decoder.current.isPasting()) { return; }
+      adoptWhatWasWritten();
       const enter = earlyEnter.current !== undefined && keyBehindEnter(input, key, false) === "send" ? takeEarlyEnter() : undefined;
       if (enter !== undefined) { handleChunk(enter.input, enter.key, false, true); }
     };
     return () => { sendWaitingEnter.current = undefined; };
   });
 
-  const cursorGlyph = cursorOn ? CURSOR_GLYPH : " ";
-  const blockColor = busy ? theme.muted : theme.accent;
+  // One cursor: where the terminal shows its own, its cell stays empty here.
+  const drawsCursor = !hardwareCursor;
+  const cursorGlyph = cursorOn && drawsCursor ? CURSOR_GLYPH : " ";
+  const inBox = (tone: Tone): string => toneColour(theme, tone, "surface");
+  const blockColor = inBox("accent");
   const empty = value.length === 0;
+  // A message that came back stands there like marked text, because the first letter takes its place.
+  const isMarkedWhole = isReturned || (isMessageBack && !empty && value === messageDraft && !(vimEnabled && vim.mode === "normal"));
   // W1-13 — paste tokens tint accent so `[pasted 300 lines — sent in full]` reads as ONE atomic
   // object, not typed text. (A token split across soft-wrapped visual lines loses the tint on the
   // partial halves — the pattern no longer matches — which is cosmetic only.)
@@ -2314,8 +2540,16 @@ export const Composer = memo(function Composer({
   // (chalk level 0) or the cell has zero display width (e.g. U+200B), fall back to prefixing
   // `CURSOR_GLYPH` on blink-on only so the cursor stays visible without a phantom space on blink-off.
   const renderLineRun = (run: ComposerLineRun, i: number) => {
-    const textColor = run.isToken ? theme.accent : theme.text;
-    if (!run.isCursor || !cursorOn) {
+    const { raised } = rolesOf(theme);
+    if (run.isToken) {
+      return <Text key={i} bold inverse={run.isCursor && cursorOn && drawsCursor} color={toneColour(theme, "bright", "raised")} {...(raised === undefined ? {} : { backgroundColor: raised })}>{pieceWords(run.text, raised !== undefined)}</Text>;
+    }
+    const { plate } = rolesOf(theme);
+    if (isMarkedWhole && (!run.isCursor || !cursorOn || !drawsCursor)) {
+      return <Text key={i} bold inverse={plate === undefined} color={toneColour(theme, "plateInk", "plate")} {...(plate === undefined ? {} : { backgroundColor: plate })}>{run.text}</Text>;
+    }
+    const textColor = inBox("bright");
+    if (!run.isCursor || !cursorOn || !drawsCursor) {
       return <Text key={i} color={textColor}>{run.text}</Text>;
     }
     if (INK_INVERSE_SUPPORTED && stringWidth(run.text) > 0) {
@@ -2328,68 +2562,84 @@ export const Composer = memo(function Composer({
       </Fragment>
     );
   };
-  // S10 — visual lines (post-wrap, with the cursor mapped onto its line). Text width = box width − border(2) −
+  // S10 — visual lines (post-wrap, with the cursor mapped onto its line). Text width = the words of a surface − one cell for the cursor behind the
   // Clamp to live TTY width so Ink's synchronous resize repaint never paints a stale wide box into a narrower terminal.
   const { stdout } = useStdout();
   const effectiveColumns = columns !== undefined && stdout?.isTTY && (stdout.columns ?? 0) > 0
     ? Math.min(columns, stdout.columns)
     : columns;
-  // paddingX(2) − prefix(2); `0` when no `columns` → no soft-wrap (one visual line per logical line, as before).
-  const textWidth = effectiveColumns !== undefined ? Math.max(8, effectiveColumns - 6) : 0;
-  const fullLiveWidth = effectiveColumns !== undefined && stdout?.isTTY === true && stdout.columns === effectiveColumns;
-  const boxWidthProp = fullLiveWidth ? { width: "100%" as const } : effectiveColumns !== undefined ? { width: effectiveColumns } : {};
-  const visualLines = useMemo(() => composerVisualLines(value, curCursor, textWidth), [value, curCursor, textWidth]);
-  // The hardware cursor sits on the row that holds the caret: the prompt, then the text before it.
+  // last letter; `0` when no `columns` → no soft-wrap (one visual line per logical line, as before).
+  const page = effectiveColumns === undefined ? undefined : Math.max(1, Math.floor(effectiveColumns));
+  const textWidth = page !== undefined ? Math.max(8, roomToWrite(theme, page) - 1) : 0;
+  rowWidthRef.current = textWidth > 0 ? textWidth : Infinity;
+  const hidden = useMemo(() => keysHidden(value, curCursor), [value, curCursor]);
+  const visualLines = useMemo(() => composerVisualLines(draftOnScreen(hidden?.text ?? value), hidden?.cursor ?? curCursor, textWidth), [value, hidden, curCursor, textWidth]);
+  // Behind the key where there is room for it, else in the row below the box.
+  const keyNoteFits = hidden?.isLast === true && textWidth > displayWidth(`${visualLines.at(-1)?.text ?? ""}   ${LOOKS_LIKE_A_KEY}`);
+  // The hardware cursor sits on the row that holds the caret, behind the text before it.
   const cursorRow = visualLines.findIndex((vline) => vline.cursorCol !== undefined);
   const cursorRowLine = cursorRow >= 0 ? visualLines[cursorRow] : undefined;
-  const cursorColumn = cursorRowLine === undefined
+  const shownRows = draftWindow(visualLines.length, cursorRow, stdout?.isTTY === true ? stdout.rows : undefined);
+  const cursorColumn = historySearch !== undefined
+    ? displayWidth(withHiddenKeys(historySearch.query))
+    : cursorRowLine === undefined
     ? 0
-    : displayWidth(cursorRow === 0 ? `${PROMPT_GLYPH} ` : CONTINUATION_INDENT)
-      + displayWidth(cursorRowLine.text.slice(0, cursorRowLine.cursorCol ?? 0));
-  // One height for the slash cards of a `/` line still being picked — the command menu, the value list and
-  // the did-you-mean card — so the composer never jumps as the matches narrow, a value list opens, or a typo
-  // turns the menu into the did-you-mean card. The arguments card of a chosen command keeps its own height:
-  // free-form arguments can run to several lines, and a held box would be mostly blank.
-  const slashPanelRows = Math.min(SLASH_PANEL_ROWS, slashMenuRowBudget(stdout?.rows));
-  const bareSlash = value.trim() === "/";
+    : displayWidth(cursorRowLine.text.slice(0, cursorRowLine.cursorCol ?? 0));
   const pickedCommand = slashOpen ? menuMatches[menuIndex] : undefined;
-  const pickedValue = slashArgOpen ? slashArgMatches[slashArgIndex] : undefined;
   const argDigits = slashArg !== undefined && slashArgDigitsPick(slashArgChoices(slashArg.command, argSources));
-  const enterHint = pickedCommand !== undefined
-    ? describeSlashMenuEnter({
-        typed: value,
-        picked: pickedCommand,
-        navigated: liveMenuNavigated(),
-        knownTokens: knownCommands,
-        wantsArgument: slashCommandWantsArgument(pickedCommand)
-      })
-    : pickedValue !== undefined && slashArg !== undefined
-      ? describeSlashArgEnter({
-          command: slashArg.command,
-          partial: slashArg.partial,
-          picked: pickedValue.value,
-          navigated: liveSlashArgNavigated(),
-          ...(pickedValue.takesMore === true ? { pickedTakesMore: true } : {}),
-          ...(pickedValue.fillFirst === true ? { pickedFillFirst: true } : {}),
-          ...(argumentChoices?.(slashArg.command) !== undefined ? { openSet: true } : {})
-        })
-      : "⏎ run";
-  // The card's footer names Enter with the same verb as the hint line, so the two never disagree.
-  const enterVerb = enterHint.startsWith("⏎ run") ? "run" : enterHint.startsWith("⏎ add arguments") ? "add args" : "fill";
+  // A line is marked only where Enter takes it: a list of values that nobody has moved in runs what is typed.
+  const menuMark = pickedCommand === undefined || slashMenuEnterTakes({
+    typed: value,
+    picked: pickedCommand,
+    navigated: liveMenuNavigated(),
+    knownTokens: knownCommands,
+    wantsArgument: slashCommandWantsArgument(pickedCommand)
+  }) ? menuIndex : -1;
+
+  // Between the list and the box: below the box it would push the box up when a menu opens.
+  const argMark = slashArg === undefined ? -1 : markedArg(slashArg, slashArgMatches, slashArgIndex);
+  const isMarked = slashOpen ? menuMark >= 0 : slashArgOpen ? argMark >= 0 : mentionOpen ? mentionIndex >= 0 : liveSlashNoMatchNavigated();
+  const listShown = slashOpen || slashArgOpen || mentionOpen
+    || ((messageDraft === undefined || value !== messageDraft) && (slashHintEntry !== undefined || slashNoMatchToken !== undefined));
+  const menuHint = !listShown ? undefined : isMarked ? CHOICE_HINT : SEND_HINT;
+  const hasTabs = slashOpen && value === "/";
+  const listHint = menuHint === undefined || !hasTabs ? menuHint : `${GROUPS_HINT} · ${menuHint.replace(" · Esc", ` · ${SEARCH_HINT} · Esc`)}`;
+
+  const pasteHere = placeholderSpanBefore(value, curCursor) ?? placeholderSpanAfter(value, curCursor);
+  const hasPaste = pasteLedger !== undefined && pastePlaceholderSpans(value).length > 0;
+  const pasteNote = !hasPaste ? undefined : pasteHere === undefined ? "The pasted text goes out in full" : "It goes out in full · Ctrl+L: look into it";
+  const hint = said !== undefined
+    ? said
+    : historySearch !== undefined
+    ? undefined // the list above says the keys
+    : footerNotice !== undefined
+      ? footerNotice
+    : hidden?.hasKey === true && !keyNoteFits
+      ? LOOKS_LIKE_A_KEY
+    : menuHint !== undefined
+      ? undefined
+    : foundNothing !== undefined
+      ? nameOnScreen(foundNothing.find((one) => page === undefined || cellWidth(one) <= insideMargins(page) - 6) ?? foundNothing.at(-1)!)
+    : messageDraft !== undefined && value === messageDraft
+        ? messageDraftNote ?? `${value.trim().split(/\s+/)[0] ?? value} is not a command · Enter sends it as a message`
+        : answeringQuestion
+          ? slashQuestionHint()
+        : inputCostPreview !== undefined
+        ? formatInputCostPreview(inputCostPreview)
+        : empty ? note?.empty : [note?.written, pasteNote].filter(Boolean).join(" · ");
 
   return (
-    <Box flexDirection="column">
-      {hardwareCursor && cursorRowLine !== undefined ? <HardwareCursor anchor={cursorRowRef} column={cursorColumn} shownRef={cursorInInputRef} /> : null}
-      {slashOpen ? (
+    <Box flexDirection="column" marginTop={1}>
+      {hardwareCursor && !isAside && cursorRowLine !== undefined ? <HardwareCursor anchor={wordsRef} column={cursorColumn} row={historySearch !== undefined ? 0 : cursorRow - shownRows.start + (shownRows.start > 0 ? 1 : 0)} shownRef={cursorInInputRef} /> : null}
+      {historySearch !== undefined ? (
+        <HistoryMenu theme={theme} history={history} search={historySearch} {...(effectiveColumns !== undefined ? { columns: effectiveColumns } : {})} />
+      ) : slashOpen ? (
         <SlashMenu
           theme={theme}
           entries={menuMatches}
-          selected={menuIndex}
-          tabEntries={rawMenuMatches}
-          lockedRows={slashPanelRows}
-          groupKeys={bareSlash}
-          enterVerb={enterVerb}
-          {...(activeSlashCategory !== undefined ? { activeCategory: activeSlashCategory } : {})}
+          {...(hasTabs ? { title: SLASH_MENU_ALL_TABS.map(({ label }, at) => ({ label, isChosen: at === menuTab })) } : {})}
+          selected={menuMark}
+          hint={listHint}
           {...(effectiveColumns !== undefined ? { columns: effectiveColumns } : {})}
         />
       ) : slashArgOpen ? (
@@ -2398,27 +2648,32 @@ export const Composer = memo(function Composer({
           entries={slashArgMatches.map((c) => ({
             name: c.value,
             summary: c.summary,
+            ...(slashArg !== undefined && c.value === argumentNow?.(slashArg.command) ? { right: "now" } : {}),
             matchPositions: c.matchPositions,
             ...(argDigits ? {} : { digitsOff: true })
           }))}
-          selected={slashArgIndex}
+          selected={argMark}
           surface="value"
-          lockedRows={slashPanelRows}
-          {...(slashArgContextEntry !== undefined ? { contextEntry: slashArgContextEntry, contextLabel: "choose" } : {})}
+          {...(slashArg === undefined ? {} : { title: slashArg.command })}
+          hint={listHint}
           {...(effectiveColumns !== undefined ? { columns: effectiveColumns } : {})}
         />
       ) : mentionOpen ? (
         <SlashMenu
           theme={theme}
-          entries={mentionMatches.map((c) => ({ name: c, summary: c.endsWith("/") ? "dir" : "" }))}
+          entries={mentionMatches.map((c) => ({ name: nameOnScreen(c), summary: whyHere?.get(c) ?? "" }))}
+          {...(foundPaths?.isCut === true && foundPaths.asked === searched ? { title: `Files · more than ${foundPaths.entries.length.toLocaleString("en-US")} fit` } : {})}
+          typed={mention === undefined ? "" : regExpReplace(mention.token, /^@"?/u, "")}
           selected={mentionIndex}
           surface="file"
+          hint={listHint}
           {...(effectiveColumns !== undefined ? { columns: effectiveColumns } : {})}
         />
       ) : slashHintEntry !== undefined ? (
         <SlashCommandHint
           theme={theme}
           entry={slashHintEntry}
+          hint={listHint}
           {...(effectiveColumns !== undefined ? { columns: effectiveColumns } : {})}
         />
       ) : slashNoMatchToken !== undefined ? (
@@ -2426,88 +2681,60 @@ export const Composer = memo(function Composer({
           theme={theme}
           token={slashNoMatchToken}
           suggestions={slashNoMatchSuggestions}
-          selected={slashNoMatchIndex}
-          lockedRows={slashPanelRows}
+          selected={liveSlashNoMatchNavigated() ? slashNoMatchIndex : -1}
+          hint={listHint}
           {...(effectiveColumns !== undefined ? { columns: effectiveColumns } : {})}
         />
       ) : null}
-      <Box
-        borderStyle="round"
-        borderColor={busy ? theme.dim : theme.accent}
-        paddingX={1}
-        flexDirection="column"
-        {...boxWidthProp}
+      <WriteBox
+        theme={theme}
+        columns={page}
+        isLow={isLowWindow(rows)}
+        {...(kept === undefined ? {} : { kept })}
+        note={hint}
+        lastCells={shownRows.end < visualLines.length ? textWidth : displayWidth(empty ? placeholder : (visualLines.at(-1)?.text ?? "")) + 1 + (keyNoteFits ? displayWidth(LOOKS_LIKE_A_KEY) + 3 : 0)}
+        {...(said !== undefined && isSaidStrongly ? { noteTone: "waits" as const } : {})}
+        {...(vimEnabled ? { right: vimModeHint(vim) } : {})}
       >
-        {visualLines.map((vline, index) => {
+        <Box ref={wordsRef} flexDirection="column">
+        {historySearch !== undefined ? (
+          <Text wrap="truncate-start">
+            <Text color={inBox("bright")}>{withHiddenKeys(historySearch.query)}</Text>
+            {drawsCursor ? <Text color={blockColor}>{cursorGlyph}</Text> : " "}
+            {historySearch.query === "" ? <Text color={inBox("dim")}>{TYPE_TO_SEARCH}</Text> : null}
+          </Text>
+        ) : null}
+        {historySearch === undefined && shownRows.start > 0 ? <Text color={inBox("dim")}>{hiddenRowsText(shownRows.start, "above")}</Text> : null}
+        {historySearch !== undefined ? null : visualLines.slice(shownRows.start, shownRows.end).map((vline, at) => {
+          const index = shownRows.start + at;
           const isFirst = index === 0;
-          const prefix = isFirst ? `${PROMPT_GLYPH} ` : CONTINUATION_INDENT;
           if (empty && isFirst) {
             return (
-              <Box key={index} {...(index === cursorRow ? { ref: cursorRowRef } : {})}>
-                <Text color={theme.userPrefix}>{prefix}</Text>
-                <Text>
-                  <ComposerCaret color={blockColor} blinking={blinking} lastEditAtRef={lastEditAtRef} wakeRef={wakeCaretRef} />
-                  <Text color={theme.muted}>{placeholder}</Text>
+              <Box key={index}>
+                <Text wrap="truncate-end">
+                  {drawsCursor && !isAside ? <ComposerCaret color={blockColor} blinking={blinking} lastEditAtRef={lastEditAtRef} wakeRef={wakeCaretRef} /> : " "}
+                  <Text color={inBox("dim")}>{page === undefined ? placeholder : placeholderIn(placeholder, textWidth)}</Text>
                 </Text>
               </Box>
             );
           }
           const { runs, trailingCursor } = composerLineRuns(vline.text, vline.cursorCol);
           return (
-            <Box key={index} {...(index === cursorRow ? { ref: cursorRowRef } : {})}>
-              <Text color={theme.userPrefix}>{prefix}</Text>
+            <Box key={index}>
               <Text>
                 {runs.map(renderLineRun)}
                 {trailingCursor ? <Text color={blockColor}>{cursorGlyph}</Text> : null}
+                {keyNoteFits && index === visualLines.length - 1 ? <Text color={inBox("muted")}>{`${trailingCursor ? "" : " "}· ${LOOKS_LIKE_A_KEY}`}</Text> : null}
               </Text>
             </Box>
           );
         })}
-      </Box>
-      <Box {...(fullLiveWidth ? { width: "100%" as const } : effectiveColumns !== undefined ? { width: Math.max(1, Math.floor(effectiveColumns)) } : {})}>
-        {/* UI-G9: the hint is context-aware — dropdown nav while a menu is open, a "working · type to queue"
-            affordance while the agent is busy (so the busy state reads, not just the dimmed border), else the
-            full key legend.
-            WIDTH: the legend is the only line in this component that used to paint past `columns` — 72 cells
-            against a 70-column budget — so a caller that asked for a narrow frame did not get one. */}
-        <Text color={theme.muted} wrap="truncate-end">
-          {historySearch !== undefined
-            ? historySearchHint(history, historySearch)
-            : footerNotice !== undefined
-              ? footerNotice
-            : slashOpen || slashArgOpen || mentionOpen
-              // The ⏎ part names what Enter will do on the highlighted row (`⏎ run /model`,
-              // `⏎ add arguments to /background`, `⏎ run typed`) — the same rule the key applies.
-              ? slashOpen
-                ? `↑/↓ select${bareSlash && slashCategories.length > 1 ? " · ←/→ tabs" : ""} · ⇥ complete · ${enterHint} · esc dismiss`
-                : slashArgOpen
-                  ? `↑/↓ choose · ⇥ fill in · ${enterHint}${slashArgAll > slashArgMatches.length ? ` · ${slashArgMatches.length} of ${slashArgAll}` : ""} · esc dismiss`
-                  : "↑/↓ select · ⇥/⏎ insert path · esc dismiss"
-              : messageDraft !== undefined && value === messageDraft
-                ? messageDraftNote ?? `${value.trim().split(/\s+/)[0] ?? value} is not a command · ⏎ send this as a message · edit to change it`
-              : slashHintEntry !== undefined
-                ? `⏎ run command · keep typing args${attachmentsEnabled ? " · @ files" : ""} · esc dismiss`
-                : slashNoMatchToken !== undefined
-                  ? slashNoMatchSuggestions.length > 0
-                    ? "↑/↓ pick suggestion · ⇥/⏎ use · ⌫ edit · /commands search · esc dismiss"
-                    : "⌫ edit · /commands search · esc dismiss"
-                : vimEnabled
-                ? `${vimModeHint(vim)} · h j k l w b e 0 $ gg G · f/t · d c y · v · p/P · u/⌃R · i a A I o O · ⏎ send`
-                : answeringQuestion
-                  ? slashQuestionHint()
-                : busy
-                  // T6 — Enter while busy STEERS the running turn; ⇥ is what queues a follow-up.
-                  // OMEGA-QA-003 — the ⌃S half of this line is no longer a constant promise: while a
-                  // shell or slash command holds the HUD there is no model turn to steer, and the
-                  // shared policy says so here in the same words the key handler acts on.
-                  ? busyComposerHint({ busy, modelTurnSteerable: modelTurnSteerable !== false })
-                  // ⇧⏎ is NOT advertised: without a keyboard protocol most terminals send it as a plain
-                  // CR, which SENDS the half-written draft. ⌃J is a distinct byte everywhere.
-                  : inputCostPreview !== undefined
-                ? `${formatInputCostPreview(inputCostPreview)} · ⏎ send`
-                : `⏎ send · / commands${attachmentsEnabled ? " · @ files" : ""} · ⌃J/⌥⏎ newline · ↑/⌃R history · ⌃C stop`}
-        </Text>
-      </Box>
+        {historySearch === undefined && shownRows.end < visualLines.length ? <Text color={inBox("dim")}>{hiddenRowsText(visualLines.length - shownRows.end, "below")}</Text> : null}
+        </Box>
+      </WriteBox>
     </Box>
   );
 });
+
+/** From when on an Enter in a message that came back is meant for it (ms). */
+const RETURNED_ENTER_MS = 1_200;

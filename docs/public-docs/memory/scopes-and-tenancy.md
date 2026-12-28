@@ -832,7 +832,7 @@ In `omega chat`, `--user <id>` (alias `--user-id`) writes `remember` facts at us
 
 <details><summary>Source</summary>
 
-The scopes: `packages/memory/src/types.ts:231`. The id `put` requires per scope: `packages/memory/src/stores/memory.ts:10388-10415`. An agent run passes `userId` as `ownerId`, and its own id and session: `packages/core/src/contexts.ts:242-254`. Chat `--user`: `packages/cli/src/chat/memory-tools.ts:249-250` (the `remember` write), `packages/cli/src/chat/agent-runtime.ts:979` (the recall scopes), `packages/cli/src/chat/chat-user-id.ts:69-106` (the flag and its refusals).
+The scopes: `packages/memory/src/types.ts:231`. The id `put` requires per scope: `packages/memory/src/stores/memory.ts:10388-10415`. An agent run passes `userId` as `ownerId`, and its own id and session: `packages/core/src/contexts.ts:242-254`. Chat `--user`: `packages/cli/src/chat/memory-tools.ts:256-257` (the `remember` write), `packages/cli/src/chat/agent-runtime.ts:987` (the recall scopes), `packages/cli/src/chat/chat-user-id.ts:69-106` (the flag and its refusals).
 
 </details>
 
@@ -1067,7 +1067,7 @@ A spec without `tenancy` declares nothing, whether it was saved before the field
 
 <details><summary>Source</summary>
 
-The rule and its messages: `packages/core/src/harness-os/managed/task-tenancy.ts:45-86`, `packages/core/src/harness-os/managed/task-tenancy.ts:174-231`. The spec field and the submission field: `packages/core/src/harness-os/managed/types.ts:225-231`, `packages/core/src/harness-os/managed/types.ts:473-480`; `createManagedAgentSpec` keeps an absent tenancy absent: `packages/core/src/harness-os/managed/spec.ts:90-99`. The check at execution: `packages/core/src/harness-os/managed/agent-loop/executor.ts:1279-1319`.
+The rule and its messages: `packages/core/src/harness-os/managed/task-tenancy.ts:45-86`, `packages/core/src/harness-os/managed/task-tenancy.ts:174-231`. The spec field and the submission field: `packages/core/src/harness-os/managed/types.ts:225-231`, `packages/core/src/harness-os/managed/types.ts:473-480`; `createManagedAgentSpec` keeps an absent tenancy absent: `packages/core/src/harness-os/managed/spec.ts:90-99`. The check at execution: `packages/core/src/harness-os/managed/agent-loop/executor.ts:1288-1328`.
 
 </details>
 

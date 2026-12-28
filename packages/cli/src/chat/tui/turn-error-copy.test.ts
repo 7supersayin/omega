@@ -1,6 +1,9 @@
+import { atMoment } from "../asked-wait.js";
+import { textTooLongToShow } from "../approval-edit-preview.js";
+import { DecisionProjectionError } from "../decision-surface-projection.js";
 import { describe, expect, it } from "vitest";
 import { ModelRequestTooLargeError } from "@omega/core";
-import { formatTuiRenderCrash, formatTuiStartupException, formatTuiTurnError } from "./turn-error-copy.js";
+import { formatTuiRenderCrash, formatTuiStartupException, formatTuiToolNotRun, formatTuiTurnError, wayOutOnCard, whyToolDidNotRun } from "./turn-error-copy.js";
 
 const SECRET = "sk-ant-turn-copy-secret-424242";
 
@@ -94,19 +97,20 @@ describe("formatTuiTurnError", () => {
   });
 
   it("shows typed provider allowance evidence in the TUI error card", () => {
+    const resetAtMs = Date.now() + 120_000;
     const error = Object.assign(new Error("429 Too Many Requests"), {
       rateLimit: {
         limitRequests: 100,
         remainingRequests: 7,
         limitTokens: 10000,
         remainingTokens: 250,
-        resetAtMs: Date.parse("2026-10-08T10:02:00Z")
+        resetAtMs
       }
     });
     const text = formatTuiTurnError(error);
     expect(text).toContain("7 of 100 requests remaining");
     expect(text).toContain("250 of 10000 tokens remaining");
-    expect(text).toContain("reset at 2026-10-08T10:02:00.000Z");
+    expect(text).not.toContain("free again"); // the time is the one of a limit that has room left
   });
 
   it("shows a structured status diagnosis for an unknown custom-provider failure", () => {
@@ -257,12 +261,12 @@ describe("formatTuiStartupException", () => {
     expect(text).toContain("kernel panic in the flux capacitor");
   });
 
-  it("still redacts credentials and local credential paths out of the details line", () => {
+  it("still redacts credentials out of the details line, and leaves its paths", () => {
     const text = formatTuiStartupException(new Error(
       `boot failed: Bearer ${SECRET} reading /Users/alice/.omega/connect.json`
     ));
     expect(text).not.toContain(SECRET);
-    expect(text).not.toContain("/Users/alice/.omega/connect.json");
+    expect(text).toContain("/Users/alice/.omega/connect.json");
     expect(text).toContain("[TUI-STARTUP-002]");
   });
 });
@@ -272,7 +276,8 @@ describe("formatTuiStartupException", () => {
 describe("formatTuiRenderCrash", () => {
   it("says what happened and what to do, with the stable code", () => {
     const text = formatTuiRenderCrash(new Error("Cannot read properties of undefined (reading 'map')"));
-    expect(text).toContain("internal error");
+    expect(text).toContain("The chat had to close. This was a fault in Omega, not something you did.");
+    expect(text).toContain("omega -c goes on with this chat");
     expect(text).toContain("/bug");
     expect(text).toContain("Cannot read properties of undefined");
     expect(text).toContain("[TUI-CRASH-001]");
@@ -364,3 +369,97 @@ it("reads a large damaged reply at once", () => {
   expect(formatTuiTurnError(new Error(`Model provider m failed: 403 ${"403 {".repeat(40_000)}`))).toContain("Message failed: your account is not allowed");
   expect(performance.now() - started).toBeLessThan(5_000);
 }, 120_000);
+
+describe("a call the person had said no to before", () => {
+  it("says that and nothing of the words for the model", () => {
+    const card = formatTuiToolNotRun(
+      "shell",
+      "Declined: the person said no to npm test before, so it was not asked again and did not run. Do not try it again; say in one sentence what is missing and offer another way.",
+    )!;
+    expect(card).toMatch(/^Not run: you said no to npm test\./u);
+    expect(card).toContain("If you want it after all, write it in your next message: npm test");
+    expect(whyToolDidNotRun(card)).toBe("you said no before");
+    expect(wayOutOnCard(card)).toEqual([expect.stringContaining("write it in your next message: npm test")]);
+    expect(card).not.toMatch(/confirmation|Do not try|once or session|Ask again/u);
+    // The row that closes the answer names the command itself, and the code stays on the card.
+    expect(whyToolDidNotRun(card)).toBe("you said no before");
+    expect(card).toContain("[TUI-TOOL-");
+  });
+
+  it("names the choice the card has now", () => {
+    const card = formatTuiToolNotRun(
+      "shell",
+      "Declined: this high-risk command not confirmed.",
+    )!;
+    expect(card).toContain("then choose yes to allow it");
+  });
+});
+
+describe("a fault of Omega itself", () => {
+  it.each([
+    ["RangeError", new RangeError("Maximum call stack size exceeded")],
+    ["TypeError", new TypeError("Cannot read properties of undefined (reading 'length')")],
+    ["DecisionProjectionError", new DecisionProjectionError("K1_REDACTION_FAILED")],
+  ])("is not blamed on the model: %s", (_name, error) => {
+    expect(formatTuiTurnError(error)).toBe([
+      "Message failed: Omega itself broke on it, not your model or your account.",
+      "Fix: /retry sends the message again. If it comes back, type /bug to report it.",
+      "[TUI-TURN-001]",
+    ].join("\n"));
+  });
+
+  it.each([
+    ["an ellipsis", "sk-ant-abc…def", "“…”"],
+    ["a curly quote", "“sk-ant-abcdef”", "““”"],
+    ["a line break", "sk-ant-abc\ndef", "such as a line break"],
+  ])("names a key that no request can carry, without the key: %s", (_name, key, sign) => {
+    let thrown: unknown;
+    try { new Headers({ authorization: `Bearer ${key}` }); } catch (error) { thrown = error; }
+    const card = formatTuiTurnError(thrown);
+    expect(card).toBe([
+      `Message failed: the key for this provider has a character that no key has: ${sign}.`,
+      "Fix: copy the key again and enter it with /login. If you gave this provider headers of its own, look there too.",
+      "[TUI-TURN-001]",
+    ].join("\n"));
+    expect(card).not.toContain("sk-ant");
+  });
+
+  it.each([
+    new RangeError("OMEGA_CHAT_TURN_MS must be 1 or 0, got 7"),
+    new TypeError("The provider's base URL is not a URL"),
+    Object.assign(new TypeError("Invalid URL"), { code: "ERR_INVALID_URL" }),
+    Object.assign(new RangeError("Maximum call stack size exceeded"), { code: "ERR_X" }),
+  ])("does not take the blame for a message with words of its own: %s", (error) => {
+    expect(formatTuiTurnError(error)).not.toContain("Omega itself");
+  });
+
+  it("says why a text that no card can show was not written", () => {
+    const reason = textTooLongToShow("long.txt", undefined, "a".repeat(1_000_001))!;
+    expect(whyToolDidNotRun(formatTuiToolNotRun("file_write", reason) ?? "")).toBe("too long to show for a yes");
+  });
+
+  it("leaves what a provider or the network said as it is", () => {
+    const refused = new TypeError("fetch failed", { cause: new Error("connect ECONNREFUSED 127.0.0.1:1") });
+    expect(formatTuiTurnError(refused)).not.toContain("Omega itself");
+    expect(formatTuiTurnError(new TypeError("fetch failed"))).not.toContain("Omega itself");
+    expect(formatTuiTurnError(new Error("model returned an empty response"))).toContain("Use /model to choose another model.");
+  });
+});
+
+describe("a page that an answer for the whole message left out", () => {
+  it.each([
+    ["Omega did not run it: you said no to a page for this message.", "you said no"],
+    ["Omega did not run it: you said no to the web for this message.", "you said no"],
+    ["Omega did not run it: you did not allow this page for this message.", "you did not allow it"],
+    ["Omega did not run it: a helper made up this address, and it holds something that looks like a key or a password.", "not allowed here"],
+  ])("%s", (reason, why) => {
+    const card = formatTuiToolNotRun("web_fetch", reason)!;
+    expect(whyToolDidNotRun(card)).toBe(why);
+    expect(card).toContain(reason.replace("Omega did not run it: ", ""));
+  });
+
+  it("a command that Omega did not run speaks of no page", () => {
+    const card = formatTuiToolNotRun("shell", "Omega did not run it: this git command needs a program of your own.");
+    expect(card ?? "").not.toContain("Nothing was opened");
+  });
+});

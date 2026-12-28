@@ -4,6 +4,7 @@ import path from "node:path";
 import { InMemoryMemoryStore, type ModelProvider } from "@omega/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { configuredServers } from "../../mcp-command.js";
+import { getMcpSecret } from "../mcp-secrets.js";
 import { tuiSlashQuestionOf } from "../slash-question-channel.js";
 import { createLiveTuiController } from "./live-controller.js";
 import type { ChatTuiController, TuiEventHandlers } from "./types.js";
@@ -94,8 +95,10 @@ describe("live connector settings path", () => {
 
   it.each([false, true])("routes a typed /connect catalog ID into the real prompt action (cancel=%s)", async (cancel) => {
     const messages: string[] = [];
+    const wanted: string[] = [];
     let busy = false;
     const handlers: TuiEventHandlers = {
+      onKeyWanted: ({ name, answer }) => { wanted.push(name); answer("synthetic-key"); },
       onMessage: (message) => { messages.push(message.text); }, onStreamDelta: () => {}, onStreamEnd: () => {},
       onTool: () => {}, onThinking: () => {}, onStatus: (status) => { if (status.busy !== undefined) busy = status.busy; },
       onApproval: () => {}, onModelOptions: () => {}, onExit: () => {}
@@ -109,8 +112,10 @@ describe("live connector settings path", () => {
     await vi.waitFor(() => expect(busy).toBe(false));
     controller.dispatchSlash!("/connect synthetic-settings");
     await answerSettings("synthetic-team", cancel ? undefined : "synthetic-region");
-    await vi.waitFor(() => expect(messages.some((text) => cancel ? /cancelled; nothing saved/i.test(text) : /saved.*synthetic-settings/i.test(text))).toBe(true));
+    await vi.waitFor(() => expect(messages.some((text) => cancel ? /cancelled; nothing saved/i.test(text) : /"synthetic-settings" did not connect\. It is saved, but switched off/.test(text))).toBe(true));
     expect(configuredServers("user", { env })).toHaveLength(cancel ? 0 : 1);
-    expect(messages.join("\n")).not.toContain("synthetic-team");
+    expect(wanted).toEqual(["SYNTHETIC_CONNECT_KEY"]);
+    expect(getMcpSecret("SYNTHETIC_CONNECT_KEY", env)).toBe(cancel ? undefined : "synthetic-key");
+    expect(messages.join("\n")).not.toMatch(/synthetic-team|synthetic-key/);
   }, 30_000);
 });

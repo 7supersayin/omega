@@ -11,7 +11,7 @@ import {
 import { useWaiting } from "../changes/ProjectProvider.js";
 import { useConnection } from "../connection/ConnectionProvider.js";
 import type { Json } from "../state/json-patch.js";
-import { markDecidedHere, unmarkDecidedHere } from "./decided-here.js";
+import { saidAnswered, markDecidedHere, unmarkDecidedHere } from "./decided-here.js";
 import { resumeManyRequestFor, type LangGraphCommandInput } from "./command-input.js";
 import { answerProblemsOf, decidedFrom, decidedLine, decisionName, pointerOfPath } from "./decision-words.js";
 import { notTakenWords } from "./useDecide.js";
@@ -74,7 +74,7 @@ export function useAnswerAll(): AnswerAllState {
     };
     if (resume !== undefined) {
       connection.call((api) => api.resume(items[0]!.runId, resume, { background: true })).then(
-        () => onDecided(ids, true), failed
+        () => { saidAnswered(items[0]!.runId); onDecided(ids, true); }, failed
       ).finally(() => setBusy(false));
       return;
     }

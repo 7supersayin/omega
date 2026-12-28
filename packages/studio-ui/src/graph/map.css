@@ -1,12 +1,11 @@
 /* The map (STUDIO-10X §6.5): node cards 240 px wide (56 px before a run, 76 after), Temporal's edge grammar, pills on
-   conditions, earlier steps faded. Every status is icon + word + colour; nothing under 12 px; motion is the running
-   pulse, the waiting slow pulse and the running edge's dash, all still under prefers-reduced-motion. Tokens come from
-   the theme; the fallbacks keep the map right on a theme without the newer ones. Every button on the map is 30 px in
+   conditions, earlier steps faded. Every status is icon + word + colour; nothing under 13 px; nothing on it moves: the step that
+   runs stands a step lighter, and the star beside the run's own line says that something works. Tokens come from the theme. Every button on the map is 30 px in
    graph units, so it stays at least 24 × 24 on screen at the 0.85 scale floor (calm rule 10). */
 
 .map-canvas {
   background-color: var(--bg);
-  background-image: radial-gradient(color-mix(in srgb, var(--border-strong) 55%, transparent) 1px, transparent 1px);
+  background-image: none;
   background-size: 16px 16px;
 }
 .map-canvas .react-flow { --xy-background-color: transparent; --xy-edge-stroke: var(--edge); }
@@ -22,7 +21,7 @@
 }
 .map-canvas .react-flow__node:hover > .map-card { border-color: var(--primary-line, var(--primary)); }
 /* The selected card: a 2 px primary ring outside its border, so it reads apart from an edited card's primary border. */
-.map-canvas .react-flow__node.selected > .map-card { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary), 0 0 0 5px var(--primary-soft); outline: none; }
+.map-canvas .react-flow__node.selected > .map-card { background: var(--surface-3); outline: none; }
 .map-canvas .react-flow__node.selected:focus-visible > .map-card { outline: 2px solid var(--focus); outline-offset: 2px; }
 .map-line1 { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
 .map-icon { display: inline-flex; align-items: center; justify-content: center; height: 18px; min-width: 12px; flex: none; }
@@ -30,25 +29,25 @@
   font-weight: 500; min-width: 0; overflow-wrap: break-word;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
 }
-.map-card .node-kind { margin-left: auto; padding-left: 8px; flex: none; font-size: 12px; color: var(--muted); }
-.map-line2 { margin-top: 2px; font-size: 12px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.map-assistant { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map-card .node-kind { margin-left: auto; padding-left: 8px; flex: none; font-size: 13px; color: var(--muted); }
+.map-line2 { margin-top: 2px; font-size: 13px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map-assistant { display: block; margin-top: 2px; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The agent's instructions under its assistant line: the first two lines at rest, each cut short in words by
    NodeAssistant.tsx (the whole text one hover away), every line once Show all opens them. No clamp: the text the
    card leaves out sits behind Show all. The 12 px under the block keeps the card's bottom row clear. */
 .map-instructions-block { display: flex; flex-direction: column; align-items: stretch; margin-top: 2px; margin-bottom: 12px; min-width: 0; }
 .map-instructions {
-  display: block; font-size: 12px; line-height: 16px; color: var(--text-2); overflow-wrap: anywhere; white-space: pre-line;
+  display: block; font-size: 13px; line-height: 16px; color: var(--text-2); overflow-wrap: anywhere; white-space: pre-line;
 }
 .map-instructions.open { white-space: pre-wrap; }
 .map-instructions-label { color: var(--muted); }
 .map-instructions-more {
-  position: relative; z-index: 3; align-self: flex-end; height: 30px; margin: -7px -8px -7px 0; padding: 0 8px; border: 0; border-radius: 6px; background: transparent;
-  font: inherit; font-size: 12px; line-height: 16px; color: var(--primary-ink, var(--primary)); cursor: pointer;
+  position: relative; z-index: 3; align-self: flex-end; height: 30px; margin: -7px -8px -7px 0; padding: 0 8px; border: 0; border-radius: 0; background: transparent;
+  font: inherit; font-size: 13px; line-height: 16px; color: var(--primary-ink, var(--primary)); cursor: pointer;
 }
 .map-instructions-more:hover { text-decoration: underline; }
 .map-instructions-more:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.map-line3 { margin-top: 2px; display: flex; gap: 8px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.map-line3 { margin-top: 2px; display: flex; gap: 8px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .map-line3 .status-word { font-weight: 500; }
 .map-line3 .node-time { color: var(--text-2); }
 .map-line3 .node-wait { color: var(--warning); }
@@ -57,19 +56,19 @@
    tall for its hit target and takes one 16 px line of the card. */
 .map-error-block { display: flex; flex-direction: column; align-items: stretch; margin-top: 4px; min-width: 0; }
 .map-error {
-  font-size: 12px; line-height: 16px; color: var(--error); overflow-wrap: anywhere;
+  font-size: 13px; line-height: 16px; color: var(--error); overflow-wrap: anywhere;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
 }
 .map-error.open { display: block; -webkit-line-clamp: unset; overflow: visible; white-space: pre-wrap; }
 .map-error-more {
-  position: relative; z-index: 3; align-self: flex-end; height: 30px; margin: -7px -8px -7px 0; padding: 0 8px; border: 0; border-radius: 6px; background: transparent;
-  font: inherit; font-size: 12px; line-height: 16px; color: var(--primary-ink, var(--primary)); cursor: pointer;
+  position: relative; z-index: 3; align-self: flex-end; height: 30px; margin: -7px -8px -7px 0; padding: 0 8px; border: 0; border-radius: 0; background: transparent;
+  font: inherit; font-size: 13px; line-height: 16px; color: var(--primary-ink, var(--primary)); cursor: pointer;
 }
 .map-error-more:hover { text-decoration: underline; }
 .map-error-more:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .map-marks { position: absolute; top: -11px; left: 10px; display: flex; gap: 4px; }
 .map-mark {
-  font-size: 12px; line-height: 18px; padding: 0 6px; border-radius: 4px; white-space: nowrap; background: var(--surface);
+  font-size: 13px; line-height: 18px; padding: 0 6px; border-radius: 0; white-space: nowrap; background: var(--surface-2);
   border: 1px solid var(--border-strong); color: var(--text-2);
 }
 .map-mark.mark-edited { background: var(--primary-fill, var(--primary)); border-color: var(--primary-fill, var(--primary)); color: var(--on-primary); }
@@ -80,45 +79,44 @@
 .map-card .node-xray { position: absolute; right: 6px; top: 50%; margin: -15px 0 0; width: 30px; height: 30px; }
 .map-canvas .group-close { width: 30px; height: 30px; }
 
-.map-card.kind-input { background: var(--surface-2); }
+.map-card.kind-input { background: var(--surface); }
 .map-card[data-ran="false"] .node-name { color: var(--text-2); }
 .map-card[data-status="done"] {
-  background: color-mix(in srgb, var(--success) 6%, var(--surface)); border-color: color-mix(in srgb, var(--success) 35%, var(--border-strong));
+  background: var(--surface);
 }
-.map-card[data-status="running"] { border-color: var(--primary); }
+.map-card[data-status="running"] { background: var(--surface-2); }
 .map-card[data-status="waiting"] {
-  border-color: var(--warning-line, var(--warning)); background: color-mix(in srgb, var(--warning) 8%, var(--surface));
+  border-color: var(--warning-line, var(--warning)); background: var(--surface);
 }
 .map-card[data-status="paused"] { border-color: var(--warning-line, var(--warning)); }
-.map-card[data-status="failed"] { border: 1.5px solid var(--error); background: color-mix(in srgb, var(--error) 5%, var(--surface)); }
-.map-card[data-status="interrupted"] { border: 1.5px dashed var(--warning); }
+.map-card[data-status="failed"] { background: var(--surface); }
+.map-card[data-status="interrupted"] { background: var(--surface); }
 .map-card[data-status="cancelled"] { border-color: var(--muted); }
 .map-card[data-inherited="true"][data-status="done"] { border-style: dashed; background: var(--surface); }
-/* A reused card says so by its dashed border and its "Reused" title, never by fading its text below 4.5:1. */
-.map-card[data-edited="true"] { border: 1.5px solid var(--primary); }
+/* A reused card says so by its "Reused" title, never by fading its text below 4.5:1. */
 /* A fork's edited value on line 2 (◆ Edited, Uses edit): the theme's soft primary, never a browser-default yellow. */
-.map-edit-value { background: var(--primary-soft); color: var(--primary-ink, var(--text)); border-radius: 3px; padding: 0 2px; }
+.map-edit-value { background: var(--primary-soft); color: var(--primary-ink, var(--text)); border-radius: 0; padding: 0 2px; }
 .map-card[data-dimmed="true"] { opacity: 0.45; }
 
 .map-canvas .edge-line { stroke: var(--edge); stroke-width: 1; }
 .map-canvas .edge-line.fallback { stroke-dasharray: 6 4; }
 /* Taken turns solid at once: no dash, no draw-in (the older canvas drew taken edges in). */
-.map-canvas .edge-line.taken { stroke: var(--primary); stroke-width: 2; stroke-dasharray: none; animation: none; }
+.map-canvas .edge-line.taken { stroke: var(--text-2); stroke-width: 2; stroke-dasharray: none; animation: none; }
 .map-canvas .edge-line.running { stroke-dasharray: 6 5; }
 .map-canvas .edge-line.dimmed { opacity: 0.35; }
 /* An edge whose line another edge between the same two steps draws (parallel-edges.ts): its path stays, with no stroke. */
 .map-canvas .edge-line.shared { stroke: none; }
 /* A map that cannot be drawn (map-problem.tsx): the sentence, Show the graph as a list, and the list, in the map's place. */
 .map-problem { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 24px; overflow: auto; }
-.map-problem .problem { margin: 0; max-width: 60ch; font-size: 14px; line-height: 20px; }
+.map-problem .problem { margin: 0; max-width: 60ch; font-size: 15px; line-height: 20px; }
 .map-problem-list { min-height: 28px; }
 .map-list { display: flex; flex-direction: column; gap: 4px; width: 100%; margin: 0; padding: 0; list-style: none; }
 .map-list-step { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
 .map-list-step > button { display: inline-flex; align-items: baseline; gap: 8px; min-height: 28px; text-align: left; }
-.map-list-name { font-size: 14px; }
-.map-list-kind, .map-list-status, .map-list-where, .map-list-next { font-size: 12px; color: var(--text-2); }
+.map-list-name { font-size: 15px; }
+.map-list-kind, .map-list-status, .map-list-where, .map-list-next { font-size: 13px; color: var(--text-2); }
 .map-canvas .edge-pill {
-  position: absolute; display: flex; font-size: 12px; line-height: 20px; padding: 0 8px; border-radius: 999px; white-space: nowrap; pointer-events: all;
+  position: absolute; display: flex; font-size: 13px; line-height: 20px; padding: 0 8px; border-radius: 0; white-space: nowrap; pointer-events: all;
   background: var(--surface); border: 1px solid var(--border-strong); color: var(--text-2); font-weight: 400; overflow: hidden;
 }
 /* A pill is never wider than the room the layout kept for it (its inline max-width, pill-size.ts): should a face draw its
@@ -138,7 +136,7 @@
 .map-line3 .node-repeat { margin-left: auto; color: var(--text-2); font-weight: 500; }
 .map-line3 .node-pass { color: var(--primary-ink, var(--primary)); }
 .map-runs { list-style: none; margin: 6px 0 0; padding: 4px 0 0; border-top: 1px solid var(--border); display: flex; flex-direction: column; }
-.map-run { display: flex; gap: 6px; min-width: 0; font-size: 12px; line-height: 20px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.map-run { display: flex; gap: 6px; min-width: 0; font-size: 13px; line-height: 20px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .map-run-label { flex: none; color: var(--muted); }
 .map-run-line { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .map-run-time { flex: none; color: var(--text-2); }
@@ -156,16 +154,16 @@
 .map-canvas .map-controls:hover, .map-canvas .map-controls:focus-within, .map-canvas:focus-visible .map-controls { opacity: 1; }
 @media (hover: none) { .map-canvas .map-controls { opacity: 1; } }
 .map-control {
-  min-width: 80px; height: 32px; padding: 0 10px; border-radius: 6px; cursor: pointer; font-size: 15px; line-height: 1;
-  background: var(--surface); border: 1px solid var(--border-strong); color: var(--text); box-shadow: var(--shadow);
+  min-width: 80px; height: 32px; padding: 0 10px; border-radius: 0; cursor: pointer; font-size: 15px; line-height: 1;
+  background: var(--surface-2); border: 1px solid var(--border-strong); color: var(--text); box-shadow: var(--shadow);
 }
 .map-control-fit, .map-control-minimap { font-size: 13px; }
 .map-control:hover { border-color: var(--primary-line, var(--primary)); }
-.map-control[aria-pressed="true"] { background: var(--primary-soft); border-color: var(--primary); }
+.map-control[aria-pressed="true"] { background: var(--primary-soft); }
 .map-control:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.map-canvas .map-minimap { background: var(--surface); border: 1px solid var(--border-strong); border-radius: 6px; box-shadow: var(--shadow); margin: 12px; }
+.map-canvas .map-minimap { background: var(--surface); border: 1px solid var(--border-strong); border-radius: 0; box-shadow: var(--shadow); margin: 12px; }
 /* The overview draws each card as a solid block in the line colour, and dims what is outside the view. */
-.map-canvas .map-minimap .react-flow__minimap-node { fill: var(--border-strong); stroke: none; }
+.map-canvas .map-minimap .react-flow__minimap-node { fill: var(--rest); stroke: none; }
 .map-canvas .map-minimap .react-flow__minimap-mask { fill: color-mix(in srgb, var(--bg) 70%, transparent); stroke: var(--primary); stroke-width: 1; }
 @media (max-width: 599px) {
   /* A row along the pane's bottom, so the four 44 px controls leave the cards in view. */
@@ -196,25 +194,9 @@
 .map-more-top { top: 0; left: 0; right: 0; height: 32px; background: linear-gradient(to bottom, var(--bg), transparent); }
 .map-more-bottom { bottom: 0; left: 0; right: 0; height: 32px; background: linear-gradient(to top, var(--bg), transparent); }
 .map-note {
-  position: absolute; left: 12px; bottom: 12px; z-index: 5; margin: 0; max-width: calc(100% - 24px); font-size: 12px; color: var(--muted);
-  background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px;
+  position: absolute; left: 12px; bottom: 12px; z-index: 5; margin: 0; max-width: calc(100% - 24px); font-size: 13px; color: var(--muted);
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 0; padding: 4px 8px;
 }
-
-@media (prefers-reduced-motion: no-preference) {
-  .map-card[data-status="running"] { animation: pulse 1.6s ease-in-out infinite; }
-  .map-card[data-status="waiting"] { animation: pulse-slow 2.6s ease-in-out infinite; }
-  .map-canvas .edge-line.running { animation: map-dash 0.8s linear infinite; }
-}
-/* Named as the theme's own two pulses, so every running or waiting thing on the page moves the same way. */
-@keyframes pulse {
-  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 35%, transparent); }
-  50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--primary) 0%, transparent); }
-}
-@keyframes pulse-slow {
-  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--warning) 30%, transparent); }
-  50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--warning) 0%, transparent); }
-}
-@keyframes map-dash { to { stroke-dashoffset: -11; } }
 
 /* Clicking the map gives it focus, so its keys (+ - 0 f) work there; the ring shows for the keyboard only. */
 .map-canvas:focus { outline: none; }
@@ -224,24 +206,22 @@
    (seen in the run, not declared), one small tool card per tool. Each is a 30 px button (calm rule 10 at the 0.85 floor), its state
    icon + word + colour like every status on the map; its name and time stay on one line, cut with an ellipsis. Light and dark come
    from the theme's tokens. */
-.map-tools { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; margin-bottom: 10px; padding-top: 6px; border-top: 1px dashed var(--edge); min-width: 0; }
-.map-tools-head { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+.map-tools { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; margin-bottom: 10px; padding-top: 6px; min-width: 0; }
+.map-tools-head { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); }
 .map-tools-head .icon { transform: rotate(90deg); }
-.map-tools-list { list-style: none; margin: 0; padding: 0 0 0 10px; display: flex; flex-direction: column; gap: 4px; border-left: 1.5px dashed var(--edge); }
+.map-tools-list { list-style: none; margin: 0; padding: 0 0 0 10px; display: flex; flex-direction: column; gap: 4px; border-left: 1px dashed var(--edge); }
 .map-tool-item { position: relative; min-width: 0; }
 /* The short dashed line from the lane to each tool card. */
-.map-tool-item::before { content: ""; position: absolute; left: -10px; top: 50%; width: 8px; border-top: 1.5px dashed var(--edge); }
+.map-tool-item::before { content: ""; position: absolute; left: -10px; top: 50%; width: 8px; border-top: 1px dashed var(--edge); }
 .map-tool {
-  display: flex; align-items: center; gap: 6px; width: 100%; min-height: 30px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 6px;
-  background: var(--surface-2); color: var(--text); font: inherit; font-size: 12px; line-height: 16px; text-align: left; min-width: 0;
+  display: flex; align-items: center; gap: 6px; width: 100%; min-height: 30px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 0;
+  background: var(--surface-2); color: var(--text); font: inherit; font-size: 13px; line-height: 16px; text-align: left; min-width: 0;
 }
 button.map-tool { cursor: pointer; transition: border-color 150ms, background 150ms; }
-button.map-tool:hover { border-color: var(--primary-line, var(--primary)); background: var(--surface); }
+button.map-tool:hover { border-color: var(--primary-line, var(--primary)); background: var(--surface-3); }
 button.map-tool:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .map-tool .icon { flex: none; color: var(--text-2); }
 .map-tool-name { font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
 .map-tool-count { flex: none; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .map-tool .status-mark { margin-left: auto; flex: none; }
 .map-tool-time { flex: none; color: var(--text-2); font-variant-numeric: tabular-nums; }
-.map-tool[data-status="failed"] { border-color: var(--error); }
-.map-tool[data-status="waiting"] { border-color: var(--ds-status-warning-border, var(--warning)); }

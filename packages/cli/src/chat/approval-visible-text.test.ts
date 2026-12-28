@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { editApprovalPreview } from "./approval-edit-preview.js";
-import { drawnApprovalText, hasUnseenText, sanitizeApprovalText } from "./approval-visible-text.js";
+import {
+  drawnApprovalText,
+  drawnInOneLine,
+  hasUnseenText,
+  sanitizeApprovalText,
+} from "./approval-visible-text.js";
 import { safeTuiHandlers } from "./tui/error-safety.js";
 import type { TuiApprovalRequest, TuiEventHandlers } from "./tui/types.js";
 import { emitWorkspaceTuiEventToHandlers } from "./tui/workspace-controller.js";
@@ -53,6 +58,35 @@ describe("the text of a card", () => {
     expect(drawnApprovalText(text)).toBe(shown);
     expect(hasUnseenText(text)).toBe(true);
     expect(drawnApprovalText(shown)).toBe(shown);
+  });
+
+  it.each([
+    ["❯ Yes", "\\u276f Yes"],
+    ["echo a ❯ No", "echo a \\u276f No"],
+    ["x❱y❭z⟩", "x\\u2771y\\u276dz\\u27e9"],
+    ["› No", "\\u203a No"],
+    ["＞ No", "\\uff1e No"],
+    ["▶️ Yes ▸ No", "\\u25b6\\ufe0f Yes \\u25b8 No"],
+    ["➤ Yes", "\\u27a4 Yes"],
+  ])("writes out the mark of its own choices and what looks like it: %s", (text, shown) => {
+    expect(drawnApprovalText(sanitizeApprovalText(text))).toBe(shown);
+    expect(drawnApprovalText(shown)).toBe(shown);
+    // It can be seen, so the card does not speak of hidden characters.
+    expect(hasUnseenText(text)).toBe(false);
+  });
+
+  it.each(["a > b >= c => d -> e", "→ ➜ ✓ ● ■", "»Wort« « mot »", "〈상품〉", "‹U+000A› ‹U+1F600› ‹U+XXXX›"])(
+    "leaves other signs as they are: %s",
+    (text) => {
+      expect(drawnApprovalText(sanitizeApprovalText(text))).toBe(text);
+    },
+  );
+
+  it("a name stands in one line", () => {
+    expect(drawnInOneLine("src/x\n  Yes\n❯ No\n.txt")).toBe(
+      "src/x\\u000a  Yes\\u000a\\u276f No\\u000a.txt",
+    );
+    expect(drawnInOneLine("src/a b.txt")).toBe("src/a b.txt");
   });
 
   it("writes direction controls and line separators out, and drops terminal sequences", () => {

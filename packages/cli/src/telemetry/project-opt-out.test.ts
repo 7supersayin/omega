@@ -13,6 +13,8 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTelemetryClient } from "./client.js";
 import { resolveTelemetryConfig, setTelemetryEnabled } from "./config.js";
+import { telemetryCommand } from "./telemetry-command.js";
+import { toldHome } from "./told-home.test-helper.js";
 
 let home = "";
 let project = "";
@@ -34,6 +36,7 @@ beforeEach(() => {
     OMEGA_POSTHOG_KEY: "test-fixture-public-project-key",
     OMEGA_POSTHOG_HOST: "http://127.0.0.1:9",
   };
+  toldHome(env);
   send.mockClear();
   startSender.mockClear();
 });
@@ -65,7 +68,7 @@ async function useAndCrash(telemetry: ReturnType<typeof client>): Promise<void> 
 describe("telemetry turned off by the project", () => {
   it("writes and sends nothing when the project is named at the start", async () => {
     await useAndCrash(client(project));
-    expect(readdirSync(home)).toEqual([]);
+    expect(readdirSync(home)).toEqual(["telemetry.json"]);
     expect(send).not.toHaveBeenCalled();
     expect(startSender).not.toHaveBeenCalled();
   });
@@ -75,7 +78,7 @@ describe("telemetry turned off by the project", () => {
     expect(telemetry.isEnabled()).toBe(true);
     telemetry.addWorkspaceRoot(project);
     await useAndCrash(telemetry);
-    expect(readdirSync(home)).toEqual([]);
+    expect(readdirSync(home)).toEqual(["telemetry.json"]);
     expect(send).not.toHaveBeenCalled();
     expect(startSender).not.toHaveBeenCalled();
   });
@@ -129,6 +132,7 @@ describe("a settings file that is there but cannot be read counts as off", () =>
   function place(file: string): string {
     const target = path.join(project, ".omega", "chat.config.json");
     rmSync(target);
+    if (file === "telemetry.json") rmSync(path.join(home, file));
     return file === PROJECT ? target : path.join(home, file);
   }
 
@@ -147,7 +151,7 @@ describe("a settings file that is there but cannot be read counts as off", () =>
     } finally {
       chmodSync(path.dirname(target), 0o700);
     }
-    expect(readdirSync(home)).toEqual(file === PROJECT ? [] : [file]);
+    expect(readdirSync(home).sort()).toEqual(file === "config.json" ? ["config.json", "telemetry.json"] : ["telemetry.json"]);
     expect(send).not.toHaveBeenCalled();
     expect(startSender).not.toHaveBeenCalled();
   });
@@ -169,6 +173,53 @@ describe("a settings file that is there but cannot be read counts as off", () =>
     expect(JSON.parse(readFileSync(path.join(home, "telemetry.json"), "utf8"))).toMatchObject({
       enabled: true,
     });
+  });
+});
+
+describe("omega telemetry on and the anonymous id", () => {
+  const saved = (): Record<string, unknown> =>
+    JSON.parse(readFileSync(path.join(home, "telemetry.json"), "utf8")) as Record<string, unknown>;
+  const turnOn = async (extra: NodeJS.ProcessEnv): Promise<unknown> => {
+    let out = "";
+    const stdout = {
+      write: (text: string) => {
+        out += text;
+        return true;
+      },
+    };
+    expect(
+      await telemetryCommand(["on", "--json"], {
+        stdout,
+        env: { ...env, ...extra },
+        allowInTest: true,
+      }),
+    ).toBe(0);
+    return JSON.parse(out);
+  };
+
+  it.each([
+    [{ OMEGA_TELEMETRY: "0" }, "env_omega_telemetry"],
+    [{ DO_NOT_TRACK: "1" }, "env_do_not_track"],
+    [{ OMEGA_OFFLINE: "1" }, "env_offline"],
+    [{ CI: "true" }, "ci"],
+  ])("with %o it saves the choice and creates no id", async (extra, reason) => {
+    expect(await turnOn(extra)).toMatchObject({
+      ok: true,
+      enabled: false,
+      reason,
+      installId: null,
+    });
+    expect(saved()).toMatchObject({ enabled: true, telemetry: true });
+    expect(saved()).not.toHaveProperty("installId");
+
+    // Without the variable the id is created at once, and an id that is there stays through off and on.
+    const created = (await turnOn({})) as { readonly installId: string };
+    expect(created).toMatchObject({
+      enabled: true,
+      installId: expect.stringMatching(/^[0-9a-f-]{36}$/u),
+    });
+    setTelemetryEnabled(false, env);
+    expect(await turnOn(extra)).toMatchObject({ enabled: false, installId: created.installId });
   });
 });
 

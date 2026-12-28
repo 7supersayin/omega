@@ -308,7 +308,7 @@ note.txt: not saved
 
 <details><summary>Source</summary>
 
-The risk of each action type (`packages/computer-use-provider/src/policy.ts:11-27`), and the decision: a take-over, a denied type and an app off the list refuse; at or above the threshold asks (`packages/computer-use-provider/src/policy.ts:109-141`). The runtime's approval handler asks the approver and records a refusal (`packages/computer-use-provider/src/governance.ts:29-59`, `packages/computer-use-provider/src/controller.ts:213-222`).
+The risk of each action type (`packages/computer-use-provider/src/policy.ts:11-27`), and the decision: a take-over, a denied type and an app off the list refuse; at or above the threshold asks (`packages/computer-use-provider/src/policy.ts:122-156`). The runtime's approval handler asks the approver and records a refusal (`packages/computer-use-provider/src/governance.ts:29-59`, `packages/computer-use-provider/src/controller.ts:213-222`).
 
 </details>
 

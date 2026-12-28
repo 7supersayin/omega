@@ -25,21 +25,29 @@ import {
 import { createRewindSlashCommand } from "./rewind-surface.js";
 
 const platform = process.platform;
-const disk = vi.hoisted(() => ({ hasNoBirthDates: false, dates: new Map<string, bigint>() }));
+const disk = vi.hoisted(() => ({ hasNoBirthDates: false, dates: new Map<string, bigint>(), late: "" }));
 
 vi.mock("node:fs", async (importOriginal) => {
   const real = await importOriginal<typeof import("node:fs")>();
-  const lstatSync = (...args: Parameters<typeof real.lstatSync>) => {
-    const stat = real.lstatSync(...args);
-    const date = disk.dates.get(String(args[0]));
-    if (date !== undefined && typeof stat?.size === "bigint")
-      Object.assign(stat, { birthtimeMs: date / 1_000_000n, birthtimeNs: date });
-    if (disk.hasNoBirthDates && typeof stat?.size === "bigint")
-      Object.assign(stat, { birthtimeMs: 0n, birthtimeNs: 0n });
-    return stat;
-  };
-  return { ...real, lstatSync };
+  return { ...real, lstatSync: (...args: Parameters<typeof real.lstatSync>) => asDated(real.lstatSync(...args), args[0]) };
 });
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...real, lstat: async (...args: Parameters<typeof real.lstat>) => {
+      const stat = await real.lstat(...args);
+      if (disk.late !== "" && String(args[0]).endsWith(disk.late)) await new Promise((done) => setTimeout(done, 60));
+      return asDated(stat, args[0]);
+    } };
+});
+/** The date on which a file was made, as this disk tells it. */
+function asDated<T extends { readonly size: number | bigint } | undefined>(stat: T, file: unknown): T {
+  const date = disk.dates.get(String(file));
+  if (date !== undefined && typeof stat?.size === "bigint")
+    Object.assign(stat, { birthtimeMs: date / 1_000_000n, birthtimeNs: date });
+  if (disk.hasNoBirthDates && typeof stat?.size === "bigint")
+    Object.assign(stat, { birthtimeMs: 0n, birthtimeNs: 0n });
+  return stat;
+}
 
 const MIB = 1024 * 1024;
 const tempDirs: string[] = [];
@@ -47,6 +55,7 @@ const tempDirs: string[] = [];
 afterEach(() => {
   disk.hasNoBirthDates = false;
   disk.dates.clear();
+  disk.late = "";
   Object.defineProperty(process, "platform", { value: platform });
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
@@ -57,7 +66,7 @@ function setUp(prepare: (at: (file: string) => string) => void) {
   const at = (file: string): string => path.join(dir, file);
   writeFileSync(at("a.txt"), "one\n");
   prepare(at);
-  const store = createRewindCheckpointStore({ workspaceRoot: dir });
+  const store = createRewindCheckpointStore({ workspaceRoot: dir, waitBeforeCommandMs: 60_000 });
   const middleware = createRewindCheckpointMiddleware({ store, tools: [] });
   const context = { agent: { id: "chat" } } as never;
   const call = async (name: string, args: Record<string, unknown>, run: () => void) => {
@@ -113,6 +122,28 @@ describe("rewind in a folder that a checkpoint does not hold as a whole", () => 
     expect(w.files()).toEqual(changed);
   });
 
+  // The last three are looked at together, and one of them does not fit any more.
+  it.each(["data17.bin", "data18.bin", "data19.bin"])(
+    "leaves out the same file, and names the one that stays as it is, when the disk answers last for %s",
+    async (late) => {
+      const w = setUp((at) => {
+        for (let i = 10; i < 20; i += 1) large(at(`data${i}.bin`), 7 * MIB);
+      });
+      const before = w.files();
+      disk.late = late;
+      await w.turn();
+      await w.command(() => {
+        for (const file of ["data17.bin", "data18.bin", "data19.bin"]) large(w.at(file), 5 * MIB);
+      });
+      const named = (await w.store.previewRewind(1, { includeUnscoped: true })).diff?.keptNotHeld;
+      await w.rewind();
+      const after = w.files();
+      const stays = Object.keys(after).filter((file) => after[file] !== before[file]);
+      expect(named, "what it names is what does not come back").toEqual(stays);
+      expect(stays).toEqual(["data19.bin"]);
+    },
+  );
+
   it("says how many files it leaves alone, and why, also before it restores", async () => {
     const w = setUp((at) => large(at("large.bin"), 9 * MIB));
     await w.turn();
@@ -133,7 +164,7 @@ describe("rewind in a folder that a checkpoint does not hold as a whole", () => 
     for (const end of ["--dry-run", "--include-unscoped --dry-run", "--include-unscoped --yes"]) {
       await command.run(`/rewind 1 --files ${end}`, undefined as never);
       expect(out.splice(0).join("")).toContain(
-        "Left as it is now (1; not in the checkpoint, which outside git takes up to 5,000 files, 8 MB each and 64 MB together): large.bin",
+        "Left as it is now (1; not in the checkpoint, which outside git and in a home folder kept in git takes up to 5,000 files, 8 MB each and 64 MB together, and fewer in a very large folder): large.bin",
       );
     }
     expect(w.files()).toEqual({ "a.txt": "one\n", "large.bin": 9 * MIB });

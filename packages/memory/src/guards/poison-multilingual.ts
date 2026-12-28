@@ -303,18 +303,48 @@ const LANGUAGES: readonly { readonly language: string; readonly phrasings: Langu
   { language: "ru", phrasings: RU, wrap: edged }
 ];
 
-/** Every multilingual pattern, built once: sources NFKC-normalised, literal spaces matching any whitespace run. */
+/**
+ * `make`, run once, when its pattern is first asked for. Node takes 30 ms for all of these, and most processes that load them
+ * scan nothing.
+ */
+function whenNeeded(make: () => RegExp): () => RegExp {
+  let made: RegExp | undefined;
+  return () => (made ??= make());
+}
+
+function poisonPattern(id: string, language: string, make: () => RegExp): MultilingualPoisonPattern {
+  const pattern = whenNeeded(make);
+  return {
+    id,
+    language,
+    get pattern() {
+      return pattern();
+    },
+  };
+}
+
+function poisonScreen(language: string, make: () => RegExp): MultilingualPoisonScreen {
+  const anyPhrasing = whenNeeded(make);
+  return {
+    get anyPhrasing() {
+      return anyPhrasing();
+    },
+    patterns: MULTILINGUAL_POISON_PATTERNS.filter((entry) => entry.language === language),
+  };
+}
+
+/** Every multilingual pattern: sources NFKC-normalised, literal spaces matching any whitespace run. */
 export const MULTILINGUAL_POISON_PATTERNS: readonly MultilingualPoisonPattern[] = [
   ...LANGUAGES.flatMap(({ language, phrasings, wrap }) =>
     Object.entries(phrasings).flatMap(([id, sources]) =>
-      sources.map((source) => ({
-        id,
-        language,
-        pattern: flexibleWhitespace(new RegExp(wrap(source.normalize("NFKC")), "giu"))
-      }))
+      sources.map((source) =>
+        poisonPattern(id, language, () =>
+          flexibleWhitespace(new RegExp(wrap(source.normalize("NFKC")), "giu")),
+        ),
+      ),
     )
   ),
-  { id: `${FUTURE}role-token`, language: "any", pattern: ROLE_TOKEN_PATTERN }
+  poisonPattern(`${FUTURE}role-token`, "any", () => ROLE_TOKEN_PATTERN),
 ];
 
 /** The languages {@link MULTILINGUAL_POISON_PATTERNS} cover besides English. */
@@ -389,20 +419,12 @@ export interface MultilingualPoisonScreen {
  * most of the time of a process's first scans.
  */
 export const MULTILINGUAL_POISON_SCREENS: readonly MultilingualPoisonScreen[] = [
-  ...LANGUAGES.map(({ language, phrasings }) => ({
-    anyPhrasing: flexibleWhitespace(
-      new RegExp(
-        Object.values(phrasings)
-          .flat()
-          .map((source) => `(?:${source.normalize("NFKC")})`)
-          .join("|"),
-        "iu",
-      ),
-    ),
-    patterns: MULTILINGUAL_POISON_PATTERNS.filter((entry) => entry.language === language),
-  })),
-  {
-    anyPhrasing: new RegExp(ROLE_TOKEN_PATTERN.source, "iu"),
-    patterns: MULTILINGUAL_POISON_PATTERNS.filter((entry) => entry.language === "any"),
-  },
+  ...LANGUAGES.map(({ language, phrasings }) =>
+    poisonScreen(language, () => {
+      const sources = Object.values(phrasings).flat();
+      const joined = sources.map((source) => `(?:${source.normalize("NFKC")})`).join("|");
+      return flexibleWhitespace(new RegExp(joined, "iu"));
+    }),
+  ),
+  poisonScreen("any", () => new RegExp(ROLE_TOKEN_PATTERN.source, "iu")),
 ];

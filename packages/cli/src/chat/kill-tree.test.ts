@@ -4,6 +4,7 @@ import {
   collectProcessDescendants,
   collectProcessGroupMembers,
   governedShellCommandHint,
+  formatEndedLeftBehind,
   killGovernedShellTree,
   killOwnGroupChildrenNow,
   killProcessGroups,
@@ -150,11 +151,33 @@ describe("killProcessGroups", () => {
     expect(fabric.live.size).toBe(0); // SIGKILL is uncatchable — the straggler is gone
   });
 
+  it("sends no SIGTERM to a group that its own abort stops, and ends as soon as the group is gone", async () => {
+    const fabric = fakeSignals([201, 202]);
+    let naps = 0;
+    const sleep = async (): Promise<void> => {
+      naps += 1;
+      if (naps === 3) for (const pid of [201, 202]) fabric.live.delete(pid);
+    };
+    const result = await killProcessGroups([201], TABLE, { kill: fabric.kill, sleep, graceMs: 1_500, abortable: new Set([201]) });
+    expect(fabric.sent).toEqual([]);
+    expect(naps).toBe(3);
+    expect(result).toEqual({ targetedGroups: 1, killedProcesses: 2, escalatedGroups: 0 });
+  });
+
   it("an already-dead target kills nothing and sends no signals beyond the aliveness probes", async () => {
     const fabric = fakeSignals([]); // nothing alive
     const result = await killProcessGroups([201], TABLE, { kill: fabric.kill, sleep: instantSleep });
     expect(result).toEqual({ targetedGroups: 1, killedProcesses: 0, escalatedGroups: 0 });
     expect(fabric.sent).toHaveLength(0);
+  });
+});
+
+describe("formatEndedLeftBehind", () => {
+  it("names programs, never their whole line, and at most three", () => {
+    expect(formatEndedLeftBehind(["/usr/lib/postgresql/16/bin/postgres -D /data --secret=hunter2"]))
+      .toBe("⊘ also ended: postgres. The stopped command had started it in the background.");
+    expect(formatEndedLeftBehind(["postgres: checkpointer", "node a.js", "node b.js", "/opt/x/python3 -m http.server", "ruby c.rb", "\u001b[31m"]))
+      .toBe("⊘ also ended: postgres, node, python3 and 2 more. The stopped command had started them in the background.");
   });
 });
 

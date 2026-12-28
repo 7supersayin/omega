@@ -102,10 +102,10 @@ const THEME_CHOICES: readonly SlashArgChoice[] = TUI_THEME_NAMES.map((name) => (
 }));
 
 const MODE_CHOICES: readonly SlashArgChoice[] = [
-  { value: "default", summary: "balanced permissions" },
-  { value: "auto-edit", summary: "edit autonomously within normal gates" },
-  { value: "plan", summary: "plan before taking actions" },
-  { value: "full-access", summary: "maximum local autonomy under configured safety", fillFirst: true }
+  { value: "default", summary: "asks before edits and most commands" },
+  { value: "auto-edit", summary: "edits without asking" },
+  { value: "plan", summary: "only plans, changes nothing" },
+  { value: "full-access", summary: "rarely asks", fillFirst: true }
 ];
 
 // Exactly the sources import-config.ts `detectImportSources` can actually read — nothing else is offered.
@@ -192,9 +192,9 @@ const SLASH_ARG_CHOICES: Record<string, readonly SlashArgChoice[]> = {
   "/societymode": SOCIETY_MODE_CHOICES,
   "/society_mode": SOCIETY_MODE_CHOICES,
   "/fast": [
-    { value: "on", summary: "fast tier on where the model has one (else low effort)" },
+    { value: "on", summary: "faster answers, on every model that can" },
     { value: "off", summary: "standard speed" },
-    { value: "status", summary: "show current state" }
+    { value: "status", summary: "show the speed of now" }
   ],
   "/indicator": INDICATOR_CHOICES,
   "/spinner": INDICATOR_CHOICES,
@@ -278,10 +278,32 @@ export function slashArgSourcesWithOverrides(
   return source;
 }
 
+/** What of each command is in use now, for the commands whose values are settings. */
+export function slashArgInUse(
+  command: string,
+  now: { readonly effort?: string | undefined; readonly mode?: string | undefined; readonly model?: string | undefined; readonly theme?: string | undefined; readonly vim: boolean },
+): string | undefined {
+  switch (command) {
+    case "/effort":
+      return now.effort;
+    case "/mode":
+    case "/permission-mode":
+      return now.mode;
+    case "/model":
+      return now.model;
+    case "/theme":
+      return now.theme;
+    case "/vim":
+      return now.vim ? "on" : "off";
+    default:
+      return undefined;
+  }
+}
+
 /** All choices for a command (empty when the command has no picker). */
 export function slashArgChoices(command: string, sources?: SlashArgSources): readonly SlashArgChoice[] {
   const key = command.toLowerCase();
-  if (isOwnSlashCommand(key)) return []; // the values are the built-in's
+  if (isOwnSlashCommand(key, true)) return []; // the values are the built-in's
   return sources?.(key) ?? SLASH_ARG_CHOICES[key] ?? [];
 }
 

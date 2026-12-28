@@ -113,10 +113,10 @@ describe("a trace row opened in place", () => {
     expect(html).not.toContain('data-testid="trace-output"');
   });
 
-  it("gives the step cost status and its explanation distinct visible text", () => {
+  it("says in a step's cost why it is missing, and says it once", () => {
     const model = "openrouter:google/gemini-3.5-flash";
     const cases = [
-      { reason: "no-price", status: `No price set for ${model}`, explanation: `No price set for ${model}` },
+      { reason: "no-price", status: `No price set for ${model}`, explanation: undefined },
       { reason: "no-usage", status: "not priced", explanation: `${model} reported no token counts for 1 call` }
     ] as const;
     for (const { reason, status, explanation } of cases) {
@@ -126,7 +126,7 @@ describe("a trace row opened in place", () => {
       const cost = Array.from(page.querySelectorAll("dt")).find((term) => term.textContent === "Cost")?.nextElementSibling;
       expect(cost?.firstChild?.nodeType).toBe(Node.TEXT_NODE);
       expect(cost?.firstChild?.textContent).toBe(status);
-      expect(cost?.querySelector('[data-testid="trace-unpriced"]')?.textContent).toBe(` (${explanation})`);
+      expect(cost?.querySelector('[data-testid="trace-unpriced"]')?.textContent).toBe(explanation === undefined ? undefined : ` (${explanation})`);
     }
   });
 
@@ -157,6 +157,10 @@ describe("a trace row opened in place", () => {
       .toEqual(expect.stringContaining("Nothing was recorded."));
     expect(wrap(<TraceDetails node={{ ...STEP, error: null, output: { agentId: "a", content: "", learningItems: 0 } }} tree={TREE} actions={{}} />))
       .toEqual(expect.stringContaining("It returned nothing."));
+    // A step without a record, as each step of a Python graph: that nothing was stored does not mean that it returned nothing.
+    const unstored = wrap(<TraceDetails node={{ ...STEP, nodeKind: null, error: null, input: { claim: 7 }, output: null }} tree={TREE} actions={{}} />);
+    expect(unstored).toContain("Nothing was recorded.");
+    expect(unstored).not.toContain("It returned nothing.");
   });
 
   it("a model call: model, tokens, latency, cost with its working, what it was sent and answered, and Try this call when allowed", () => {

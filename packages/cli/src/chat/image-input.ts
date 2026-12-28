@@ -1,6 +1,7 @@
-import { constants as fsConstants } from "node:fs";
+import { constants as fsConstants, statSync } from "node:fs";
 import { lstat, open } from "node:fs/promises";
-import { basename } from "node:path";
+import { homedir } from "node:os";
+import { basename, join, resolve } from "node:path";
 import {
   hasGifSignature,
   OMEGA_TOOL_MEDIA_MAX_PARTS_PER_RUN,
@@ -11,14 +12,16 @@ import {
   type SupportedImageMime,
   type TextPart
 } from "@omega/core";
+import { droppedNames, isRooted, type IsThere, namedAt, type NamedFile } from "./dropped-names.js";
+import { type Paste, pastedIn, tidyPaste } from "./pasted-names.js";
+import { isPastedPicture } from "./pasted-picture.js";
+import { nameOnScreen } from "./terminal-text-sanitizer.js";
 
 /**
  * Omega chat image input (roadmap Phase Q).
  *
  * Pure helpers that detect image references in a user's typed message and turn them into the
- * multimodal `ContentPart[]` the runtime sends to a vision model. The composer drops the output of
- * {@link buildMultimodalInput} straight into `RunInput.input` (which is `string | ContentPart[]`),
- * so there is NO mapping step: `parts` IS the run input.
+ * multimodal `ContentPart[]` the runtime sends to a vision model (mentioned-files.ts reads the files of one message).
  *
  * Content-part shape: this module produces core's exported `ContentPart` union — specifically a
  * `TextPart` (`{ type:"text", text }`) plus, per image, a `BinaryPart` (`{ type:"image", ... }`).
@@ -49,16 +52,11 @@ export interface AttachmentRef {
 /** Backwards-compatible name for image-only callers. */
 export type ImageRef = AttachmentRef;
 
-/** A loaded local attachment: its base name (no directory), MIME type and bytes. */
-export interface LocalImageFile {
-  readonly name: string;
-  readonly mimeType: string;
-  readonly bytes: Buffer;
-}
-
 /** Optional controls for bounded local-image loading. */
 export interface ImageLoadOptions {
   readonly signal?: AbortSignal;
+  /** In the chat a file is what its bytes say, whatever its name ends with. A script hears of a wrong ending, as ever. */
+  readonly byBytes?: true;
 }
 
 /** Bound provider-side URL fetches and local payload accumulation for one submitted user turn. */
@@ -79,13 +77,58 @@ export function imageAttachmentHistoryText(cleanedText: string, count: number): 
   return prose.length > 0 ? `${prose}\n\n${marker}` : marker;
 }
 
-/** Keep non-replayable attachment bytes and source references out of durable history. */
-export function attachmentHistoryText(cleanedText: string, count: number): string {
-  const marker =
-    `[${count} attachment${count === 1 ? "" : "s"} supplied for this turn; ` +
-    "attachment data and source references omitted from retained history]";
-  const prose = cleanedText.trim();
-  return prose.length > 0 ? `${prose}\n\n${marker}` : marker;
+/** Whether a message of the history came with files, by the line that stands for them there. */
+export const cameWithFiles = (text: string): boolean =>
+  regExpTest(/\[\d+ (?:image )?attachments? (?:supplied for this turn; |of this message )/u, text);
+
+/**
+ * What the chat keeps of a message whose files went along: its words, and the names of the files. The bytes and the places are
+ * not kept, so a later question reads what it has no more, and by which name to ask for it. `notSent`: files that were named
+ * and that the model did not get. session-first-message.ts and older versions know the mark by its beginning and its end.
+ * `hasNames` false: a script, a bot or another program sent it, and its model reads the mark of version 1.14, word for word.
+ */
+export function attachmentHistoryText(cleanedText: string, sent: readonly string[], notSent: readonly string[] = [], hasNames = true): string {
+  const files = (number: number): string => `${number} attachment${number === 1 ? "" : "s"}`;
+  if (!hasNames) {
+    const supplied = `[${files(sent.length)} supplied for this turn; attachment data and source references omitted from retained history]`;
+    const missed = `[${files(notSent.length)} of this message ${notSent.length === 1 ? "was" : "were"} not sent to the model]`;
+    return [cleanedText.trim(), sent.length > 0 ? supplied : "", notSent.length > 0 ? missed : ""].filter((part) => part !== "").join("\n\n");
+  }
+  // A picture from the clipboard has no place that anybody could name.
+  const again = sent.every(isPastedPicture) ? "ask for it" : "open the file or ask for it";
+  const parts = [
+    sent.length === 0 ? "" : `${keptNames(sent)} went along with this message only and ${sent.length === 1 ? "is" : "are"} no longer in view. To see ${sent.length === 1 ? "it" : "them"} again, ${again}`,
+    notSent.length === 0 ? "" : `${keptNames(notSent)} ${notSent.length === 1 ? "was" : "were"} not sent to the model`
+  ].filter((part) => part !== "");
+  const mark = parts.length === 0 ? "" : `[${files(sent.length)} supplied for this turn; ${parts.join(". ")}]`;
+  return [cleanedText.trim(), mark].filter((part) => part !== "").join("\n\n");
+}
+
+/**
+ * A saved message for the person who opens the chat again: the names of its files stand below it, and the mark that
+ * {@link attachmentHistoryText} wrote for the model does not. A mark of an earlier version has no names.
+ */
+export function filesOnScreen(saved: string): string {
+  const [mark, count = "", inside = ""] = /\[(\d+) (?:image )?attachments? supplied for this turn; ([^\]]*)\](?:\n\n\[\d+ attachments? of this message (?:was|were) not sent to the model\])?$/u.exec(saved) ?? [];
+  if (mark === undefined) return saved;
+  const [went = "", left = ""] = inside.includes(" went along with this message only") ? inside.split(/ went along with [^"]*/u) : ["", inside];
+  const named = [went, left.replace(/ (?:was|were) not sent to the model$/u, ", not sent")].filter((part) => part !== "" && /"|a picture from the web/u.test(part));
+  const files = named.length > 0 ? named.join(" \u00b7 ").replaceAll('"', "") : count === "1" ? "1 file went along" : `${count} files went along`;
+  return `${saved.slice(0, -mark.length).trimEnd()}\n${files}`.trim();
+}
+
+const LONGEST_KEPT_NAME = 80;
+
+/** Names without their places. Somebody else can have chosen one, so it is quoted, and it cannot end the mark it stands in. */
+function keptNames(files: readonly string[]): string {
+  const names = files.map((file) => {
+    if (/^https?:\/\//iu.test(file)) return "a picture from the web"; // an address can hold a key
+    const name = nameOnScreen(file.split(/[\\/]/u).at(-1) ?? "").replace(/\s+/gu, " ").replace(/["\[\]]/gu, "?");
+    const signs = Array.from(name);
+    const half = LONGEST_KEPT_NAME / 2;
+    return `"${signs.length <= LONGEST_KEPT_NAME ? name : `${signs.slice(0, half).join("")}\u2026${signs.slice(-half).join("")}`}"`;
+  });
+  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)!}`;
 }
 
 /**
@@ -141,6 +184,14 @@ function attachmentDescriptor(pathOrUrl: string): { readonly modality: BinaryPar
   return ATTACHMENT_BY_EXT[extensionOf(pathOrUrl)];
 }
 
+/** The endings of the files that can be attached. */
+export const ATTACHMENT_ENDINGS: readonly string[] = Object.keys(ATTACHMENT_BY_EXT);
+
+/** What a file is by its name: a picture, a PDF ("file"), a sound or a film. Undefined for every other file. */
+export function attachmentKind(filePath: string): BinaryPart["type"] | undefined {
+  return attachmentDescriptor(filePath)?.modality;
+}
+
 function looksLikeImagePath(pathOrUrl: string): boolean {
   return IMAGE_EXTS.includes(extensionOf(pathOrUrl));
 }
@@ -183,7 +234,7 @@ function shellPathTokens(text: string): ShellToken[] {
 
     const start = index;
     const pathStart = text[start] === '"' || text[start] === "'" ? start + 1 : start;
-    const windowsPath = /^[A-Za-z]:\\|^\\\\/.test(text.slice(pathStart));
+    const windowsPath = /^(?:[A-Za-z]:|~)\\|^\\\\/.test(text.slice(pathStart, pathStart + 3));
     const value: string[] = [];
     let quote: '"' | "'" | undefined;
     let quotedEnd: number | undefined;
@@ -246,32 +297,107 @@ function shellPathTokens(text: string): ShellToken[] {
   return tokens;
 }
 
-function isUnambiguousBareLocalPath(value: string): boolean {
-  return /^(?:\.{1,2}[\\/]|~[\\/]|[\\/]|[A-Za-z]:[\\/])/.test(value);
+/** What the chat window knows about a message, beyond its text. Without it, as for a script or a bot, a file counts in the spellings of version 1.14. */
+export interface GivenByPerson {
+  /** What was pasted into it, each paste as it came. One that is only a text is judged here. */
+  readonly pasted: readonly (string | Paste)[];
+  /** The messages of the chat, as it was opened here, that this one was made from. A name in them was read as a word: a file that went along does not stand there. */
+  readonly saved?: () => readonly string[];
+  readonly isThere: IsThere;
 }
+
+/** Judges a paste as it arrived: names of files that are there, or a text. */
+export function pasteOf(text: string, isThere: IsThere): Paste {
+  const tidy = tidyPaste(text);
+  const names = droppedNames(tidy, isThere, { isWanted: (name) => attachmentDescriptor(name) !== undefined, isPictureAddress: looksLikeImagePath });
+  return names === undefined ? { text: tidy } : { text: tidy, names };
+}
+
+interface DroppedName {
+  readonly written: string;
+  readonly name: NamedFile;
+}
+
+/** The names of all drops by their first word, the longest first: `/a/my shot.png` before `/a/my`. */
+function namesByFirstWord(pastes: readonly Paste[]): ReadonlyMap<string, readonly DroppedName[]> {
+  const found = new Map<string, DroppedName[]>();
+  for (const { text, names = [] } of pastes) {
+    for (const name of names) {
+      const written = text.slice(name.start, name.end);
+      const same = found.get(wordAt(written, 0)) ?? [];
+      if (same.some((one) => one.written === written)) continue;
+      found.set(wordAt(written, 0), [...same, { written, name }].sort((one, other) => other.written.length - one.written.length));
+    }
+  }
+  return found;
+}
+
+function wordAt(text: string, at: number): string {
+  const word = /\S+/uy;
+  word.lastIndex = at;
+  return word.exec(text)?.[0] ?? "";
+}
+
+/** Whether a name ends at `at`: behind it the line, a blank, or the signs that end a sentence. */
+const endsAt = (text: string, at: number): boolean => /^[.,;:!?)\]}'"]*(?:\s|$)/u.test(text.slice(at, at + 20));
 
 function detectRefs(
   text: string,
-  include: (descriptor: { readonly modality: BinaryPart["type"]; readonly mimeType: string }) => boolean,
-): { refs: AttachmentRef[]; cleanedText: string } {
+  include: (ref: AttachmentRef) => boolean,
+  given?: GivenByPerson,
+): DetectedAttachments {
   const refs: AttachmentRef[] = [];
   const consumed: Array<{ start: number; end: number }> = [];
   const isConsumed = (start: number, end: number): boolean => consumed.some((c) => start < c.end && end > c.start);
   /** Attach a ref of a supported, asked-for type; false when it is neither, so the text stays in the prompt. */
-  const add = (kind: AttachmentRef["kind"], value: string, start: number, end: number): boolean => {
+  const add = (kind: AttachmentRef["kind"], value: string, start: number, end: number, isPicture = false): boolean => {
     const descriptor = attachmentDescriptor(value);
-    if (descriptor === undefined || !include(descriptor)) return false;
-    refs.push({ kind, value, ...(descriptor.modality !== "image" ? { modality: descriptor.modality } : {}) });
+    if (descriptor === undefined && !isPicture) return false;
+    const ref = { kind, value, ...(descriptor !== undefined && descriptor.modality !== "image" ? { modality: descriptor.modality } : {}) };
+    if (!include(ref)) return false;
+    refs.push(ref);
     consumed.push({ start, end });
     return true;
   };
+
+  // A paste that is nothing but names of files is a drop. Every other paste is a text, and what it names stays a word of it.
+  const pastes = given === undefined ? [] : given.pasted.map((one) => (typeof one === "string" ? pasteOf(one, given.isThere) : one));
+  const { holds: isPasted, isInText } = pastedIn(text, pastes);
+  let saved: ReturnType<typeof pastedIn> | undefined;
+  const isSavedWord = (start: number, end: number): boolean =>
+    (saved ??= pastedIn(text, (given?.saved?.() ?? []).map((row) => ({ text: tidyPaste(row), isOf: "source" })))).holds(start, end);
+  const leftInPaste: string[] = [];
+  const leftAsWord: string[] = [];
+  const askedInPaste: string[] = [];
+  const addDropped = (name: NamedFile, start: number, end: number): void => {
+    if (isConsumed(start, end) || isPasted(start, end, true)) return;
+    // `@` typed before a dropped name goes with it.
+    const isMentioned = /(?:^|\s)@$/u.test(text.slice(Math.max(0, start - 2), start));
+    add(name.kind, name.value, start - (isMentioned ? 1 : 0), end, name.isPicture);
+  };
+  for (const { text: drop, names, isOf } of pastes) {
+    if (names === undefined || isOf !== undefined) continue;
+    for (let at = text.indexOf(drop); at >= 0; at = text.indexOf(drop, at + drop.length))
+      for (const name of names) addDropped(name, at + name.start, at + name.end);
+  }
+  // A drop of which a name was taken out in the message box, and one that came back with an earlier message.
+  const dropped = namesByFirstWord(pastes);
+  if (dropped.size > 0) {
+    for (const { 0: begin, index } of text.matchAll(/(?<!\S)@?["'./~\\A-Za-z]/gu)) {
+      const at = index + begin.length - 1;
+      const word = wordAt(text, at);
+      const names = dropped.get(word) ?? dropped.get(trimTrailingPunct(word)) ?? [];
+      const found = names.find(({ written }) => text.startsWith(written, at) && endsAt(text, at + written.length));
+      if (found !== undefined) addDropped(found.name, at, at + found.written.length);
+    }
+  }
 
   for (const m of text.matchAll(QUOTED_MENTION_RE)) {
     const start = m.index;
     const end = start + m[0].length;
     let path: unknown;
     try { path = JSON.parse(m[1] ?? ""); } catch { continue; }
-    if (typeof path === "string" && path.length > 0 && !isConsumed(start, end)) add("file", path, start, end);
+    if (typeof path === "string" && path.length > 0 && !isConsumed(start, end) && add("file", path, start, end) && isPasted(start, end)) askedInPaste.push(path);
   }
 
   for (const m of text.matchAll(URL_RE)) {
@@ -280,7 +406,7 @@ function detectRefs(
     const start = m.index;
     // Only image URLs become attachments; any other link (a page, a README, an mp3) stays in the prose
     // for web_fetch or video_transcript, since providers cannot take a non-image file by URL.
-    if (!isConsumed(start, start + raw.length) && trimmed.length > 0 && looksLikeImagePath(trimmed)) add("url", trimmed, start, start + trimmed.length);
+    if (!isConsumed(start, start + raw.length) && trimmed.length > 0 && looksLikeImagePath(trimmed) && !isPasted(start, start + trimmed.length)) add("url", trimmed, start, start + trimmed.length);
   }
 
   for (const m of text.matchAll(MENTION_RE)) {
@@ -288,16 +414,28 @@ function detectRefs(
     const end = start + m[0].length;
     if (isConsumed(start, end)) continue;
     const value = trimTrailingPunct(m[1] ?? "");
-    if (value.length > 0) add("file", value, start, end);
+    if (value.length > 0 && add("file", value, start, end) && isPasted(start, start + 1 + value.length)) askedInPaste.push(value);
+  }
+
+  // A terminal that does not tell a paste from typing writes a dropped name like typed words, in the same spellings.
+  if (given !== undefined) {
+    for (const { index: at } of text.matchAll(/(?<!\S)["'./~\\A-Za-z]/gu)) {
+      if (isConsumed(at, at + 1) || (leftInPaste.length > MOST_LEFT_NAMES && isInText(at))) continue;
+      const name = namedAt(text, at, (value) => attachmentDescriptor(value) !== undefined, given.isThere);
+      if (name === undefined || isConsumed(name.start, name.end)) continue;
+      const left = isPasted(name.start, name.end) ? leftInPaste : isSavedWord(name.start, name.end) ? leftAsWord : undefined;
+      if (left === undefined) add("file", name.value, name.start, name.end);
+      else if (!left.includes(name.value)) left.push(name.value);
+    }
   }
 
   // 4) Rooted paths pasted by terminals. Unlike ordinary words, these can be quoted or have spaces
   // escaped with backslashes, so parse the whole token before checking its extension. An
   // unrooted name (`logo.png`, `docs/spec.pdf`) is prose, never an attachment — quoted or not, so
   // a quoted sentence (`"look at /tmp/a.png"`) is re-read word by word instead of taken as a path.
-  const pending = shellPathTokens(text);
+  const pending = shellPathTokens(text).reverse(); // the next one last: taking the first of a long list moves all others each time
   while (pending.length > 0) {
-    const token = pending.shift() as ShellToken;
+    const token = pending.pop() as ShellToken;
     if (isConsumed(token.start, token.end)) {
       continue;
     }
@@ -316,19 +454,19 @@ function detectRefs(
     if (value.length === 0 || value.startsWith("@") || /^https?:\/\//.test(value)) {
       continue;
     }
-    if (isUnambiguousBareLocalPath(value) && add("file", value, token.start, consumedEnd)) {
+    if (isRooted(value) && attachmentDescriptor(value) !== undefined && !isPasted(token.start, consumedEnd) && include({ kind: "file", value }) && !isSavedWord(token.start, consumedEnd) && add("file", value, token.start, consumedEnd)) {
       continue;
     }
     if (token.quotedEnd !== undefined) {
       const innerStart = token.start + 1;
-      pending.unshift(
-        ...shellPathTokens(text.slice(innerStart, token.quotedEnd - 1)).map((inner) => ({
+      for (const inner of shellPathTokens(text.slice(innerStart, token.quotedEnd - 1)).reverse()) {
+        pending.push({
           start: inner.start + innerStart,
           end: inner.end + innerStart,
           ...(inner.quotedEnd === undefined ? {} : { quotedEnd: inner.quotedEnd + innerStart }),
           value: inner.value
-        }))
-      );
+        });
+      }
     }
   }
 
@@ -341,22 +479,87 @@ function detectRefs(
       if (span.start < cursor) continue;
       out += text.slice(cursor, span.start);
       cursor = span.end;
+      // Only the blanks beside the name go with it: a pasted piece of code keeps its own.
+      if (given !== undefined) {
+        if (/(?:^|\s)$/u.test(out)) cursor += /^[ \t]*/u.exec(text.slice(cursor))![0].length;
+        if (/^[ \t]*(?:[.,;:!?]|$)/u.test(text.slice(cursor))) out = out.replace(/[ \t]+$/u, "");
+      }
     }
     out += text.slice(cursor);
     cleanedText = out;
   }
-  cleanedText = cleanedText.replace(/[ \t]{2,}/g, " ").replace(/[ \t]+([.,;:!?])/g, "$1").trim();
-  return { refs, cleanedText };
+  if (given !== undefined) cleanedText = consumed.length > 0 ? cleanedText.trim() : text;
+  else cleanedText = cleanedText.replace(/[ \t]{2,}/g, " ").replace(/[ \t]+([.,;:!?])/g, "$1").trim();
+  // Each file was found together with its place: the model is told that they stand in the order of the message.
+  if (given !== undefined) refs.splice(0, refs.length, ...refs.map((ref, at) => ({ ref, start: consumed[at]!.start })).sort((one, other) => one.start - other.start).map(({ ref }) => ref));
+  // One that was typed or dropped as well goes along, so nothing was left.
+  const gone = new Set(refs.map(({ value }) => resolve(attachmentOnDisk(value))));
+  const [pasted, words] = [leftInPaste, leftAsWord].map((left) => left.filter((value) => !gone.has(resolve(attachmentOnDisk(value)))));
+  return { refs, cleanedText, ...(pasted!.length > 0 ? { leftInPaste: pasted! } : {}), ...(words!.length > 0 ? { leftAsWord: words! } : {}), ...(askedInPaste.length > 0 ? { askedInPaste } : {}) };
 }
 
-/** Detect every supported image, audio, video, PDF, or document attachment. */
-export function detectAttachmentRefs(text: string): { refs: AttachmentRef[]; cleanedText: string } {
-  return detectRefs(text, () => true);
+export interface DetectedAttachments {
+  readonly refs: AttachmentRef[];
+  readonly cleanedText: string;
+  /** Files that are there and that only a pasted text names, so they do not go along. Left out when there are none. */
+  readonly leftInPaste?: readonly string[];
+  /** The same for a message of the saved chat that comes back: they went as words the first time too. */
+  readonly leftAsWord?: readonly string[];
+  /** Files that a pasted text names with `@`: they go along, as everybody means it who writes a message elsewhere. */
+  readonly askedInPaste?: readonly string[];
+}
+
+/** Detect every supported image, audio, video, PDF, or document attachment; with `wanted` only these, and the others stay in the text. */
+export function detectAttachmentRefs(
+  text: string,
+  wanted: (ref: AttachmentRef) => boolean = () => true,
+  given?: GivenByPerson,
+): DetectedAttachments {
+  return detectRefs(text, wanted, given);
+}
+
+const MOST_LEFT_NAMES = 3;
+
+/** The line for the person about files that only a pasted text names, or undefined. A long list is a log, and says nothing about what they want. */
+export function leftInPasteLine(names: readonly string[] | undefined, asWord?: readonly string[]): string | undefined {
+  const left = names ?? asWord;
+  if (left === undefined || left.length > MOST_LEFT_NAMES) return undefined;
+  const isOne = left.length === 1;
+  const why = names !== undefined
+    ? `${isOne ? "stands" : "stand"} in the text you pasted`
+    : `went as ${isOne ? "a word" : "words"} the first time too`;
+  const [its, them] = isOne ? ["its name", "it"] : ["their names", "them"];
+  return `${keptNames(left).replaceAll('"', "")} ${why}, so Omega gets only ${its}. To give ${them} along, drop ${them} here or write @ before the name.`;
+}
+
+/** The line about files that went along because a pasted text names them with `@`: the person has perhaps not read that far. */
+export function askedInPasteLine(asked: readonly string[] | undefined, sent: readonly string[]): string | undefined {
+  const names = [...new Set(asked)].filter((name) => sent.includes(name));
+  if (names.length === 0) return undefined;
+  const [who, go, them] = names.length === 1 ? [keptNames(names), "goes", "it"] : [names.length > MOST_LEFT_NAMES ? `${names.length} files` : keptNames(names), "go", "them"];
+  return `${who!.replaceAll('"', "")} ${go} along, because the text you pasted names ${them} with @.`;
+}
+
+/** Where an attached file lies: `~/` or `~\` at the start of its name stands for the home folder. */
+export function attachmentOnDisk(name: string): string {
+  return /^~[\\/]/.test(name) ? join(homedir(), name.slice(2)) : name;
+}
+
+/**
+ * Whether an attachment can be read: a web address, or a file that is there. The name of a file that is not there, as in
+ * `save the chart as @out.png`, is ordinary text.
+ */
+export function attachmentIsThere({ kind, value }: AttachmentRef): boolean {
+  try {
+    return kind === "url" || statSync(attachmentOnDisk(value), { throwIfNoEntry: false }) !== undefined;
+  } catch {
+    return true; // It is there and may not be looked at: reading it says why.
+  }
 }
 
 /** Detect image attachments only, retained for image-specific callers. */
 export function detectImageRefs(text: string): { refs: ImageRef[]; cleanedText: string } {
-  return detectRefs(text, (descriptor) => descriptor.modality === "image");
+  return detectRefs(text, (ref) => ref.modality === undefined);
 }
 
 export function detectLocalAttachmentRefs(text: string): readonly AttachmentRef[] {
@@ -405,8 +608,8 @@ function validateLocalImageSize(filePath: string, size: number, modality: Binary
   }
 }
 
-function descriptorForLocalAttachment(filePath: string): { readonly modality: BinaryPart["type"]; readonly mimeType: string } {
-  const descriptor = attachmentDescriptor(filePath);
+function descriptorForLocalAttachment(filePath: string, byBytes?: true): { readonly modality: BinaryPart["type"]; readonly mimeType: string } {
+  const descriptor = attachmentDescriptor(filePath) ?? (byBytes === true ? ATTACHMENT_BY_EXT[".png"] : undefined);
   if (descriptor === undefined) {
     throw new Error(`unsupported attachment extension for "${filePath}" (allowed: ${Object.keys(ATTACHMENT_BY_EXT).join(", ")})`);
   }
@@ -418,7 +621,7 @@ async function prepareLocalImage(
   filePath: string,
   options: ImageLoadOptions = {}
 ): Promise<PreparedLocalImage> {
-  const descriptor = descriptorForLocalAttachment(filePath);
+  const descriptor = descriptorForLocalAttachment(filePath, options.byBytes);
   const label = descriptor.modality === "image" ? "image" : "attachment";
   throwIfImageInputAborted(options.signal);
 
@@ -426,7 +629,7 @@ async function prepareLocalImage(
   // read-only open of a FIFO waits forever for a writer. Symlinks remain supported, but the eventual
   // descriptor is opened nonblocking and fstat'd below so a symlink or path-swap to a FIFO is safe.
   try {
-    const pathMetadata = await lstat(filePath);
+    const pathMetadata = await lstat(attachmentOnDisk(filePath));
     throwIfImageInputAborted(options.signal);
     if (!pathMetadata.isFile() && !pathMetadata.isSymbolicLink()) {
       throw new Error(`${label} path is not a regular file: "${filePath}"`);
@@ -440,7 +643,7 @@ async function prepareLocalImage(
 
   let file: Awaited<ReturnType<typeof open>>;
   try {
-    file = await open(filePath, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK);
+    file = await open(attachmentOnDisk(filePath), fsConstants.O_RDONLY | fsConstants.O_NONBLOCK);
   } catch (err) {
     throwIfImageInputAborted(options.signal);
     const reason = err instanceof Error ? err.message : String(err);
@@ -506,31 +709,39 @@ async function loadPreparedLocalImagePart(
 ): Promise<ImagePart> {
   const bytes = await readPreparedLocalImage(prepared, options);
   throwIfImageInputAborted(options.signal);
-  if (prepared.modality !== "image") {
-    return {
-      type: prepared.modality,
-      mimeType: prepared.mimeType,
-      data: bytes.toString("base64"),
-      ...(prepared.modality === "file" ? { filename: basename(prepared.filePath) } : {})
-    };
+  return attachmentPartOf(bytes, prepared.filePath, options.byBytes);
+}
+
+/** The part that carries the file `filePath` to the model. Throws when `bytes` are too many, or not the picture its name says; `byBytes`: see {@link ImageLoadOptions}. */
+export function attachmentPartOf(bytes: Uint8Array, filePath: string, byBytes?: true): BinaryPart {
+  const { modality, mimeType: named } = descriptorForLocalAttachment(filePath, byBytes);
+  validateLocalImageSize(filePath, bytes.byteLength, modality);
+  const data = Buffer.from(bytes).toString("base64");
+  const picture = byBytes === true ? supportedImageMime(bytes) : undefined;
+  if (picture !== undefined) return { type: "image", mimeType: picture, data, imageDetail: "original" };
+  if (byBytes === true && modality === "image" && Buffer.from(bytes.subarray(0, 5)).toString("latin1") === "%PDF-") {
+    return { type: "file", mimeType: "application/pdf", data, filename: `${basename(filePath)}.pdf` };
+  }
+  if (modality !== "image") {
+    return { type: modality, mimeType: named, data, ...(modality === "file" ? { filename: basename(filePath) } : {}) };
   }
   const mimeType = supportedImageMime(bytes);
   if (mimeType === undefined) {
     if (hasGifSignature(bytes)) {
       throw new Error(
-        `animated or malformed GIF image is not supported: "${prepared.filePath}". ` +
+        `animated or malformed GIF image is not supported: "${filePath}". ` +
         "Export a single frame as PNG, JPEG, or WebP."
       );
     }
-    throw new Error(`file bytes are not a supported PNG, JPEG, GIF, or WebP image: "${prepared.filePath}"`);
+    throw new Error(`file bytes are not a supported PNG, JPEG, GIF, or WebP image: "${filePath}"`);
   }
-  if (mimeType !== prepared.mimeType) {
+  if (mimeType !== named) {
     throw new Error(
-      `image extension/signature mismatch for "${prepared.filePath}": ` +
-      `extension declares ${prepared.mimeType}, bytes are ${mimeType}`
+      `image extension/signature mismatch for "${filePath}": ` +
+      `extension declares ${named}, bytes are ${mimeType}`
     );
   }
-  return { type: "image", mimeType, data: bytes.toString("base64"), imageDetail: "original" };
+  return { type: "image", mimeType, data, imageDetail: "original" };
 }
 
 /**
@@ -541,7 +752,7 @@ async function loadPreparedLocalImagePart(
  */
 export async function loadAttachmentPart(ref: AttachmentRef, options: ImageLoadOptions = {}): Promise<BinaryPart> {
   throwIfImageInputAborted(options.signal);
-  const descriptor = attachmentDescriptor(ref.value);
+  const descriptor = attachmentDescriptor(ref.value) ?? (options.byBytes === true && ref.kind === "file" ? descriptorForLocalAttachment(ref.value, true) : undefined);
   if (descriptor === undefined) {
     throw new Error(`unsupported attachment extension for "${ref.value}"`);
   }
@@ -569,112 +780,4 @@ export async function loadImagePart(ref: ImageRef, options: ImageLoadOptions = {
   }
   return part;
 }
-
-/**
- * Assemble the multimodal turn input: a text part (the cleaned text) plus one binary part per
- * successfully-loaded ref. Per-ref load failures are collected into `errors` instead of throwing, so
- * one bad path doesn't kill the turn. If NO refs load, `parts` is just the text part. The text part is
- * omitted only when the cleaned text is empty (e.g. a message that was nothing but an attachment).
- */
-export async function buildMultimodalInput(
-  text: string,
-  refs: AttachmentRef[],
-  options: ImageLoadOptions = {}
-): Promise<{
-  parts: ChatContentPart[];
-  loaded: number;
-  errors: Array<{ ref: string; message: string }>;
-  /** Each loaded local file: its base name, MIME type and bytes, in attach order (for the browser upload store). */
-  localFiles: LocalImageFile[];
-}> {
-  throwIfImageInputAborted(options.signal);
-  const { cleanedText } = detectAttachmentRefs(text);
-  const parts: ChatContentPart[] = [];
-  const label = refs.every((ref) => (ref.modality ?? "image") === "image") ? "image" : "attachment";
-  const errors: Array<{ ref: string; message: string }> = [];
-  const localFiles: LocalImageFile[] = [];
-
-  if (cleanedText.trim().length > 0) {
-    parts.push({ type: "text", text: cleanedText });
-  }
-
-  if (refs.length > CHAT_IMAGE_INPUT_MAX_COUNT) {
-    errors.push({
-      ref: "<image-input>",
-      message:
-        `${label} input count exceeds the ${CHAT_IMAGE_INPUT_MAX_COUNT}-${label} limit ` +
-        `(${refs.length} requested); attach fewer ${label}s`
-    });
-    if (parts.length === 0) parts.push({ type: "text", text: cleanedText });
-    return { parts, loaded: 0, errors, localFiles };
-  }
-
-  // Open+stat every local ref before reading any payload. The same descriptors are retained for the
-  // later reads, so a path swap cannot invalidate the aggregate calculation. Duplicate refs count
-  // independently because they create independent provider payloads and serialization cost.
-  const preparedByIndex = new Map<number, PreparedLocalImage>();
-  let aggregateRawBytes = 0;
-  let loaded = 0;
-  try {
-    for (const [index, ref] of refs.entries()) {
-      throwIfImageInputAborted(options.signal);
-      if (ref.kind !== "file") continue;
-      try {
-        const prepared = await prepareLocalImage(ref.value, options);
-        preparedByIndex.set(index, prepared);
-        aggregateRawBytes += prepared.size;
-      } catch (err) {
-        throwIfImageInputAborted(options.signal);
-        errors.push({ ref: ref.value, message: err instanceof Error ? err.message : String(err) });
-      }
-    }
-
-    if (aggregateRawBytes > CHAT_IMAGE_INPUT_MAX_RAW_BYTES) {
-      errors.push({
-        ref: "<image-input>",
-        message:
-          `${label} input exceeds the ${CHAT_IMAGE_INPUT_MAX_RAW_BYTES}-byte aggregate raw attachment cap ` +
-          `(${aggregateRawBytes} bytes requested); attach fewer or smaller ${label}s`
-      });
-      if (parts.length === 0) parts.push({ type: "text", text: cleanedText });
-      return { parts, loaded: 0, errors, localFiles };
-    }
-
-    for (const [index, ref] of refs.entries()) {
-      throwIfImageInputAborted(options.signal);
-      if (ref.kind === "url") {
-        try {
-          parts.push(await loadAttachmentPart(ref, options));
-          loaded += 1;
-        } catch (err) {
-          throwIfImageInputAborted(options.signal);
-          errors.push({ ref: ref.value, message: err instanceof Error ? err.message : String(err) });
-        }
-        continue;
-      }
-      const prepared = preparedByIndex.get(index);
-      if (prepared === undefined) continue;
-      try {
-        const part = await loadPreparedLocalImagePart(prepared, options);
-        parts.push(part);
-        loaded += 1;
-        localFiles.push({ name: basename(ref.value), mimeType: part.mimeType!, bytes: Buffer.from(part.data!, "base64") });
-      } catch (err) {
-        throwIfImageInputAborted(options.signal);
-        errors.push({ ref: ref.value, message: err instanceof Error ? err.message : String(err) });
-      }
-    }
-  } finally {
-    for (const prepared of preparedByIndex.values()) {
-      await prepared.file.close().catch(() => undefined);
-    }
-  }
-
-  // Defensive: if cleanedText was empty AND nothing loaded, still return a (empty-string) text part so
-  // the run never receives an empty content array.
-  if (parts.length === 0) {
-    parts.push({ type: "text", text: cleanedText });
-  }
-
-  return { parts, loaded, errors, localFiles };
-}
+import { regExpTest } from "../own-fields.js"; // last, so that no line above moves

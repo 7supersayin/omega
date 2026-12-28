@@ -284,6 +284,8 @@ export function telemetryHttpStatus(error: unknown): number | undefined {
 }
 
 export function classifyTelemetryErrorClass(error: unknown): string {
+  // The chat refused the model's answer (chat/tui/turn-failure-disposition.ts). Its reason, in words, never decides or leaves.
+  if (error instanceof Error && ownField(error, "name") === "HostRejectedAnswerError") return "answer_rejected";
   const msg = (error instanceof Error ? error.message : String(error ?? "")).toLowerCase();
   const errObj =
     error !== null && typeof error === "object" ? (error as Record<string, unknown>) : undefined;
@@ -392,6 +394,7 @@ const EXPECTED_CLI_USER_ERROR_PATTERNS: readonly RegExp[] = [
   // code-worker's missing provider key refusal (code-worker-refusal-names.ts): "Missing NAME. Set it, pass --api-key-env, ..."
   /^Missing (?:[A-Z_][A-Z0-9_]*|the environment variable --api-key-env names\b[^.]*)\. Set it, pass --api-key-env\b/u,
   /^A2A public origin must be an absolute HTTPS origin\b/u, // omega serve's invalid A2A public origin refusal (front-server.ts)
+  /^Invalid project auth configuration$/u, // omega serve: the project's auth setting cannot be loaded (serve/auth/project-auth.ts)
 ];
 
 /**
@@ -416,6 +419,14 @@ export function isExpectedCliUserError(error: unknown, command?: string): boolea
   if (specRefusal !== undefined) return specRefusal;
 
   const rawCode = errObj !== undefined ? ownField(errObj, "code") : undefined;
+  // Studio starts no worker with options of the person's own Node that load code. The same options from Omega are a bug.
+  if (
+    rawCode === "STARTUP_PRELOAD_FORBIDDEN" &&
+    ownField(errObj, "kind") === "StudioBoundaryRefusal" &&
+    ["process.NODE_OPTIONS", "process.execArgv"].includes(String(ownField(errObj, "source")))
+  ) {
+    return true;
+  }
   if (typeof rawCode === "string") {
     if (rawCode === "OMEGA_CLI_USAGE" || EXPECTED_CLI_ERRNO_CODES.has(rawCode)) {
       return true;
@@ -456,7 +467,7 @@ export function classifyEndpointKind(baseUrl: string | undefined): "default" | "
 }
 
 const DURATION_BUCKETS = ["unknown", "<100ms", "100ms-500ms", "500ms-2s", "2s-10s", "10s-60s", ">60s"];
-const ERROR_CLASSES = ["auth", "rate_limit", "timeout", "cancelled", "5xx", "network", "other"];
+const ERROR_CLASSES = ["auth", "rate_limit", "timeout", "cancelled", "5xx", "network", "answer_rejected", "other"];
 const PERMISSION_MODES = ["default", "auto-edit", "plan", "full-access"];
 const NOTHING_SENDS_IT: readonly string[] = [];
 

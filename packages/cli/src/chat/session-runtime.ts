@@ -1,4 +1,5 @@
 import path from "node:path";
+import { keptInChat } from "./kept-files.js";
 import {
   assertLiveOmegaExecutionCompositionAttestation,
   omegaExecutionCompositionAttestationToJson,
@@ -19,7 +20,7 @@ import {
   renderResumeMarker,
   resolveSessionRecord,
   restoreSessionTitle,
-  restoreTranscript,
+  adoptSavedTranscript, restoreTranscript, withKeptSteps,
   restoreChatUsageAccounting,
   restoreTuiTurnQueue,
   type ChatUsageAccounting
@@ -33,9 +34,9 @@ import {
 
 export { persistTranscriptToRecord, restoreChatUsageAccounting };
 import { restoreRsiAgentSpec } from "./rsi-session.js";
-import { countTranscriptTurns, failedTurnsFields, summarizedTurnsFields, type TranscriptTurnCount } from "./transcript-turns.js";
+import { countTranscriptTurns, failedTurnsFields, summarizedTurnsFields, type TranscriptTurnCount } from "./transcript-turns.js"; import { typedWords } from "./steer-delivery.js";
 import { createPrefixedIdentifier } from "../identifiers.js";
-import { isInteractiveChatIo } from "./terminal-io.js"; import { valueAfter, writeOut } from "./utils.js";
+import { isInteractiveChatIo, writeBesideAnswer } from "./terminal-io.js"; import { valueAfter, writeOut } from "./utils.js";
 
 export const CHAT_EXECUTION_COMPOSITION_ATTESTATION_METADATA_KEY =
   "executionCompositionAttestation" as const;
@@ -115,6 +116,8 @@ export interface RenderChatSessionStartOptions {
   readonly setupConfigured?: boolean;
   /** True only for the implicit keyless echo fallback; the welcome model chip then says "no model yet". */
   readonly keylessFallback?: boolean;
+  /** Set for a person at a terminal: whether anybody has had an answer from this home before (`ChatWelcomeOptions.person`). */
+  readonly person?: "first-start" | "returning";
 }
 
 export async function createChatSessionRuntime(options: ChatSessionRuntimeOptions): Promise<ChatSessionRuntime> {
@@ -124,11 +127,11 @@ export async function createChatSessionRuntime(options: ChatSessionRuntimeOption
   const sessionStore: DurableRunStore = options.io.sessionStore
     ?? openChatSessionStore(options.args, options.workspaceRoot, {}, options.io.env ?? process.env);
   const sessionRecord = await resolveSessionRecord(sessionStore, options.agent, sessionId, projectId, userId);
-  const restored = restoreTranscript(sessionRecord);
-  const history: Message[] = [...restored];
+  const restored = restoreTranscript(sessionRecord); adoptSavedTranscript(sessionStore, sessionRecord, restored);
+  const history: Message[] = withKeptSteps(sessionStore, sessionRecord, restored);
   const restoredInputHistory = restored
     .filter((message): message is Message & { content: string } => message.role === "user" && typeof message.content === "string")
-    .map((message) => message.content);
+    .map((message) => typedWords(message.content));
   const restoredRsiSpec = options.rsiEnabled ? restoreRsiAgentSpec(sessionRecord, options.agent.id) : undefined;
   const restoredTitle = restoreSessionTitle(sessionRecord);
   const restoredUsage = restoreChatUsageAccounting(sessionRecord);
@@ -374,14 +377,16 @@ export function renderChatSessionStart(options: RenderChatSessionStartOptions): 
         color: resolveChatColor(options.io),
         ...(options.keylessFallback === true ? { keylessFallback: true } : {}),
         ...(options.requestedModel !== undefined ? { requestedModel: options.requestedModel } : {}),
-        ...(options.io.oneShot === true ? { oneShot: true } : {}), ...(isInteractiveChatIo(options.io) ? {} : { script: true })
+        ...(options.io.oneShot === true ? { oneShot: true } : {}), ...(isInteractiveChatIo(options.io) ? {} : { script: true }),
+        ...(options.person !== undefined ? { person: options.person } : {})
       })
     );
     for (const note of options.mcpNotes) {
-      writeOut(options.io, `${note}\n`);
+      writeBesideAnswer(options.io, `${note}\n`);
     } if (options.unreadNote !== undefined) writeOut(options.io, `  ${options.unreadNote}\n`);
     if (resumedSomething(options)) {
       writeOut(options.io, renderResumeMarker(options.sessionId, resumeTurnCount(options), options.durableRunId));
+      const keptFiles = keptInChat(options.sessionId, options.io.env); if (keptFiles !== undefined) writeOut(options.io, `  ${keptFiles}\n\n`);
     }
     return;
   }

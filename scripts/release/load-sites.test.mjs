@@ -3,7 +3,8 @@
 // CLI shipped in an earlier round (C-CLI-DIST verify 3, 6 and 3-final).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkLoadSites, JS_LAUNCHERS, loadSitesReport, OPTIONAL_PEERS, RESOLVER_MODULE, SHELLS } from "./load-sites.mjs";
+import { STARTER } from "../../packages/cli/scripts/launcher-starter.mjs";
+import { checkLoadSites, JS_LAUNCHERS, loadSitesReport, OPTIONAL_PEERS, PROCESS_REPLACEMENT_SITES, RESOLVER_MODULE, SHELLS } from "./load-sites.mjs";
 
 const RESOLVER = `// ${RESOLVER_MODULE}\nfunction importUserModule(u) { return import(u); }\nfunction forkOwn(s) { return fork(s, []); }\nconst n = process.execPath;\n`;
 
@@ -144,11 +145,34 @@ test("code made from a string is reported (the run-time guard governs its import
     assert.deepEqual(kindsOf(result), ["code-from-string"], chunk);
     assert.equal(loadSitesReport(result).codeFromString.length, 1, chunk);
   }
-  for (const chunk of ["vm.runInThisContext(code);", "runInNewContext(code, ctx);", "new vm.Script(code);", "new SourceTextModule(code);", "compileFunction(code, []);", "process.dlopen(m, file);"]) {
+  for (const chunk of ["vm.runInThisContext(code);", "runInNewContext(code, ctx);", "new vm.Script(code);", "new SourceTextModule(code);", "compileFunction(code, []);", "process.dlopen(m, file);", "process.execve(command, args, env);"]) {
     const { problems } = check(chunk);
     assert.equal(problems.length, 1, `${chunk}: ${problems.join("; ")}`);
-    assert.match(problems[0], /\((vm|native-addon)\) starts JavaScript outside/, chunk);
+    assert.match(problems[0], /\((vm|native-addon|process-replacement)\) starts JavaScript outside/, chunk);
   }
+});
+
+test("this process may be replaced in two places, once in each: by /restart and by the launcher", () => {
+  const site = "process.execve(argv[0], argv, env);";
+  const [restart, launcher] = PROCESS_REPLACEMENT_SITES;
+  assert.deepEqual(check(site, { banner: restart }).problems, []);
+  assert.equal(check(`${site}\n${site}`, { banner: restart }).problems.length, 1);
+  assert.equal(check(site, { banner: "packages/cli/dist/chat/other.js" }).problems.length, 1);
+  const files = { "chunks/r.mjs": RESOLVER, "omega.mjs": "export {};\n" };
+  assert.deepEqual(checkLoadSites({ ...files, [launcher]: site }).problems, []);
+  assert.equal(checkLoadSites({ ...files, "chunks/a.cjs": site }).problems.length, 1);
+});
+
+test("the launcher may start the version beside npm's own copy on Windows, by the reviewed lines and no others", () => {
+  const files = { "chunks/r.mjs": RESOLVER, "omega.mjs": "export {};\n" };
+  const head = "'use strict';\nconst fs = require('node:fs');\nconst path = require('node:path');\n";
+  const problemsOf = (launcher, name = "omega-launch.cjs") => checkLoadSites({ ...files, [name]: launcher }).problems;
+  assert.deepEqual(problemsOf(`${head}${STARTER}`), []);
+  // Another word in it, the same load behind it, a second one, or the same lines in another file.
+  assert.equal(problemsOf(`${head}${STARTER.replace("OMEGA_PLAIN_START &&", "OMEGA_PLAIN_START_ &&")}`).length, 1);
+  assert.equal(problemsOf(`${head}${STARTER}require(beside);\n`).length, 1);
+  assert.equal(problemsOf(`${head}require(other);\n${STARTER}`).length, 1);
+  assert.equal(problemsOf(`${head}${STARTER}`, "chunks/a.cjs").length, 1);
 });
 
 test("every shipped file is classified: code nobody checked fails the check", () => {
@@ -157,14 +181,14 @@ test("every shipped file is classified: code nobody checked fails the check", ()
     "chunks/r.mjs", "package.json", "README.md", "CHANGELOG.md", "LICENSE",
     "studio-ui-app/index.html", "studio-ui-app/assets/x.js",
     "python-bridge/omega_bridge/bootstrap.py", "python-bridge/omega_bridge/adapters/langgraph.py",
-    "node_runtime/runtime.mjs", "node_runtime/registry.mjs", "node_runtime/typescript-resolution.mjs",
+    "node_runtime/runtime.mjs", "node_runtime/registry.mjs", "node_runtime/project-environment.mjs", "node_runtime/load-failure.mjs", "node_runtime/typescript-resolution.mjs",
     "node_runtime/adapters/langgraph-js.js"
   ];
   assert.deepEqual(checkLoadSites(files, { shipped: ok }).problems, []);
   const unknown = checkLoadSites(files, { shipped: [...ok, "bin/helper.py", "python-bridge/rogue.py", "native/addon.node"] }).problems;
   assert.equal(unknown.length, 3, unknown.join("; "));
   assert.ok(unknown.every((problem) => /cannot classify/.test(problem)));
-  const unread = checkLoadSites(files, { shipped: [...ok, "chunks/extra.mjs", "python-bridge/runtimes.js", "node_runtime/rogue.mjs", "swap.sh"] }).problems;
+  const unread = checkLoadSites(files, { shipped: [...ok, "chunks/extra.mjs", "python-bridge/runtimes.js", "hub-extra.mjs", "swap.sh"] }).problems;
   assert.equal(unread.length, 4, unread.join("; "));
   assert.ok(unread.every((problem) => /was not given to the check/.test(problem)));
 });

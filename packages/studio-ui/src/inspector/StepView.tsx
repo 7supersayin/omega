@@ -16,6 +16,7 @@
 // load (`canTry` false), a past step keeps its name and its calls and offers no Try this call.
 
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { keysReach } from "../app/modal-stack.js";
 import type { StudioGraphDocument, StudioNodeCall, StudioRunStarter, StudioTraceModelCall } from "@omega/studio-protocol/client";
 import { StartedByLine } from "../run/StartedBy.js";
 import { useConnection } from "../connection/ConnectionProvider.js";
@@ -29,12 +30,14 @@ import { useParentRun } from "../fork/useParentRun.js";
 import { useForkChanges } from "../fork/StateChanged.js";
 import { aboutLine, kindWord, nodeName } from "../graph/node-words.js";
 import { changedFields, editedValue, shownEdit } from "../graph/node-preview.js";
+import { stepsNotKept } from "../graph/map-moment.js";
 import type { ChildStep } from "../graph/subgraph-status.js";
 import { attemptLine, failureState, nodeRecord, shownStatus, stepDuration, type NodeStepRecord } from "../node-panel/node-record.js";
 import { NodeAbout } from "../node-panel/NodeAbout.js";
 import { NodeGear, useHasNodeGear } from "../presets/NodeGear.js";
 import type { RunModel } from "../run/run-model.js";
 import { stepCheckpoints } from "../run/run-model.js";
+import { graphStepValues, type KeptValue } from "../run/graph-steps.js";
 import { isRunExecuting, NODE_STATUS_LOOK } from "../run/status.js";
 import { StatusMark } from "../run/StatusMark.js";
 import { answerShape } from "../render/answer-shape.js";
@@ -49,7 +52,7 @@ import { TryCallButton } from "../try-call/TryCallButton.js";
 import { refusedReason } from "../connection/caller-may.js";
 import { takeOpenCall, usePendingCall } from "./open-call.js";
 import { callsHeading, outputCall, recordCalls, tryableCalls } from "./step-calls.js";
-import { givenByCall, inputWords, toldText, usedWords } from "./step-words.js";
+import { calledWith, givenByCall, inputWords, toldText, usedWords } from "./step-words.js";
 import { StepMenu, type StepMenuItem } from "./StepMenu.js";
 import { StepLink } from "./StepLink.js";
 import type { GraphRoute } from "../router/routes.js";
@@ -99,6 +102,8 @@ export interface StepViewProps {
   readonly openFork: ((index: number, nodeId: string | undefined) => void) | undefined;
   /** Reruns the selected whole turn from its stored input; absent when the page cannot start a run. */
   readonly runAgain?: ((runId: string) => void) | undefined;
+  /** Opens the whole state after a step (its index), with what changed in it: State and Diff, beside the map. */
+  readonly openState?: ((index: number) => void) | undefined;
   /** Opens every call at once (a link that asked for the step's calls, `tab=calls`). */
   readonly callsOpen?: boolean;
   /** Opens another run at this step's calls (the run a version took this step from). */
@@ -123,6 +128,16 @@ export interface StepViewProps {
   readonly child?: ChildStep | undefined;
   /** The map card's own time for this run of the step (graph/map-overlay.ts, from the server's totals), so the step view and the card say one figure; else its record's timestamps. */
   readonly time?: string | undefined;
+  /** Which run of the node is shown (1 for its first), where no saved point tells them apart (routes.ts `pass`). */
+  readonly pass?: number | undefined;
+}
+
+/** A call asked for elsewhere. The page goes to it once: from then on the person decides what the page shows. */
+interface AskedCall {
+  readonly runId: string;
+  readonly nodeId: string;
+  readonly callId: string;
+  reached: boolean;
 }
 
 export function StepView(props: StepViewProps): ReactElement {
@@ -139,12 +154,14 @@ export function StepView(props: StepViewProps): ReactElement {
   useEffect(() => { setTrying(undefined); setTryRefusal(undefined); }, [nodeId, run?.runId]);
   // A call asked for elsewhere (Timing's Try this call, a story row's model call): taken once this step view shows it.
   const pending = usePendingCall();
-  const [scrollTo, setScrollTo] = useState<string | undefined>();
+  const [asked, setAsked] = useState<AskedCall | undefined>();
+  // Another step forgets it, so that coming back shows this step like any other.
+  useEffect(() => { setAsked((call) => call?.runId === run?.runId && call?.nodeId === nodeId ? call : undefined); }, [nodeId, run?.runId]);
   useEffect(() => {
     if (run === undefined) return;
     const request = takeOpenCall(run.runId, nodeId);
     if (request === undefined) return;
-    if (request.tryIt && tryRefused === null) setTrying(request.callId); else setScrollTo(request.callId);
+    if (request.tryIt && tryRefused === null) setTrying(request.callId); else setAsked({ runId: request.runId, nodeId, callId: request.callId, reached: false });
   }, [pending, run, nodeId]);
   // Opening a try is a change (it costs a model call), so a page that cannot run offers none (readOnly); one already open
   // stays open, with its answers, when the page becomes read-only: the person's work is never dropped.
@@ -156,7 +173,7 @@ export function StepView(props: StepViewProps): ReactElement {
   }
   const tryable = canTry && !readOnly;
   return <StepPage {...props} onTry={tryable && tryRefused === null ? (callId) => { setTryRefusal(undefined); setTrying(callId); } : undefined}
-    tryOff={tryable ? tryRefused : null} tryRefusal={tryRefusal} tryShown={props.timingShown !== true} scrollTo={scrollTo} />;
+    tryOff={tryable ? tryRefused : null} tryRefusal={tryRefusal} tryShown={props.timingShown !== true} asked={asked} />;
 }
 
 /**
@@ -213,8 +230,8 @@ function TryHost({ run, graph, nodeId, name, entryId, agent, callId, pick, close
   );
 }
 
-function StepPage({ run, graph, nodeId, stepIndex, entryId, route, readOnly, visible = true, where, close, openFork, runAgain, callsOpen = false, openRunCalls, moreMenu = [], onTry, tryOff, tryRefusal, tryShown, scrollTo, child, time }: StepViewProps & {
-  readonly onTry: ((callId: string) => void) | undefined; readonly tryShown: boolean; readonly scrollTo: string | undefined;
+function StepPage({ run, graph, nodeId, stepIndex, entryId, route, readOnly, visible = true, where, close, openFork, openState, runAgain, callsOpen = false, openRunCalls, moreMenu = [], onTry, tryOff, tryRefusal, tryShown, asked, child, time, pass }: StepViewProps & {
+  readonly onTry: ((callId: string) => void) | undefined; readonly tryShown: boolean; readonly asked: AskedCall | undefined;
   /** Why this caller may not try a call (null: it may, or the page offers no try). */
   readonly tryOff: string | null; readonly tryRefusal: string | undefined;
 }): ReactElement {
@@ -228,14 +245,17 @@ function StepPage({ run, graph, nodeId, stepIndex, entryId, route, readOnly, vis
   // A child step's record is its child run's (the parent run's checkpoints and lineage do not hold it); a grandchild's,
   // which its parent keeps no saved point of, is read from its own saved points.
   const stored = useStoredChildRecord(run?.view?.threadId, child, node?.localId);
-  const record = child !== undefined ? child.record ?? stored.record : nodeRecord(run?.view, nodeId, checkpoint);
+  const runs = run?.view?.steps.filter((step) => step.nodeId === nodeId) ?? [];
+  const record = child !== undefined ? child.record ?? stored.record : pass === undefined ? nodeRecord(run?.view, nodeId, checkpoint) : runs[pass - 1];
   // Compare this occurrence's state, not the selected strip point or a later node's checkpoint.
   const checkpoints = run?.checkpoints ?? [];
   const afterIndex = record === undefined || record.kind === "input" || child !== undefined ? -1
     : checkpoints.findIndex((item) => item.phase === "after_superstep" && item.superstep === record.superstep);
   const after = checkpoints[afterIndex];
   // How the run of the step shown went: an earlier run's own, never the newest run's (its mark, and whether a cancel cut it).
-  const status = child !== undefined ? child.status : run === undefined ? undefined : shownStatus(run, nodeId, record);
+  // A bridged turn is kept as one step: whether this one ran is not known, so it never reads "Not run".
+  const notKept = child === undefined && record === undefined && stepsNotKept(run, graph);
+  const status = child !== undefined ? child.status : run === undefined || notKept ? undefined : shownStatus(run, nodeId, record);
   const calling = node !== undefined && (node.kind === "agent" || node.kind === "tool");
   const parent = useParentRun(run);
   // A fork's later step that read a value the fork's edit changed: Why says so, with the change one click away.
@@ -269,7 +289,8 @@ function StepPage({ run, graph, nodeId, stepIndex, entryId, route, readOnly, vis
   </>;
   // How long, which attempt, and where a version's step came from ("taken from run 1, edited in this fork").
   const meta = record === undefined ? undefined : [
-    (child === undefined ? time : undefined) ?? stepDuration(record), (record.attempts ?? 1) > 1 || record.status === "failed" ? attemptLine(record, node).toLowerCase() : "",
+    graphStepValues(record)?.timed === false ? "" : (child === undefined && pass === undefined ? time : undefined) ?? stepDuration(record),
+    graphStepValues(record) !== undefined && runs.length > 1 ? `run ${runs.indexOf(record) + 1} of ${runs.length}` : "", (record.attempts ?? 1) > 1 || record.status === "failed" ? attemptLine(record, node).toLowerCase() : "",
     child !== undefined ? "" : footOrigin(recordOrigin(run?.view?.lineage, record), parent)
   ].filter((part) => part !== "").join(" · ");
   const about = node === undefined || graph === undefined ? undefined : aboutLine(node, graph);
@@ -285,8 +306,12 @@ function StepPage({ run, graph, nodeId, stepIndex, entryId, route, readOnly, vis
     && nodeForkPoints(run, nodeId, node.kind, checkpoint).replay < 0 ? () => runAgain(run.runId) : undefined;
   const compareHere = run !== undefined && after !== undefined && afterIndex > 0
     ? () => openCompare({ left: { runId: run.runId, checkpointId: checkpoints[afterIndex - 1]!.id }, right: { runId: run.runId, checkpointId: after.id } }) : undefined;
+  // The first step's saved point too: it holds what the run was given.
+  const stateAt = run === undefined || record === undefined || child !== undefined ? -1
+    : stepCheckpoints(run).findIndex((item) => item.phase === "after_superstep" && item.superstep === record.superstep);
   const menu: StepMenuItem[] = [
     ...(compareHere === undefined ? [] : [{ id: "compare", label: "Compare before and after", testId: "step-view-compare", select: compareHere }]),
+    ...(stateAt < 0 || openState === undefined ? [] : [{ id: "state", label: "Show the whole state after this step", testId: "step-view-state", select: () => openState(stateAt) }]),
     ...(record === undefined ? [] : [{ id: "raw", label: raw ? "Hide raw events" : "Show raw events", testId: "step-view-raw-toggle", select: () => setRaw(!raw) }]),
     ...(gear ? [{ id: "settings", label: settings ? "Hide settings for this step" : "Settings for this step", testId: "step-view-settings", select: () => setSettings(!settings) }] : []),
     ...(readOnly ? [] : moreMenu)
@@ -328,6 +353,8 @@ function StepPage({ run, graph, nodeId, stepIndex, entryId, route, readOnly, vis
       {record === undefined && (
         <p className="quiet" data-testid="step-view-not-run">{status === "running" ? "Running now." : status === "paused" || run?.status === "paused" ? "Waiting to run: the run is paused before it."
           : child !== undefined && status !== "not-run" ? stored.reading ? "Reading what it was given and returned…" : "What it was given and returned was not kept."
+          : notKept ? "This turn was kept as one step, so what this step did is not shown."
+          : status === "interrupted" ? "It was at work when this turn was cut off. What it had done by then was not kept."
           : "Not run in this turn."}{about === undefined ? "" : ` ${about}.`}</p>
       )}
       {/* Before it runs: what it is, as declared (its agent's instructions, tools and handoffs, its tool, its retries). */}
@@ -336,7 +363,7 @@ function StepPage({ run, graph, nodeId, stepIndex, entryId, route, readOnly, vis
       )}
       {run !== undefined && calling && (
         <CallingParts run={run} node={node} nodeId={nodeId} record={record} child={child} cancelled={status === "cancelled"} callsOpen={callsOpen} openRunCalls={openRunCalls}
-          verbs={verbs} raw={raw} onTry={onTry} tryOff={tryOff} tryRefusal={tryRefusal} tryShown={tryShown} scrollTo={scrollTo} edited={edited} didEdit={didEdit} />
+          verbs={verbs} raw={raw} onTry={onTry} tryOff={tryOff} tryRefusal={tryRefusal} tryShown={tryShown} asked={asked} edited={edited} didEdit={didEdit} />
       )}
       {run !== undefined && !calling && record !== undefined && (
         <StepParts node={node} record={record} rows={[]} failedState={failedStateOf(run, record)} cancelled={status === "cancelled"} verbs={verbs} raw={raw} edited={edited} didEdit={didEdit}
@@ -374,16 +401,16 @@ function useStoredChildRecord(threadId: string | null | undefined, child: ChildS
 /**
  * An agent's or a tool's step: its calls are read (and followed while the turn runs) for Why and What it used, and listed
  * whole under "LLM calls (N)" (a tool step: "Calls (N)"), each open, as the trace has them. Why, What it used and the call
- * Try this call opens first are the run shown's own calls; the list is every run's, as the story's row lists them.
+ * Try this call opens first are the run shown's own calls; an agent's list is every run's, as the story's row lists them.
  */
-function CallingParts({ run, node, nodeId, record, child, cancelled, openRunCalls, verbs, raw, onTry, tryOff, tryRefusal, tryShown, scrollTo, edited, didEdit }: {
+function CallingParts({ run, node, nodeId, record, child, cancelled, openRunCalls, verbs, raw, onTry, tryOff, tryRefusal, tryShown, asked, edited, didEdit }: {
   readonly run: RunModel; readonly node: Node | undefined; readonly nodeId: string; readonly record: NodeStepRecord | undefined;
   /** A node of an open child graph: its calls are the child run's, made while its record ran. */
   readonly child: ChildStep | undefined;
   /** A cancel stopped the run of the step shown. */
   readonly cancelled: boolean;
   readonly callsOpen: boolean; readonly openRunCalls: ((runId: string) => void) | undefined; readonly verbs: ReactNode; readonly raw: boolean;
-  readonly onTry: ((callId: string) => void) | undefined; readonly tryShown: boolean; readonly scrollTo: string | undefined;
+  readonly onTry: ((callId: string) => void) | undefined; readonly tryShown: boolean; readonly asked: AskedCall | undefined;
   readonly tryOff: string | null; readonly tryRefusal: string | undefined;
   readonly edited: ReactNode; readonly didEdit: ReactNode;
 }): ReactElement {
@@ -393,20 +420,29 @@ function CallingParts({ run, node, nodeId, record, child, cancelled, openRunCall
   const rows = calls.calls?.calls ?? [];
   // The run shown's own calls (a step that ran more than once has every run's in `rows`).
   const own = record === undefined || child ? rows : recordCalls(rows, run.view, record);
+  // A tool's step in a loop lists the call of the round shown; Timing lists every round's. A call asked for elsewhere is always in the list.
+  const round = node?.kind === "tool" && own.length > 0 && own !== rows && (asked === undefined || own.some((row) => row.call.callId === asked.callId));
+  const listed = round ? { ...calls, calls: { ...calls.calls!, calls: own } } : calls;
   // The call the step's output came from is the one Try this call opens first (§6.6); its list's other calls are one select away there.
   const last = outputCall(own);
   const box = useRef<HTMLDivElement>(null);
+  // The asked call is marked in every newer list of a run that goes on; the last one asked is the only one marked.
+  const recorded = record !== undefined; // the list stands in another place of the page from then on, without its mark
   useEffect(() => {
-    if (scrollTo === undefined || calls.calls === undefined) return;
-    const target = box.current?.querySelector<HTMLElement>(`[data-call-id="${CSS.escape(scrollTo)}"]`);
-    target?.scrollIntoView({ block: "start" });
-    target?.setAttribute("data-asked", "true");
-  }, [scrollTo, calls.calls]);
+    if (calls.calls === undefined) return;
+    const target = asked === undefined ? undefined : box.current?.querySelector<HTMLElement>(`[data-call-id="${CSS.escape(asked.callId)}"]`);
+    for (const marked of box.current?.querySelectorAll("[data-asked]") ?? []) if (marked !== target) marked.removeAttribute("data-asked");
+    if (asked === undefined || target == null) return;
+    target.setAttribute("data-asked", "true");
+    if (asked.reached) return;
+    asked.reached = true;
+    target.scrollIntoView({ block: "start" });
+  }, [asked, calls.calls, recorded]);
   useEffect(() => {
     if (onTry === undefined || last === undefined) return;
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
-      if (event.defaultPrevented || event.key !== "p" || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.defaultPrevented || event.key !== "p" || event.metaKey || event.ctrlKey || event.altKey || !keysReach(box.current)) return;
       if (target !== null && target.closest("input, textarea, select, [contenteditable=true]") !== null) return;
       event.preventDefault();
       onTry(last.call.callId);
@@ -416,11 +452,11 @@ function CallingParts({ run, node, nodeId, record, child, cancelled, openRunCall
   }, [onTry, last]);
   const list = (
     <div className="step-view-calls" ref={box} data-testid="step-view-calls">
-      <h3 className="step-view-part-title" data-testid="step-view-calls-heading">{callsHeading(node?.kind, rows)}</h3>
+      <h3 className="step-view-part-title" data-testid="step-view-calls-heading">{callsHeading(node?.kind, listed.calls?.calls)}</h3>
       {(onTry !== undefined || tryOff !== null) && tryShown && last !== undefined && (
         <TryCallButton onTry={() => onTry?.(last.call.callId)} refused={tryOff} refusal={tryRefusal} />
       )}
-      <NodeCalls run={run} nodeId={nodeId} openParent={openRunCalls} expanded inside={inside} />
+      <NodeCalls run={run} nodeId={nodeId} state={listed} openParent={openRunCalls} expanded inside={inside} />
     </div>
   );
   // Before the step has a record (it runs now, or has not run yet) its calls are listed all the same.
@@ -438,6 +474,18 @@ function failedStateOf(run: RunModel, record: NodeStepRecord): unknown {
 function inputStarter(run: RunModel, record: NodeStepRecord): { readonly runId: string; readonly starter: StudioRunStarter } | undefined {
   const starter = record.kind === "input" ? run.view?.startedBy : undefined;
   return starter === undefined ? undefined : { runId: run.runId, starter };
+}
+
+/** Why a value of a graph's step is not shown (run/graph-steps.ts); undefined for one that is there. */
+function notKept(what: "given" | "returned", known: KeptValue | undefined): string | undefined {
+  const value = what === "given" ? "What it was given" : "What it returned";
+  switch (known) {
+    case "long": return `${value} is not kept: it was too long.`;
+    case "off": return `${value} is not kept: content capture is off (--content-lane=off).`;
+    case "missing": return `${value} is not kept.`;
+    case "reading": return `Reading ${what === "given" ? "what it was given" : "what it returned"}…`;
+    default: return undefined;
+  }
 }
 
 /** What it did (with the verbs under it), Why, What it used, and the raw record when the ⋯ shows it. */
@@ -459,20 +507,24 @@ function StepParts({ node, record, rows, extra, failedState, cancelled = false, 
   const declaredModel = typeof node?.config?.model === "string" ? node.config.model : undefined;
   const used = usedWords(rows, declaredModel);
   const told = node?.kind === "agent" ? toldText(rows) : undefined;
-  const given = node?.kind === "agent" ? givenByCall(rows) ?? inputWords(record.input) : inputWords(record.input);
+  const given = (node?.kind === "agent" ? givenByCall(rows) : node?.kind === "tool" ? calledWith(rows) : undefined) ?? inputWords(record.input);
   const tool = node?.kind === "tool" && typeof node.config?.tool === "string" ? node.config.tool : undefined;
+  const lost = notKept("given", graphStepValues(record)?.given);
   return (
     <>
       <Part title="What it did" testId="step-did">
         {!cancelled && record.status !== "failed" && didEdit}
         {cancelled ? <p className="quiet" data-testid="step-did-cancelled">Stopped before it finished.</p>
           : record.status === "failed" ? <p className="problem" data-testid="step-did-error">{record.error ?? "It failed."}</p>
+          : record.status === "waiting" && graphStepValues(record) !== undefined ? <p className="quiet">It has returned nothing yet: it waits for you.</p>
+          : notKept("returned", graphStepValues(record)?.returned) !== undefined ? <p className="quiet" data-testid="step-returned-not-kept">{notKept("returned", graphStepValues(record)?.returned)}</p>
           : answerShape(record.output).kind === "empty" ? <p className="quiet">It returned nothing.</p>
             : <AnswerBody output={withStepLabel(record.output, node === undefined || !DECISION_KINDS.has(node.kind) ? undefined : nodeName(node))} whole />}
       </Part>
       {verbs}
-      {(told !== undefined || given !== undefined || edited !== undefined || started !== undefined) && (
+      {(told !== undefined || given !== undefined || edited !== undefined || started !== undefined || lost !== undefined) && (
         <Part title="Why" testId="step-why">
+          {lost !== undefined && <p className="quiet" data-testid="step-given-not-kept">{lost}</p>}
           {told !== undefined && <Told text={told} />}
           {(given !== undefined || edited !== undefined) && (
             <Said label={tool !== undefined ? "It was called with" : "It was given"} text={given} testId="step-given">{edited}</Said>

@@ -4,6 +4,7 @@
 // goes inside a core record. Everything stays on this machine.
 
 import { ASKED_RUN_SCHEMA, sqliteAskedRuns, type StudioAskedRunStore } from "../runs/asked-run-store.js";
+import { RUN_CHECKPOINTS_SCHEMA } from "../runs/sqlite-run-checkpoints.js";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { setupOmegaAgentSessionSchema } from "../chat/omega-agent-sessions.js";
@@ -21,6 +22,7 @@ import { sqliteRunProjectMap, type StudioRunProjectMap } from "../projects/run-p
 import { setupPromptSchema, StudioPromptStore } from "../prompts/store.js";
 import { setupAnnotationQueueStampColumn } from "../annotation-queues/store.js";
 import { StudioEventLog } from "../runs/event-log.js";
+import { recordsAreIn, sqliteRecordRows } from "../runs/short-records.js";
 import { StudioRunIndex, StudioRunNotices, type StudioRunEventsOptions } from "../runs/run-index.js";
 import type { PostgresStudioCronOptions, PostgresStudioCronStore } from "../runs/postgres-crons.js";
 import type { StudioRunStore } from "../runs/run-store.js";
@@ -41,6 +43,7 @@ import { setupRevisionRecovery } from "./revision-recovery.js";
 import { setupRevisionTickets } from "./revision-tickets.js";
 import { revisionOverlapEnabled, setupRevisionWork } from "./revision-work.js";
 import { setupRevisionCrons } from "../runs/revision-crons.js";
+import { SqliteNameTable, type NameTable } from "../names/name-table.js";
 
 export { StudioRunNotices, STUDIO_ANY_CALLBACK_ORIGIN, type StudioRunEventsOptions, type StudioRunNoticeRow, type StudioRunNoticeState } from "../runs/run-index.js";
 
@@ -95,6 +98,8 @@ export interface StudioDevStoreOptions {
     readonly graphs?: StudioRunGraphRecords;
     readonly lineage?: StudioRunLineageRecords;
     readonly forks?: StudioForkRecords;
+    /** What these runs prove about names (names/name-table.ts), on their own database. Absent: kept in the SQLite file. */
+    readonly names?: NameTable;
     /** The managed-revision gates on the database that holds these runs (`openPostgresRevisionLedger`); closed with this store. Absent: the SQLite file's ledger. */
     readonly revisionLedger?: RevisionLedger & { close?(): Promise<void> };
     /** Opens a server's cron store on the database that holds these runs (the run store's `crons`). Absent: crons are not available with this run store. */
@@ -191,7 +196,8 @@ export class StudioDevStore {
         ...(external.chatStarts === undefined ? {} : { chatStarts: external.chatStarts }),
         ...(external.interrupts === undefined ? {} : { interrupts: external.interrupts }), ...(external.deletion === undefined ? {} : { deletion: external.deletion }),
         ...(external.policies === undefined ? {} : { policies: external.policies }), ...(external.retention === undefined ? {} : { retention: external.retention }),
-        ...(external.evaluations === undefined ? {} : { evaluations: external.evaluations })
+        ...(external.evaluations === undefined ? {} : { evaluations: external.evaluations }), ...(external.feedback === undefined ? {} : { feedback: external.feedback }),
+        ...(external.annotationQueues === undefined ? {} : { annotationQueues: external.annotationQueues })
       };
     } else {
       this.runStore = new SqliteStudioRunStore(index, events, runtimeLeaseLiveness ? { leases: new SqliteStudioRuntimeLeases(db) } : {});
@@ -212,6 +218,12 @@ export class StudioDevStore {
       this.revisionLedger = new SqliteRevisionLedger(db, location, this.revisionOwnership);
     }
   }
+
+  /** What this store proves about the names callers give their runs (names/names.ts): the run store URL's own, when it has one. */
+  get names(): NameTable { return this.external?.names ?? this.localNames; }
+  /** The same for the runs of this store's own SQLite file. */
+  get localNames(): NameTable { return this.fileNames ??= new SqliteNameTable(this.db); }
+  private fileNames: NameTable | undefined;
 
   /** Studio's own connection to the store, for feature tables kept beside the run index (interrupts, keys). */
   get sqlite(): SqliteConnection { return this.db; }
@@ -270,6 +282,7 @@ export class StudioDevStore {
       const { runs: configuredRuns } = options;
       if (configuredRuns === undefined && location !== ":memory:" && !Object.hasOwn(options, "runStore")) {
         ownedRuns = await SqliteWorkflowRunStore.open(location, { workflowRunOwnershipGuard: guardRevisionOwnership });
+        recordsAreIn(ownedRuns, sqliteRecordRows(db));
       }
       const runs = configuredRuns ?? ownedRuns ?? new InMemoryWorkflowRunStore();
       const clock = options.clock ?? (() => new Date());
@@ -585,6 +598,8 @@ function setupStudioSchema(db: SqliteConnection, admission?: { readonly check: (
         start_metadata_json TEXT
       );
       CREATE INDEX IF NOT EXISTS studio_runs_by_status ON studio_runs (status);
+      -- The earlier checkpoints of a long run, one row each (runs/checkpoint-rows.ts); its studio_runs row holds the first and the newest.
+      ${RUN_CHECKPOINTS_SCHEMA}
       ${ASKED_RUN_SCHEMA}
       CREATE TABLE IF NOT EXISTS studio_run_events (
         run_id TEXT NOT NULL,

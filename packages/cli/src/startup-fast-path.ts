@@ -10,7 +10,7 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { redactPreview } from "./connect/redacted-secret.js";
+import { LAST4_DISPLAY_MIN_LENGTH, redactPreview } from "./connect/redacted-secret.js";
 import { ownField, regExpTest } from "./own-fields.js"; import { jsonReadErrorText } from "./json-read-error.js";
 
 export interface FastPathIo {
@@ -119,7 +119,7 @@ const OVERRIDE_KEYS = [
   "stack"
 ] as const;
 
-const SECRET_SPAN_RE = /\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z_-]{30,}|xox[baprs]-[0-9A-Za-z-]{16,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b/g;
+const SECRET_SPAN_RE = /\b(?:sk-[A-Za-z0-9_-]{16,}|AQ\.[A-Za-z0-9_-]{40,}|(?:gsk|hf|fw|github_pat|tgp_v1)_[A-Za-z0-9_-]{20,}|(?:xai|nvapi|pplx|csk)-[A-Za-z0-9_-]{40,}|gh[pousr]_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z_-]{30,}|xox[baprs]-[0-9A-Za-z-]{16,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b/g;
 
 function ownEnv(env: NodeJS.ProcessEnv, name: string): string | undefined {
   return Object.hasOwn(env, name) ? env[name] : undefined;
@@ -156,14 +156,6 @@ export function isFastAuthStatusInvocation(args: readonly string[]): boolean {
   if (args[0] !== "auth" || args[1]?.toLowerCase() !== "status") return false;
   if (args.length === 2) return true;
   return args.length === 3 && args[2] === "--json";
-}
-
-/** Mask any secret value down to a safe short preview (`sk-a…z9`) without ever returning the raw secret. */
-export function maskSecretPreview(raw: string): string {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return "****";
-  if (trimmed.length <= 8) return "****";
-  return `${trimmed.slice(0, 4)}…${trimmed.slice(-2)}`;
 }
 
 /** Mask credential-shaped spans from fast-path stderr output. */
@@ -231,26 +223,31 @@ export function renderFastTopLevelHelp(): string {
   return [
     "omega — terminal-first agent framework",
     "",
+    "Chat:",
+    "  omega                                  chat in this folder",
+    "  omega \"your question\"                  chat, and begin with this question",
+    "  omega -c                               go on with your last chat here",
+    "  omega -p \"your question\"               print one answer and stop, for scripts",
+    "  omega chat --help                      everything a chat can start with",
+    "",
     "Getting started:",
-    "  omega setup                            connect a model (guided first-run)",
-    "  omega chat                             start the terminal chat experience",
-    "  omega login [<vendor>|--provider <id>]  connect Gateway (--device), OAuth, or API key",
-    "  omega auth status                      show configured credentials (no secrets)",
-    "  omega doctor                           diagnose your environment",
+    "  omega setup                            connect a model, step by step",
+    "  omega login [<vendor>]                 sign in, or save an API key",
+    "  omega auth status                      show what is connected (no secrets)",
+    "  omega doctor                           check your setup",
+    "  omega update                           get the newest version",
     "",
     "Build & run agents:",
     "  omega init [dir]                       scaffold an agent project (spec, workflow, eval)",
-    "  omega project export|import <archive> [--json]  move local chat state as a portable snapshot",
-    "  omega export --definition <omega-agent.json> --out <dir> [--json]  export an archive as a runnable project",
+    "  omega validate --spec <file>           check an agent spec",
     "  omega run --spec <file> --input \"...\"  run an agent spec",
-    "  omega validate --spec <file>           validate an agent spec",
-    "  omega dev [--project <dir>]            open local Studio for a project",
-    "  omega agents run \"<task>\" --model <spec> --workspace <dir>",
-    "                                         run Omega Agents with explicit model/workspace",
-    "  omega subagent run --command <cli> --task \"...\"",
-    "                                         run one command-line subagent (omega subagent list finds past runs)",
+    "  omega agents run \"<task>\"              let agents work on a task in a folder",
+    "  omega subagent run                     let one command-line agent do a task",
+    "  omega dev [--project <dir>]            open a project in Studio",
     "  omega serve --token-file <path>        serve a Studio project in production",
-    "  omega deploy --local-docker            deploy a Studio project (or --control-plane <url> or --region <name>)",
+    "  omega deploy --local-docker            deploy it with Docker, or to a server",
+    "  omega export                           turn an agent archive into a project",
+    "  omega project export|import <archive>  take your chats along, or bring them in",
     "",
     "More:",
     "  omega <command> --help                 options for a single command",
@@ -378,7 +375,7 @@ function credentialFromConnect(vendor: string, raw: unknown): FastCredentialCand
     authMode,
     credentialSource: source,
     source: "store",
-    preview: secretVal.length > 0 ? redactPreview(rawKey, `${vendor}-${authMode}`) : maskSecretPreview(rawKey),
+    preview: redactPreview(rawKey, `${vendor}-${authMode}`),
     ...(expiresAt !== undefined ? { expiresAt } : {})
   };
 }
@@ -413,13 +410,14 @@ function credentialFromProviderAccount(
     : "";
   if (raw.length === 0) return undefined;
   const authMode = kind === "oauth" ? "oauth" : "apiKey";
+  // A hint that an older rule saved, for a short key too, is left aside.
+  const hint = ownField(account, "hint");
+  const isLastFour = typeof hint === "string" && hint.length === 4 && raw.length >= LAST4_DISPLAY_MIN_LENGTH && raw.endsWith(hint);
   return {
     authMode,
     credentialSource: "providers-v2",
     source: "store",
-    ...(typeof account["hint"] === "string" && account["hint"].trim().length > 0
-      ? { preview: account["hint"].trim() }
-      : { preview: maskSecretPreview(raw) })
+    preview: isLastFour ? hint : redactPreview(raw, `${vendor}-${authMode}`)
   };
 }
 
@@ -436,7 +434,7 @@ function credentialFromKeyring(vendor: string, raw: unknown): FastCredentialCand
     authMode,
     credentialSource: "auth-keyring",
     source: "store",
-    preview: maskSecretPreview(rawToken)
+    preview: redactPreview(rawToken, `${vendor}-${authMode}`)
   };
 }
 
@@ -452,9 +450,10 @@ export function inspectFastAuthStatus(
 ): FastAuthStatusReport {
   const mainHome = resolveOmegaHome(env, homeDir);
   const omegaHome = savedProfileKeyHome(env, mainHome) ?? mainHome; // keys; everything else stays in the main home
-  // The key variables the person said no to (chat/chat-model-memory.ts).
-  const declined = readJsonFileChecked(path.join(omegaHome, "chat-model-choice.json")).doc?.["refusedEnvKeys"];
-  const declinedKeys: readonly unknown[] = Array.isArray(declined) ? declined : [];
+  // The key variables the person said no to, here or in the default home without a yes here: declinedEnvKeys in chat/chat-model-memory.ts.
+  const answered = (home: string, answer: "envKeys" | "refusedEnvKeys"): readonly unknown[] => { const names = readJsonFileChecked(path.join(home, "chat-model-choice.json")).doc?.[answer]; return Array.isArray(names) ? names : []; };
+  const agreedKeys = answered(omegaHome, "envKeys");
+  const declinedKeys = [...answered(omegaHome, "refusedEnvKeys"), ...answered(resolveOmegaHome({ ...env, OMEGA_PROFILE: "default" }, homeDir), "refusedEnvKeys").filter((name) => !agreedKeys.includes(name))];
   const storePath = path.join(omegaHome, "connect.json");
   const authPath = path.join(mainHome, "auth.json");
   const connectRead = readJsonFileChecked(storePath, { requirePrivatePerms: true });

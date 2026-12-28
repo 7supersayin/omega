@@ -1,4 +1,5 @@
 import { isAuthError, isNetworkError } from "../auth-error-hint.js";
+import { findChatHardBudgetExceededError } from "../hard-budget.js";
 import {
   localizedCommandErrorHeading,
   localizedSlashRecovery,
@@ -18,6 +19,9 @@ import { isSandboxError, isUnknownModelError } from "./turn-error-copy.js";
  */
 export function formatSlashCommandFailure(line: string, err: unknown, locale?: string): string {
   const token = line.trim().split(/\s+/)[0] ?? "";
+  // The cost limit of the chat is no error of the command, and its message names the way on: all of it is shown.
+  const atLimit = findChatHardBudgetExceededError(err);
+  if (atLimit !== undefined) return `${token} stopped.\n${safeTuiDetailText(atLimit.message, 4_000)}`;
   const labelled = typeof err === "string" ? safeTuiDetailText(err) : safeTuiErrorDetail(err);
   const cause = labelled.replace(/^(?:Error|UnknownError):\s*/u, "");
   const next = recoveryForSlashCause(cause, token, locale);

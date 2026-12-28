@@ -667,6 +667,7 @@ describe("request paths in the source", () => {
   /** Test support that ships in src. */
   const TEST_SUPPORT = new Set([
     "chat/orchestration-script-studio-recorder.test-helper.ts",
+    "chat/tui/live-controller.test-helper.ts",
     "hub/registry/registry-test-server.ts",
   ]);
   /** A path whose id is checked first (a pattern, or a refusal of "." and ".."), or whose value is a fixed word or a number. */
@@ -864,6 +865,9 @@ describe("request paths in the source", () => {
     "trace-ship.ts": ["${path}/studio/v1/${suffix}", "runs/${encodeURIComponent(run.id)}/trace"],
     "update/github-release-source.ts": ["${cleanBase}/${rawFile}"],
     "update/package-manager-update.ts": [
+      // The name this copy was published under; the version, which npm's registry names, goes through the helper.
+      "https://registry.npmjs.org/${packageName}/-/${pathSegment(file)}",
+      "https://registry.npmjs.org/${encodeURIComponent(packageName)}",
       "https://registry.npmjs.org/${encodeURIComponent(pkg)}/latest",
     ],
     "update/release-source.ts": ['${baseUrl.replace(/\\/+$/, "")}/${channel}/latest.json'],
@@ -877,8 +881,15 @@ describe("request paths in the source", () => {
     "chat/forged-tools.ts": ["encodeURIComponent(FORGE_TEST_NETWORK_DENY)"],
     // The name and secret of a client in a Basic header (RFC 6749, 2.3.1).
     "chat/mcp-oauth.ts": ["encodeURIComponent(body.get", "encodeURIComponent(secret)"],
+    // The page that Omega looks at, on a server of its own on this computer: the path names a file of the open folder.
+    "chat/page-look.ts": [
+      '${origin}/${slashes(page).split("/").map(encodeURIComponent).join("/")}',
+    ],
     "chat/share-surface.ts": ["http://127.0.0.1:${port}/s/${token}"],
+    // The address of an editor on this computer (`vscode://file/...`), which a click opens.
+    "chat/tui/editor-links.ts": ["encodeURIComponent(part)"],
     "chat/tui/red-green-shell.ts": ["${base}/${target}"],
+    "chat/written-down.ts": ["encodeURIComponent(truncateText"], // the title of a new issue, a value behind `title=`
     "connect/token-error-body.ts": ["encodeURIComponent(value)"],
     "deploy-control-plane-token.ts": ["encodeURIComponent(id)"],
     "deploy-control-plane.ts": [
@@ -898,11 +909,13 @@ describe("request paths in the source", () => {
     "living-agents-command.ts": ["encodeURIComponent(agentId)", "encodeURIComponent(tenant)"],
     "serve-command.ts": ["/a2a/${encodeURIComponent(id)}"],
     "update/package-manager-update.ts": ["${cellar}/omega/${kegVersion}/INSTALL_RECEIPT.json"],
+    // The page asks `/api/conversation?id=...`: the id stands in the query, not in the path.
+    "web-page-conversation.ts": ["encodeURIComponent(sessionId)"],
   };
   /** Unchecked: the public GitHub repository and ref a user passes to `--from`, the package's own Homebrew formula name, and a pinned update version. */
   const FROM_CONFIGURATION: Listed = {
     "hub/hub-source.ts": [
-      "https://codeload.github.com/${github.owner}/${github.repo}/tar.gz/${github.ref}",
+      'https://codeload.github.com/${github.owner}/${github.repo}/tar.gz/${isOmegasVersion(github) ? "refs/tags/" : ""}${github.ref}',
     ],
     "update/homebrew-formula.ts": [
       "https://formulae.brew.sh/api/formula/${trimmed}.json",

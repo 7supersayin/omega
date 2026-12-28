@@ -513,8 +513,8 @@ export async function discoverMcpOAuthConfig(
   if (clientId === undefined) {
     if (metadata.registrationUrl === undefined) {
       throw new McpOAuthDiscoveryError(
-        `the authorization server ${metadata.issuer} does not support dynamic client registration. ` +
-          "Register an OAuth app with the vendor and pass its id with --oauth-client-id <ID> (and its redirect with --oauth-redirect <URL>).",
+        `the authorization server ${metadata.issuer} does not support dynamic client registration: it lets in only programs that its vendor knows. That is no mistake of yours. ` +
+          "With an app of your own there: Register an OAuth app with the vendor and pass its id with --oauth-client-id <ID> (and its redirect with --oauth-redirect <URL>).",
       );
     }
     redirectUri ??= await (options.pickRedirectUri ?? pickLoopbackRedirectUri)();

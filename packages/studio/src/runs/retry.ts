@@ -11,10 +11,12 @@ import {
   parseStudioEntryRunRequest, parseStudioRerunRequest, STUDIO_REASONING_EFFORT_METADATA_KEY, STUDIO_SUBAGENT_MODEL_METADATA_KEY, STUDIO_TEAM_METADATA_KEY, StudioProtocolError,
   studioChatTurnOf, studioReasoningEffortOf, studioSubagentModelOf
 } from "@omega/studio-protocol";
+import { runRow } from "./run-row.js";
 import { parseJsonBody, readBody } from "../http/body.js";
 import { studioLineage } from "../lineage/lineage-store.js";
 import { STUDIO_BOUND_APPROVALS } from "../interrupts/bound-approvals.js";
 import { STUDIO_LANGGRAPH_ANSWERS } from "../interrupts/langgraph-pause.js";
+import { STUDIO_ANSWER_MESSAGES } from "./answer-messages.js";
 import { assertRunPresetCurrent } from "../presets/incarnation.js";
 import { studioRerunPreset } from "../presets/rerun.js";
 import type { StudioRoute, StudioRouteContext } from "../routes/route.js";
@@ -26,7 +28,7 @@ import { isOmegaAgentWorkflow } from "../chat/omega-agent-admission.js";
 import { startChatTurn } from "../chat/send.js";
 
 /** Metadata keys that carry one run's control decisions; a new run starts without them. */
-const RUN_CONTROL_KEYS = ["workflowApprovals", "workflowResumes", STUDIO_LANGGRAPH_ANSWERS, STUDIO_BOUND_APPROVALS, WORKFLOW_RUN_CLAIM_METADATA_KEY, "studioModel", STUDIO_REASONING_EFFORT_METADATA_KEY,
+const RUN_CONTROL_KEYS = ["workflowApprovals", "workflowResumes", STUDIO_LANGGRAPH_ANSWERS, STUDIO_BOUND_APPROVALS, STUDIO_ANSWER_MESSAGES, WORKFLOW_RUN_CLAIM_METADATA_KEY, "studioModel", STUDIO_REASONING_EFFORT_METADATA_KEY,
   STUDIO_SUBAGENT_MODEL_METADATA_KEY, STUDIO_TEAM_METADATA_KEY];
 
 async function rerun(context: StudioRouteContext): Promise<void> {
@@ -45,7 +47,7 @@ async function rerun(context: StudioRouteContext): Promise<void> {
   if (seeded && resolved === undefined) {
     throw new StudioProtocolError("invalid_run", `Run ${runId} has no resolved thread-state input to run again`, 409, { runId });
   }
-  const stored = resolved ?? await state.devStore.runStore.index.get(runId) ?? await state.devStore.runs.get(runId);
+  const stored = resolved ?? await runRow(state.devStore.runStore.index, runId) ?? await state.devStore.runs.get(runId);
   const input = stored?.input;
   if (input === undefined) throw new StudioProtocolError("invalid_run", `Run ${runId} has no stored input to run again`, 409, { runId });
   const current = state.executions.get(link.entryId)?.fixture.workflow;

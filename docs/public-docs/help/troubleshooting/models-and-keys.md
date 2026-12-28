@@ -46,7 +46,7 @@ export async function main(baseUrl = "http://localhost:11434/v1") {
 
 <details><summary>Source</summary>
 
-The prefixes are `MODEL_VENDOR_ROUTES` plus `anthropic` and `claude` (`packages/core/src/models.ts:6969-6979`, `packages/core/src/models.ts:7198-7221`); `cohere`, `sap-ai-core`, `vertex-anthropic` and `watsonx` are the routes `packages/core/src/native-protocol-routes.ts:32-45` records, and `ollama` and `vertex` the two at `packages/core/src/native-protocol-routes.ts:50-51`, tried after `azure` and `bedrock` (`packages/core/src/models.ts:7230-7233`); any other prefix goes to the models.dev catalog (`packages/core/src/models.ts:7234-7236`), which throws for an id it does not have (`packages/core/src/models.ts:10154-10158`).
+The prefixes are `MODEL_VENDOR_ROUTES` plus `anthropic` and `claude` (`packages/core/src/models.ts:6972-6982`, `packages/core/src/models.ts:7201-7224`); `cohere`, `sap-ai-core`, `vertex-anthropic` and `watsonx` are the routes `packages/core/src/native-protocol-routes.ts:32-45` records, and `ollama` and `vertex` the two at `packages/core/src/native-protocol-routes.ts:50-51`, tried after `azure` and `bedrock` (`packages/core/src/models.ts:7233-7236`); any other prefix goes to the models.dev catalog (`packages/core/src/models.ts:7237-7239`), which throws for an id it does not have (`packages/core/src/models.ts:10166-10170`).
 
 </details>
 
@@ -130,7 +130,7 @@ Invalid model spec 'openai:'. Use 'vendor:model' (e.g. 'openai:gpt-6-luna').
 
 <details><summary>Source</summary>
 
-`packages/core/src/models.ts:7188-7190`.
+`packages/core/src/models.ts:7191-7193`.
 
 </details>
 
@@ -166,7 +166,7 @@ The message names the vendor and the variable to set, for every built-in vendor.
 
 <details><summary>Source</summary>
 
-The variables are `packages/core/src/models.ts:6969-6979` and `packages/core/src/models.ts:7198-7199`. With no key the provider sends no `Authorization` header (`packages/core/src/models.ts:1263-1266`, `packages/core/src/models.ts:3066`), and Anthropic's `x-api-key` is the empty string (`packages/core/src/models.ts:7199`, `packages/core/src/models.ts:5182`).
+The variables are `packages/core/src/models.ts:6972-6982` and `packages/core/src/models.ts:7201-7202`. With no key the provider sends no `Authorization` header (`packages/core/src/models.ts:1263-1266`, `packages/core/src/models.ts:3066`), and Anthropic's `x-api-key` is the empty string (`packages/core/src/models.ts:7202`, `packages/core/src/models.ts:5182`).
 
 </details>
 
@@ -226,7 +226,7 @@ With `--debug`, the line has no hint, a second line says `No request was sent.`,
 
 <details><summary>Source</summary>
 
-The order and the message: `packages/cli/src/connect/backend.ts:1094-1123`, `packages/cli/src/connect/backend.ts:1267`. `omega run` prints the no-key line (`packages/cli/src/run-key-lines.ts`) and exits 1 (`packages/cli/src/cli-main.ts:1525-1532`).
+The order and the message: `packages/cli/src/connect/backend.ts:1094-1123`, `packages/cli/src/connect/backend.ts:1267`. `omega run` prints the no-key line (`packages/cli/src/run-key-lines.ts`) and exits 1 (`packages/cli/src/cli-main.ts:1528-1535`).
 
 </details>
 
@@ -258,7 +258,7 @@ ran helper (agent.json, model gateway) · to run it in Studio and see each step:
 
 <details><summary>Source</summary>
 
-`packages/cli/src/chat/backend-resolution.ts:120-122`, `packages/cli/src/chat/backend-resolution.ts:435-450`.
+`packages/cli/src/chat/backend-resolution.ts:122-124`, `packages/cli/src/chat/backend-resolution.ts:444-459`.
 
 </details>
 
@@ -300,7 +300,7 @@ Provider unavailable: No Vertex service-account credential found. Set one of OME
 ```text
 $ GOOGLE_APPLICATION_CREDENTIALS=~/keys/omega-sa.json omega chat --no-tui
 omega: no --backend given, so chat is using Vertex AI (gemini-3.5-flash) because GOOGLE_APPLICATION_CREDENTIALS is set; this bills Google Cloud project "my-project". Pass --backend echo to stay offline.
-omega chat: this directory is running REDUCED (directory trust), so commands and network tools ask before they run, and nobody here can answer, so the run stops at the first one. To trust it, run `omega permissions trust-directory trusted` in ..
+omega chat: this directory is running REDUCED (directory trust), so commands and network tools ask before they run, and nobody here can answer, so the run stops at the first one. To trust it, run `omega permissions trust-directory trusted` in .. Lines you start with ! do not wait for this: they have checks of their own.
 ```
 
 **Why.** With no backend named, `omega chat` uses Vertex AI whenever `OMEGA_VERTEX_CREDS`, `OMEGA_VERTEX_SA` or `GOOGLE_APPLICATION_CREDENTIALS` names a readable service-account key, and other Google Cloud tools often set the last one. Memory recall embeds text on Vertex AI with the same key only when `OMEGA_SEMANTIC_RECALL=1` is also set, and says so once: `omega: memory recall is embedding text with Vertex …; this bills Google Cloud project "…"`.
@@ -311,7 +311,7 @@ omega chat: this directory is running REDUCED (directory trust), so commands and
 
 <details><summary>Source</summary>
 
-The choice and the notice: `packages/cli/src/chat/backend-resolution.ts:403-432`, `packages/cli/src/chat/backend-resolution.ts:173-181`, `packages/cli/src/chat/vertex-backend.ts:136-138`. The recall opt-in: `packages/cli/src/model-resolver.ts:173-190`. The recall notice, written before the first embedding request: `packages/cli/src/model-resolver.ts:202-212`, `packages/cli/src/model-resolver.ts:274-296`.
+The choice and the notice: `packages/cli/src/chat/backend-resolution.ts:412-441`, `packages/cli/src/chat/backend-resolution.ts:175-183`, `packages/cli/src/chat/vertex-backend.ts:136-138`. The recall opt-in: `packages/cli/src/model-resolver.ts:173-190`. The recall notice, written before the first embedding request: `packages/cli/src/model-resolver.ts:202-212`, `packages/cli/src/model-resolver.ts:274-296`.
 
 </details>
 
@@ -339,7 +339,7 @@ The `--backend` value is not a vendor, an alias, a built-in (`echo`, `gateway`, 
 
 <details><summary>Source</summary>
 
-The refusal, before any key is read: `packages/cli/src/backend-provider.ts:52-58`; the names it knows and the closest: `packages/cli/src/backend-name-refusal.ts:16-76`; exit code 2: `packages/cli/src/cli-main.ts:1520-1521`. The custom providers file: `packages/cli/src/chat/custom-providers/path.ts:4-10`. Omega's own route for a known vendor: `packages/cli/src/run-spec-file.ts:147-149`.
+The refusal, before any key is read: `packages/cli/src/backend-provider.ts:52-58`; the names it knows and the closest: `packages/cli/src/backend-name-refusal.ts:16-76`; exit code 2: `packages/cli/src/cli-main.ts:1523-1524`. The custom providers file: `packages/cli/src/chat/custom-providers/path.ts:4-10`. Omega's own route for a known vendor: `packages/cli/src/run-spec-file.ts:147-149`.
 
 </details>
 
@@ -368,7 +368,7 @@ ran helper (agent.json, model echo) · to run it in Studio and see each step: om
 
 <details><summary>Source</summary>
 
-`packages/cli/src/cli-main.ts:1520-1536`.
+`packages/cli/src/cli-main.ts:1523-1539`.
 
 </details>
 

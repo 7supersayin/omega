@@ -3,7 +3,7 @@ import {
   ChatCompletionsCompatibleProvider,
   StructuredResponsesProvider,
   EchoModelProvider, LONG_HORIZON_MODEL_IDLE_TIMEOUT_MS, codexResponsesTransportFlags,
-  openAiApiSupportsOriginalImageDetail, openAiApiRefusesTemperature,
+  openAiApiSupportsOriginalImageDetail, openAiApiRefusesTemperature, normalizeOpenAIBaseUrl,
   type ModelProvider,
   type ModelRequest
 } from "@omega/core";
@@ -19,7 +19,7 @@ import { resolveTerminalBenchReleasePolicy } from "./terminal-bench-release-poli
 import { codeWorkerMissingKeyEnvMessage } from "./code-worker-refusal-names.js";
 import { codeWorkerKnownProvider } from "./code-worker-provider-names.js";
 import { OPENAI_SMALL_MODEL, previousSmallOpenAiModel } from "./chat/openai-small-model.js";
-import { isVendorAddress, isWithheldDefault, resolveSmallDefault } from "./chat/previous-default-model.js";
+import { isVendorAddress, isWithheldDefault, resolveSmallDefault, withModelOfOwnServer } from "./chat/previous-default-model.js";
 export interface VerifiedCodeWorkerReleaseProviderRoute {
   readonly backend: "openai";
   readonly provider: "openai";
@@ -109,10 +109,10 @@ export async function codeWorkerProviderFromArgs(
     throw new Error("Terminal-Bench release mode prohibits --llm-call-timeout-ms; its provider deadline is disabled by the validated gate.");
   }
   const providerFlag = codeWorkerKnownProvider(args); // an unknown or missing name never runs as OpenAI
-  const baseUrl = valueAfter(args, "--base-url") ?? env.OMEGA_CODE_WORKER_BASE_URL ?? env.OPENAI_BASE_URL ?? "https://api.openai.com/v1";
+  const baseUrl = normalizeOpenAIBaseUrl(valueAfter(args, "--base-url") ?? env.OMEGA_CODE_WORKER_BASE_URL ?? env.OPENAI_BASE_URL ?? "https://api.openai.com/v1");
   const namedModel = valueAfter(args, "--model") ?? env.OMEGA_CODE_WORKER_MODEL ?? env.OPENAI_MODEL;
   // An address of the person's own has its own models: what OpenAI ends says nothing about them, so the default there stays.
-  const selectedModel = namedModel ?? (isVendorAddress(baseUrl) ? undefined : previousSmallOpenAiModel(new Date(0))) ?? OPENAI_SMALL_MODEL;
+  const selectedModel = namedModel ?? (isVendorAddress(baseUrl) ? undefined : (keptAtPlace(placeAt("code worker", baseUrl), OPENAI_SMALL_MODEL, env) ?? previousSmallOpenAiModel(new Date(0)))) ?? OPENAI_SMALL_MODEL;
   const openAiAuthMode = valueAfter(args, "--auth-mode") ?? env.OMEGA_CODE_WORKER_AUTH_MODE ?? "apiKey";
   const reasoningEffort = valueAfter(args, "--reasoning-effort") ?? env.OMEGA_CODE_WORKER_REASONING_EFFORT;
   if (releasePolicy.releaseGate) {
@@ -172,7 +172,7 @@ export async function codeWorkerProviderFromArgs(
     const anthropicAuthMode = valueAfter(args, "--auth-mode") ?? env.OMEGA_CODE_WORKER_AUTH_MODE ?? "apiKey";
     const rawAnthropicBaseUrl = valueAfter(args, "--base-url") ?? env.OMEGA_CODE_WORKER_BASE_URL ?? env.ANTHROPIC_BASE_URL;
     const anthropicBaseUrl = rawAnthropicBaseUrl?.trim()
-      ? rawAnthropicBaseUrl.trim().replace(/\/+$/u, "").replace(/\/v1(?:\/messages)?$/iu, "")
+      ? withoutTrailingSlashes(rawAnthropicBaseUrl.trim()).replace(/\/v1(?:\/messages)?$/iu, "")
       : undefined; requirePermittedModel(env, anthropicModel, "anthropic", withOwnKey(anthropicBaseUrl));
     // No Claude subscription token is ever sent: Anthropic does not permit third-party tools to
     // route requests through consumer Claude plan credentials. A Claude subscription runs through
@@ -456,7 +456,22 @@ export async function codeWorkerProviderFromArgs(
       (asked) => (asked === model ? responses() : chatCompletions(asked))
     ).provider;
   }
-  return chatCompletions(model);
+  const first = chatCompletions(model);
+  if (namedModel !== undefined || isVendorAddress(baseUrl)) return first;
+  const place = placeAt("code worker", baseUrl), key = tokenFile ? undefined : apiKey;
+  return withModelOfOwnServer({ model, provider: first }, { model: OPENAI_SMALL_MODEL, provider: chatCompletions(OPENAI_SMALL_MODEL) }, {
+    ...start,
+    place,
+    listed: async () => {
+      const { modelsForKey } = await import("./connect/model-list-refresh.js");
+      const bearer = tokenFile ? readFileSync(tokenFile, "utf8").trim() : (key ?? "none"); // a server without keys takes any
+      return await modelsForKey({ vendor: "openai", baseUrl, key: bearer }, { ...env, OPENAI_BASE_URL: baseUrl }, io.fetch ?? fetch);
+    },
+    build: async (asked) => chatCompletions(asked),
+    remember: (asked) => rememberAtPlace(place, OPENAI_SMALL_MODEL, asked, env),
+    none: (names) =>
+      start.notice(`Your model server has no ${model}. ${names.length > 0 ? `It has ${someOf(names)}. Name one of them` : "Name a model that it has"} with --model, or set OMEGA_CODE_WORKER_MODEL.`)
+  });
 }
 
 /**
@@ -549,3 +564,6 @@ import { clientModelTotalTimeoutMs } from "./model-total-timeout.js";
 import { requirePermittedModel } from "./model-policy.js"; import { withOwnKey } from "./sign-in-policy.js";
 import { keyStoreFor } from "./chat/key-stores.js"; // appended so no line above moves
 import { sharedRenewal } from "./connect/shared-renewal.js";
+import { withoutTrailingSlashes } from "./edge-runs.js";
+import { keptAtPlace, rememberAtPlace } from "./chat/default-model-notice.js"; // last, so no line above moves
+import { placeAt, someOf } from "./chat/own-server-model.js";

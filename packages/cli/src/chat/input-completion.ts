@@ -1,3 +1,4 @@
+import { slashMenuNameOrder } from "./tui/slash-menu-words.js";
 import {
   CHAT_COMMAND_CATEGORY_ORDER,
   CHAT_COMMAND_TURN_EFFECT_ORDER
@@ -9,6 +10,8 @@ export type ChatCompletionSource = (input: string) => ChatCompletionResult | Pro
 
 const DEFAULT_MAX_PATH_CANDIDATES = 60;
 const ABSOLUTE_MAX_PATH_CANDIDATES = 200;
+/** Rows of one folder in the `@` list of the full screen, so that a folder with 140 pictures shows all of them. */
+const MOST_ROWS_OF_A_FOLDER = 2_000;
 /**
  * Upper bound on how many raw directory entries the `@`-mention dropdown (I4) probes for file/dir kind in
  * one listing. The probe is one sandbox call per entry, fetched once per directory and cached by the
@@ -158,6 +161,12 @@ const PATH_ARGUMENT_SLASH_COMMANDS = new Set([
 export interface ChatCompletionPathEntry {
   readonly name: string;
   readonly kind: "file" | "directory";
+  /** It stands behind all others: git leaves it out, or it is a folder of other people's files. */
+  readonly isLast?: boolean;
+  /** Of a file of this chat: when it was last changed, in milliseconds. */
+  readonly changedAt?: number;
+  /** Why it stands in the list, for the person. */
+  readonly why?: string;
 }
 
 export type ChatCompletionListFiles = (path: string) => Promise<readonly string[]>;
@@ -178,7 +187,7 @@ export interface ChatCompletionSourceInput {
 }
 
 export function createChatCompletionSource(input: ChatCompletionSourceInput): ChatCompletionSource {
-  const commands = [...new Set(input.commandNames)].sort();
+  const commands = slashMenuNameOrder([...new Set(input.commandNames)]);
   const maxPathCandidates = normalizeCandidateLimit(input.maxPathCandidates);
   return async (line: string): Promise<ChatCompletionResult> => {
     if (line.startsWith("/")) {
@@ -483,27 +492,132 @@ export async function completeMentionPathFromEntries(
   return completeMentionPathEntries(mention, entries, maxCandidates);
 }
 
+/** The rows of one folder without those that git leaves out. Without `maxCandidates` all of them, for a list that moves. */
 export function completeMentionPathEntries(
   mention: ActiveMentionToken,
   entries: readonly ChatCompletionPathEntry[],
-  maxCandidates = DEFAULT_MAX_PATH_CANDIDATES
+  maxCandidates?: number
+): ChatCompletionResult {
+  return rowsOfFolder(mention, entries, (entry) => entry.isLast !== true, maxCandidates);
+}
+
+function rowsOfFolder(
+  mention: ActiveMentionToken,
+  entries: readonly ChatCompletionPathEntry[],
+  isRow: (entry: ChatCompletionPathEntry) => boolean,
+  maxCandidates?: number
 ): ChatCompletionResult {
   if (!mention.completable) {
     return [[], mention.token];
   }
   const target = splitMentionPath(mention.path);
-  const limit = normalizeCandidateLimit(maxCandidates);
+  const limit = maxCandidates === undefined ? MOST_ROWS_OF_A_FOLDER : normalizeCandidateLimit(maxCandidates);
   if (limit === 0) {
     return [[], mention.token];
   }
-  const candidates = entries
-    .filter(isCompletionPathEntry)
-    .filter((entry) => entry.name.length > 0 && entry.name.startsWith(target.base))
+  const candidates = inOrder(entries)
+    .filter((entry) => entry.name.startsWith(target.base) && isRow(entry))
     .filter((entry) => mention.lineRangeSuffix.length === 0 || entry.kind !== "directory")
-    .sort((left, right) => left.name.localeCompare(right.name))
     .slice(0, limit)
     .map((entry) => formatMentionCandidate(target.displayPrefix, entry.name, entry.kind, mention.lineRangeSuffix));
   return [candidates, mention.token];
+}
+
+const byName = new Intl.Collator();
+const ordered = new WeakMap<readonly ChatCompletionPathEntry[], readonly ChatCompletionPathEntry[]>();
+/** A folder is read once and asked for its rows at each key: its names are put in order once. */
+function inOrder(entries: readonly ChatCompletionPathEntry[]): readonly ChatCompletionPathEntry[] {
+  const known = ordered.get(entries);
+  if (known !== undefined) return known;
+  const sorted = entries
+    .filter(isCompletionPathEntry)
+    .sort((left, right) => Number(left.isLast === true) - Number(right.isLast === true) || byName.compare(left.name, right.name));
+  ordered.set(entries, sorted);
+  return sorted;
+}
+
+/** Why the rows of the `@` menu stand there, by the name of the row: those of the folder, and those that were found. */
+export function whyInRows(
+  mention: ActiveMentionToken | undefined,
+  folder: readonly ChatCompletionPathEntry[],
+  found: readonly ChatCompletionPathEntry[]
+): ReadonlyMap<string, string> {
+  const why = new Map<string, string>();
+  if (mention === undefined) return why;
+  const { displayPrefix } = splitMentionPath(mention.path);
+  const add = (prefix: string, entries: readonly ChatCompletionPathEntry[]): void => {
+    for (const entry of entries)
+      if (entry.why !== undefined) why.set(formatMentionCandidate(prefix, entry.name, entry.kind, mention.lineRangeSuffix), entry.why);
+  };
+  add(displayPrefix, folder);
+  add("", found); // knows more: when a file of this chat was made
+  return why;
+}
+
+/** What a search through the project has found, as rows of the `@` menu, without those that are only offered (`mentionRows`). */
+export function completeFoundPaths(
+  mention: ActiveMentionToken,
+  found: readonly ChatCompletionPathEntry[]
+): string[] {
+  return rowsOfFound(mention, found.filter((entry) => isMeant(entry, mention.path)));
+}
+
+function rowsOfFound(mention: ActiveMentionToken, found: readonly ChatCompletionPathEntry[]): string[] {
+  return found
+    .filter((entry) => mention.lineRangeSuffix.length === 0 || entry.kind !== "directory")
+    .map((entry) => formatMentionCandidate("", entry.name, entry.kind, mention.lineRangeSuffix));
+}
+
+/**
+ * Whether Enter alone may take a found file. A word behind an @ is often a person or a package, and most projects have a file that fits it
+ * in what git leaves out, or as soon as the dash does not count. What this chat made is meant.
+ */
+function isMeant({ name, isLast, changedAt }: ChatCompletionPathEntry, typed: string): boolean {
+  if (changedAt !== undefined) return true;
+  const letters = typed.toLowerCase();
+  return isLast !== true && (!/[-_+ ]/u.test(letters) || name.toLowerCase().includes(letters));
+}
+
+/** The rows of the `@` list. `offers`: from there on they are only offered. A sentence with such a word goes out as it was written. */
+export type MentionRows = readonly string[] & { readonly offers?: number };
+
+/**
+ * First what is letter by letter what was typed, then files and folders, then skills. What git leaves out and what fits only without its
+ * dash stands behind them.
+ */
+export function mentionRows(
+  mention: ActiveMentionToken,
+  listing: { readonly dir: string; readonly entries: readonly ChatCompletionPathEntry[] } | undefined,
+  found: readonly ChatCompletionPathEntry[],
+  skills: readonly string[]
+): MentionRows {
+  // The list of the folder can still be the one of the folder before.
+  const folder = listing?.dir === splitMentionPath(mention.path).dir ? listing.entries : [];
+  const offered = found.filter((entry) => !isMeant(entry, mention.path));
+  const behind = [
+    ...rowsOfFound(mention, offered.filter(({ isLast }) => isLast !== true)),
+    ...rowsOfFolder(mention, folder, ({ isLast }) => isLast === true)[0],
+    ...rowsOfFound(mention, offered.filter(({ isLast }) => isLast === true))
+  ];
+  const meant = [...completeMentionPathEntries(mention, folder)[0], ...completeFoundPaths(mention, found), ...skills];
+  const first = new Set([...[...meant, ...behind].filter((row) => row === mention.token), ...meant]);
+  return Object.assign([...new Set([...first, ...behind])], { offers: first.size });
+}
+
+/**
+ * The marked row: the one the person has moved to (`moved`, counted from one). While nobody has moved it is the first one, and none (-1)
+ * where that is only offered.
+ */
+export function markedMention(token: string | undefined, rows: MentionRows, moved = 0): number {
+  if (moved > 0) return Math.min(moved, Math.max(1, rows.length)) - 1;
+  // A folder whose whole name was typed is meant, also when git leaves it out: Enter goes in.
+  return rows.length > 0 && rows.offers === 0 && rows[0] !== `${token}/` ? -1 : 0;
+}
+
+/** What the whole project is searched for: the typed path, unless it leads out of the folder or names a folder already. */
+export function searchedPath(mention: ActiveMentionToken | undefined): string | undefined {
+  if (mention?.completable !== true || mention.path === "" || mention.path.endsWith("/")) return undefined;
+  return /^(?:[/~]|\.{1,2}\/)|^[a-z]:/iu.test(mention.path) ? undefined : mention.path;
 }
 
 /**
@@ -549,12 +663,12 @@ export interface ActiveMentionToken {
 }
 
 export function activeMentionToken(input: string): ActiveMentionToken | undefined {
-  const match = /(?:^|\s)(@[^\s@]*)$/.exec(input);
+  const match = /(?:^|\s)(@"(?:\\.|[^"\\])*|@[^\s@]*)$/.exec(input);
   const token = match?.[1];
   if (token === undefined) {
     return undefined;
   }
-  const rawPath = token.slice(1).replace(/\\/g, "/");
+  const rawPath = (token.startsWith('@"') ? token.slice(2).replace(/\\(["\\])/g, "$1") : token.slice(1)).replace(/\\/g, "/");
   const lineRange = splitLineRangeSuffix(rawPath);
   if (lineRange !== undefined) {
     return {
@@ -591,7 +705,7 @@ export function splitMentionPath(rawPath: string): {
   };
 }
 
-async function classifyCompletionEntry(
+export async function classifyCompletionEntry(
   relPath: string,
   listFiles: ChatCompletionListFiles
 ): Promise<"file" | "directory" | "denied"> {
@@ -648,4 +762,16 @@ function isSandboxDenied(error: unknown): boolean {
   const detail = error instanceof Error ? error.message : String(error);
   return /\b(anti-leak|forbidden|denied|not allowed|outside sandbox|outside root|permission)\b/i.test(detail) &&
     !/\b(ENOTDIR|not a directory|EISDIR)\b/i.test(detail);
+}
+
+/**
+ * How a chosen row of the `@` list stands in the message. A name with a space goes in quotes, so that it is read as one name; behind
+ * a folder the quote stays open, and the list goes on inside it.
+ */
+export function mentionInMessage(row: string): string {
+  const isFolder = row.endsWith("/");
+  const name = row.slice(1);
+  if (!/[\s"]/u.test(name)) return isFolder ? row : `${row} `;
+  const quoted = `@"${name.replace(/["\\]/gu, "\\$&")}`;
+  return isFolder ? quoted : `${quoted}" `;
 }

@@ -17,7 +17,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { checkProjectHooksConfig } from "../doctor/checks.js";
 import { chatAgent } from "./agent-runtime.js";
 import { buildDirectoryTrustInventory } from "./directory-trust-inventory.js";
-import { recordDirectoryTrustDecision } from "./directory-trust.js";
+import { trustFolderAsItIs } from "./trusted-folder.test-helper.js";
 import {
   createLifecycleHookConfigWarner,
   loadWorkspaceLifecycleHooks,
@@ -140,7 +140,7 @@ describe("mixed valid/invalid hooks.json", () => {
     expect(hooksGroup?.items).toContain(".omega/hooks.json (1 error, entries skipped)");
     expect(hooksGroup?.note).toContain("valid hooks execute after you trust this folder");
 
-    recordDirectoryTrustDecision({ workspaceRoot: workspace, decision: "trusted", sessionId: "hooks-mixed-sa", env });
+    trustFolderAsItIs({ workspaceRoot: workspace, env });
     const status = inspectTuiSelfAwarenessHooks(workspace, env);
     expect(status).toMatchObject({ status: "active", totalHooks: 1, events: ["PreToolUse"], invalidEntries: 1 });
   });
@@ -149,7 +149,7 @@ describe("mixed valid/invalid hooks.json", () => {
     const workspace = makeTempDir("omega-hooks-mixed-e2e-");
     writeHooks(workspace, MIXED_SHAPES[0]![1]);
     const env = isolatedEnv();
-    recordDirectoryTrustDecision({ workspaceRoot: workspace, decision: "trusted", sessionId: "hooks-mixed-e2e", env });
+    trustFolderAsItIs({ workspaceRoot: workspace, env });
 
     let executions = 0;
     const runCommand: ToolDefinition = {
@@ -181,6 +181,7 @@ describe("mixed valid/invalid hooks.json", () => {
     };
     const approveTool: ToolApprovalHandler = () => ({ approved: true });
     const warnings: string[] = [];
+    const runtimeStdout: string[] = [];
     const audits: LifecycleHookAuditRecord[] = [];
     const warn = createLifecycleHookConfigWarner((line) => warnings.push(line));
 
@@ -197,7 +198,7 @@ describe("mixed valid/invalid hooks.json", () => {
       trace: new InMemoryTraceSink(),
       isTty: false,
       json: true,
-      io: { env },
+      io: { env, stdout: { write: (text: string) => (runtimeStdout.push(text), true) } },
       forgeHost: { workspaceRoot: workspace },
       onLifecycleHookAudit: (audit) => {
         audits.push(audit);
@@ -213,6 +214,7 @@ describe("mixed valid/invalid hooks.json", () => {
     expect(audits.some((audit) => audit.event === "PreToolUse" && audit.blocked)).toBe(true);
     expect(audits.length).toBeGreaterThan(1);
     expect(warnings).toHaveLength(1);
+    expect(runtimeStdout).toEqual([]);
     expect(warnings[0]).toContain('Unsupported hook event "SessionStartTypo"');
     expect(warnings[0]).toContain("valid hooks still run");
   });

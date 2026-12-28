@@ -21,12 +21,12 @@ import { spawnSync } from "node:child_process";
 import { homedir, hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { writeNpmInstall } from "./npm-install.test-helper.js";
+import { npmPackageDir } from "./ready-copy.js";
 import {
   chatStartProblem,
   installStagedNpm,
   lowSpaceReason,
   npmCacheDir,
-  npmPackageDir,
   npmRetiredPath,
   type StagedInstallSeams,
 } from "./staged-install.js";
@@ -67,7 +67,7 @@ function install(
   npm: (stagingPrefix: string, env: NodeJS.ProcessEnv) => string | undefined | void,
   seams: StagedInstallSeams = {},
   env: NodeJS.ProcessEnv = process.env,
-  options: { readonly acceptMissing?: boolean } = {},
+  options: { readonly acceptMissing?: boolean; readonly backTo?: string } = {},
 ): ReturnType<typeof installStagedNpm> {
   return installStagedNpm({
     ...options,
@@ -129,6 +129,36 @@ describe("installing a new version beside the installed one", () => {
       replaced: false,
     });
     expectOldCopy(same);
+  });
+
+  it("never puts an older version in the installed one's place, unless a person goes back to it", async () => {
+    const at = installed();
+    for (const [given, backTo] of [
+      ["0.9.0", undefined],
+      ["1.0.0-rc.1", undefined],
+      ["0.8.0", "0.9.0"],
+    ] as const) {
+      const options = backTo === undefined ? {} : { backTo };
+      expect(
+        await install(at.prefix, (staging) => writeNpmInstall(staging, given), {}, process.env, options),
+      ).toEqual({
+        ok: false,
+        reason: `npm gave omega ${given}, which is older than the installed 1.0.0`,
+        oldCopyKept: true,
+        npmFailed: false,
+        older: given,
+      });
+      expectOldCopy(at);
+    }
+    const back = await install(
+      at.prefix,
+      (staging) => writeNpmInstall(staging, "0.9.0"),
+      {},
+      process.env,
+      { backTo: "0.9.0" },
+    );
+    expect(back).toEqual({ ok: true, version: "0.9.0", replaced: true });
+    expect(run(at.bin, "--version")).toBe("0.9.0");
   });
 
   it("keeps the installed copy when the new one reports its version but its chat does not load", async () => {
@@ -297,9 +327,9 @@ describe("installing a new version beside the installed one", () => {
           writeNpmInstall(staging, "1.1.0");
           return undefined;
         },
-        beforeSwap: () => {
+        place: () => {
           asked.push(run(at.bin, "--version"));
-          return answer;
+          return answer === undefined ? "npm" : { refuse: answer };
         },
         seams: roomy,
       });
@@ -386,11 +416,62 @@ describe("installing a new version beside the installed one", () => {
     });
     expect(half).toMatchObject({ ok: false, reason: `${live} was changed while this ran` });
     expect(existsSync(path.join(live, "omega-launch.cjs"))).toBe(true);
-    // An older version than the installed one is fine when nothing changed: that is what a rollback installs.
-    const back = installed();
-    expect(
-      await install(back.prefix, (staging) => writeNpmInstall(staging, "0.9.0")),
-    ).toMatchObject({ ok: true, version: "0.9.0" });
+  });
+
+  it("leaves the version alone that npm installed by hand during the download of a ready one", async () => {
+    {
+      const at = installed();
+      const result = await installStagedNpm({
+        prefix: at.prefix,
+        packageName: PACKAGE,
+        env: process.env,
+        runNpm: (staging) => {
+          writeNpmInstall(staging, "1.1.0");
+          return undefined;
+        },
+        place: () => "ready",
+        // Asked while the new copy is checked: npm finishes in another terminal.
+        seams: {
+          ...roomy,
+          publishedSize: async () => {
+            writeNpmInstall(at.prefix, "0.9.0");
+            return undefined;
+          },
+        },
+      });
+      expect(result).toEqual({
+        ok: false,
+        reason: "omega 0.9.0 was installed while this ran",
+        oldCopyKept: true,
+        npmFailed: false,
+      });
+      expect(run(at.bin, "--version")).toBe("0.9.0");
+      expect(readdirSync(at.scope)).toEqual(["omega"]);
+    }
+  });
+
+  it("does not blame the version when the command's folder cannot be written", async () => {
+    const at = installed();
+    chmodSync(path.dirname(at.bin), 0o555);
+    const result = await installStagedNpm({
+      prefix: at.prefix,
+      packageName: PACKAGE,
+      env: process.env,
+      runNpm: (staging) => {
+        writeNpmInstall(staging, "1.1.0");
+        return undefined;
+      },
+      place: () => "ready",
+      seams: roomy,
+    });
+    chmodSync(path.dirname(at.bin), 0o755);
+    expect(result).toEqual({
+      ok: false,
+      reason: `the omega command ${at.bin} could not be changed (EACCES)`,
+      oldCopyKept: true,
+      npmFailed: false,
+    });
+    expectOldCopy(at);
   });
 
   it("does not replace an omega command that npm did not make", async () => {
@@ -408,6 +489,7 @@ describe("installing a new version beside the installed one", () => {
     const seen: (string | undefined)[] = [];
     const npm = (staging: string, env: NodeJS.ProcessEnv): void => {
       seen.push(env["npm_config_globalconfig"]);
+      expect(env["npm_config_ignore_scripts"]).toBe("true"); // nobody's install script runs in an update
       writeNpmInstall(staging, "1.0.0");
     };
     // `npx vitest` exports npm's own settings; a shell does not.
@@ -534,6 +616,25 @@ describe("leftovers of updates that were stopped", () => {
     await install(at.prefix, () => "npm failed (exit 1)");
     expect(readdirSync(at.scope).sort()).toEqual([...kept, linked, "omega"].sort());
     expect(existsSync(path.join(at.scope, gone))).toBe(false);
+  });
+
+  it("removes an empty directory and a link of an update that was stopped, and no link of another one", async () => {
+    const at = installed();
+    const empty = path.join(at.scope, `.omega-update-${DEAD_PID}-abc123`);
+    mkdirSync(empty);
+    const link = (pid: number, target: string): string => {
+      const file = path.join(at.prefix, "bin", `omega.omega-update-${pid}`);
+      symlinkSync(target, file);
+      return path.basename(file);
+    };
+    link(DEAD_PID, "../lib/node_modules/@future-agi/omega/omega-launch.cjs");
+    const kept = [
+      link(process.ppid, "../lib/node_modules/@future-agi/omega/omega-launch.cjs"), // still running
+      link(DEAD_PID + 1, "../lib/node_modules/another/omega.cjs"),
+    ];
+    await install(at.prefix, () => "npm failed (exit 1)");
+    expect(existsSync(empty)).toBe(false);
+    expect(readdirSync(path.join(at.prefix, "bin")).sort()).toEqual(["omega", ...kept].sort());
   });
 
   it("still knows its own directory after a clean-up that was stopped half way, and removes the rest", async () => {

@@ -46,7 +46,6 @@ import {
 import {
   classifyOmegaCommandRisk,
   createOmegaWorkerCommandApproval,
-  splitOmegaShellCommandSegments,
   type OmegaCommandRiskAssessment,
   type OmegaCommandRiskLevel,
   type OmegaWorkerCommandApproval,
@@ -56,7 +55,8 @@ import {
   ShellReadBudget,
   ShellReadingTooLarge,
   TOO_LARGE_TO_GRADE,
-  omegaShellCommandWords,
+  commandsForPowerShell,
+  omegaShellCommandWords, readShellSegments,
   scriptTokens,
   shellCommandChains,
   spendShellReading,
@@ -395,7 +395,7 @@ function collectGitLocalDiscardHits(subcommand: string, args: readonly string[],
     (subcommand === "restore" && !isGitRestoreStagedOnly(args, exact)) ||
     (subcommand === "switch" && force) ||
     (subcommand === "reset" && hasGitLongFlagPrefix(args, "--hard", "--ha")) ||
-    (subcommand === "clean" && force) ||
+    (subcommand === "clean" && (gitCleanDeletes(args) || (force && args.some((_, at) => exact?.[at] !== true)))) ||
     (subcommand === "branch" && (hasGitShortFlag(args, "D") || (hasGitShortFlag(args, "d") && force) ||
       (hasGitLongFlagPrefix(args, "--delete", "--de") && force))) ||
     (subcommand === "stash" && (operation === "drop" || operation === "clear")) ||
@@ -447,7 +447,7 @@ function classifyGitLocalOperationRisk(command: string): OmegaCommandRiskAssessm
         const known = sole && i === 0 && exact.slice(0, start).every(Boolean) ? exact.slice(start) : undefined;
         raise(collectGitLocalDiscardHits(git.subcommand, git.rest, known));
       } else if (i > 0 && depth < 4 && (alias || /[\s;&|]/.test(word))) {
-        const inner = omegaShellCommandWords(alias ? word.slice(word.indexOf("=") + 1) : word);
+        const inner = withPartsRated(() => omegaShellCommandWords(alias ? word.slice(word.indexOf("=") + 1) : word));
         // An alias's call site supplies Git's subcommand, so an alias for Git can be any of them.
         if (alias && inner.some((entry) => entry.words.some((w) => programBasename(w) === "git"))) {
           raise([{ level: "high", factor: GIT_LOCAL_DISCARD_FACTOR }]);
@@ -571,7 +571,7 @@ function lineRunsRemoteInitializer(line: string, depth: number): boolean {
 
 function tokensRunRemoteInitializer(tokens: readonly ShellToken[], depth: number): boolean {
   if (depth > INITIALIZER_SCAN_MAX_DEPTH) return true;
-  for (const event of parseShellEvents(tokens)) {
+  for (const event of eventsWrittenOut(parseShellEvents(tokens))) {
     const words = event.kind === "command" ? [...event.assignments, ...event.words] : "words" in event ? (event.words ?? []) : [];
     for (const word of words) {
       for (const part of word.parts) {
@@ -1027,7 +1027,9 @@ function pipesIntoCodeReader(text: string, starts: readonly number[]): boolean {
 
 function interpreterStageReadsStdin(segment: string): boolean {
   const firstLine = segment.split(/\r?\n/, 1)[0] ?? "";
-  const words = tokenizeSegmentWords(firstLine);
+  const made = firstCommandWrittenOut(firstLine); return readsProgramFromStdin(firstLine) || (made !== undefined && readsProgramFromStdin(made)); }
+function readsProgramFromStdin(line: string): boolean {
+  const words = tokenizeSegmentWords(line);
   const effective = peelToEffectiveProgram(words);
   if (effective === undefined) return false;
   const program = effective.program;
@@ -1460,7 +1462,32 @@ function collectPsHardenedHits(args: readonly string[]): SegmentRiskHit[] {
   return [];
 }
 
-function classifySingleSegment(segment: string, depth = 0): SegmentRiskHit[] {
+/**
+ * A command line whose every `sed` only prints, leaves out, counts or replaces: `cat a.js | sed -n -e '1,5p'`. It has one closed shape from
+ * its first sign to its last: commands joined by `|` or `&&`, and each is a `sed` with plain options, then plain scripts behind `-e` and
+ * plain names of files, or holds neither a quote nor the word sed. Everything else is rated by what it may start.
+ */
+const SED_ADDRESS = String.raw`(?:\d+|\$|/[^/\\\s';|&]*/)`;
+const SED_SCRIPT = String.raw`(?:(?:${SED_ADDRESS}(?:,${SED_ADDRESS})?)?[pdq=]|s/[^/\\\s';|&]*/[^/\\\s';|&]*/[gIp\d]*)`;
+const SED_EXPRESSION = String.raw` -e (?:'${SED_SCRIPT}'|(?![^ ]*[*?[$])${SED_SCRIPT})(?![^ ])`;
+const PLAIN_SED = new RegExp(String.raw`^sed(?: -[nErsuz]+)*${SED_EXPRESSION}(?:${SED_EXPRESSION}| -[nErsuz]+| [\w./][\w./*@+-]*)*$`);
+const NO_SED = /^(?!.*sed)[\w./*@+:=, -]+$/i;
+function onlyReadsWithSed(whole: string | undefined): boolean {
+  if (whole === undefined || !whole.includes("sed") || /[\n;"\\`{}()<>#~!]|&(?!&)(?<!&&)/.test(whole)) return false;
+  const parts = whole.split(/\||&&/).map((part) => part.replace(/ +/g, " ").trim());
+  return parts.every((part) => PLAIN_SED.test(part) || NO_SED.test(part));
+}
+
+/** Whether a script of `sed` ends in its command `e`: the script is what stands behind `-e`, or else the first word that is no option. */
+function endsInSedCommand(args: readonly string[]): boolean {
+  const behind = args.flatMap((arg, index) => (/^-[nErsuz]*e$/.test(args[index - 1] ?? "") ? [arg] : (/^(?:--expression=|-[nErsuz]*e(?=.))(.*)$/s.exec(arg)?.slice(1) ?? [])));
+  const hasFile = args.some((arg) => /^(?:-[nErsuz]*f|--file)/.test(arg));
+  const scripts = behind.length > 0 || hasFile ? behind : args.filter((arg) => !arg.startsWith("-")).slice(0, 1);
+  return scripts.some((script) => /(?:^|[;{},/$!~\s])\d*e\s*$/.test(script));
+}
+
+/** `whole`: the command that `segment` is a part of, where that is known. */
+function classifySingleSegment(segment: string, depth = 0, whole?: string): SegmentRiskHit[] {
   const hits: SegmentRiskHit[] = [];
   if (OMEGA_VAULT_COMMAND_PATTERN.test(segment)) {
     hits.push({ level: "high", factor: "omega_credential_vault" });
@@ -1628,7 +1655,7 @@ function classifySingleSegment(segment: string, depth = 0): SegmentRiskHit[] {
     hits.push({ level: "high", factor: "inline_code_execution" });
   } else if (program === "osascript") {
     hits.push({ level: "high", factor: "inline_code_execution" });
-  } else if (program === "sed" && /(?:\b\d*e\s|\bs\/[^/]*\/[^/]*\/[a-z]*e)/.test(joinedArgs)) {
+  } else if (program === "sed" && !onlyReadsWithSed(whole) && (/(?:\b\d*e\s|\bs\/[^/]*\/[^/]*\/[a-z]*e)/.test(joinedArgs) || endsInSedCommand(args))) {
     hits.push({ level: "high", factor: "inline_code_execution" });
   }
 
@@ -1667,8 +1694,9 @@ function classifyHardenedAsWritten(input: HardenedCommandRiskInput): OmegaComman
 function classifyHardenedWithinBudget(input: HardenedCommandRiskInput): OmegaCommandRiskAssessment {
   const command = input.command;
   const stdin = ownField(input, "stdin");
-  const segments = splitOmegaShellCommandSegments(command);
-  const candidates = [...new Set([command, ...segments.all])];
+  const segments = readShellSegments(command);
+  const evaluated = scriptsForEval(command);
+  const candidates = [...new Set([command, ...segments.all, ...segments.inPowerShell, ...commandsForPowerShell(command), ...commandsOfAllReadings(command), ...evaluated.commands])];
   spendShellReading(candidates.reduce((sum, candidate) => sum + candidate.length, 0));
 
   let level: OmegaCommandRiskLevel = "low";
@@ -1678,16 +1706,17 @@ function classifyHardenedWithinBudget(input: HardenedCommandRiskInput): OmegaCom
     if (RISK_ORDER[nextLevel] > RISK_ORDER[level]) level = nextLevel;
   };
 
-  for (const candidate of candidates) {
+  withPartsRated(() => { for (const candidate of candidates) {
     const base = classifyOmegaCommandRisk(candidate);
     for (const factor of base.factors) raise(base.level, factor);
-    for (const hit of classifySingleSegment(candidate)) {
+    for (const hit of classifySingleSegment(candidate, 0, command)) {
       raise(hit.level, hit.factor);
     }
-  }
+  } });
+  if (commandsWrittenOut(command) === undefined) raise("high", TOO_LARGE_TO_GRADE);
   const localGit = classifyGitLocalOperationRisk(command);
   for (const factor of localGit.factors) raise(localGit.level, factor);
-  if (lineRunsRemoteInitializer(command, 0)) raise("high", "remote_code_execution");
+  if ([command, ...evaluated.scripts].some((line) => lineRunsRemoteInitializer(line, 0))) raise("high", "remote_code_execution");
   if (ratesStartedNames() && hidesStartedCode(command)) raise("high", "env_command_injection");
 
   if (typeof stdin === "string" && stdin.trim().length > 0) {
@@ -1753,10 +1782,10 @@ export function gradeSandboxCommandApproval(
     command,
     ...(policy !== undefined ? { policy } : {})
   })));
-  const hardened = withinShellReadBudget(budget, () => classifyHardenedCommandRisk({
+  const hardened = withinShellReadBudget(budget, () => withStartedLine(() => classifyHardenedCommandRisk({
     command,
     ...(stdin !== undefined ? { stdin } : {})
-  }));
+  })));
   const tooLarge = hardened.factors.includes(TOO_LARGE_TO_GRADE);
 
   const mergedLevel: OmegaCommandRiskLevel =
@@ -1836,3 +1865,16 @@ function scanWrapperOnce(wrapper: WrapperSpec, words: readonly string[], start: 
   byStart.set(start, scan);
   return scan;
 }
+
+// Imported last (imports are hoisted) so the line numbers above stay put.
+import { gitCleanDeletes } from "./shell-line-git-writes.js";
+
+/** Every command that some reading of a line finds, and what stands where one may start, when the line was not read with certainty to its end. */
+function commandsOfAllReadings(line: string): readonly string[] {
+  const { tooDeep, notCertain } = readShellLineAtAnyDepth(line);
+  if (!tooDeep && notCertain !== true) return [];
+  const read = omegaShellCommandWordDetails(line).commands.map(({ texts }) => texts.join(" "));
+  return [...read, ...startsOfCommands(line)].filter((text) => text.trim() !== "");
+}
+// At the end so that no line above moves (the docs cite this file by line number).
+import { commandsWrittenOut, eventsWrittenOut, firstCommandWrittenOut, omegaShellCommandWordDetails, readShellLineAtAnyDepth, scriptsForEval, startsOfCommands, withPartsRated } from "./worker-command-segments.js";

@@ -692,7 +692,7 @@ Fields: `token`, `getToken`, `fetch`, `timeoutMs`, `maxResults`, `maxPages`, `re
 
 Import from `@future-agi/omega-core`; declared in `packages/core/src/causal-attribution.ts`; reached from `attributeRun(input) (@future-agi/omega-core API imported by a docs example)`.
 
-Fields: `output`, `attributedAt`, `memoryReads`, `skillAdapterUses`, `routeDecisions`, `traceEvents`, `metadata`.
+Fields: `output`, `attributedAt`, `memoryReads`, `skillAdapterUses`, `routeDecisions`, `traceEvents`, `rankTiesByAnswer`, `metadata`.
 
 ## AuctionSwarmBid
 
@@ -2800,6 +2800,12 @@ Import from `@future-agi/omega-sdk`; declared in `packages/sdk/src/fleet.ts`; re
 
 Fields: `title`, `metadata`, `surface`, `modelId`, `mode`, `runId`, `lastEventId`, `maxReconnects`, `reconnectDelayMs`, `signal (from FleetRequestOptions)`, `timeoutMs (from FleetRequestOptions)`, `maxRetries (from FleetRequestOptions)`, `idempotencyKey (from FleetRequestOptions)`, `headers (from FleetRequestOptions)`.
 
+## FleetWaitOptions
+
+Import from `@future-agi/omega-sdk`; declared in `packages/sdk/src/fleet.ts`; reached from `new FleetClient().waitForRun(options) (PUBLIC_SDK_VALUE_EXPORTS)`.
+
+Fields: `surface`, `pollIntervalMs`, `signal (from FleetRequestOptions)`, `timeoutMs (from FleetRequestOptions)`, `maxRetries (from FleetRequestOptions)`, `idempotencyKey (from FleetRequestOptions)`, `headers (from FleetRequestOptions)`.
+
 ## FleetWorkforceAgentCreateInput
 
 Import from `@future-agi/omega-sdk`; declared in `packages/sdk/src/fleet.ts`; reached from `new FleetClient().create(input) (PUBLIC_SDK_VALUE_EXPORTS)`.
@@ -2900,7 +2906,7 @@ Fields: `endpoint`, `apiKey`, `secretKey`, `fetch`, `serviceName`, `projectName 
 
 Import from `@future-agi/omega-core`; declared in `packages/core/src/futureagi-tracing.ts`; reached from `FutureAgiTraceSink(options)`.
 
-Fields: `apiKey`, `secretKey`, `url`, `retry`, `requestTimeoutMs`, `flushIntervalMs`, `maxQueue`, `flushOnExit`, `fetch`, `sleep`, `projectName (from FutureAgiSpanOptions)`, `captureContent (from FutureAgiSpanOptions)`, `secretValues (from FutureAgiSpanOptions)`, `maxValueChars (from FutureAgiSpanOptions)`, `maxBodyBytes (from FutureAgiSpanOptions)`, `serviceVersion (from FutureAgiSpanOptions)`, `deployment (from FutureAgiSpanOptions)`.
+Fields: `apiKey`, `secretKey`, `url`, `retry`, `requestTimeoutMs`, `flushIntervalMs`, `maxQueue`, `flushOnExit`, `fetch`, `sleep`, `excludeKinds (from FutureAgiTraceSinkOptions)`, `projectName (from FutureAgiSpanOptions)`, `captureContent (from FutureAgiSpanOptions)`, `secretValues (from FutureAgiSpanOptions)`, `maxValueChars (from FutureAgiSpanOptions)`, `maxBodyBytes (from FutureAgiSpanOptions)`, `serviceVersion (from FutureAgiSpanOptions)`, `deployment (from FutureAgiSpanOptions)`.
 
 ## GatewayHandleOptions
 
@@ -3291,6 +3297,12 @@ Fields: `token`, `getToken`, `fetch`, `timeoutMs`, `maxResults`, `maxPages`, `re
 Import from `@future-agi/omega-core`; declared in `packages/core/src/query-transform-retrievers.ts`; reached from `createHydeRetriever(options) (@future-agi/omega-core API imported by a docs example)`.
 
 Fields: `vectorStore`, `k`, `fetchK`, `hypotheses`, `includeQuery`, `merge`, `maxCalls`, `provider (from QueryTransformModelOptions)`, `model (from QueryTransformModelOptions)`, `template (from QueryTransformModelOptions)`, `signal (from QueryTransformModelOptions)`.
+
+## ImageGenerateOptions
+
+Import from `@future-agi/omega-core`; declared in `packages/core/src/vertex-imagen.ts`; reached from `createVertexGeminiImageProvider().generateImages(options) (@future-agi/omega-core API imported by a docs example)`.
+
+Fields: `aspectRatio`, `negativePrompt`, `sampleCount`.
 
 ## ImagineOptions
 
@@ -4198,6 +4210,12 @@ Import from `@future-agi/omega-core`; declared in `packages/core/src/model-strea
 
 Fields: `wire`, `createProvider`, `caseTimeoutMs`.
 
+## ModelRateLimitBackoffOptions
+
+Import from `@future-agi/omega-core`; declared in `packages/core/src/model-retry.ts`; reached from `ModelRetryOptions.rateLimitBackoff`.
+
+Fields: `totalMs`, `random`.
+
 ## ModelRequest
 
 Import from `@future-agi/omega-core`; declared in `packages/core/src/types.ts`; reached from `buildDeliverableGemini().generate(request) (@future-agi/omega-core API imported by a docs example) (documented by a fields region)`.
@@ -4220,7 +4238,7 @@ Fields: `shouldCache`.
 
 Import from `@future-agi/omega-core`; declared in `packages/core/src/model-retry.ts`; reached from `seed type`.
 
-Fields: `maxRetries`, `totalRetryBudgetMs`, `baseDelayMs`, `maxDelayMs`, `jitter`, `random`, `maxRetryAfterMs`, `isTransient`, `isAdditionalReplaySafe`, `resendStreamCutBeforeOutput`, `resendStreamCutAfterOutput`, `resendStreamCutRunBudget`, `sleep`, `onRetry`, `onRetryResume`, `resendGatewayErrorStatus (from ModelRetryOptions)`, `resendGatewayErrorRunBudget (from ModelRetryOptions)`, `resendInternalServerErrorStatus (from ModelRetryOptions)`, `connectionBackoff (from ModelRetryOptions)`.
+Fields: `maxRetries`, `totalRetryBudgetMs`, `baseDelayMs`, `maxDelayMs`, `jitter`, `random`, `maxRetryAfterMs`, `isTransient`, `isAdditionalReplaySafe`, `resendStreamCutBeforeOutput`, `resendStreamCutAfterOutput`, `resendStreamCutRunBudget`, `sleep`, `onRetry`, `onRetryResume`, `resendGatewayErrorStatus (from ModelRetryOptions)`, `resendGatewayErrorRunBudget (from ModelRetryOptions)`, `resendInternalServerErrorStatus (from ModelRetryOptions)`, `connectionBackoff (from ModelRetryOptions)`, `rateLimitBackoff (from ModelRetryOptions)`.
 
 ## ModelRouteOptimizationOptions
 
@@ -5140,11 +5158,17 @@ Import from `@future-agi/omega-core`; declared in `packages/core/src/negative-le
 
 Fields: `cohortFingerprint`, `baseModel`, `candidateModelId`, `trainer`, `adaptationMode`, `gateDecision`, `regressionReasons`, `maxRegressions`, `minNetImprovement`, `metadata`, `recordedAt`.
 
+## OmegaOpenAIRealtimeSpeechOptions
+
+Import from `@future-agi/omega-core`; declared in `packages/core/src/speech-openai-realtime.ts`; reached from `OmegaOpenAISpeechProviderOptions.realtime`.
+
+Fields: `connectTimeoutMs`, `totalTimeoutMs`, `refuseOtherWords`, `webSocket`.
+
 ## OmegaOpenAISpeechProviderOptions
 
 Import from `@future-agi/omega-core`; declared in `packages/core/src/speech.ts`; reached from `createOmegaOpenAISpeechProvider(options) (@future-agi/omega-core API imported by a docs example)`.
 
-Fields: `id`, `baseUrl`, `apiKey`, `transcribeModel`, `speechModel`, `voice`, `defaultHeaders`, `fetch`.
+Fields: `id`, `baseUrl`, `apiKey`, `transcribeModel`, `speechModel`, `realtime`, `voice`, `defaultHeaders`, `fetch`.
 
 ## OmegaPersonalAgentKitOptions
 
@@ -7756,6 +7780,12 @@ Import from `@future-agi/omega-core`; declared in `packages/core/src/workflow-no
 
 Fields: `table`, `namespace (from WorkflowNodeCacheByteStoreOptions)`.
 
+## SqliteWorkflowRunStoreOptions
+
+Import from `@future-agi/omega-core`; declared in `packages/core/src/sqlite.ts`; reached from `openSqliteWorkflowRunStore(options) (@future-agi/omega-core API imported by a docs example)`.
+
+Fields: `workflowCheckpointEncoding`, `timeoutMs (from SqliteStoreOptions)`, `workflowRunOwnershipGuard (from SqliteStoreOptions)`.
+
 ## SqlQuestionAnswererOptions
 
 Import from `@future-agi/omega-core`; declared in `packages/core/src/sql-question-answering.ts`; reached from `createSqlQuestionAnswerer(options) (@future-agi/omega-core API imported by a docs example)`.
@@ -8403,6 +8433,12 @@ Fields: `invokesEntryPoint`, `entryPointsFound`, `graderPathsAbsent`, `onMutatio
 Import from `@future-agi/omega-core`; declared in `packages/core/src/vertex-embedder.ts`; reached from `seed type`.
 
 Fields: `getToken`, `project`, `model`, `location`, `apiVersion`, `dimensions`, `fetch`, `onFallback`, `maxBatch`, `timeoutMs`, `taskTypes`.
+
+## VertexGeminiImageProviderOptions
+
+Import from `@future-agi/omega-core`; declared in `packages/core/src/vertex-gemini-image.ts`; reached from `createVertexGeminiImageProvider(options) (@future-agi/omega-core API imported by a docs example)`.
+
+Fields: `serviceAccount`, `project`, `location`, `model`, `apiVersion`, `fetch`, `tokenSource`.
 
 ## VertexGeminiProviderOptions
 

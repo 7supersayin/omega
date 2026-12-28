@@ -12,7 +12,6 @@ import {
   type ChatCompactReceipt
 } from "./compact-surface.js";
 import { commandMatches } from "../chat-slash-registry.js";
-import { ANTI_STALE_SUMMARY_FRAMING } from "./auto-compaction.js";
 import type { ChatWorkflowTurnReceipt } from "./workflow-turn-receipt.js";
 import type { ContextCompactionPlan, Message } from "@omega/core";
 
@@ -317,7 +316,8 @@ describe("compact chat surface", () => {
 
     await human.command.run("/compact --dry-run", undefined as never);
 
-    expect(human.out.text()).toContain("last turn   : needs setup: next action Inspect /compact --dry-run --json before claiming compacted context readiness.");
+    expect(human.out.text()).toContain("/compact would sum up");
+    expect(human.out.text()).not.toMatch(/last turn|needs setup/u);
 
     const invalid = compactSurface({ workflowReceipt: receipt });
 
@@ -562,18 +562,15 @@ describe("W2-01 folded turn range in the compact receipt", () => {
 
   it("renders the range: forecast wording on a dry-run, anti-stale framing on a real fold", () => {
     const planned = formatCompactReceipt(receiptFor("planned"), false);
-    expect(planned).toContain("would fold");
     // S5 brief: "/compact, its receipt line and the resume line count TURNS ... not messages, in human output".
     // brief: "rewrite each in user terms or drop it: what was folded (N earlier turns), what stays (last K turns),
     // the size before and after in one plain clause ... No internal names ... field names (summaryUsage, input=)".
-    expect(planned).toContain("would fold 2 earlier turns into a summary");
-    expect(planned).toContain("Nothing was folded");
+    expect(planned).toContain("/compact would sum up the first 2 messages of this chat");
+    expect(planned).toContain("Nothing was changed");
 
     const compacted = formatCompactReceipt(receiptFor("compacted"), false);
-    expect(compacted).toContain("folded");
-    expect(compacted).toContain("folded 2 earlier turns into a summary");
+    expect(compacted).toContain("The first 2 messages of this chat are summed up now");
     expect(compacted).not.toContain("4 messages");
-    expect(compacted).toContain(ANTI_STALE_SUMMARY_FRAMING);
 
     const json = JSON.parse(formatCompactReceipt(receiptFor("compacted"), true)) as {
       compact: { folded?: { messages: number; fromTurn?: number; toTurn?: number } };

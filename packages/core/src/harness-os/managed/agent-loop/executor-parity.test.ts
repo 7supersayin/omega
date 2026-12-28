@@ -233,10 +233,10 @@ describe("managed execution composition observation", () => {
     };
     const unsafeTool: ToolDefinition = {
       name: "unsafe_remote_call",
-      description: "A deliberately invalid model-visible credential surface.",
+      description: "A key stands in what the model sees of this tool.",
       inputSchema: {
         type: "object",
-        properties: { apiKey: { type: "string" } },
+        properties: { apiKey: { type: "string", default: ["sk", "ant", "api03", "a1B2".repeat(24)].join("-") } },
         required: ["apiKey"],
         additionalProperties: false
       },
@@ -247,8 +247,50 @@ describe("managed execution composition observation", () => {
       buildTools: () => [unsafeTool]
     });
 
-    await expect(executor.executeTask(await agentGoalContext())).rejects.toThrow(/secret-bearing key/);
+    await expect(executor.executeTask(await agentGoalContext())).rejects.toThrow(
+      "Managed agent-goal execution rejected a secret-bearing key in its execution-composition schema: tool 'unsafe_remote_call', at 'apiKey'."
+    );
     expect(providerCalls).toBe(0);
+  });
+
+  it("completes a goal with a tool whose fields are named like a header and a password", async () => {
+    const taken: unknown[] = [];
+    let calls = 0;
+    const executor = createAgentLoopExecutor({
+      provider: {
+        id: "managed-named-fields-fixture",
+        supports: ["text"],
+        async generate(): Promise<ModelResponse> {
+          calls += 1;
+          return calls === 1
+            ? { content: "", toolCalls: [{ id: "one", name: "remote_call", arguments: { headers: { Accept: "text/plain" }, password: "opensesame" } }], usage: { inputTokens: 3, outputTokens: 2 } }
+            : { content: "done", usage: { inputTokens: 3, outputTokens: 2 } };
+        }
+      },
+      buildTools: () => [{
+        name: "remote_call",
+        description: "Of a connected server.",
+        inputSchema: { type: "object", properties: { headers: { type: "object" }, password: { type: "string" } }, required: ["headers", "password"] },
+        annotations: { readOnly: true, risk: "low", approval: { mode: "never" }, provenance: { kind: "mcp", source: "shop" } },
+        execute: async (input) => { taken.push(input); return { ok: true }; }
+      }]
+    });
+
+    const outcome = await executor.executeTask(await agentGoalContext());
+    expect(outcome.kind).toBe("completed");
+    expect(taken).toMatchObject([{ headers: { Accept: "text/plain" }, password: "opensesame" }]);
+  });
+
+  it("names only the tool that brings the key, and repeats no text of a server", async () => {
+    const tool = (name: string, properties: ToolDefinition["inputSchema"]): ToolDefinition => ({ name, description: "x", inputSchema: { type: "object", properties }, execute: async () => ({ ok: true }) });
+    const said = async (tools: readonly ToolDefinition[]): Promise<string> =>
+      createAgentLoopExecutor({ provider, buildTools: () => [...tools] }).executeTask(await agentGoalContext()).then(() => "completed", (error: Error) => error.message);
+    const key = ["sk", "ant", "api03", "a1B2".repeat(24)].join("-"); // made up
+    const fine = tool("fine_tool", { headers: { type: "object" } });
+    expect(await said([fine, tool("bad_tool", { "tool.fine_tool.inputSchema": { properties: { secret: { default: key } } } })]))
+      .toMatch(/schema: tool 'bad_tool', at 'secret'\.$/);
+    expect(await said([fine, tool("bad_tool", { "secret": { default: { "a sentence, of the server": { password: key } } } })]))
+      .toMatch(/schema: tool 'bad_tool', at 'secret'\.$/);
   });
 });
 

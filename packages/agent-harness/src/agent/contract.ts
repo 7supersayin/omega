@@ -142,12 +142,14 @@ export interface AgentTaskResult {
   readonly error?: string;
   /**
    * Value-free, stable cause code present with `error`: `no_terminal_answer`, `provider_declined`, `turn_budget`,
-   * `spend_budget`, `model_call_limit`, `aborted`, `task_check_failed`, `attempts_integrity_refused` (workdir identity
+   * `spend_budget`, `model_call_limit`, `output_limit_repeated`, `aborted`, `task_check_failed`, `attempts_integrity_refused` (workdir identity
    * mismatch or private-copy integrity validation failure), `attempts_not_applied` (private-copy attempts applied no copy),
    * `attempts_partially_applied` (apply wrote some changes and skipped others),
    * or `runtime_error:<constructor name>`. No message text.
    */
   readonly failureCode?: string;
+  /** The limit that ended the attempt, present beside `error` when one did: what ran out and how much of it was allowed. */
+  readonly failureLimit?: OmegaRunFailureLimit;
   /** Present when the task was rejected before model work because safe execution was unavailable. */
   readonly preflight?: AgentTaskPreflightResult;
   /**
@@ -469,3 +471,4 @@ export interface AgentTaskResult {
   /** Present when `profile.carryGoalStack` is `true`: end-of-turn goal-stack snapshot stamped with the run's session identifier. */
   readonly goalStack?: import("@omega/core").GoalStackSnapshot;
 }
+import type { OmegaRunFailureLimit } from "@omega/core"; // last, so the lines above keep their numbers

@@ -58,10 +58,10 @@ describe("the versions switcher", () => {
     expect([switcherMove("Enter", 1, 3), switcherMove("a", 1, 3)]).toEqual([undefined, undefined]);
   });
 
-  it("draws the arrows as bordered 44 px buttons with 20 px icons, so they read as controls", () => {
+  it("draws the arrows as filled 44 px buttons with 20 px icons, so they read as controls", () => {
     const css = readFileSync(new URL("./story.css", import.meta.url), "utf8");
     expect(css).toMatch(/\.version-step\s*\{[^}]*border:\s*1px solid var\(--border\)/);
-    expect(css).toMatch(/\.version-step\s*\{[^}]*background:\s*var\(--surface\)/);
+    expect(css).toMatch(/\.version-step\s*\{[^}]*background:\s*var\(--surface-2\)/);
     for (const button of render(1).match(/<button[\s\S]*?<\/button>/g)!) expect(button).toMatch(/<svg[^>]*width="20"/);
   });
 

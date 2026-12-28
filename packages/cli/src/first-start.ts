@@ -20,6 +20,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { ensurePrivateOmegaDir, noteMissingHome, noteOpenHome } from "./chat/omega-dir.js";
 import { connectBaseHomeDir } from "./connect/store.js";
 import { chattedBefore, isWithin, workedInBefore } from "./earlier-work.js";
 import { ownField } from "./own-fields.js";
@@ -37,6 +38,8 @@ function installedAtMs(): number {
   return Math.max(ctimeMs, birthtimeMs);
 }
 
+export const programInstalledAtMs = installedAtMs;
+
 /** The records of homes that were not there when this process started: this release makes those itself. */
 const madeHere = new Map<string, NodeJS.ProcessEnv>();
 
@@ -53,13 +56,16 @@ export function noteFirstStart(
   try {
     const file = firstStartPath(env);
     const home = path.dirname(file);
+    noteOpenHome(home, true); // others can say there what Omega does, so no start is silent about it
     if (existsSync(file)) return;
     if (!existsSync(home)) {
+      noteMissingHome(home);
       if (madeHere.size === 0)
         process.once("exit", () => [...madeHere.values()].forEach((own) => noteFirstStart(own)));
       madeHere.set(file, env);
       return;
     }
+    if (madeHere.has(file)) ensurePrivateOmegaDir(home); // not every writer that can make it names the rights
     const createdAt = statSync(home).birthtimeMs; // 0 where the file system does not keep it
     const now = times.now ?? Date.now();
     const earlierHome =

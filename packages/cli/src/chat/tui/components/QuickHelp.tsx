@@ -1,10 +1,16 @@
-import { Box, Text, useInput } from "ink";
+import { ChoiceHint, PAGE_HINT } from "./choice-hint.js";
+import { Box, Text, useInput, useStdout } from "ink";
 import { useRef } from "react";
+import { cellWidth } from "../../cell-width.js";
+import { isLowWindow } from "../page.js";
+import { rolesOf } from "../theme.js";
 import type { WithTheme } from "../types.js";
+import { ListCard, listCardRows } from "./surface/ListCard.js";
+import { MarkedRow } from "./surface/MarkedRow.js";
+import { Row } from "./surface/Row.js";
 import { sanitizeStrayPromptText } from "../terminal-input.js";
 import { keyBindingGlyph } from "../keybindings.js";
 import type { TuiKeymap, TuiKeymapAction } from "../keymap.js";
-import { truncateText } from "../../utils.js";
 
 /**
  * W2-13 — the `?`-on-an-empty-composer quick-help sheet. A bare `?` typed into an empty composer
@@ -68,7 +74,7 @@ export const QUICK_HELP_BUSY_KEYS: readonly QuickHelpKeyRow[] = [
   { keys: "⌃S", label: "steer now — inject the draft (or newest queued message) at the next safe boundary" },
   { keys: "Esc", label: "interrupt — your next message steers from here" },
   { keys: "⌃T", label: "transcript pager — the tool output so far" },
-  { keys: "⌃A", label: "watch the society — per-member activity (when one's running)" },
+  { keys: "⌃A", label: "see your helpers (while they work; /team always)" },
   { keys: "⌃C", label: "stop the turn" },
 ];
 
@@ -223,6 +229,9 @@ export interface QuickHelpProps extends WithTheme {
  */
 export const QUICK_HELP_TYPE_THROUGH_MS = 1_000;
 
+/** The empty row above, the two rows at the bottom and the one that Ink keeps free. */
+const ROWS_AROUND = 4;
+
 interface QuickHelpKey {
   readonly escape?: boolean;
   readonly return?: boolean;
@@ -273,6 +282,7 @@ export function QuickHelp({ theme, mode, history, commands, columns, highValueNa
     ...(highValueNames !== undefined ? { highValueNames } : {}),
     ...(keymap !== undefined ? { keymap } : {}),
   });
+  const { stdout } = useStdout();
   const openedAtRef = useRef(Date.now());
   useInput((input, key) => {
     const action = quickHelpKeyAction(input, key, Date.now() - openedAtRef.current);
@@ -280,61 +290,44 @@ export function QuickHelp({ theme, mode, history, commands, columns, highValueNa
     if (action.kind === "type") { onType?.(action.text); }
   });
 
-  const width = columns !== undefined ? Math.max(20, Math.min(columns, 88)) : undefined;
-  const keyWidth = Math.min(Math.max(...sheet.keys.map((row) => row.keys.length), 6), 12);
-  const nameWidth = sheet.commands.length > 0
-    ? Math.min(Math.max(...sheet.commands.map((command) => command.name.length), 6), 16)
-    : 0;
-  const contentWidth = width === undefined ? undefined : Math.max(8, width - 4);
-  const rowLabelWidth = contentWidth === undefined ? undefined : Math.max(1, contentWidth - keyWidth - 2);
-  const commandSummaryWidth = contentWidth === undefined ? undefined : Math.max(1, contentWidth - nameWidth - 2);
-  const footer = "keys act at the prompt — any key closes this  ·  keep typing, it goes to your message  ·  / browse commands";
+  const keyWidth = Math.max(...sheet.keys.map((row) => cellWidth(row.keys)), 6);
+  const nameWidth = Math.max(...sheet.commands.map((command) => cellWidth(command.name)), keyWidth);
+  const isLow = isLowWindow(stdout?.rows);
+  // The keys come first: where both have no room, the commands stand only in `/`.
+  const taken = sheet.keys.length + (sheet.note === undefined ? 0 : 1) + listCardRows(theme, stdout?.rows) + ROWS_AROUND;
+  const hasCommands = sheet.commands.length > 0 && taken + sheet.commands.length + (isLow ? 1 : 2) <= (stdout?.rows ?? Number.POSITIVE_INFINITY);
 
   return (
-    <Box
-      flexDirection="column"
-      borderStyle="round"
-      borderColor={theme.glow}
-      paddingX={1}
-      {...(theme.panel !== undefined ? { backgroundColor: theme.panel } : {})}
-      {...(width !== undefined ? { width } : {})}
-    >
-      <Box>
-        <Text color={theme.accent} bold>{"? "}</Text>
-        <Text color={theme.text} bold>quick help</Text>
-        <Text color={theme.muted}>{`   ${sheet.stateLabel}`}</Text>
-      </Box>
-
-      <Box marginTop={1} flexDirection="column">
+    <Box flexDirection="column" marginTop={1}>
+      <ListCard theme={theme} columns={columns ?? stdout?.columns ?? 80} rows={stdout?.rows} title="Keys" foot={<ChoiceHint theme={theme} text={PAGE_HINT} />}>
         {sheet.keys.map((row) => (
-          <Box key={row.keys}>
-            <Text color={theme.accent}>{row.keys.padEnd(keyWidth)}</Text>
-            <Text color={theme.text}>{`  ${rowLabelWidth === undefined ? row.label : truncateText(row.label, rowLabelWidth)}`}</Text>
-          </Box>
+          <MarkedRow
+            key={row.keys}
+            theme={theme}
+            isMarked={false}
+            words={row.keys}
+            more={row.label}
+            moreAt={nameWidth + 3}
+          />
         ))}
-      </Box>
-
-      {sheet.note !== undefined ? (
-        <Box marginTop={1}>
-          <Text color={theme.muted}>{`▸ ${sheet.note}`}</Text>
-        </Box>
-      ) : null}
-
-      {sheet.commands.length > 0 ? (
-        <Box marginTop={1} flexDirection="column">
-          <Text color={theme.highlight} bold>you haven't tried these yet</Text>
-          {sheet.commands.map((command) => (
-            <Box key={command.name}>
-              <Text color={theme.accentBright}>{command.name.padEnd(nameWidth)}</Text>
-              <Text color={theme.muted}>{`  ${commandSummaryWidth === undefined ? command.summary : truncateText(command.summary, commandSummaryWidth)}`}</Text>
-            </Box>
-          ))}
-        </Box>
-      ) : null}
-
-      <Box marginTop={1}>
-        <Text color={theme.muted}>{contentWidth === undefined ? footer : truncateText(footer, contentWidth)}</Text>
-      </Box>
+        {sheet.note === undefined ? null : <Text color={rolesOf(theme).muted}>{sheet.note}</Text>}
+        {hasCommands ? (
+          <>
+            {isLow ? null : <Text> </Text>}
+            <Row theme={theme} pieces={[{ at: 0, words: "You have not used these yet", tone: "ice", bold: true }]} />
+            {sheet.commands.map((command) => (
+              <MarkedRow
+                key={command.name}
+                theme={theme}
+                isMarked={false}
+                words={command.name}
+                more={command.summary}
+                moreAt={nameWidth + 3}
+              />
+            ))}
+          </>
+        ) : null}
+      </ListCard>
     </Box>
   );
 }

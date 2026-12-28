@@ -56,8 +56,8 @@ function sameInode(a: Stats, b: Stats): boolean {
   return a.dev === b.dev && a.ino === b.ino;
 }
 
-function privateDirectory(info: Stats, uid: number): boolean {
-  return info.isDirectory() && (info.mode & 0o7777) === 0o700 && info.uid === uid;
+function privateDirectory(info: Stats, uid: number, directory: string): boolean {
+  return info.isDirectory() && (((info.mode & 0o7777) === 0o700 && info.uid === uid) || !isOmegaFolder(directory));
 }
 
 function currentUid(): number {
@@ -74,7 +74,7 @@ function currentUid(): number {
 function checkParent(directory: string, fd: number, before: Stats, uid: number): void {
   const opened = fstatSync(fd);
   const current = lstatSync(directory);
-  if (!privateDirectory(opened, uid) || !privateDirectory(current, uid) ||
+  if (!privateDirectory(opened, uid, directory) || !privateDirectory(current, uid, directory) ||
       !sameInode(before, opened) || !sameInode(opened, current)) {
     throw new PrivateFileUnsafePathError();
   }
@@ -91,7 +91,7 @@ export function assertPrivateDirectory(directory: string): void {
       throw new PrivateFileUnsafePathError();
     }
     const before = lstatSync(resolved);
-    if (!privateDirectory(before, uid)) throw new PrivateFileUnsafePathError();
+    if (!privateDirectory(before, uid, resolved)) throw new PrivateFileUnsafePathError();
     fd = openSync(resolved, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
     checkParent(resolved, fd, before, uid);
   } catch {
@@ -123,7 +123,7 @@ export function readPrivateFile(file: string): string | undefined {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
       throw error;
     }
-    if (!privateDirectory(before, uid)) throw new PrivateFileUnsafePathError();
+    if (!privateDirectory(before, uid, directory)) throw new PrivateFileUnsafePathError();
     directoryFd = openSync(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
     const checkDirectory = (): void => checkParent(directory, directoryFd!, before, uid);
     checkDirectory();
@@ -206,7 +206,7 @@ export function writePrivateFileAtomic(
     }
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     const before = lstatSync(directory);
-    if (!privateDirectory(before, uid)) throw new PrivateFileUnsafePathError();
+    if (!privateDirectory(before, uid, directory)) throw new PrivateFileUnsafePathError();
     directoryFd = openSync(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
     checkDirectory = (): void => checkParent(directory, directoryFd!, before, uid);
     checkDirectory();
@@ -321,3 +321,4 @@ import {
   asWindowsPrivateFileError, prepareWindowsPrivateFolder, readWindowsPrivateFile, refuseNotUnderstood, withWindowsFileLock,
   writeWindowsPrivateFile
 } from "./private-file-windows.js";
+import { isOmegaFolder } from "./omega-dir.js";

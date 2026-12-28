@@ -12,6 +12,14 @@ omega dev [--project <dir|omega.studio.json> | --workflow <module>] [--port <n>]
 
 `omega dev` serves a project's Studio and its `/studio/v1` API on a loopback address and keeps runs in a SQLite store under `.omega/studio/`. The project key is in `.omega/studio.key`; `--new-key` replaces it. The sections below cover the token file and run webhooks; every flag is in the [CLI reference](../cli.md#omega-dev).
 
+## A project in a monorepo
+
+`omega dev` and `omega serve` start in a package of an npm, pnpm, yarn or bun workspace. When `workspaces` in the root's `package.json`, or `packages` in its `pnpm-workspace.yaml`, names the package, its code also loads from the root's `node_modules`, and from the repository's packages that are linked there or in the package's `node_modules`. `omega dev` reloads when the sources of a package change that yours names in its `package.json`, or that such a package names. When such a package is loaded from its build output, such as `dist`, start `omega dev` again after its build. No other file of the root is loaded. Yarn needs `nodeLinker: node-modules`.
+
+A package that the list does not name starts from the repository's root folder: put the `omega.studio.json` there, and name the module by its path from that folder, such as `./packages/agent/src/hello.ts`.
+
+pnpm's global virtual store (`enableGlobalVirtualStore`) keeps packages outside the repository, and nothing is loaded from there. Set `nodeLinker: hoisted` in `pnpm-workspace.yaml`, delete the `node_modules` folders and run `pnpm install` again.
+
 ## The link with the key
 
 At a terminal, `omega dev` prints the Studio link with the key in its fragment, `http://127.0.0.1:<port>/#t=<key>`, when the browser did not open it. Output that is not a terminal (a script, CI, a log file) prints the plain address, `http://127.0.0.1:<port>/`, with no key. It prints the `Open in Future AGI` link with the literal text `<key>` in place of the key.
@@ -23,8 +31,19 @@ The line under the address says where the key is: the project's `.omega/studio.k
 - **Run:** `omega dev | tee dev.log` in the project, then open the `Open` address from `dev.log`, `http://127.0.0.1:<port>/`.
 - **What you see:** the card `Studio needs the Studio key to open.` It says the link needs this project's Studio key and names `.omega/studio.key` (readable only by you) and `OMEGA_STUDIO_TOKEN`. It shows `echo "http://127.0.0.1:<port>/#t=$(cat .omega/studio.key)"` with a copy button; `dev.log` has the same command under the address. An API request without the key gets `401` `unauthorized` with the same facts.
 - **What to do:** run that command in the project directory, then open the link it prints or paste it into the card.
-- **If it fails:** `cat` reporting `No such file or directory` means the key comes from `OMEGA_STUDIO_TOKEN`; put that variable's value after `#t=`. `That key is from an earlier start` after a paste means `omega dev --new-key` replaced the key; run the command again.
+- **If it fails:** `cat` reporting `No such file or directory` means the key comes from `OMEGA_STUDIO_TOKEN`; put that variable's value after `#t=`. `That key was not accepted. Check it and paste it again.`, after a paste or on opening a link, means the key is not this project's current one, for example because `omega dev --new-key` replaced it; run the command again.
 - **Source:** `packages/studio/src/auth/request-gate.ts` (`studioKeyRefusal`), `packages/studio-ui/src/connection/KeyFacts.tsx` (`KeyFacts`), `packages/cli/src/dev/dev-print.ts` (`keylessLinkLines`), `packages/cli/src/dev/dev-key.ts` (`STUDIO_KEY_FILE`).
+
+## Pages of another origin
+
+`--allow-origin <origin>` lets the pages of that origin use this Studio with its key, as you do: they can start and stop runs, change model keys and prices, deploy, and delete what Studio keeps. Only the code of a node stays closed to them. Name only an origin whose pages you control.
+
+<details><summary>Source</summary>
+
+- `packages/studio/src/auth/request-gate.ts:75-79`: An allowed origin passes the same check as Studio's own page.
+- `packages/studio/src/source-edit/routes.ts:32-39`: The code of a node answers only Studio's own page.
+
+</details>
 
 ## Studio content capture off
 
@@ -116,7 +135,7 @@ If the marker appears, confirm `content-lane-off` on that server. If the check s
 - `packages/cli/src/dev/dev-start.ts:245`: The cleanup removes the export on shutdown.
 - `packages/cli/src/dev/token-file.ts:15-34`: Lock, symbolic-link refusal, exclusive 0600 temp file, rename over the path.
 - `packages/cli/src/dev/token-file.ts:62-78`: Removal only when the file is the one this start created.
-- `packages/cli/src/dev/dev-print.ts:71`: The startup line names the file and does not print the key.
+- `packages/cli/src/dev/dev-print.ts:72`: The startup line names the file and does not print the key.
 
 </details>
 
@@ -131,6 +150,19 @@ The API's `401` for a missing or invalid key names `.omega/studio.key` and gives
 - **If it fails:** `No such file or directory` means the key comes from `OMEGA_STUDIO_TOKEN`; run `echo "http://127.0.0.1:<port>/#t=$OMEGA_STUDIO_TOKEN"` in place of it. For API requests, send the key as a bearer token in the `Authorization` header.
 - **Source:** `packages/cli/src/dev/dev-print.ts` (`keylessLinkLines`), `packages/studio-ui/src/connection/reconnect-copy.ts` (`DEV_KEY_FILE_LINE`, `KEY_COMMAND`).
 
+## Model keys in Studio
+
+A project's agents read a vendor's key from the variable your code names, such as `OPENAI_API_KEY`, in the environment `omega dev` started with. You can also paste a key in Studio:
+
+- **When it counts.** An API key counts from the next message on, with no restart and no saved file. A key you forget in Studio is no longer sent from the next message on, and a run under way that has no other key fails at its next model call. A key that the project had before counts again, whether it comes from the environment `omega dev` started with or from `env` in `omega.studio.json`. This needs a project whose `@omega/core` is as new as the CLI; with an older one, save a file of the project after each change of a key. A `vertex:` or `futureagi:` model needs its credential while the project loads, so save a file after you give that one too. A pasted key is kept in memory only and is gone when `omega dev` stops, so set the variable to keep it for good.
+- **Which key is taken.** The one pasted in Studio goes first, then the one in the environment `omega dev` started with, then the one that `env` in `omega.studio.json` gives. A `.env` in the project is not read by itself: start with `omega --env-file .env dev`, and its variables count as that environment, except one that is set there already.
+- **Which calls it is for.** Those of a provider that your code made with no key, with the key the project started with, or with an earlier key from the page. A key that your code puts into the variable itself or passes as `apiKey` stays with the provider made from it.
+- **Where it is checked.** At the address your runs use: with `OPENAI_BASE_URL` or `ANTHROPIC_BASE_URL` set, that vendor's key is checked there.
+- **When it cannot be checked.** Offline, or behind a gateway without a model list, Studio keeps the key, says that it could not check it, and offers **Send anyway**. A key the vendor refused is not kept.
+- **`omega login`.** A key kept by `omega login` is for `omega chat` and the CLI's own commands. A project does not read it.
+
+**Source:** `packages/studio/src/keys/session-keys.ts`, `packages/studio/src/keys/key-check.ts`, `packages/core/src/model-key-hint.ts`.
+
 ## Run webhooks under `omega dev`
 
 A run started with `POST /studio/v1/runs` that names an `https` `webhook` gets a direct callback from `omega dev`, with no environment setup. The body is the same `omega-run-callback/v1` notice [`omega serve` sends](../../deploy/run-webhooks.md), but without an `x-omega-signature` header, and `omega dev` refuses webhook endpoint ids (`whep_...`).
@@ -142,8 +174,8 @@ A run started with `POST /studio/v1/runs` that names an `https` `webhook` gets a
 <details><summary>Source</summary>
 
 - `packages/agent-server/src/serve/run-events/dev.ts:5-21`: Direct delivery to any `https` origin, no configuration.
-- `packages/agent-server/src/serve/run-events/sender.ts:230-241`: A direct sender with an empty secret sends no signature, and sends with the global `fetch`, with redirects refused.
-- `packages/agent-server/src/serve/run-events/sender.ts:18-19`: Retry backoff starts at 1 second and tops out at 5 minutes.
+- `packages/agent-server/src/serve/run-events/sender.ts:240-251`: A direct sender with an empty secret sends no signature, and sends with the global `fetch`, with redirects refused.
+- `packages/agent-server/src/serve/run-events/sender.ts:21-22`: Retry backoff starts at 1 second and tops out at 5 minutes.
 - `packages/agent-server/src/serve/dev-routes.ts:55`: The cron routes are built with `runEvents: false`.
 - `packages/agent-server/src/serve/crons.ts:439-441`: A cron whose run names a webhook is refused with `webhook_unavailable` and status 400.
 

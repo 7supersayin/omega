@@ -1,3 +1,4 @@
+import { goOnAfterStop, onceMoreAfterStop } from "./after-stop.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createInterface } from "node:readline";
 import { PassThrough, type Writable } from "node:stream";
@@ -230,7 +231,7 @@ class CodeWorkerAnswerReader {
         return { line: "", ending: "eof" };
       }
       if (stdout.destroyed || stdout.writableEnded) return { line: "", ending: "output-error" };
-      answer = this.openTicket(stdout, timeoutMs, signal, kind === "card");
+      answer = this.openTicket(stdout, render, timeoutMs, signal, kind === "card");
     } finally {
       this.admitting = false;
       if (answer === undefined) release?.();
@@ -242,7 +243,7 @@ class CodeWorkerAnswerReader {
     }
   }
 
-  private openTicket(stdout: WorkerStdout, timeoutMs: number | undefined, signal: AbortSignal | undefined, card: boolean): Promise<Answer> {
+  private openTicket(stdout: WorkerStdout, render: () => void, timeoutMs: number | undefined, signal: AbortSignal | undefined, card: boolean): Promise<Answer> {
     return new Promise((resolve) => {
       let keys: PassThrough | undefined;
       let rl: ReturnType<typeof createInterface> | undefined;
@@ -341,6 +342,7 @@ class CodeWorkerAnswerReader {
         },
         finish: (ending, line = "") => {
           if (this.active !== ticket) return;
+          noMoreStops?.();
           submitted = ending === "answer";
           // The rest of a line begun at this card is not the next one's answer.
           if (card && held === undefined && (rl?.line ?? "") !== "") this.early = true;
@@ -354,6 +356,21 @@ class CodeWorkerAnswerReader {
           resolve({ line, ending });
         }
       };
+      let noMoreStops: (() => void) | undefined;
+      // The program was stopped at the card, by Ctrl-Z or otherwise. Other programs wrote on the screen, and what is read now may have been
+      // typed for the shell: the card is written again and asks as a new one. An answer counts CARD_QUIET_MS after its Enter, and Node
+      // tells of the stop sooner than that, also when it read the keys first.
+      const forget = () => {
+        clearTimeout(quiet);
+        quietTurn += 1;
+        held = undefined;
+        disarm();
+      };
+      const askAnew = () => {
+        if (this.active !== ticket) return;
+        render();
+        whenQuiet(arm);
+      };
       const arm = () => {
         if (this.active !== ticket || this.pasting) return;
         // An Escape pressed before the card took answers: it may also be the start of a paste mark.
@@ -364,7 +381,14 @@ class CodeWorkerAnswerReader {
         // A private editor per ticket resets drafts, undo and partial key sequences. Before this
         // editor exists, input arriving during asynchronous render writes is discarded.
         keys = new PassThrough();
-        rl = createInterface({ input: keys, output: stdout, terminal: true, historySize: 0 });
+        const editor = goOnAfterStop(createInterface({ input: keys, output: stdout, terminal: true, historySize: 0, prompt: "" }));
+        rl = editor;
+        // The same for a line that is no answer to a card: it goes on with what is typed already.
+        if (!card) editor.on("SIGCONT", () => process.nextTick(() => {
+          if (rl !== editor || this.active !== ticket) return;
+          render();
+          stdout.write(editor.line);
+        }));
         rl.on("line", (line) => {
           if (!card) {
             this.early = false;
@@ -385,6 +409,7 @@ class CodeWorkerAnswerReader {
         else arm();
       };
       this.active = ticket;
+      if (card) noMoreStops = onceMoreAfterStop(this.input, forget, askAnew);
       signal?.addEventListener("abort", abort, { once: true });
       if (signal?.aborted) {
         ticket.finish("interrupt");

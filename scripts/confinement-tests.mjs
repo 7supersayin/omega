@@ -140,6 +140,26 @@ export const EXPECTED_SKIPS = {
       title: "createExecutionVerifier python on Linux (REAL Landlock execution)",
       reason: "Linux; confinement-linux runs it",
     },
+    {
+      file: "packages/cli/src/chat/home-entries-confinement.test.ts",
+      title: "counts root's files as everybody's own",
+      reason: "needs root, and the job's user is not root",
+    },
+    {
+      file: "packages/cli/src/chat/home-entries-confinement.test.ts",
+      title: "leaves the rights of the user's own group alone",
+      reason: "needs a group with the user's own number; the Linux test jobs run it",
+    },
+    {
+      file: "packages/cli/src/chat/own-folder-confinement.test.ts",
+      title: "the .omega of another user, for root",
+      reason: "needs root, and the job's user is not root",
+    },
+    {
+      file: "packages/cli/src/chat/shared-home-folder-confinement.test.ts",
+      title: "stay as they are for root when a .omega belongs to somebody else",
+      reason: "needs root, and the job's user is not root",
+    },
   ],
   linux: [
     {

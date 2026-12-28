@@ -1,4 +1,6 @@
+import { nameOnScreen } from "./terminal-text-sanitizer.js";
 import type { ChatBackgroundTaskStatus } from "./background-tasks.js";
+import { printableLine } from "./terminal-text-sanitizer.js";
 import { receiptCellWidth } from "./tui/receipt-layout.js";
 import type { ChatProfileSelection } from "./types.js";
 
@@ -252,7 +254,7 @@ function formatBranchChip(branch: string | undefined): string | undefined {
   if (branch === undefined || branch.length === 0) {
     return undefined;
   }
-  const value = compactChipValue(branch, 24);
+  const value = compactChipValue(nameOnScreen(printableLine(branch)), 24);
   return value === undefined ? undefined : `branch=${value}`;
 }
 function optionalStatuslineParts(

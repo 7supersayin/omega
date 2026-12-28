@@ -157,7 +157,7 @@ export async function main(baseUrl?: string) {
 
 <details><summary>Source</summary>
 
-The arguments grouped by where they go (`packages/core/src/openapi.ts:466-504`); the risk and approval policy by method, and the tool annotations (`packages/core/src/openapi.ts:2065-2091`, `packages/core/src/openapi.ts:384-395`); `baseUrl`, `namePrefix`, `credentials`, `env` and `includeOperation` (`packages/core/src/openapi.ts:18-111`, `packages/core/src/openapi.ts:306-360`); the credential is resolved when a call is made, from `process.env` unless `env` is given (`packages/core/src/openapi.ts:317`, `packages/core/src/openapi.ts:967-986`, `packages/core/src/openapi.ts:1994-1996`); the result shape (`packages/core/src/openapi.ts:606-615`).
+The arguments grouped by where they go (`packages/core/src/openapi.ts:467-505`); the risk and approval policy by method, and the tool annotations (`packages/core/src/openapi.ts:2066-2092`, `packages/core/src/openapi.ts:384-396`); `baseUrl`, `namePrefix`, `credentials`, `env` and `includeOperation` (`packages/core/src/openapi.ts:18-111`, `packages/core/src/openapi.ts:306-360`); the credential is resolved when a call is made, from `process.env` unless `env` is given (`packages/core/src/openapi.ts:317`, `packages/core/src/openapi.ts:968-987`, `packages/core/src/openapi.ts:1995-1997`); the result shape (`packages/core/src/openapi.ts:607-616`).
 
 </details>
 
@@ -199,7 +199,7 @@ See [retry](../../integrations/tools/openapi.md#retry), [pagination](../../integ
 
 <details><summary>Source</summary>
 
-The per-request timeout and its default (`packages/core/src/openapi.ts:53-58`, `packages/core/src/openapi.ts:321`); the retry policy and the methods it retries by default (`packages/core/src/openapi.ts:136-167`, `packages/core/src/openapi.ts:2003-2013`); pagination for reads only (`packages/core/src/openapi.ts:2015-2023`); `classifyOperation` and the risk extensions (`packages/core/src/openapi.ts:384-385`, `packages/core/src/openapi.ts:2065-2067`).
+The per-request timeout and its default (`packages/core/src/openapi.ts:53-58`, `packages/core/src/openapi.ts:321`); the retry policy and the methods it retries by default (`packages/core/src/openapi.ts:136-167`, `packages/core/src/openapi.ts:2004-2014`); pagination for reads only (`packages/core/src/openapi.ts:2016-2024`); `classifyOperation` and the risk extensions (`packages/core/src/openapi.ts:384-385`, `packages/core/src/openapi.ts:2066-2068`).
 
 </details>
 
@@ -211,7 +211,7 @@ The per-request timeout and its default (`packages/core/src/openapi.ts:53-58`, `
 
 <details><summary>Source</summary>
 
-Only a `$ref` starting with `#/` resolves (`packages/core/src/openapi.ts:1135-1137`); `apiTools` takes the document as a parsed JSON object (`packages/core/src/openapi.ts:306`).
+Only a `$ref` starting with `#/` resolves (`packages/core/src/openapi.ts:1136-1138`); `apiTools` takes the document as a parsed JSON object (`packages/core/src/openapi.ts:306`).
 
 </details>
 
@@ -224,7 +224,7 @@ Only a `$ref` starting with `#/` resolves (`packages/core/src/openapi.ts:1135-11
 
 <details><summary>Source</summary>
 
-A required scheme with no credential throws before the request (`packages/core/src/openapi.ts:876-920`).
+A required scheme with no credential throws before the request (`packages/core/src/openapi.ts:877-921`).
 
 </details>
 

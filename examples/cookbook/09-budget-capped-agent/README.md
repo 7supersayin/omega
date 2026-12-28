@@ -36,7 +36,7 @@ node examples/cookbook/09-budget-capped-agent/index.mjs
 part 1: one run capped at $0.025000
   call 1: sent with max_tokens 1024, charged $0.000594
   call 2: sent with max_tokens 814, charged $0.003108
-  call 3: refused before dispatch, worst case $0.026121: No output token fits the remaining USD budget $0.025000 before physical attempt on acme:mini.
+  call 3: refused before dispatch, worst case $0.026121: Cost limit reached ($0.003702 of $0.025 used). The next call to acme:mini could cost more than the $0.0213 that is left. Raise the budget (maxRunUsd) to go on.
   run stopped with OmegaSpendBudgetExceededError; spent $0.003702
 part 2: one ledger, $0.050000, shared by every run
   How long do refunds take? -> charged $0.000384, ledger total $0.000384
@@ -114,7 +114,7 @@ Every call to a paid provider is priced, even under a policy that caps only toke
 
 <details><summary>Source</summary>
 
-The built-in prices: `packages/core/src/model-list-prices.ts:126-133`. A passed table replaces them: `packages/core/src/spend-budget.ts:669-675`. Only `billing: "free"` skips the price, and the refusal message: `packages/core/src/spend-budget.ts:1056-1074`. The Chat Completions provider's declarations: `packages/core/src/models.ts:1137-1154`.
+The built-in prices: `packages/core/src/model-list-prices.ts:126-133`. A passed table replaces them: `packages/core/src/spend-budget.ts:669-675`. Only `billing: "free"` skips the price, and the refusal message: `packages/core/src/spend-budget.ts:1057-1075`. The Chat Completions provider's declarations: `packages/core/src/models.ts:1137-1154`.
 
 </details>
 
@@ -154,7 +154,7 @@ When no output token fits, step 1 fails. The ledger records `model.spend_budget.
 
 <details><summary>Source</summary>
 
-The policy fields and defaults: `packages/core/src/spend-budget.ts:150-178`. The runtime wraps the provider and traces each ledger event: `packages/core/src/runtime.ts:3943-4037`. Reserve, and the USD refusal: `packages/core/src/spend-budget.ts:911-970`. The allowance: `packages/core/src/spend-budget.ts:1592-1616`, `packages/core/src/model-output-reserve.ts:72-78`. The cap goes on the request: `packages/core/src/spend-budget.ts:1377`. Settle, the no-usage charge and the over-cap stop: `packages/core/src/spend-budget.ts:975-1040`, `packages/core/src/spend-usage.ts:67-70`, `packages/core/src/spend-budget.ts:594-602`. The error's fields: `packages/core/src/spend-budget.ts:1717-1735`. The charged cost on the response: `packages/core/src/spend-budget.ts:1531-1545`.
+The policy fields and defaults: `packages/core/src/spend-budget.ts:150-178`. The runtime wraps the provider and traces each ledger event: `packages/core/src/runtime.ts:3947-4041`. Reserve, and the USD refusal: `packages/core/src/spend-budget.ts:912-971`. The allowance: `packages/core/src/spend-budget.ts:1595-1619`, `packages/core/src/model-output-reserve.ts:75-77`. The cap goes on the request: `packages/core/src/spend-budget.ts:1378`. Settle, the no-usage charge and the over-cap stop: `packages/core/src/spend-budget.ts:976-1041`, `packages/core/src/spend-usage.ts:67-70`, `packages/core/src/spend-budget.ts:594-602`. The error's fields: `packages/core/src/spend-budget.ts:1720-1738`. The charged cost on the response: `packages/core/src/spend-budget.ts:1534-1548`.
 
 </details>
 
@@ -168,7 +168,7 @@ The same arithmetic left call 2 room for 814 output tokens, so it went out with 
 
 <details><summary>Source</summary>
 
-The byte-based bound: `packages/core/src/spend-budget.ts:275-291`, used by the Chat Completions provider at `packages/core/src/models.ts:1190-1243`. The USD arithmetic of a reservation: `packages/core/src/spend-budget.ts:862-879`.
+The byte-based bound: `packages/core/src/spend-budget.ts:275-291`, used by the Chat Completions provider at `packages/core/src/models.ts:1190-1243`. The USD arithmetic of a reservation: `packages/core/src/spend-budget.ts:863-880`.
 
 </details>
 
@@ -199,7 +199,7 @@ export async function answer(budgetedModel, question) {
 
 <details><summary>Source</summary>
 
-The ledger and its options: `packages/core/src/spend-budget.ts:711-754`, `packages/core/src/spend-budget.ts:1157-1159`. The wrapper keeps the id: `packages/core/src/spend-budget.ts:1174-1218`. The runtime reuses a ledger it finds on the provider: `packages/core/src/runtime.ts:3943-3957`.
+The ledger and its options: `packages/core/src/spend-budget.ts:711-754`, `packages/core/src/spend-budget.ts:1158-1160`. The wrapper keeps the id: `packages/core/src/spend-budget.ts:1175-1219`. The runtime reuses a ledger it finds on the provider: `packages/core/src/runtime.ts:3947-3961`.
 
 </details>
 
@@ -222,14 +222,14 @@ The ledger and its options: `packages/core/src/spend-budget.ts:711-754`, `packag
 > **Limits.**
 > - A hard budget calls only a provider that declares `honorsMaxOutputTokens: true`, `hardBudget.estimateInputTokens`, and a price or `billing: "free"`. The built-in HTTP providers declare the first two and are billed as paid; a provider you write needs all three ([Model provider options](../../../docs/public-docs/components/models-and-providers-options.md#modelprovider)).
 > - A token-only cap still needs a price for a paid provider, and a zero price is not a valid entry.
-> - A failed call is charged its whole reservation unless it qualifies as not dispatched before any stream event. On a direct vendor route, a refusal before work (a `429` that is not a spent quota, `408`, `409`, `502`, `503`, `504` or `529`) qualifies. On a one-key gateway route, only gateway evidence that dispatch did not happen qualifies; dispatched or unknown attempts are charged in full.
+> - A failed call is charged its whole reservation unless it qualifies as not dispatched before any stream event. On a direct vendor route, a refusal before work (a `429` that is not a spent quota, `408`, `409`, `502`, `503`, `504` or `529`) qualifies, and so does a refusal for the length of question and answer after which Omega asks again with a shorter answer. On a one-key gateway route, only gateway evidence that dispatch did not happen qualifies; dispatched or unknown attempts are charged in full.
 > - `mode: "warn"` only records `model.spend_budget.warned` events, from a rougher four-characters-per-token estimate. It sends no `max_tokens` and puts no `costUsd` on `result.usage`, and `createSpendBudgetLedger` accepts block mode only.
 > - A refused run throws, so you get the error, not a partial `RunOutput`. Keep a trace sink or a shared ledger to see the spend.
 > - Context management, the tool forge, foraging and adversarial verification make model calls of their own. A hard `spendBudget` refuses such a run unless the provider you pass is already bound to a ledger, as in step 5.
 
 <details><summary>Source</summary>
 
-The capability refusals: `packages/core/src/spend-budget.ts:788-803`. A price must be positive: `packages/core/src/spend-budget.ts:660-667`. A failed call is charged its reservation, a refused one is not: `packages/core/src/spend-budget.ts:986-998`, `packages/core/src/spend-budget.ts:1384-1388`, `packages/core/src/spend-budget.ts:1450-1462`. Warn mode: `packages/core/src/spend-budget.ts:218-244`, `packages/core/src/runtime.ts:5484-5501`; the ledger's mode check: `packages/core/src/spend-budget.ts:1618-1621`. The runtime's refusal for runs with their own model calls: `packages/core/src/runtime.ts:3211-3233`.
+The capability refusals: `packages/core/src/spend-budget.ts:788-803`. A price must be positive: `packages/core/src/spend-budget.ts:660-667`. A failed call is charged its reservation, a refused one is not: `packages/core/src/spend-budget.ts:987-999`, `packages/core/src/spend-budget.ts:1385-1390`, `packages/core/src/spend-budget.ts:1452-1464`. Warn mode: `packages/core/src/spend-budget.ts:218-244`, `packages/core/src/runtime.ts:5529-5546`; the ledger's mode check: `packages/core/src/spend-budget.ts:1621-1624`. The runtime's refusal for runs with their own model calls: `packages/core/src/runtime.ts:3212-3234`.
 
 </details>
 

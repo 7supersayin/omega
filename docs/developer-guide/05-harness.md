@@ -15,7 +15,7 @@ importing the others (`packages/agent-harness/src/agent/contract.ts:1-7`).
 
 <details><summary>Source</summary>
 
-- `packages/agent-harness/src/agent/contract.ts:245`: The `AgentRunner` function type.
+- `packages/agent-harness/src/agent/contract.ts:247`: The `AgentRunner` function type.
 
 </details>
 

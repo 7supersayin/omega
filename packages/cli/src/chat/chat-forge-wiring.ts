@@ -21,7 +21,7 @@
  *   repair (`attachToolSearch`).
  * - `/forge` reads `chatForgeStatusOf(forge)`.
  */
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs"; import { readPlainFileSync } from "../plain-file.js";
 import { AsyncScope } from "../async-scope.js";
 import type { ChatForgeRepairRecorder } from "./chat-forge-receipts.js";
 import { chatForgeNameRefusal, type ChatForgeNameRegistry } from "./chat-forge-name-guard.js";
@@ -163,7 +163,7 @@ export class SessionForgedRecordsStore implements ForgedToolStore {
 /** The names of the forge's saved, unretired records in `filePath`, read only (nothing is moved or written); [] when unreadable. */
 export function readChatForgedToolNames(filePath: string): readonly string[] {
   try {
-    const parsed: unknown = JSON.parse(readFileSync(filePath, "utf8"));
+    const parsed: unknown = JSON.parse(readPlainFileSync(filePath).toString("utf8"));
     if (!Array.isArray(parsed)) return [];
     return parsed.filter(isForgeRecordJson).map(forgedToolRecordFromJson)
       .filter((r): r is ForgedToolRecord => r !== undefined && r.retired !== true).map((r) => r.name).sort();
@@ -176,7 +176,7 @@ export function readChatForgedToolNames(filePath: string): readonly string[] {
 function isVersionedStoreFile(filePath: string): boolean {
   if (!existsSync(filePath)) return false;
   try {
-    const parsed: unknown = JSON.parse(readFileSync(filePath, "utf8"));
+    const parsed: unknown = JSON.parse(readPlainFileSync(filePath).toString("utf8"));
     return isJsonObject(parsed) && Array.isArray(parsed["versions"]);
   } catch {
     return false;

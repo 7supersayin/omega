@@ -1,0 +1,18 @@
+diff --git a/index.js b/index.js
+index 1111111111111111111111111111111111111111..2222222222222222222222222222222222222222 100644
+--- a/index.js
++++ b/index.js
+@@ -11,6 +11,13 @@ export default function stringWidth(string, options = {}) {
+ 		return 0;
+ 	}
+ 
++	// Omega patch: each printable ASCII character takes one cell, which the loop below finds by cutting the text into
++	// clusters and trying each against the emoji. wrap-ansi asks for every word and every character of a word, and an old
++	// chat of a thousand messages is wrapped in one go. string-width 8 has the same short way.
++	if (/^[\u0020-\u007E]*$/.test(string)) {
++		return string.length;
++	}
++
+ 	const {
+ 		ambiguousIsNarrow = true,
+ 		countAnsiEscapeCodes = false,

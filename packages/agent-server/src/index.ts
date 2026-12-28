@@ -101,6 +101,11 @@ export {
   withBundleSecretFiles,
   withBundleAllowedSecretFiles,
 } from "./deploy/bundle-secret-files.js";
+export {
+  leaveOutOfBundles,
+  withBundleCredentials,
+  type BundleCredentials,
+} from "./deploy/bundle-credentials.js";
 export { gzipDeterministic, readTar, TarError, writeTar, type TarEntry } from "./deploy/tar.js";
 export {
   checkDeployProject,

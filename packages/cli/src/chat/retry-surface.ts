@@ -1,6 +1,7 @@
 import type { Message } from "@omega/core";
 import { slashToken, type ChatSlashCommand } from "../chat-slash-registry.js";
 import type { ChatCommandIo } from "./types.js";
+import { isInteractiveChatIo } from "./terminal-io.js";
 import { opensTranscriptTurn, transcriptRowTurns } from "./transcript-turns.js";
 import { oneLine, truncateText, writeOut } from "./utils.js";
 import {
@@ -139,13 +140,13 @@ export function createRetrySlashCommand<Ctx extends RetrySlashContext>(
         writeOut(input.io, `${JSON.stringify({ retry: receipt })}\n`);
         return;
       }
-      writeOut(input.io, formatRetryQueuedHuman(receipt));
+      if (!parsed.quiet) writeOut(input.io, formatRetryQueuedHuman(receipt, isInteractiveChatIo(input.io)));
     }
   };
 }
 
 type ParsedRetryArgs =
-  | { readonly ok: true; readonly input: string; readonly invokedAs: string; readonly args: readonly string[]; readonly json: boolean; readonly preview: boolean; readonly replace: boolean }
+  | { readonly ok: true; readonly input: string; readonly invokedAs: string; readonly args: readonly string[]; readonly json: boolean; readonly preview: boolean; readonly replace: boolean; /** No receipt: Omega sends the message again itself. */ readonly quiet: boolean }
   | { readonly ok: false; readonly input: string; readonly invokedAs: string; readonly args: readonly string[]; readonly json: boolean; readonly reason: "invalid-arguments" };
 
 function parseRetryArgs(line: string, globalJson: boolean): ParsedRetryArgs {
@@ -154,6 +155,7 @@ function parseRetryArgs(line: string, globalJson: boolean): ParsedRetryArgs {
   const args = input.split(/\s+/).slice(1);
   let json = globalJson;
   let replace = false;
+  let quiet = false;
   const values: string[] = [];
   for (const arg of args) {
     if (arg === "--json") {
@@ -164,12 +166,16 @@ function parseRetryArgs(line: string, globalJson: boolean): ParsedRetryArgs {
       replace = true;
       continue;
     }
+    if (arg === "--quiet") {
+      quiet = true;
+      continue;
+    }
     values.push(arg);
   }
   if (values.length > 0) {
     return { ok: false, input, invokedAs, args, json, reason: "invalid-arguments" };
   }
-  return { ok: true, input, invokedAs, args, json, preview: !replace && args.includes("--json"), replace };
+  return { ok: true, input, invokedAs, args, json, preview: !replace && args.includes("--json"), replace, quiet };
 }
 
 interface RetryTarget {
@@ -276,8 +282,10 @@ function buildRetryReceipt(
   };
 }
 
-function formatRetryQueuedHuman(receipt: ChatRetryReceipt): string {
+/** A script reads the words 1.9.0 printed. A person is told what the turn that starts now may do. */
+function formatRetryQueuedHuman(receipt: ChatRetryReceipt, atTerminal: boolean): string {
   const card = receipt.recovery.card;
+  if (atTerminal) return `\n  Asking again: ${card.target.excerpt}\n`; // the rest stands in `/retry --json`
   return [
     "",
     `  ${card.title.toLowerCase()}: queued fresh attempt from turn ${card.target.turn}`,

@@ -116,7 +116,7 @@ class ResizableStdout extends EventEmitter {
   }
 }
 
-const DRAFT = "› draft";
+const DRAFT = "❯ draft";
 const frameRows = (status: string): string[] => [
   "a menu row that is as long as the window was before it became narrow, 日本語 👩‍💻",
   "─".repeat(80),
@@ -287,12 +287,12 @@ it("never erases down from the first column: tmux would copy the window to its s
   expect(stdout.written).not.toContain("\u001B[1G\u001B[J");
 });
 
-it("keeps the cursor in the input in the frame it draws at once for a new width", async () => {
+it("keeps the cursor in the input in the first frame it draws for a new width", async () => {
   const { stdout } = await mountFrame(110, true, "cursor on its text");
   await stdout.resizeWindow(80);
   stdout.written = "";
   stdout.tellProgram();
-  expect(stdout.written).toContain("ready");
+  await vi.waitFor(() => expect(stdout.written).toContain("ready"));
   expect(stdout.written.lastIndexOf("\u001B[?25h")).toBeGreaterThan(
     stdout.written.lastIndexOf("ready"),
   );
@@ -365,7 +365,7 @@ describe("the chat in a window full of answers that becomes narrower", () => {
         instance.cleanup();
       });
       const all = async (): Promise<string> => (await stdout.text()).join("\n");
-      await vi.waitFor(async () => expect(await all()).toContain("type a task"), 5_000);
+      await vi.waitFor(async () => expect(await all()).toContain("What should we do?"), 5_000);
       for (let i = 1; i <= 12; i += 1) {
         handlers?.onMessage({ id: `a${i}`, role: "assistant", text: `reply number ${i} is here` });
       }
@@ -382,8 +382,8 @@ describe("the chat in a window full of answers that becomes narrower", () => {
         }
         // A terminal that keeps the cursor on its row leaves an old input row above the new box: going up for it could
         // take an answer in the others.
-        if (kind !== "cursor on its row") expect(text.split("type a task")).toHaveLength(2);
-        expect(text.split("@ files")).toHaveLength(2);
+        if (kind !== "cursor on its row") expect(text.split("What should we do?")).toHaveLength(2);
+        expect(text.split("sim-model")).toHaveLength(2);
       }
       // The next step comes before the chat has drawn itself for the one before.
       for (const columns of [68, 66, 64, 62, 60, 58, 56, 54, 52, 50]) {
@@ -392,7 +392,7 @@ describe("the chat in a window full of answers that becomes narrower", () => {
       }
       const text = (await settled(stdout)).join("\n");
       for (let i = 1; i <= 12; i += 1) expect(text).toContain(`reply number ${i} is here`);
-      expect(text.split("@ files")).toHaveLength(2);
+      expect(text.split("sim-model")).toHaveLength(2);
     },
     20_000,
   );

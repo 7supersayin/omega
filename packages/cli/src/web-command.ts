@@ -1,4 +1,4 @@
-import { createServer, type Server } from "node:http";
+import { createServer, type Server } from "node:http"; import { serverMayOpen } from "./chat/far-folder.js"; import { chatBegins } from "./chat/far-start.js";
 import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
 import { AddressInfo } from "node:net";
 import {
@@ -38,12 +38,12 @@ import { wrapEachDefault } from "./chat/previous-default-model.js";
 import { buildLocalSurfaceTools } from "./chat/local-surface-tools.js";
 import { loadChatConfig } from "./chat/config.js";
 import { buildLocalSurfaceOrgans } from "./chat/omega-runtime.js";
-import { formatVerificationCaveat } from "./chat/interactive-verification.js";
+import { formatVerificationCaveat, looksWhenAsked } from "./chat/interactive-verification.js"; import { keepWhatIsTold, keptLine } from "./chat/kept-files.js";
 import { chatCompletionFileCheck } from "./chat/completion-contract-surface.js";
 import { attestWebChatSurface } from "./web-surface-attestation.js";
-import { directoryTrustAutoApprovalGate } from "./chat/directory-trust.js"; import { omegaToolCallEnv } from "./chat/tool-call-ancestry.js";
+import { directoryTrustAutoApprovalGate, letYesCoverWhatCameLater } from "./chat/directory-trust.js"; import { omegaToolCallEnv } from "./chat/tool-call-ancestry.js";
 import { createWebApprovalHandler, webReducedTrustApprovalRequirement, webReducedTrustNotice } from "./web-approval-gate.js";
-import { inspectBeforeApproval } from "./chat/approval-gate.js";
+import { inspectBeforeApproval } from "./chat/approval-gate.js"; import { companysChecksLine, companysRules } from "./chat/company-rules.js";
 import { loadWebAgentSpec, resolveWebVertexProvider, selectWebToolNames, webAgentFromSpec } from "./web-agent-spec.js";
 import { unrecognisedOptionRefusal } from "./unrecognised-option.js";
 import { createServeSpeechProvider } from "./serve-speech-provider.js";
@@ -145,7 +145,7 @@ function webAgent(model: string): OmegaAgent {
     name: "Omega Web Chat",
     instructions: "You are Omega, a helpful general-purpose assistant. Answer clearly and concisely.",
     model,
-    memory: "session",
+    memory: { enabled: true, scopes: ["session", "agent"], topK: 6, writeUserMessages: true, writeAssistantMessages: true, tags: ["conversation"] }, // "session", and marked as a chat: only then does an ordinary question stay free of the notes
     learning: { mode: "automatic", minConfidence: 0.8, promoteAfter: 1, scopes: ["agent"] }
   });
 }
@@ -344,7 +344,7 @@ function hostHeaderHostname(host: string): string | undefined {
 /**
  * Why a request to the local web GUI must be refused (HTTP 403), or undefined to serve it. Pure.
  *
- * The GUI runs agent turns with file, shell and web tools and has no authentication, so a page on
+ * The GUI runs agent turns with file, shell and web tools for whoever holds the login, so a page on
  * another site must not be able to drive it. Two checks close the two browser routes:
  *   - DNS rebinding: on a loopback bind, the Host header must name a loopback host (127.0.0.1, localhost,
  *     [::1] or the bind address). A rebinding page's Host is the attacker's own domain. The port is not
@@ -413,23 +413,23 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
     : resolvedProvider.provider;
   // The web runtime carries the governed tool set + a sandbox rooted at the selected workspace.
   // The default chat agent declares no tools, so this remains inert for plain chat.
-  const workspaceRoot = options.workspace ?? process.cwd();
+  const workspaceRoot = options.workspace ?? process.cwd(); letYesCoverWhatCameLater("asks as answered"); // the page has no question about hooks, and runs none
   const webFetchAllowCidrs = options.webFetchAllowCidrs ?? loadChatConfig(workspaceRoot, options.env ?? process.env).webFetch?.allowCidrs;
-  process.stderr.write(webReducedTrustNotice(directoryTrustAutoApprovalGate({ workspaceRoot, env: options.env ?? process.env }), workspaceRoot)); // ruling 92
+  process.stderr.write(askedFirstNotice("omega web", { workspaceRoot, env: options.env ?? process.env }) ?? webReducedTrustNotice(directoryTrustAutoApprovalGate({ workspaceRoot, env: options.env ?? process.env }), workspaceRoot)); // ruling 92
   // A TOOLKIT IS NOT A TERMINAL FEATURE EITHER. Discovery used to attach `web_search` only when a Brave key was present,
   // so on a box without one (the default) the GUI had NO web search of any kind while the terminal always had a
   // keyless one, because the keyless fallback lived privately inside `chat/tool-runtime.ts`.
   // Measured on the clean HEAD build before this change: chat 41 tools, web 10, and no note anywhere
   // said the GUI could not search. `buildLocalSurfaceTools` is the seam that states the invariant
   // once — a local surface has exactly one `web_search` — so it cannot be true of one surface only.
-  const { tools: fullToolkit, notes: toolkitNotes } = await buildLocalSurfaceTools(webTools(Object.hasOwn(options, "fetchUrl") ? options.fetchUrl : undefined), {
+  const { tools: fullToolkit, notes: toolkitNotes, browserStartNote } = await buildLocalSurfaceTools(webTools(Object.hasOwn(options, "fetchUrl") ? options.fetchUrl : undefined), {
     env: options.env ?? process.env,
     workspaceRoot,
     ...(options.fetchProvider === undefined ? {} : { fetchProvider: options.fetchProvider }),
     ...(webFetchAllowCidrs !== undefined ? { webFetchAllowCidrs } : {})
   });
   // What this machine cannot offer and why (no Playwright browser, for one), for the Tools tab; notes that only say a family is on stay out.
-  const unavailableToolNotes = toolkitNotes.filter((note) => /: unavailable\b/.test(note));
+  const unavailableToolNotes = toolkitNotes.filter((note) => /: unavailable\b/.test(note)); process.stderr.write(companysChecksLine("omega web", options.env ?? process.env));
   // `--tools`: mount only the selected tools. Filtering here (not just in the agent spec) is what makes
   // `none` possible: an agent spec with an empty tool list means "the whole registry".
   const selectedNames = new Set(selectWebToolNames(options.toolSelection, fullToolkit.map((tool) => tool.name)));
@@ -444,24 +444,24 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
   // out of a leaner agent than the CLI. `buildLocalSurfaceOrgans` is the ONE seam both local
   // surfaces build from, so they cannot drift apart again; the model-skeptic substitution it applies
   // is the same one the terminal declares whenever no isolated verifier sandbox exists.
-  const organs = buildLocalSurfaceOrgans({
+  const runSignal = createWebRunSignal(), makeOrgans = () => buildLocalSurfaceOrgans({
     provider,
     model,
-    env: options.env ?? process.env
-  });
+    env: options.env ?? process.env, onRefused: pageShowsRefused, onCheck: pageSaysCheck, endsInTime: true, namesKind: true, ...looksWhenAsked(options.env ?? process.env), getRunSignal: runSignal.get
+  }); const organs = makeOrgans(); const turnMemory = createWebTurnMemory(() => makeOrgans().embodiment);
   const app = createOmega({
-    ...organs,
+    ...organs, ...turnMemory.organ,
     providers: [provider],
     ...(speechProvider !== undefined ? { speechProvider } : {}),
     tools,
-    memory,
+    memory: options.agentSpec === undefined ? withRankedRecall(memory) : memory, // an agent of the person's own keeps its recall
     sandboxFactory: webSandboxFactory(workspaceRoot, webShellConfinement(options), options.trackCommand),
     // GATE-CMP-019 — the FOURTH assembly with an approval gate over the operator's own workspace (it once read no
     // trust posture, and in a REDUCED directory a `shell` line and a `file_delete` ran unattended). Keyed to this
     // server's workspace and the shared constructor the chat assemblies use. In a reduced directory every call that
     // reaches the network goes to the gate whatever the tool's own policy says, and the gate refuses it.
-    approvalRequired: webReducedTrustApprovalRequirement(directoryTrustAutoApprovalGate({ workspaceRoot, env: options.env ?? process.env }), options.env ?? process.env),
-    approveTool: createWebApprovalHandler({
+    approvalRequired: askedFirstRequirement({ workspaceRoot, env: options.env ?? process.env }, webReducedTrustApprovalRequirement(directoryTrustAutoApprovalGate({ workspaceRoot, env: options.env ?? process.env }), options.env ?? process.env)),
+    approveTool: rememberWhatNeededAYes(createWebApprovalHandler({
       trustAllowsAutoApprovals: directoryTrustAutoApprovalGate({
         workspaceRoot,
         env: options.env ?? process.env
@@ -471,10 +471,10 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
       // The same sandbox the tool call will run in answers first: refusals are final, and what its
       // shell-line guard cannot check in advance is denied (this surface cannot ask).
       inspect: (request) => inspectBeforeApproval(webSandbox(workspaceRoot, webShellConfinement(options)), request)
-    }),
-    approvalRiskThreshold: "high"
+    })),
+    approvalRiskThreshold: "high", middleware: [companysRules({ surface: "omega web", root: workspaceRoot, env: options.env ?? process.env, sandbox: webSandbox(workspaceRoot, webShellConfinement(options)), toolOf: (name) => tools.find((tool) => tool.name === name), ask: "is a no", onAsk: pageNeedsAYes })]
   });
-  const baseAgent = webAgent(model);
+  runSignal.follow(app.runtime); turnMemory.follow(app.runtime); endWithAnAnswer(app.runtime); keepWhatIsTold(app.runtime, options.env, true); listenForRefused(app.runtime.trace); const baseAgent = webAgent(model);
   // Declare the agent's tool inventory explicitly as exactly what the runtime registry holds. An
   // undeclared (`undefined`) inventory means "the whole registry" at run time
   // (`ToolRegistry.list(undefined)`), which is the same set in the same order — but it would make
@@ -498,19 +498,19 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
     sandboxRestrictions: webSandboxRestrictions(webShellConfinement(options)),
     workspaceRoot
   });
-  const sessions = new Map<string, WebSession>();
-  const runLog: RunLogEntry[] = [];
+  // The runs, the sessions and the memory that a request reaches are those of its login (web-views.ts).
+  const views = createWebViews<RunLogEntry, WebSession>(memory);
   if ((options.tlsCert === undefined) !== (options.tlsKey === undefined)) {
     throw new Error("--tls-cert and --tls-key must be provided together");
   }
   const secure = options.tlsCert !== undefined && options.tlsKey !== undefined;
   const scheme = secure ? "https" : "http";
   let server!: Server | HttpsServer;
-  const turns = createWebTurns();
+  const turns = createWebTurns(); const conversations = createWebConversations({ work: turns.detached, failure: webFailureText, isSignedIn: (req) => gate.holds(req), loginOf: (req) => views.of(gate.ownerOf(req)), run: (request) => webPageTurn(app, agent, request.login.runs, workspaceRoot, request) });
 
-  const gate = webSessionGate(() => (server.address() as AddressInfo).port);
+  const gate = webSessionGate(() => (server.address() as AddressInfo).port, () => conversations.recheck());
   const requestHandler = (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse): void => {
-    const url = new URL(req.url ?? "/", `${scheme}://${host}`);
+    const url = URL.parse(req.url ?? "/", "http://127.0.0.1"); if (url === null) return refuseAddress(req, res);
     const origin = req.headers.origin;
     const secFetchSite = req.headers["sec-fetch-site"];
     const forbidden = webRequestForbiddenReason({
@@ -527,7 +527,7 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
       res.end(JSON.stringify({ error: "forbidden", reason: forbidden }));
       return;
     }
-    if (gate.answer(req, url, res)) return;
+    if (gate.answer(req, url, res) || conversations.answer(req, url, res)) return; const view = views.of(gate.ownerOf(req));
     if (req.method === "GET" && url.pathname === "/") {
       const nonce = randomBytes(18).toString("base64"); res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff", "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'nonce-${nonce}'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'` });
       res.end(renderWebChatPage(model, nonce, speechProvider !== undefined));
@@ -550,7 +550,7 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
         }
       });
       req.on("end", () => {
-        void handleChat(body, app, agent, sessions, runLog, turns, res, workspaceRoot);
+        endsAlone(res, handleChat(body, app, agent, view, view.runs, turns, res, workspaceRoot));
       });
       return;
     }
@@ -563,38 +563,38 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
         }
       });
       req.on("end", () => {
-        void handleSpeechTranscribe(body, speechProvider, res);
+        endsAlone(res, handleSpeechTranscribe(body, speechProvider, res));
       });
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/traces") {
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ traces: [...runLog].reverse().map((entry) => ({ ...entry, reply: cutForDisplay(entry.reply, 240) })) })); // newest first; the page shows 240 characters
+      res.end(JSON.stringify({ traces: [...view.runs].reverse().map((entry) => ({ ...entry, reply: cutForDisplay(entry.reply, 240) })) })); // newest first; the page shows 240 characters
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/organs") {
-      handleOrgans(runLog, app, res);
+      handleOrgans(view.runs, app, res);
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/memory") {
-      void handleMemory(memory, res);
+      endsAlone(res, handleMemory(views.memoryFor(view), res));
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/learning") {
-      void handleLearning(memory, res);
+      endsAlone(res, handleLearning(views.memoryFor(view), res));
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/tools") {
-      handleTools(tools, res, unavailableToolNotes);
+      handleTools(tools, res, [...unavailableToolNotes, browserStartNote?.()].filter((note) => note !== undefined));
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/capabilities") {
       // The unified mind's forged-capability plane: tools/skills the society evolved + shared.
-      void (async () => {
+      endsAlone(res, (async () => {
         const caps = options.mindCapabilities !== undefined ? await options.mindCapabilities.recall(128) : [];
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({ capabilities: caps, total: caps.length }));
-      })();
+      })());
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/posture") {
@@ -607,7 +607,7 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/overview") {
-      void handleOverview(model, runLog, memory, res, agent.spec.name);
+      endsAlone(res, handleOverview(model, view.runs, views.memoryFor(view), res, agent.spec.name));
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/ship") {
@@ -623,7 +623,7 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
         }
       });
       req.on("end", () => {
-        void handleChatStream(body, app, agent, sessions, runLog, turns, res, workspaceRoot);
+        endsAlone(res, handleChatStream(body, app, agent, view, view.runs, turns, res, workspaceRoot));
       });
       return;
     }
@@ -636,7 +636,7 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
         }
       });
       req.on("end", () => {
-        void handleEval(body, app, agent, turns, res);
+        endsAlone(res, turnMemory.within(view.nameOf(DEFAULT_WEB_SESSION), () => handleEval(body, app, agent, turns, res)));
       });
       return;
     }
@@ -644,8 +644,8 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
     res.end(JSON.stringify({ error: "not found" }));
   };
   server = secure
-    ? createHttpsServer({ cert: readFileSync(options.tlsCert!), key: readFileSync(options.tlsKey!) }, requestHandler)
-    : createServer(requestHandler);
+    ? createHttpsServer({ cert: readFileSync(options.tlsCert!), key: readFileSync(options.tlsKey!) }, eachAlone(requestHandler))
+    : createServer(eachAlone(requestHandler));
 
   await new Promise<void>((resolve, reject) => {
     server.on("error", reject);
@@ -660,9 +660,9 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
     url: `${scheme}://${host}:${port}`,
     surfaceParity: attestedWebSurface.attestation,
     launchUrl: `${scheme}://${host}:${port}/?token=${gate.launchToken}`,
-    cookie: gate.cookie(),
+    cookie: gate.cookie(), newLaunchUrl: () => `${scheme}://${host}:${port}/?token=${gate.renew()}`,
     runningRequests: () => turns.running(),
-    close: (graceMs, now) => turns.stop(server, graceMs, now)
+    close: (graceMs, now) => turns.stop(server, graceMs, now, conversations.end)
   };
 }
 
@@ -670,7 +670,7 @@ async function handleChat(
   body: string,
   app: ReturnType<typeof createOmega>,
   agent: OmegaAgent,
-  sessions: Map<string, WebSession>,
+  { sessions, nameOf }: WebView<RunLogEntry, WebSession>,
   runLog: RunLogEntry[],
   turns: WebTurns,
   res: import("node:http").ServerResponse,
@@ -678,7 +678,7 @@ async function handleChat(
 ): Promise<void> {
   let parsed: { message?: unknown; sessionId?: unknown; image?: unknown };
   try {
-    parsed = JSON.parse(body || "{}") as { message?: unknown; sessionId?: unknown; image?: unknown };
+    parsed = bodyObject(body) as { message?: unknown; sessionId?: unknown; image?: unknown };
   } catch {
     res.writeHead(400, { "content-type": "application/json" });
     res.end(JSON.stringify({ error: "invalid JSON body" }));
@@ -697,7 +697,7 @@ async function handleChat(
   try {
     const output = await app.runtime.run(agent.spec, {
       input: buildTurnInput(message, parsed.image),
-      sessionId,
+      sessionId: nameOf(sessionId),
       signal,
       ...(session.history.length > 0 ? { history: [...session.history] } : {})
     }, { completionContract: { checkClaimedFiles: true, maxContinuations: 0 } });
@@ -749,7 +749,7 @@ async function handleChatStream(
   body: string,
   app: ReturnType<typeof createOmega>,
   agent: OmegaAgent,
-  sessions: Map<string, WebSession>,
+  { sessions, nameOf }: WebView<RunLogEntry, WebSession>,
   runLog: RunLogEntry[],
   turns: WebTurns,
   res: import("node:http").ServerResponse,
@@ -757,7 +757,7 @@ async function handleChatStream(
 ): Promise<void> {
   let parsed: { message?: unknown; sessionId?: unknown; image?: unknown };
   try {
-    parsed = JSON.parse(body || "{}") as { message?: unknown; sessionId?: unknown; image?: unknown };
+    parsed = bodyObject(body) as { message?: unknown; sessionId?: unknown; image?: unknown };
   } catch {
     res.writeHead(400, { "content-type": "application/json" });
     res.end(JSON.stringify({ error: "invalid JSON body" }));
@@ -785,7 +785,7 @@ async function handleChatStream(
   try {
     const output = await app.runtime.run(
       agent.spec,
-      { input: buildTurnInput(message, parsed.image), sessionId, signal, ...(session.history.length > 0 ? { history: [...session.history] } : {}) },
+      { input: buildTurnInput(message, parsed.image), sessionId: nameOf(sessionId), signal, ...(session.history.length > 0 ? { history: [...session.history] } : {}) },
       {
         completionContract: { checkClaimedFiles: true, maxContinuations: 0 },
         onModelStreamEvent: (event) => {
@@ -825,6 +825,7 @@ async function handleChatStream(
     const verificationCaveat = formatVerificationCaveat(output);
     const completionFileReceipt = chatCompletionFileCheck(output, workspaceRoot);
     if (verificationCaveat !== undefined) sse({ delta: `\n\n${verificationCaveat}` });
+    const keptFiles = keptLine(output.id); if (keptFiles !== undefined) sse({ delta: `\n\n${keptFiles}` });
     if (completionFileReceipt?.notice !== undefined) sse({ delta: `\n\n${completionFileReceipt.notice}` });
     sse({
       done: true,
@@ -847,7 +848,7 @@ async function handleChatStream(
  * newest first. A renderer over the SAME governed `MemoryStore` the runtime writes to — the GUI never
  * holds a divergent memory, surfacing the native-memory differentiator (scope + provenance) directly.
  */
-async function handleMemory(memory: MemoryStore, res: import("node:http").ServerResponse): Promise<void> {
+async function handleMemory(memory: Pick<MemoryStore, "list">, res: import("node:http").ServerResponse): Promise<void> {
   try {
     const records: MemoryRecord[] = await memory.list();
     const items = records
@@ -884,7 +885,7 @@ async function handleMemory(memory: MemoryStore, res: import("node:http").Server
  * "continual learning" differentiator made visible — what the agent picked up from your corrections
  * and will apply in later sessions. A renderer over the same governed store (no divergent state).
  */
-async function handleLearning(memory: MemoryStore, res: import("node:http").ServerResponse): Promise<void> {
+async function handleLearning(memory: Pick<MemoryStore, "list">, res: import("node:http").ServerResponse): Promise<void> {
   try {
     const records: MemoryRecord[] = await memory.list();
     const items = records
@@ -961,7 +962,7 @@ function handlePosture(model: string, res: import("node:http").ServerResponse): 
 async function handleOverview(
   model: string,
   runLog: readonly RunLogEntry[],
-  memory: MemoryStore,
+  memory: Pick<MemoryStore, "list">,
   res: import("node:http").ServerResponse,
   agentName: string
 ): Promise<void> {
@@ -1053,7 +1054,7 @@ async function handleEval(
 ): Promise<void> {
   let parsed: { cases?: unknown };
   try {
-    parsed = JSON.parse(body || "{}") as { cases?: unknown };
+    parsed = bodyObject(body) as { cases?: unknown };
   } catch {
     res.writeHead(400, { "content-type": "application/json" });
     res.end(JSON.stringify({ error: "invalid JSON body" }));
@@ -1140,7 +1141,7 @@ async function handleSpeechTranscribe(
   }
   let parsed: { audio?: unknown; mimeType?: unknown };
   try {
-    parsed = JSON.parse(body || "{}");
+    parsed = bodyObject(body);
   } catch {
     res.writeHead(400, { "content-type": "application/json" });
     res.end(JSON.stringify({ error: "invalid JSON body" }));
@@ -1181,7 +1182,8 @@ async function handleSpeechTranscribe(
     res.end(JSON.stringify({ text }));
   } catch (error) {
     res.writeHead(502, { "content-type": "application/json" });
-    res.end(JSON.stringify({ error: cutForDisplay(maskCaughtErrorText(error, error instanceof Error ? error.message : String(error)), 300) }));
+    const most = error instanceof ModelPolicyRefusedError ? 2_000 : 300; // what permits it stands at the end
+    res.end(JSON.stringify({ error: cutForDisplay(maskCaughtErrorText(error, error instanceof Error ? error.message : String(error)), most) }));
   }
 }
 
@@ -1258,8 +1260,7 @@ function renderWebChatPage(model: string, nonce: string, speechAvailable = false
   .copy { align-self: flex-start; background: transparent; color: var(--muted); border: 1px solid var(--line); padding: 4px 8px; font-size: 11px; margin-top: 6px; }
   .copy:hover:not(:disabled) { color: var(--fg); border-color: var(--line-2); }
   @keyframes pulse { 50% { opacity: .45; } } @media (max-width: 900px) { header { height: auto; min-height: 56px; padding: 8px 12px; flex-wrap: wrap; row-gap: 6px; } .brand { flex: none; white-space: nowrap; } header small { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } .tabs { flex: 1 0 100%; margin-left: 0; min-width: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; } .tabs::-webkit-scrollbar { display: none; } .tab { flex: none; white-space: nowrap; } }
-  .echo-banner { flex: none; width: 100%; max-width: var(--max); margin: 14px auto 0; padding: 11px 15px; border-radius: var(--radius); border: 1px solid #6b5a1f; background: #1f1a0b; color: #f3dc8a; font-size: 13.5px; line-height: 1.55; } .echo-banner strong { color: #ffe9a3; } .echo-banner code { background: rgba(255,255,255,.07); padding: 1px 5px; border-radius: 5px; font-size: 12.5px; }
-</style>
+  .echo-banner { flex: none; width: 100%; max-width: var(--max); margin: 14px auto 0; padding: 11px 15px; border-radius: var(--radius); border: 1px solid #6b5a1f; background: #1f1a0b; color: #f3dc8a; font-size: 13.5px; line-height: 1.55; } .echo-banner strong { color: #ffe9a3; } .echo-banner code { background: rgba(255,255,255,.07); padding: 1px 5px; border-radius: 5px; font-size: 12.5px; }${WEB_PAGE_CONVERSATION.style}</style>
 </head>
 <body>
   <header>
@@ -1276,9 +1277,9 @@ function renderWebChatPage(model: string, nonce: string, speechAvailable = false
       <button class="tab" id="tab-ship" type="button">Ship</button>
       <button class="tab" id="tab-trace" type="button">Traces</button>
     </span>
-  </header>${model === "echo" ? webEchoBannerHtml() : ""}
+  </header>${model === "echo" ? webEchoBannerHtml() : ""}${WEB_PAGE_CONVERSATION.locked}
   <div id="home"></div>
-  <div id="log"></div>
+  <div id="log"></div>${WEB_PAGE_CONVERSATION.bar}
   <div id="tools"></div>
   <div id="memory"></div>
   <div id="learning"></div>
@@ -1292,48 +1293,23 @@ function renderWebChatPage(model: string, nonce: string, speechAvailable = false
       <button id="attach" type="button" title="Attach an image" aria-label="Attach an image">📎</button>
       <button id="voice" type="button" title="${speechAvailable ? "Record a voice prompt" : "Voice input needs a configured speech provider"}" aria-label="Record a voice prompt">🎙</button>
       <input id="m" autocomplete="off" placeholder="Ask Omega anything…" autofocus />
-      <button id="send" type="submit">Send</button>
+      <button id="stop" type="button" hidden>Stop</button><button id="send" type="submit">Send</button>
     </div>
   </form>
 <script nonce="${escapeHtml(nonce)}">
-  const SESSION_HEADER = "x-omega-web-session";
-  let sessionToken = "";
-  (function captureSessionFromFragment() {
-    if (typeof window === "undefined" || !window.location) return;
-    const hash = window.location.hash || "";
-    const match = /(?:^#|&)s=([^&]+)/.exec(hash);
-    if (match && match[1]) {
-      try { sessionToken = decodeURIComponent(match[1]); } catch (e) { sessionToken = match[1]; }
-      try { if (window.history && window.history.replaceState) window.history.replaceState(null, "", window.location.pathname + window.location.search); } catch (e) {}
-    }
-  })();
-  function apiFetch(path, init) {
-    const opts = Object.assign({}, init || {});
-    const hdrs = Object.assign({}, opts.headers || {});
-    if (sessionToken) hdrs[SESSION_HEADER] = sessionToken;
-    opts.headers = hdrs;
-    opts.credentials = "omit";
-    return fetch(path, opts);
-  }
-  const log = document.getElementById("log");
+${WEB_PAGE_CONVERSATION.keyScript}  const log = document.getElementById("log");
   const form = document.getElementById("f");
   const input = document.getElementById("m");
   const send = document.getElementById("send");
-  // getRandomValues works on plain-http LAN pages; randomUUID is secure-context-only.
-  const sessionId = "web-" + (() => {
-    const bytes = new Uint8Array(16);
-    crypto.getRandomValues(bytes);
-    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-  })();
   let pendingImage = null; // a data:URL attached for the next message (native multimodal input)
   const imgInput = document.getElementById("img");
   const attach = document.getElementById("attach");
-  attach.addEventListener("click", () => imgInput.click());
+  attach.addEventListener("click", () => { if (!dropPicture()) imgInput.click(); });
+  // The picture is made smaller and turned the right way in the browser, before it is sent (web-page-picture.ts).
   imgInput.addEventListener("change", () => {
-    const file = imgInput.files && imgInput.files[0]; if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => { pendingImage = reader.result; attach.textContent = "📎✓"; };
-    reader.readAsDataURL(file);
+    const file = imgInput.files && imgInput.files[0];
+    if (file) takePicture(file);
+    imgInput.value = ""; // so that the same file can be chosen again
   });
   const voice = document.getElementById("voice");
   const speechAvailable = ${speechAvailable ? "true" : "false"};
@@ -1434,50 +1410,7 @@ function renderWebChatPage(model: string, nonce: string, speechAvailable = false
     try { new Notification(title, { body: String(body).slice(0, 160), tag: "omega-turn" }); } catch (e) {}
   }
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/service-worker.js").catch(() => {});
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const message = input.value.trim();
-    if (!message) return;
-    add("you", message + (pendingImage ? "  🖼" : ""));
-    input.value = ""; send.disabled = true;
-    const image = pendingImage; pendingImage = null; attach.textContent = "📎";
-    const bubble = add("omega", "");
-    try {
-      // Stream tokens live via SSE (data: {delta} … data: {done,reply,usage}).
-      const resp = await apiFetch("/api/chat/stream", { method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ message, sessionId, image }) });
-      if (!resp.ok || !resp.body) {
-        const data = await resp.json().catch(() => ({}));
-        bubble.textContent = webDisplayText("error: " + (data.error || resp.status));
-      } else {
-        const reader = resp.body.getReader(); const dec = new TextDecoder(); let buf = ""; let acc = "";
-        for (;;) {
-          const { value, done } = await reader.read(); if (done) break;
-          buf += dec.decode(value, { stream: true });
-          let nl;
-          while ((nl = buf.indexOf("\\n\\n")) >= 0) {
-            const frame = buf.slice(0, nl); buf = buf.slice(nl + 2);
-            const line = frame.split("\\n").find(function(l){ return l.indexOf("data: ") === 0; });
-            if (!line) continue;
-            let ev; try { ev = JSON.parse(line.slice(6)); } catch (e) { continue; }
-            if (ev.delta) { acc += ev.delta; bubble.textContent = webDisplayText(acc); log.scrollTop = log.scrollHeight; }
-            else if (ev.error) { bubble.textContent = webDisplayText("error: " + ev.error); }
-            else if (ev.done) {
-              if (!acc && ev.reply) bubble.textContent = webDisplayText(ev.reply);
-              if (typeof Notification !== "undefined" && Notification.permission === "default") Notification.requestPermission().then(function(permission) { if (permission === "granted") notify("Omega finished", ev.reply || acc); }).catch(function() {});
-              else notify("Omega finished", ev.reply || acc);
-              const bits = [];
-              if (ev.usage) bits.push(ev.usage.totalTokens + " tok");
-              if (ev.recalled) bits.push("recalled " + ev.recalled);
-              if (bits.length) bubble.parentElement.appendChild(Object.assign(document.createElement("div"), { className: "meta", textContent: webDisplayText("· " + bits.join(" · ")) }));
-            }
-          }
-        }
-      }
-    } catch (err) { bubble.textContent = webDisplayText("error: " + err); }
-    finally { send.disabled = false; input.focus(); }
-  });
-
+${WEB_PAGE_CONVERSATION.script}
   // Each tab is a renderer over the same runtime artifacts.
   const trace = document.getElementById("trace");
   const memory = document.getElementById("memory");
@@ -1721,6 +1654,80 @@ function renderWebChatPage(model: string, nonce: string, speechAvailable = false
 </html>`;
 }
 
+/** What a failed turn says, in the words of the terminal where it knows the cause: masked, and short enough to show. */
+function webFailureText(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  const known = knownChatTurnCause({ message: text, asked: undefined, untrustedCertificate: false })?.what;
+  return cutForDisplay(maskCaughtErrorText(error, known ?? providerFailureWords({ error: text }) ?? text), 300);
+}
+
+/**
+ * One turn of the chat page (web-conversations.ts). It runs like a turn of `POST /api/chat`, with the text so far as it
+ * comes, and with every line that a person has to see below the answer: what the check could not confirm, a file that
+ * is missing, and what did not run because this page cannot ask yet. Those lines are not part of what the model reads
+ * in the next turn, as in the terminal.
+ */
+async function webPageTurn(
+  app: ReturnType<typeof createOmega>,
+  agent: OmegaAgent,
+  runLog: RunLogEntry[],
+  workspaceRoot: string,
+  request: WebTurnRequest
+): Promise<WebTurnResult> {
+  const text = createWebPageText(request.onAnswer, request.onRefused);
+  const onRefused = ({ answer, flaw }: RefusedAnswer): void => {
+    request.onRefused({ answer: text.settle(answer), note: refusedAnswerLine(flaw) });
+    text.beginAgain();
+  };
+  const output = withPlainTeamWords(await inPageTurn({ onNote: request.onNote, onShown: request.onShown, onChecking: request.onChecking, onRefused }, (goOnAfterCut) => app.runtime.run(
+    agent.spec,
+    {
+      input: buildTurnInput(request.message, request.image),
+      sessionId: request.id,
+      signal: request.signal,
+      ...(request.history.length > 0 ? { history: [...request.history] } : {})
+    },
+    {
+      completionContract: { checkClaimedFiles: true, maxContinuations: 0 }, ...SHOWN_BEFORE_CHECK, ...goOnAfterCut,
+      onModelStreamEvent: (event, context) => text.onEvent(event, context)
+    }
+  )));
+  const answer = text.settle(webTextOf(output.content));
+  const totalTokens = output.usage?.totalTokens;
+  pushRunLog(runLog, {
+    runId: output.id,
+    sessionId: "page", // not the conversation's name: it is of no use to a reader of this list
+    input: request.message,
+    reply: answer,
+    tools: output.toolResults.map((tool) => ({ name: tool.name, ok: tool.ok })),
+    ...(totalTokens !== undefined ? { totalTokens } : {}),
+    ...((rot: RunLogContextRot) => (rot.length > 0 ? { contextRot: rot } : {}))(projectContextRot(output.contextRot)),
+    at: Date.now()
+  });
+
+  const recalled = output.memoriesRecalled?.length ?? 0;
+  const meta = [
+    ...(totalTokens !== undefined ? [`${String(totalTokens)} tok`] : []),
+    ...(recalled > 0 ? [`recalled ${String(recalled)}`] : [])
+  ].join(" · ");
+  return {
+    answer,
+    notes: [notFinished(output), formatVerificationCaveat(output), chatCompletionFileCheck(output, workspaceRoot)?.notice, keptLine(output.id)].filter((line) => line !== undefined),
+    ...(meta.length > 0 ? { meta } : {})
+  };
+}
+
+// The page's own parts. Here, not at the top or the end, so that the lines around the page keep the numbers the docs cite.
+import { createWebConversations, type WebTurnRequest, type WebTurnResult } from "./web-conversations.js";
+import { ignoreNewAddressSignal, offerNewAddress, writeLaunchToken } from "./web-launch-address.js";
+import { WEB_PAGE_CONVERSATION } from "./web-page-conversation.js"; import { SHOWN_BEFORE_CHECK } from "./chat/answer-check-wait.js"; import { createWebRunSignal } from "./web-run-signal.js"; import { providerFailureWords } from "./chat/auth-error-hint.js"; import { knownChatTurnCause } from "./chat/known-turn-cause.js";
+import { createWebPageText, inPageTurn, listenForRefused, pageSaysCheck, pageNeedsAYes, pageShowsRefused, rememberWhatNeededAYes, webTextOf } from "./web-page-turn.js"; import { refusedAnswerLine, type RefusedAnswer } from "./chat/refused-answer.js"; import { withPlainTeamWords } from "./chat/team-notice.js"; import { createWebTurnMemory, DEFAULT_WEB_SESSION } from "./web-turn-memory.js"; import { endWithAnAnswer, notFinished } from "./chat/last-answer.js"; import { createWebViews, type WebView } from "./web-views.js";
+
+export interface WebChatServerHandle {
+  /** A new address to open, with a new one-time token. It replaces the last one, and opening it ends the login before it. */
+  newLaunchUrl(): string;
+}
+
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
 }
@@ -1791,10 +1798,12 @@ export async function webCommand(args: readonly string[]): Promise<number> {
         "",
         "OMEGA_CHAT_LIVE selects the gateway backend only when --backend is not given.",
         "",
-        "The GUI has no authentication. Requests whose Host is not 127.0.0.1, localhost or [::1], or",
+        "The printed address signs you in; it works once, for 10 minutes. Press Enter for a new one.",
+        "Without a terminal, --token-file <file> gets its token instead (mode 0600).",
+        "Requests whose Host is not 127.0.0.1, localhost or [::1], or",
         "whose Origin is not this server's own page, are refused with 403 (blocks other websites and",
         "DNS rebinding). --host 0.0.0.0 (or any non-loopback address) is refused unless --allow-remote",
-        "is given; then only the Origin check applies. Use --tls-cert and --tls-key for direct HTTPS.",
+        "is given; then the Host is not checked. Use --tls-cert and --tls-key for direct HTTPS.",
         ""
       ].join("\n")
     );
@@ -1861,22 +1870,22 @@ export async function webCommand(args: readonly string[]): Promise<number> {
   const hostIndex = args.indexOf("--host");
   const host = hostIndex >= 0 ? args[hostIndex + 1] : undefined;
   if (host !== undefined && !isLoopbackBindHost(host) && !args.includes("--allow-remote")) {
-    // The GUI runs agent turns with file, shell and web tools and authenticates no one, so binding it
-    // beyond this machine takes an explicit opt-in. Authentication itself is not part of open-source Omega.
+    // The GUI runs agent turns with file, shell and web tools for whoever holds the login, so binding it
+    // beyond this machine takes an explicit opt-in.
     process.stderr.write(
-      `\n  --host ${maskEchoedSpan(host)} is not a loopback address: it would expose the unauthenticated web GUI to the network. ` +
-        "Put your own authentication in front of it and pass --allow-remote, or bind 127.0.0.1.\n"
+      `\n  --host ${maskEchoedSpan(host)} is not a loopback address: it would open omega web to the network. ` +
+        "To do so, pass --allow-remote with --tls-cert and --tls-key, or with a TLS-terminating proxy in front of it. Else bind 127.0.0.1.\n"
     );
     return 1;
   }
   const hasTlsFlags = args.includes("--tls-cert") || args.includes("--tls-key");
   if (host !== undefined && !isLoopbackBindHost(host) && !hasTlsFlags) {
     process.stderr.write(
-      "warning: --allow-remote exposes the unauthenticated web GUI (authenticates no one) over plain HTTP, with no TLS here: put an authenticating, TLS-terminating proxy in front of it on any network you do not fully control.\n"
+      "warning: --allow-remote opens omega web to the network over plain HTTP, with no TLS: whoever can read the traffic can take over the login. Use --tls-cert and --tls-key, or put a TLS-terminating proxy in front of it.\n"
     );
   }
   const wsIndex = args.indexOf("--workspace");
-  const workspace = wsIndex >= 0 ? args[wsIndex + 1] : undefined;
+  const workspace = wsIndex >= 0 ? args[wsIndex + 1] : undefined; chatBegins(); if (!await serverMayOpen("omega web", workspace ?? process.cwd())) return 1;
   // Point the Memory + Tools(/api/capabilities) surfaces at the durable unified mind so the GUI shows the
   // society's REAL accumulated memory + forged capabilities (not an empty demo store). --mind-dir or
   // OMEGA_CODE_WORKER_MIND_DIR. Unset ⇒ the default in-memory store (unchanged).
@@ -1902,6 +1911,7 @@ export async function webCommand(args: readonly string[]): Promise<number> {
   }
   const mind = mindDir !== undefined && mindDir.length > 0 ? openMind(mindDir, mindIndex >= 0) : undefined;
   let handle: WebChatServerHandle;
+  sayUnknownShellConfinement("web", args);
   const second = createSecondSignal();
   try {
     handle = await createWebChatServer({
@@ -1926,17 +1936,17 @@ export async function webCommand(args: readonly string[]): Promise<number> {
   // Keep the process alive until interrupted. SIGTERM (`docker stop`, a process manager, `kill`) closes the
   // server the same way Ctrl-C does. The handlers go in before the address is printed, so a supervisor that
   // signals on that line never meets the default action. Both are removed on the first signal.
-  const stopped = new Promise<void>((resolve) => {
+  const address = offerNewAddress(() => handle.newLaunchUrl(), tokenFile); const stopped = new Promise<void>((resolve) => {
     const stop = (): void => {
       second.stopping(); // before the handlers go: a signal between the two must not leave a command running
       process.off("SIGINT", stop);
       process.off("SIGTERM", stop);
-      const running = handle.runningRequests();
+      const heedAgain = ignoreNewAddressSignal(); address.close(); const running = handle.runningRequests();
       if (running > 0) process.stderr.write(`  · stopping: ${running === 1 ? "the request being answered has" : `the ${String(running)} requests being answered have`} up to ${String(WEB_STOP_TURN_MS / 1000)} s to finish. Signal again to stop without waiting.\n`);
       void handle.close(WEB_STOP_TURN_MS, second.now).then((cutOff) => {
         if (cutOff > 0) process.stderr.write(`  ✗ requests left without a full answer: ${String(cutOff)} cut off\n`);
         if (running > 0) process.stderr.write("\nomega web — stopped.\n");
-        second.stopped();
+        second.stopped(); heedAgain();
         resolve();
       });
     };
@@ -1945,17 +1955,16 @@ export async function webCommand(args: readonly string[]): Promise<number> {
   });
   if (tokenFile !== undefined) {
     try {
-      mkdirSync(path.dirname(path.resolve(tokenFile)), { recursive: true, mode: 0o700 });
-      writeFileSync(tokenFile, `${new URL(handle.launchUrl).searchParams.get("token") ?? ""}\n`, { encoding: "utf8", mode: 0o600 });
-      chmodSync(tokenFile, 0o600);
+      writeLaunchToken(tokenFile, handle.launchUrl);
     } catch (error) {
+      address.close();
       await handle.close();
       process.stderr.write(`\n  ⚠ Failed to write --token-file: ${maskCaughtErrorText(error, error instanceof Error ? error.message : String(error))}\n`);
       return 1;
     }
   }
   if (process.stdout.isTTY === true) {
-    process.stdout.write(`Omega Chat web GUI running at ${handle.launchUrl}  (Ctrl-C to stop)\n${handle.model === "echo" ? WEB_ECHO_TERMINAL_NOTE : ""}`);
+    process.stdout.write(`Omega Chat web GUI running at ${handle.launchUrl}  (Ctrl-C to stop)\n${address.listening() ? "  It opens once. Press Enter here for a new address.\n" : ""}${handle.model === "echo" ? WEB_ECHO_TERMINAL_NOTE : ""}`);
   } else {
     process.stdout.write(
       `Omega Chat web GUI running at ${handle.url}  (Ctrl-C to stop)\n${handle.model === "echo" ? WEB_ECHO_TERMINAL_NOTE : ""}` +
@@ -1969,11 +1978,10 @@ export async function webCommand(args: readonly string[]): Promise<number> {
 // `--confine-shell` on `omega web` (audit L05-F18, decision D4). Declared and imported at the end of the file (imports
 // are hoisted) so the lines above keep the numbers the docs cite; the interface merges into the one declared above.
 import type { SandboxShellConfinementMode } from "@omega/core";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { CHAT_FORBIDDEN_NAMES, CHAT_HOME_SECRET_DIRS, CHAT_READ_ONLY_NAMES, resolveChatShellConfinement } from "./chat/sandbox-policy.js";
-import { resolveSurfaceShellConfinement, shellConfinementFlagProblem } from "./shell-confinement-flag.js";
+import { resolveSurfaceShellConfinement, sayUnknownShellConfinement, shellConfinementFlagProblem } from "./shell-confinement-flag.js";
 
 export interface CreateWebChatServerOptions {
   /**
@@ -2018,48 +2026,88 @@ import { ownField, regExpReplace } from "./own-fields.js";
  * Per-start session gate: the printed launch URL carries a single-use launch token valid for 10 minutes.
  * `GET /?token=<launch>` exchanges it once for a time-bounded session token delivered in the URL fragment
  * (`Location: /#s=<token>`) with zero `Set-Cookie` headers, so sibling `127.0.0.1:<port>` servers never
- * receive a browser session cookie. The page script captures the fragment token into page memory, clears
- * the address bar fragment, and sends it in `x-omega-web-session`. Cookie values and browser tokens are
+ * receive a browser session cookie. The page script takes the fragment token out of the address bar, keeps it in the
+ * browser's storage for this address and port, and sends it in `x-omega-web-session`. Cookie values and browser tokens are
  * never accepted as `Authorization: Bearer`. Runs after the Origin, Host, and Sec-Fetch-Site checks.
  */
-/** The one-time launch address works once, and only for 10 minutes after the server starts. */
+/** A one-time launch address works once, and only for 10 minutes after it was made. */
 const LAUNCH_ADDRESS_TTL_MS = 10 * 60_000;
 /** Browser sessions expire after 8 hours instead of remaining valid for the process lifetime. */
 const BROWSER_SESSION_TTL_MS = 8 * 60 * 60_000;
-/** Custom header the web chat page sets from its in-memory fragment session token. */
+/** How many addresses and logins that ended are remembered, so that whoever still holds one is told why it does not work. */
+const ENDED_MAX = 16;
+/** Custom header with the login that this browser had before. Whoever holds both goes on with the runs of the one before. */
+const WEB_SESSION_BEFORE_HEADER = "x-omega-web-before";
+/** Custom header the web chat page sets from its fragment session token. */
 const WEB_SESSION_HEADER = "x-omega-web-session";
 
-function webSessionGate(portOf: () => number) {
+function webSessionGate(portOf: () => number, onNewLogin: () => void) {
   const name = () => `omega_web_session_${String(portOf())}`;
   const handleSession = randomBytes(32).toString("base64url");
-  let browserSession: { readonly value: string; readonly expiresAt: number } | undefined;
-  const launchToken = randomBytes(32).toString("base64url");
-  let launch: string | undefined = launchToken;
-  const issuedAt = Date.now();
+  // One browser at a time: opening a new address ends the login before it. `owner` stands for the person behind a login.
+  let login: { readonly value: string; readonly expiresAt: number; owner: object } | undefined;
+  const ended: { readonly value: string; readonly owner: object }[] = [];
+  // The first login and the handle of the program that started the server see the same, as they always did.
+  const handleOwner = {};
+  const issue = () => ({ token: randomBytes(32).toString("base64url"), issuedAt: Date.now(), used: false });
+  let launch = issue();
+  const replaced: string[] = [];
   const refuse = (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse): true => {
     req.resume();
     res.writeHead(401, { "content-type": "application/json", "cache-control": "no-store" });
-    res.end(JSON.stringify({ error: "unauthorized", reason: "open the address omega web printed when it started" }));
+    const offered = webSessionHeaderOf(req);
+    const isEnded = offered !== undefined && ended.some((one) => sameSecret(offered, one.value));
+    res.end(JSON.stringify(isEnded
+      ? { error: "unauthorized", reason: "this login ended, because omega web was opened somewhere else; for a new address, press Enter in the terminal that runs omega web, or, if it was started with --token-file, send it SIGUSR2", endedBy: "another login" }
+      : { error: "unauthorized", reason: "open the address omega web printed, or press Enter in its terminal for a new one; if it printed no token, start it with --token-file <file>" }));
     return true;
   };
   // A used or expired address is told apart from a wrong one only by holding the right token: a fixed 403, nothing echoed.
   const spent = (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse): true => {
     req.resume();
     res.writeHead(403, { "content-type": "application/json", "cache-control": "no-store" });
-    res.end(JSON.stringify({ error: "forbidden", reason: "this address was already used or has expired; restart omega web for a new one" }));
+    res.end(JSON.stringify({ error: "forbidden", reason: "this address was already used or has expired; for a new one, press Enter in the terminal that runs omega web, or, if it was started with --token-file, send it SIGUSR2" }));
     return true;
   };
+  // A person who opens such an address gets the page, which says it in words, or goes on when this browser still has a login.
+  const dead = (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse, answer: typeof spent): true => {
+    if (!(req.headers.accept ?? "").includes("text/html")) return answer(req, res);
+    res.writeHead(303, { location: "/#used", "cache-control": "no-store", "referrer-policy": "no-referrer" });
+    res.end();
+    return true;
+  };
+  /** Whether the login that a request offers holds now. Asked again for a connection that stays open. */
+  const holds = (req: import("node:http").IncomingMessage): boolean => {
+    // Never accept session cookies or browser tokens via Authorization: Bearer.
+    const offeredHeader = webSessionHeaderOf(req);
+    if (offeredHeader !== undefined) return login !== undefined && Date.now() <= login.expiresAt && sameSecret(offeredHeader, login.value);
+    // Cookie auth accepts only the programmatic in-process handle session (never emitted via Set-Cookie).
+    const offeredCookie = webSessionCookieOf(req, name());
+    return offeredCookie !== undefined && sameSecret(offeredCookie, handleSession);
+  };
   return {
-    launchToken,
+    launchToken: launch.token,
+    /** Replace the launch token with a new one, good for one login within {@link LAUNCH_ADDRESS_TTL_MS}. Only this process can ask for it. */
+    renew(): string {
+      replaced.push(launch.token);
+      if (replaced.length > ENDED_MAX) replaced.shift();
+      launch = issue();
+      return launch.token;
+    },
     cookie: () => `${name()}=${handleSession}`,
     /** True when the request was answered here: a launch exchange, or a refused /api/ request. */
     answer(req: import("node:http").IncomingMessage, url: URL, res: import("node:http").ServerResponse): boolean {
       if (req.method === "GET" && url.pathname === "/" && url.searchParams.has("token")) {
-        if (!sameSecret(url.searchParams.get("token") ?? "", launchToken)) return refuse(req, res);
-        if (launch === undefined || Date.now() - issuedAt > LAUNCH_ADDRESS_TTL_MS) return spent(req, res);
-        launch = undefined;
+        const offered = url.searchParams.get("token") ?? "";
+        if (replaced.some((token) => sameSecret(offered, token))) return dead(req, res, spent);
+        if (!sameSecret(offered, launch.token)) return dead(req, res, refuse);
+        if (launch.used || Date.now() - launch.issuedAt > LAUNCH_ADDRESS_TTL_MS) return dead(req, res, spent);
+        launch.used = true;
         const minted = randomBytes(32).toString("base64url");
-        browserSession = { value: minted, expiresAt: Date.now() + BROWSER_SESSION_TTL_MS };
+        if (login !== undefined) ended.push(login);
+        if (ended.length > ENDED_MAX) ended.shift();
+        login = { value: minted, expiresAt: Date.now() + BROWSER_SESSION_TTL_MS, owner: login === undefined ? handleOwner : {} };
+        onNewLogin();
         // Deliver the minted session only via URL fragment (never Set-Cookie): fragments are origin/page-scoped
         // and never transmitted to sibling 127.0.0.1 ports or over HTTP requests.
         res.writeHead(303, {
@@ -2071,19 +2119,18 @@ function webSessionGate(portOf: () => number) {
         return true;
       }
       if (!url.pathname.startsWith("/api/")) return false;
-      // Never accept session cookies or browser tokens via Authorization: Bearer.
-      const offeredHeader = webSessionHeaderOf(req);
-      if (offeredHeader !== undefined) {
-        const activeBrowser =
-          browserSession !== undefined &&
-          Date.now() <= browserSession.expiresAt &&
-          sameSecret(offeredHeader, browserSession.value);
-        return activeBrowser ? false : refuse(req, res);
-      }
-      const offeredCookie = webSessionCookieOf(req, name());
-      if (offeredCookie === undefined) return refuse(req, res);
-      // Cookie auth accepts only the programmatic in-process handle session (never emitted via Set-Cookie).
-      return sameSecret(offeredCookie, handleSession) ? false : refuse(req, res);
+      if (!holds(req)) return refuse(req, res);
+      const before = ownField(req.headers, WEB_SESSION_BEFORE_HEADER);
+      const same = typeof before === "string" ? ended.find((one) => sameSecret(before, one.value)) : undefined;
+      if (same !== undefined && login !== undefined && webSessionHeaderOf(req) !== undefined) login.owner = same.owner;
+      return false;
+    },
+    holds,
+    /** The person behind a request, for what it may see. Also of a login that ended while its request was being read. */
+    ownerOf(req: import("node:http").IncomingMessage): object | undefined {
+      const offered = webSessionHeaderOf(req);
+      if (offered === undefined) return holds(req) ? handleOwner : undefined;
+      return [...(login !== undefined ? [login] : []), ...ended].find((one) => sameSecret(offered, one.value))?.owner;
     }
   };
 }
@@ -2131,5 +2178,6 @@ function permittedWebModel(env: NodeJS.ProcessEnv, resolved: { provider: ModelPr
   requirePermittedModel(env, resolved.provider.requestModel ?? resolved.model, backend, { address: backend === "gateway" ? env.OMEGA_MODEL_BASE_URL : undefined });
   return resolved;
 }
-import { requirePermittedModel } from "./model-policy.js";
-import { modelRetryOption } from "./chat/retry-policy.js";
+import { ModelPolicyRefusedError, requirePermittedModel } from "./model-policy.js";
+import { withRankedRecall } from "./chat/ranked-recall.js"; import { modelRetryOption } from "./chat/retry-policy.js";
+import { askedFirstNotice, askedFirstRequirement } from "./chat/asked-first.js"; import { bodyObject, eachAlone, endsAlone, refuseAddress } from "./web-request.js";

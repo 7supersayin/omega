@@ -1,4 +1,4 @@
-import { execFile, spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { execFile, personsEnvironment, spawnForPerson as spawn, type ChildProcess, type SpawnOptions } from "../own-programs.js";
 import { createHash } from "node:crypto";
 import type {
   ContentPart,
@@ -39,6 +39,7 @@ import {
   stripToolMarkup,
   ToolMarkupFilter,
 } from "./claude-code-tool-markup.js";
+import { isSettledResultsRow } from "./settled-lane-results.js";
 
 /**
  * `--backend claude-code` — streaming chat powered by the user's own, unmodified local Claude Code
@@ -220,7 +221,7 @@ function defaultExecClaudeCommand(
       binary,
       [...args],
       {
-        env: options.env,
+        env: personsEnvironment(options.env),
         timeout: options.timeoutMs,
         maxBuffer: 256 * 1024,
         windowsHide: true,
@@ -348,7 +349,7 @@ function defaultSpawnClaudeLogin(
     let child: ChildProcess;
     try {
       child = spawn(binary, [...args], {
-        env: options.env,
+        env: personsEnvironment(options.env),
         stdio: "inherit",
         windowsHide: false,
       });
@@ -626,14 +627,19 @@ export function buildClaudeCodeTurnPrompt(
 } {
   const systemParts: string[] = [];
   const nonSystem: Message[] = [];
+  // The results of background tasks stand in one turn only. Without a hash they do not make the next one a new talk.
   const nonSystemHashes: string[] = [];
+  /** Where the message behind each hashed one stands. */
+  const behind: number[] = [];
   for (const msg of messages) {
     const text = serializeContent(msg.content).trim();
     if (msg.role === "system") {
       if (text.length > 0) systemParts.push(text);
     } else {
       nonSystem.push(msg);
+      if (isSettledResultsRow(msg)) continue;
       nonSystemHashes.push(hashTurnMessage(msg.role, msg.name, text));
+      behind.push(nonSystem.length);
     }
   }
 
@@ -650,9 +656,9 @@ export function buildClaudeCodeTurnPrompt(
     if (
       resumeStartIndex !== undefined &&
       resumeStartIndex >= 0 &&
-      resumeStartIndex <= nonSystem.length
+      resumeStartIndex <= behind.length
     ) {
-      startIdx = resumeStartIndex;
+      startIdx = resumeStartIndex === 0 ? 0 : behind[resumeStartIndex - 1]!;
     } else {
       startIdx = nonSystem.length;
       for (let i = nonSystem.length - 1; i >= 0; i -= 1) {

@@ -10,4 +10,4 @@
    sheet is the one thing that scrolls, and Show all reads to the end of every line. */
 .history-value-block { min-width: 0; }
 .history-value-json { margin: 2px 0 0; padding: 6px 8px; max-width: 100%; box-sizing: border-box; white-space: pre-wrap; overflow-wrap: anywhere;
-  font-size: 12px; line-height: 1.5; background: var(--surface-2); border-radius: var(--radius); }
+  font-size: 13px; line-height: 1.5; background: var(--surface-2); border-radius: var(--radius); }

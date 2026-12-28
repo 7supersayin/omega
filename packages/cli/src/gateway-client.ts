@@ -5,6 +5,7 @@ import {
   type GatewayMonthlyQuota
 } from "./gateway-auth-store.js";
 import { FUTURE_AGI_TOPUP_URL } from "./auth/plans.js";
+import { savedGatewayLoginRefusal } from "./gateway-rules.js";
 
 export interface GatewayDeviceStartResponse {
   readonly deviceCode: string;
@@ -54,9 +55,11 @@ export interface GatewayWhoamiResponse {
 
 export interface GatewayCreditTransactionView {
   readonly id: string;
-  readonly type: "topup" | "usage";
+  /** Such as "topup" or "usage"; any other word of the gateway is kept. */
+  readonly type: string;
   readonly amountUsd: number;
-  readonly balanceAfterUsd: number;
+  /** Absent when the gateway does not say it. */
+  readonly balanceAfterUsd?: number;
   readonly createdAt: string;
   readonly model?: string;
   readonly promptTokens?: number;
@@ -66,10 +69,12 @@ export interface GatewayCreditTransactionView {
 
 export interface GatewayCreditsResponse {
   readonly orgId: string;
+  /** Empty when the gateway does not say it. */
   readonly plan: string;
   readonly currency: string;
   readonly balanceUsd: number;
-  readonly monthlySpendUsd: number;
+  /** Absent when the gateway does not say it. */
+  readonly monthlySpendUsd?: number;
   /** Effective monthly ceiling, if the Gateway exposes plan/workspace/key caps. */
   readonly monthlyLimitUsd?: number;
   readonly monthlyLimitSource?: string;
@@ -103,6 +108,27 @@ export interface GatewayClientOptions {
   readonly gatewayUrl: string;
   readonly accessToken?: string;
   readonly fetchImpl?: typeof fetch;
+}
+
+/** A request with the saved login, which the company's rules may forbid. */
+export interface SavedLoginOptions extends GatewayClientOptions {
+  /** The environment of the command or the chat. It names the organization, also that of `omega chat --org`. */
+  readonly env: NodeJS.ProcessEnv;
+}
+
+/** The managed settings do not permit the login: nothing was sent. The message says so to the person. */
+export class GatewayLoginForbiddenError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "GatewayLoginForbiddenError";
+  }
+}
+
+/** The headers of every request but those of a login and a logout. */
+function savedLoginHeaders({ accessToken, env }: SavedLoginOptions): Record<string, string> {
+  const refusal = accessToken ? savedGatewayLoginRefusal(env) : undefined;
+  if (refusal !== undefined) throw new GatewayLoginForbiddenError(refusal);
+  return authHeaders(accessToken);
 }
 
 function authHeaders(accessToken?: string): Record<string, string> {
@@ -349,6 +375,40 @@ function mapDjangoUserInfoToWhoami(
   };
 }
 
+/** The first of these fields that can be read, by its name in either spelling. */
+function either<T>(row: Record<string, unknown>, read: (value: unknown) => T | undefined, ...names: readonly string[]): T | undefined {
+  for (const name of names) {
+    const value = read(ownProp(row, name));
+    if (value !== undefined) return value;
+  }
+  return undefined;
+}
+
+/** The rows of the ledger as the screen can show them. One without an amount is left out; a field of the wrong kind too. */
+function creditTransactions(rows: unknown): GatewayCreditTransactionView[] {
+  const shown: GatewayCreditTransactionView[] = [];
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const amountUsd = isRecord(row) ? either(row, asNumber, "amountUsd", "amount_usd") : undefined;
+    if (!isRecord(row) || amountUsd === undefined) continue;
+    const view: Record<string, unknown> = {
+      ...row,
+      id: asString(ownProp(row, "id")) ?? `tx_${shown.length + 1}`,
+      type: asString(ownProp(row, "type")) ?? (amountUsd >= 0 ? "topup" : "usage"),
+      amountUsd,
+      createdAt: either(row, asString, "createdAt", "created_at", "occurred_at") ?? ""
+    };
+    for (const key of ["model", "note"]) if (asString(ownProp(row, key)) === undefined) delete view[key];
+    for (const [key, other] of [["balanceAfterUsd", "balance_after_usd"], ["promptTokens", "prompt_tokens"], ["completionTokens", "completion_tokens"]] as const) {
+      const value = either(row, asNumber, key, other);
+      if (value === undefined) delete view[key];
+      else view[key] = value;
+    }
+    shown.push(view as unknown as GatewayCreditTransactionView);
+  }
+  return shown;
+}
+
+/** Undefined without a balance. */
 function normalizeCreditsResponse(body: unknown): GatewayCreditsResponse | undefined {
   const data = unwrapEnvelope(body);
   if (!data) return undefined;
@@ -357,20 +417,19 @@ function normalizeCreditsResponse(body: unknown): GatewayCreditsResponse | undef
   const orgId = asString(ownProp(data, "orgId")) ?? asString(ownProp(data, "org_id"));
   const plan = asString(ownProp(data, "plan"));
   const currency = asString(ownProp(data, "currency"));
-  if (balanceUsd === undefined || monthlySpendUsd === undefined || orgId === undefined || plan === undefined || currency === undefined) return undefined;
+  if (balanceUsd === undefined) return undefined;
   const limit = monthlyLimitFromRecord(data);
   const reservedUsd = asNumber(ownProp(data, "reservedUsd"));
-  const transactions = Array.isArray(ownProp(data, "transactions")) ? ownProp(data, "transactions") as readonly GatewayCreditTransactionView[] : [];
   return {
-    orgId,
-    plan,
-    currency,
+    orgId: orgId ?? "org_default",
+    plan: plan ?? "",
+    currency: currency ?? "USD",
     balanceUsd,
-    monthlySpendUsd,
+    ...(monthlySpendUsd !== undefined ? { monthlySpendUsd } : {}),
     ...monthlyFields(limit),
     ...(reservedUsd !== undefined ? { reservedUsd } : {}),
     topUpUrl: asString(ownProp(data, "topUpUrl")) ?? DEFAULT_TOP_UP_URL,
-    transactions
+    transactions: creditTransactions(ownProp(data, "transactions"))
   };
 }
 
@@ -433,7 +492,7 @@ function mapDjangoManagedCredits(
 export async function startGatewayDeviceAuth(
   options: GatewayClientOptions
 ): Promise<GatewayDeviceStartResponse> {
-  const fetchFn = options.fetchImpl ?? fetch;
+  const fetchFn = tokenRequestFetch(options.fetchImpl ?? fetch);
   const base = normalizeGatewayUrl(options.gatewayUrl);
   const res = await fetchFn(`${base}/v1/auth/device/start`, {
     method: "POST",
@@ -455,7 +514,7 @@ export async function startGatewayDeviceAuth(
 export async function pollGatewayDeviceAuth(
   options: GatewayClientOptions & { readonly deviceCode: string }
 ): Promise<GatewayDevicePollResponse> {
-  const fetchFn = options.fetchImpl ?? fetch;
+  const fetchFn = tokenRequestFetch(options.fetchImpl ?? fetch);
   const base = normalizeGatewayUrl(options.gatewayUrl);
   const res = await askDeviceServer((signal) =>
     fetchFn(`${base}/v1/auth/device/poll`, {
@@ -487,7 +546,7 @@ export async function pollGatewayDeviceAuth(
 export async function fetchGatewayWhoami(
   options: GatewayClientOptions
 ): Promise<GatewayWhoamiResponse> {
-  const fetchFn = options.fetchImpl ?? fetch;
+  const fetchFn = tokenRequestFetch(options.fetchImpl ?? fetch);
   const base = normalizeGatewayUrl(options.gatewayUrl);
   const headers = authHeaders(options.accessToken);
 
@@ -537,7 +596,7 @@ export async function fetchGatewayWhoami(
             if (mappedCredits) {
               creditSummary = {
                 balanceUsd: mappedCredits.balanceUsd,
-                monthlySpendUsd: mappedCredits.monthlySpendUsd,
+                monthlySpendUsd: mappedCredits.monthlySpendUsd ?? 0,
                 plan: mappedCredits.plan,
                 ...(mappedCredits.monthlyLimitUsd !== undefined ? { monthlyLimitUsd: mappedCredits.monthlyLimitUsd } : {}),
                 ...(mappedCredits.monthlyLimitSource !== undefined ? { monthlyLimitSource: mappedCredits.monthlyLimitSource } : {})
@@ -562,7 +621,7 @@ const DEFAULT_GATEWAY_LOGOUT_TIMEOUT_MS = 5_000;
 export async function logoutGatewaySession(
   options: GatewayClientOptions & { readonly timeoutMs?: number }
 ): Promise<boolean> {
-  const fetchFn = options.fetchImpl ?? fetch;
+  const fetchFn = tokenRequestFetch(options.fetchImpl ?? fetch);
   const base = normalizeGatewayUrl(options.gatewayUrl);
   const headers = authHeaders(options.accessToken);
   const timeoutMs = options.timeoutMs ?? DEFAULT_GATEWAY_LOGOUT_TIMEOUT_MS;
@@ -600,11 +659,11 @@ export async function logoutGatewaySession(
 }
 
 export async function fetchGatewayCredits(
-  options: GatewayClientOptions
+  options: SavedLoginOptions
 ): Promise<GatewayCreditsResponse> {
-  const fetchFn = options.fetchImpl ?? fetch;
+  const fetchFn = tokenRequestFetch(options.fetchImpl ?? fetch);
   const base = normalizeGatewayUrl(options.gatewayUrl);
-  const headers = authHeaders(options.accessToken);
+  const headers = savedLoginHeaders(options);
 
   // 1. Hosted/session gateway billing route: GET /v1/billing/credits
   const billingRes = await fetchFn(`${base}/v1/billing/credits`, { method: "GET", headers });
@@ -612,8 +671,9 @@ export async function fetchGatewayCredits(
     throw new Error("Unauthorized: run `omega login` to sign in to Future AGI Gateway.");
   }
   if (billingRes.ok) {
-    const body = await billingRes.json().catch(() => undefined);
-    return normalizeCreditsResponse(body) ?? (body as GatewayCreditsResponse);
+    const credits = normalizeCreditsResponse(await billingRes.json().catch(() => undefined));
+    if (credits === undefined) throw new Error("The gateway's answer has no balance that can be read.");
+    return credits;
   }
 
   let lastStatus = billingRes.status;
@@ -656,54 +716,92 @@ export async function fetchGatewayCredits(
   throw new Error(`Gateway credits query failed (HTTP ${lastStatus}).`);
 }
 
+/** The models that can be listed: one without an id is left out, and so is a field of the wrong kind. */
+function catalogModels(rows: unknown): GatewayCatalogModel[] {
+  return (Array.isArray(rows) ? rows : []).flatMap((row: unknown): GatewayCatalogModel[] => {
+    const id = isRecord(row) ? asString(ownProp(row, "id")) : undefined;
+    if (!isRecord(row) || id === undefined) return [];
+    const pricing = ownProp(row, "pricing");
+    const inputPerM = isRecord(pricing) ? asNumber(ownProp(pricing, "inputPerM")) : undefined;
+    const outputPerM = isRecord(pricing) ? asNumber(ownProp(pricing, "outputPerM")) : undefined;
+    const displayName = asString(ownProp(row, "displayName"));
+    const description = asString(ownProp(row, "description"));
+    const contextWindow = asNumber(ownProp(row, "contextWindow"));
+    const capabilities = ownProp(row, "capabilities");
+    return [{
+      id,
+      provider: asString(ownProp(row, "provider")) ?? (id.includes("/") ? id.slice(0, id.indexOf("/")) : asString(ownProp(row, "owned_by")) ?? "gateway"),
+      ...(displayName !== undefined ? { displayName } : {}),
+      ...(contextWindow !== undefined ? { contextWindow } : {}),
+      ...(inputPerM !== undefined && outputPerM !== undefined ? { pricing: { inputPerM, outputPerM } } : {}),
+      ...(Array.isArray(capabilities) ? { capabilities: capabilities.filter((item): item is string => typeof item === "string") } : {}),
+      ...(description !== undefined ? { description } : {})
+    }];
+  });
+}
+
+/** The tools that can be listed: one without a name is left out. */
+function catalogTools(rows: unknown): GatewayCatalogTool[] {
+  return (Array.isArray(rows) ? rows : []).flatMap((row: unknown): GatewayCatalogTool[] => {
+    const name = isRecord(row) ? asString(ownProp(row, "name")) : undefined;
+    if (!isRecord(row) || name === undefined) return [];
+    return [{
+      id: asString(ownProp(row, "id")) ?? name,
+      name,
+      connector: asString(ownProp(row, "connector")) ?? "gateway",
+      category: asString(ownProp(row, "category")) ?? "",
+      description: asString(ownProp(row, "description")) ?? ""
+    }];
+  });
+}
+
 export async function fetchGatewayModels(
-  options: GatewayClientOptions & { readonly query?: string }
+  options: SavedLoginOptions & { readonly query?: string }
 ): Promise<readonly GatewayCatalogModel[]> {
-  const fetchFn = options.fetchImpl ?? fetch;
+  const fetchFn = tokenRequestFetch(options.fetchImpl ?? fetch);
   const base = normalizeGatewayUrl(options.gatewayUrl);
   const qs = options.query ? `?q=${encodeURIComponent(options.query)}` : "";
   const res = await fetchFn(`${base}/v1/models${qs}`, {
     method: "GET",
-    headers: authHeaders(options.accessToken)
+    headers: savedLoginHeaders(options)
   });
   if (!res.ok) {
     throw new Error(`Gateway models query failed (HTTP ${res.status}).`);
   }
-  const body = (await res.json()) as { data?: readonly GatewayCatalogModel[] };
-  return Array.isArray(body.data) ? body.data : [];
+  const body: unknown = await res.json();
+  return catalogModels(isRecord(body) ? ownProp(body, "data") : undefined);
 }
 
 export async function searchGatewayTools(
-  options: GatewayClientOptions & { readonly query?: string; readonly limit?: number }
+  options: SavedLoginOptions & { readonly query?: string; readonly limit?: number }
 ): Promise<{ readonly total: number; readonly matched: number; readonly tools: readonly GatewayCatalogTool[] }> {
-  const fetchFn = options.fetchImpl ?? fetch;
+  const fetchFn = tokenRequestFetch(options.fetchImpl ?? fetch);
   const base = normalizeGatewayUrl(options.gatewayUrl);
   const query = options.query?.trim() ?? "";
   const limit = options.limit ?? 30;
+  const auth = savedLoginHeaders(options);
   const res = query
     ? await fetchFn(`${base}/v1/tools/search`, {
         method: "POST",
-        headers: { "content-type": "application/json", ...authHeaders(options.accessToken) },
+        headers: { "content-type": "application/json", ...auth },
         body: JSON.stringify({ query, limit })
       })
     : await fetchFn(`${base}/v1/tools?limit=${limit}`, {
         method: "GET",
-        headers: authHeaders(options.accessToken)
+        headers: auth
       });
   if (!res.ok) {
     throw new Error(`Gateway tools query failed (HTTP ${res.status}).`);
   }
-  const body = (await res.json()) as {
-    total?: number;
-    matched?: number;
-    tools?: readonly GatewayCatalogTool[];
-  };
-  const tools = Array.isArray(body.tools) ? body.tools : [];
+  const answer: unknown = await res.json();
+  const body = isRecord(answer) ? answer : {};
+  const tools = catalogTools(ownProp(body, "tools"));
   return {
-    total: typeof body.total === "number" ? body.total : tools.length,
-    matched: typeof body.matched === "number" ? body.matched : tools.length,
+    total: asNumber(ownProp(body, "total")) ?? tools.length,
+    matched: asNumber(ownProp(body, "matched")) ?? tools.length,
     tools
   };
 }
 
 import { askDeviceServer, isNoAnswer } from "./connect/device-poll.js";
+import { tokenRequestFetch } from "./connect/token-request-fetch.js";

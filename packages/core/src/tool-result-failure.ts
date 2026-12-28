@@ -1,3 +1,4 @@
+import { markRefusedResult } from "./sandbox-refusal.js";
 import type { ToolResult } from "./types.js";
 
 // The value a tool body threw, for a failure the tool registry returned as a result. Kept off the result itself,
@@ -22,6 +23,7 @@ const raisedResultErrors = new WeakMap<ToolResult, { readonly raised: string; re
  */
 export function recordToolResultFailure(result: ToolResult, error: unknown, mask?: (error: unknown) => string): void {
   toolResultFailures.set(result, error);
+  markRefusedResult(result, error);
   const raised = mask === undefined ? undefined : raisedToolErrorMessage(error);
   if (raised !== undefined) raisedResultErrors.set(result, { raised: mask!(raised), screened: result.error });
 }
@@ -89,4 +91,9 @@ export function toolResultModelError(result: ToolResult): string | undefined {
 /** @internal The error text of a kept result as a model may read it: the screened text when the run kept the raised one. */
 export function modelBoundToolError(result: ToolResult): string | undefined {
   return toolResultModelError(result) ?? result.error;
+}
+
+/** @internal Remember the error text the model read of `kept`, a kept result that was saved and read back. */
+export function restoreToolResultModelError(kept: ToolResult, screened: string): void {
+  if (kept.error !== undefined) modelBoundErrors.set(kept, { raised: kept.error, screened });
 }

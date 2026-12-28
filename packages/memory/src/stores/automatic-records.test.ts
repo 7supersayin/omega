@@ -216,7 +216,8 @@ describe("automaticRecordLimit", { timeout: 60_000 }, () => {
       "answer 0005",
     ]);
     const { text, document } = await onDisk(file);
-    expect(text).not.toMatch(/000[123]/);
+    // As a number of its own: a random id of the file can hold such digits too.
+    expect(text).not.toMatch(/(?:trj-|[^0-9a-f-])000[123](?![0-9a-f-])/);
     expect(document.operations.map((entry) => entry.memoryId).sort()).toEqual(
       document.records.map((record) => record.id).sort(),
     );

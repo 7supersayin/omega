@@ -12,7 +12,7 @@
  * refused to forward control chars into its OSC payloads; line mode now shares the same core.
  */
 
-import { ownField, regExpMatch, regExpReplace } from "../own-fields.js";
+import { ownField, regExpMatch, regExpReplace, regExpTest } from "../own-fields.js";
 export { redactApprovalTextWithCount } from "./sensitive-text-redaction.js";
 
 /** CSI and short ESC sequences; string sequences are handled by the linear scan below. */
@@ -156,7 +156,7 @@ export function hasHiddenApprovalText(value: unknown, decodeUriComponent = false
   return false;
 }
 
-const REDACTED_MARKER_SPAN_RE = /\[redacted(?:-[a-z0-9-]+)?\]/giu;
+const REDACTED_MARKER_SPAN_RE = /\[redacted(?:-[a-z0-9-]+|:secret\.[a-z0-9-]+| private key)?\]/giu;
 
 /** Count `[redacted*]` spans newly introduced between `before` and `after`. */
 export function countAddedRedactionSpans(before: string, after: string): number {
@@ -167,10 +167,36 @@ export function countAddedRedactionSpans(before: string, after: string): number 
 }
 
 /** Explicit disclosure printed on any approval card whose displayed text masked one or more sensitive spans. */
-export function formatApprovalMaskedNotice(maskedSpanCount: number): string {
+export function formatApprovalMaskedNotice(maskedSpanCount: number, hidesPart = false): string {
+  if (hidesPart) return `${APPROVAL_HIDES_PART} You approve the original.`;
   const count = Math.max(1, Math.floor(maskedSpanCount));
   return `Display masked: ${count} ${count === 1 ? "span" : "spans"} redacted in view; you approve the original.`;
 }
+
+/** Stands on a card, and beside the command of a step, that hides more than a secret (card-part-hidden.ts). */
+export const APPROVAL_HIDES_PART = "A part of this line is hidden here.";
+const PART_HIDDEN_NOTE = ` # ${APPROVAL_HIDES_PART}`;
+
+/** The command of a step with that sentence at its end, as a note of a shell. */
+export const withPartHiddenNote = (command: string): string =>
+  command.endsWith(PART_HIDDEN_NOTE) ? command : `${command}${PART_HIDDEN_NOTE}`;
+
+/** The command without its note; undefined when it has none. */
+export const beforePartHiddenNote = (command: string): string | undefined =>
+  command.endsWith(PART_HIDDEN_NOTE) ? command.slice(0, -PART_HIDDEN_NOTE.length) : undefined;
+
+/** {@link APPROVAL_HIDES_PART} in the row of a step: the command has to be read there as well, in a narrow window too. */
+const PART_HIDDEN_FRONT = "(part hidden) ";
+
+/** The same text for a row that is cut at its end: it is said in front. */
+export function partHiddenFirst(command: string): string {
+  const before = beforePartHiddenNote(command);
+  return before === undefined ? command : `${PART_HIDDEN_FRONT}${before}`;
+}
+
+/** The text without those words in front, for a row that has room for a name only. */
+export const withoutPartHiddenFront = (text: string): string =>
+  text.startsWith(PART_HIDDEN_FRONT) ? text.slice(PART_HIDDEN_FRONT.length) : text;
 
 export const APPROVAL_HIDDEN_TEXT_WARNING = "Hidden characters found. View hides unsafe types; you approve the original.";
 
@@ -223,10 +249,14 @@ const SPELLING = [
   "(?<=\\p{Script=Mong})[\\u180b-\\u180e]",
 ].join("|");
 
-const UNSEEN_CHARACTER = new RegExp(
-  `(?!${SPELLING})[\\p{Cc}\\p{Cf}\\p{Cs}\\p{Zl}\\p{Zp}\\p{Default_Ignorable_Code_Point}\\u2800]`,
-  "gu",
-);
+let unseen: RegExp | undefined;
+/** Made when it is first needed: it takes Node 10 ms, and plain text has no such character ({@link PLAIN_TEXT}). */
+const unseenCharacter = (): RegExp =>
+  (unseen ??= new RegExp(
+    `(?!${SPELLING})[\\p{Cc}\\p{Cf}\\p{Cs}\\p{Zl}\\p{Zp}\\p{Default_Ignorable_Code_Point}\\u2800]`,
+    "gu",
+  ));
+const PLAIN_TEXT = /^[\x20-\x7e]*$/u;
 
 /**
  * Outside text as one printable line with nothing dropped: a control character (escape sequences and line breaks included),
@@ -236,7 +266,8 @@ const UNSEEN_CHARACTER = new RegExp(
  * shown through it is the whole command. Screens use it through `printableName` and `laidOutLine` (consent-text.ts).
  */
 export function printableLine(name: string): string {
-  return regExpReplace(name, UNSEEN_CHARACTER, (character) => {
+  if (regExpTest(PLAIN_TEXT, name)) return name;
+  return regExpReplace(name, unseenCharacter(), (character) => {
     const code = character.codePointAt(0)!.toString(16);
     return code.length <= 4 ? `\\u${code.padStart(4, "0")}` : `\\u{${code}}`;
   });
@@ -251,3 +282,27 @@ export function stringifyJsonLine(value: unknown): string {
     character === "\u2028" ? "\\u2028" : "\\u2029",
   );
 }
+
+/** `text` without the characters a terminal draws as nothing (line breaks and tabs stay), and with two marks on a letter at most. */
+export function withoutUnseenCharacters(text: string): string {
+  if (regExpTest(PLAIN_TEXT, text)) return text;
+  const seen = regExpReplace(text, unseenCharacter(), (character) => (character === "\n" || character === "\t" ? character : ""));
+  return regExpReplace(seen, /(\p{M}{2})\p{M}+/gu, "$1");
+}
+
+/**
+ * What a terminal takes for an order, or what turns the writing direction of the text behind it. Not the marks of a language that
+ * is written from the right: names of files hold them, those of pictures out of a messenger for instance, and they turn nothing else.
+ */
+const ORDERS_IN_A_DRAFT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/gu;
+const ORDERS_IN_A_NAME = /[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/gu;
+
+/**
+ * A name from the disk (a file, a folder, a branch) as it is drawn. Whoever made the project chose it, and a terminal obeys what
+ * stands in it. Each such character becomes `?`, as `ls` writes it, so that nobody takes the name for that of another file. Only
+ * for the screen: the disk and the model get the name as it is.
+ */
+export const nameOnScreen = (name: string): string => regExpReplace(name, ORDERS_IN_A_NAME, "?");
+
+/** The same for the text in the message box, of the same length, so that the cursor stands where it stood. */
+export const draftOnScreen = (text: string): string => regExpReplace(text, ORDERS_IN_A_DRAFT, "?");

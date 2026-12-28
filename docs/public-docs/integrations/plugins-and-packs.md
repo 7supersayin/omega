@@ -27,7 +27,7 @@ Add work other people wrote to Omega after you have read what it will do. A plug
 
 <details><summary>Source</summary>
 
-The manifest parser and its rules (`packages/core/src/plugin-manifest.ts:21-25`, `packages/core/src/plugin-manifest.ts:433-510`); the registry path and file mode (`packages/cli/src/plugin-store.ts:97-100`, `packages/cli/src/plugin-store.ts:574-588`, `packages/cli/src/connect/store.ts:198-228`); servers resolved as untrusted (`packages/core/src/plugin-registry.ts:247-359`, `packages/core/src/mcp.ts:1718-1741`); chat's use of it (`packages/cli/src/chat/plugin-mcp-servers.ts:197-206`); the pack store defaults (`packages/cli/src/capability-packs-command.ts:922-928`).
+The manifest parser and its rules (`packages/core/src/plugin-manifest.ts:21-25`, `packages/core/src/plugin-manifest.ts:433-510`); the registry path and file mode (`packages/cli/src/plugin-store.ts:97-100`, `packages/cli/src/plugin-store.ts:574-588`, `packages/cli/src/connect/store.ts:206-236`); servers resolved as untrusted (`packages/core/src/plugin-registry.ts:247-359`, `packages/core/src/mcp.ts:1718-1741`); chat's use of it (`packages/cli/src/chat/plugin-mcp-servers.ts:197-206`); the pack store defaults (`packages/cli/src/capability-packs-command.ts:922-928`).
 
 </details>
 
@@ -124,7 +124,7 @@ disable: exit 0; remove: exit 0
 
 <details><summary>Source</summary>
 
-`add`, `list`, `inspect`, `verify`, `enable`, `disable` and `remove` (`packages/cli/src/plugin-command.ts:311-1148`); the confirmation off a terminal (`packages/cli/src/plugin-command.ts:721-741`); availability, in order: disabled, drifted or unreadable, engine mismatch, missing configuration (`packages/core/src/plugin-registry.ts:121-144`); the fingerprint (`packages/core/src/plugin-manifest.ts:621-642`, `packages/cli/src/plugin-store.ts:115-356`).
+`add`, `list`, `inspect`, `verify`, `enable`, `disable` and `remove` (`packages/cli/src/plugin-command.ts:311-1158`); the confirmation off a terminal (`packages/cli/src/plugin-command.ts:731-751`); availability, in order: disabled, drifted or unreadable, engine mismatch, missing configuration (`packages/core/src/plugin-registry.ts:121-144`); the fingerprint (`packages/core/src/plugin-manifest.ts:621-642`, `packages/cli/src/plugin-store.ts:115-356`).
 
 </details>
 

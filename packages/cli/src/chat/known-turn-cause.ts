@@ -1,8 +1,10 @@
+import { AFTER_STOPPED_ANSWER, stoppedAnswer } from "../connect/local-answer-end.js";
 import {
   CLASSIFIED_TURN_FAILURE_HEADLINES,
   TOOL_CALLS_ON_FIX,
   decorateTurnError,
   isAuthError,
+  isCountryRefusal,
   isEffortRefusedError,
   isNetworkError,
   toolsRefusal,
@@ -10,6 +12,7 @@ import {
 } from "./auth-error-hint.js";
 import { isContextWindowFullError } from "./context-window-full.js";
 import type { AskedModel, RefusedModelAdvice } from "./refused-model-advice.js";
+import { REPLIES_CUT_AGAIN, REPLIES_CUT_IN_CHAT, repliesCutCause } from "./replies-cut-short.js";
 
 /**
  * The cause and the one next step of a failure Omega knows, for a chat without the full screen and for a one-shot, in the
@@ -31,6 +34,23 @@ export function knownTurnCause(input: {
       again: `${set} run this command again.`,
     };
   }
+  const stopped = stoppedAnswer(message);
+  if (stopped !== undefined)
+    return {
+      what: stopped,
+      inChat: AFTER_STOPPED_ANSWER,
+      again: "Run this command again, or with --model and another model.",
+    };
+  const cut = repliesCutCause(message);
+  if (cut !== undefined)
+    return { what: `${capital(cut)}.`, inChat: REPLIES_CUT_IN_CHAT, again: REPLIES_CUT_AGAIN };
+  if (isCountryRefusal(message)) {
+    return {
+      what: "Google does not offer this where you are.",
+      inChat: "Type /login to use another service.",
+      again: "Run this command again with --backend and another service. `omega login` connects one.",
+    };
+  }
   if (isContextWindowFullError(message) || isAuthError(message)) return undefined;
   if (isEffortRefusedError(message)) {
     return {
@@ -38,6 +58,24 @@ export function knownTurnCause(input: {
       inChat: "Type /effort auto, or choose another model with /model.",
       again:
         "Run this command again without --effort (and without OMEGA_REASONING_EFFORT), or with another --model.",
+    };
+  }
+  // Only `--image` and `--attach` lead here: a file named with @ stays out where the model does not take it.
+  const kinds = /does not support required modalities: ([a-z_, ]+)/u.exec(message)?.[1] ?? "";
+  if (/\bfile\b/u.test(kinds)) {
+    return {
+      what: "This model takes no PDF or other files, so the message was not sent.",
+      inChat:
+        "Ask again and name the file: Omega reads the text of a PDF or an Office file itself. Or choose a model that takes PDF files with /model, such as Claude.",
+      again:
+        "Run this command again without --attach and name the file in the question: Omega reads the text of a PDF or an Office file itself. Or use a model that takes PDF files, such as Claude.",
+    };
+  }
+  if (/\bimage\b/u.test(kinds)) {
+    return {
+      what: "This model takes no pictures, so the message was not sent.",
+      inChat: "Choose one that does with /model, or ask without the picture.",
+      again: "Run this command again with a model that takes pictures, or without --image.",
     };
   }
   const tools = toolsRefusal(message);

@@ -36,6 +36,8 @@ export interface AgentCardProps {
   readonly now: number;
   /** Sends what was asked (typed or an example) in a new conversation. */
   readonly onAsk: (input: unknown, asked: string) => void;
+  /** Under the ask box, when something was chosen for this agent on the page: what the message goes out with. */
+  readonly nextRun?: ReactElement | undefined;
   /** Opens the agent's workspace (with its input form when it takes one): its name or Open. */
   readonly onOpen: () => void;
   /** A send from this card is on its way: the ask box waits. */
@@ -105,7 +107,7 @@ export const AgentCard = forwardRef<HTMLElement, AgentCardProps>(function AgentC
 });
 
 /** The card's actions: example chips, then the ask box (text-shaped input) or "Input: …" and Open (a form or JSON input). */
-function CardActions({ entry, shape, examples, onOpen, sending, text, setText, ask, field, submit, refused }: AgentCardProps & {
+function CardActions({ entry, shape, examples, nextRun, onOpen, sending, text, setText, ask, field, submit, refused }: AgentCardProps & {
   readonly refused: string | null;
   readonly text: string;
   readonly setText: (text: string) => void;
@@ -139,6 +141,7 @@ function CardActions({ entry, shape, examples, onOpen, sending, text, setText, a
           </button>
         </form>
         {refused !== null && <p id={`ask-refused-${entry.id}`} className="quiet refused-note ask-refused" data-testid="ask-refused">{refused}</p>}
+        {refused === null && nextRun}
       </>) : (
         <div className="agent-input">
           <span className="agent-input-words">

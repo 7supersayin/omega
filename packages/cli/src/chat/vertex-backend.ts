@@ -49,7 +49,7 @@ export const VERTEX_CREDENTIALS_ENV = "GOOGLE_APPLICATION_CREDENTIALS";
 export const VERTEX_SA_OVERRIDE_ENV = "OMEGA_VERTEX_SA";
 
 export type VertexChatBackendResolution =
-  | { readonly ok: true; readonly provider: ModelProvider; readonly model: string }
+  | { readonly ok: true; readonly provider: ModelProvider; readonly model: string; /** Where the tokens of the key file come from, when that is not Google. */ readonly tokenLine?: string }
   | { readonly ok: false; readonly reason: string };
 
 export interface ResolveVertexChatBackendOptions {
@@ -123,7 +123,7 @@ export async function resolveVertexChatBackend(
     ...(options.streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs: options.streamIdleTimeoutMs } : {}),
     ...(options.fetch !== undefined ? { fetch: options.fetch } : {})
   });
-  return { ok: true, provider, model };
+  const tokenLine = tokenServiceLine(parsed.serviceAccount.token_uri); return { ok: true, provider, model, ...(tokenLine !== undefined ? { tokenLine } : {}) };
 }
 
 /**
@@ -137,3 +137,4 @@ export function vertexCredentialPresent(env: NodeJS.ProcessEnv): boolean {
   return resolveVertexCredentialsPath(env) !== undefined;
 }
 import { keyHomeOf, keyHomes } from "./key-homes.js";
+import { tokenServiceLine } from "../google-token-address.js";

@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   parseStudioToolCallEvent, STUDIO_COMPONENT_SCHEMAS, STUDIO_EXPERIMENT_METADATA_KEY, STUDIO_TESTS_REVIEWER_ID, validateStudioJsonSchema, withStudioToken,
   type StudioErrorBody, type StudioInterrupt, type StudioInterruptResolved, type StudioReceiptList, type StudioToolCallEvent
@@ -22,6 +22,7 @@ import { setupInterruptSchema, StudioInterruptStore, type StudioInterruptProject
 import type { PostgresStudioInterruptStore } from "../runs/postgres-interrupts.js";
 import { StudioDevStore } from "../store/dev-store.js";
 import { studioRuntimeHooks } from "./attempt-scope.js";
+import { StudioToolApprovals } from "./registry.js";
 
 const TOKEN = "studio_unit_test_token_00000000000000000000";
 const fetch: typeof globalThis.fetch = (input, init) => globalThis.fetch(input, withStudioToken(TOKEN, init));
@@ -143,6 +144,21 @@ describe("tool approvals and tool call events (function model, deterministic)", 
     const calls = await call(server, "GET", `/studio/v1/runs/${encodeURIComponent(runId)}/calls?nodeId=assist`);
     expect(calls.body.calls.find((row: { kind: string }) => row.kind === "tool").call).toMatchObject({ toolName: "write_file", approval });
   }, 40_000);
+
+  it("a decision that does not reach its call is refused at once, while its run still waits", async () => {
+    const { server, outbox } = await start();
+    const { interrupt } = await waitingCall(server);
+    const missed = vi.spyOn(StudioToolApprovals.prototype, "answer").mockReturnValueOnce(false);
+    try {
+      const refused = await resolve<StudioErrorBody>(server, interrupt.id, { decision: "approve" });
+      expect(refused.status).toBe(409);
+      expect(refused.body.error.message).toContain("no longer waits for this write_file call");
+      expect(missed).toHaveBeenCalledOnce();
+    } finally { missed.mockRestore(); }
+    expect(writes(outbox)).toEqual([]);
+    expect((await resolve(server, interrupt.id, { decision: "approve" })).status).toBe(200);
+    expect(writes(outbox)).toEqual([NOTE.file]);
+  });
 
   it("a replay of a test's run is a person's run (r10 blocker): it carries no test tag, asks before write_file, and records who " +
     "approved it; the experiment is unchanged", async () => {

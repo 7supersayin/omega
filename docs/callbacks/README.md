@@ -247,7 +247,7 @@ reconnects loses every `message_delta` and `activity_output` emitted before the 
 
 ### 2.3 Lane 3 — durable task events
 
-16 declared `TaskEventType` values (`packages/core/src/harness-os/managed/types.ts:990-1007`); the
+16 declared `TaskEventType` values (`packages/core/src/harness-os/managed/types.ts:995-1012`); the
 runs below predate the 16th, `member_finding`. This lane is the authority for "what happened"; the SSE
 lane is derived from it.
 
@@ -304,7 +304,7 @@ and a consumer that honours it must **drop the draft** rather than append the re
 ### 3.1 From core — the one wiring point
 
 `AgentLoopExecutorOptions.observations`
-(`packages/core/src/harness-os/managed/agent-loop/executor.ts:383`). Absent ⇒ the seam is off and the
+(`packages/core/src/harness-os/managed/agent-loop/executor.ts:449`). Absent ⇒ the seam is off and the
 run is byte-identical to one that never had it. `createAgentLoopExecutor` is exported from
 `@omega/core/harness-os-managed-agents`. The wiring, as a core unit test runs it (the `observations`
 line is the whole of it):
@@ -630,7 +630,7 @@ observations that had no `target`.
 Measured on S1: 11 `tool.started`, **4 with a `target`** (the root's `delegate_to_society` and its 3
 later `web_search` calls), **7 without** (every tool a member called). Targets are registered from
 the root runtime's `onToolPlan` hook
-(`packages/core/src/harness-os/managed/agent-loop/executor.ts:2422-2429`); a nested member run is a separate
+(`packages/core/src/harness-os/managed/agent-loop/executor.ts:2638-2648`); a nested member run is a separate
 runtime instance and never reaches it. Absent means unknown — render it as unknown, never guess.
 
 ### 5.5 Member verification, and how failure appears

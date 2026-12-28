@@ -13,7 +13,8 @@
 // it takes it from the box the turn was sent from too, until someone types there again (input/send-focus.ts, K5).
 // A model whose credentials were missing or refused gets Add a model as the card's primary (6.9, 6.16): the sheet opens,
 // and once it has a key (or another model) the step runs again, reusing the steps before it; Retry this step stays beside
-// it. The raw response of a provider that refused is never shown here (failure-cause.ts); Raw events keep it.
+// it. The raw response of a provider that refused is never shown here (failure-cause.ts); Raw events keep it. A step that needs
+// another service's key (a search, a database) names the variable and the place that takes it.
 
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { useEntryModel } from "../add-model/useEntryModel.js";
@@ -27,14 +28,16 @@ import { RefusedNote } from "../connection/RefusedNote.js";
 import { stopRefusalOf } from "../deployment/stop-state.js";
 import { useDevState } from "../drift/DevEvents.js";
 import { Icon } from "../icons/icons.js";
+import { stopHeldKey } from "../input/held-key.js";
 import { typingIn } from "../input/send-focus.js";
 import { ledHere } from "../interrupts/led-here.js";
 import { seconds, type RunLineInput } from "../story/run-line.js";
 import { ValueBlock } from "../story/ValueBlock.js";
 import { answerShape, answerText } from "../render/answer-shape.js";
 import { valueText } from "../render/SafeText.js";
-import { credentialsNext, failureCause, failureDisplayText } from "./failure-cause.js";
+import { credentialsNext, failureCause, failureDisplayText, LANGGRAPH_FILE, variableNext } from "./failure-cause.js";
 import { pendingRetry, retriesNewCode, retryCheckpoint, retryPlanLine } from "./retry-plan.js";
+import { useEntryOrigin } from "./useEntryOrigin.js";
 import { GatewayEvidencePanel } from "../gateway-evidence/GatewayEvidence.js";
 import "./failure.css";
 
@@ -101,6 +104,7 @@ export function FailureCard({ runId, view, agent, failed, rejected, title, canRe
   const named = failureCause(rejected === undefined ? failed.error : undefined, failed.nodeKind, failed.model);
   const entryModel = useEntryModel(view.entryId, named.kind === "credentials" && named.model === undefined);
   const cause = entryModel === undefined ? named : failureCause(failed.error, failed.nodeKind, entryModel);
+  const origin = useEntryOrigin(view.entryId, cause.variable !== undefined);
   const modelGate = useModelGateContext();
   const checkpoint = retryCheckpoint(view.checkpoints, failed.nodeId);
   const [plan, setPlan] = useState<Plan>({ state: "loading" });
@@ -168,14 +172,22 @@ export function FailureCard({ runId, view, agent, failed, rejected, title, canRe
   };
   // A server that reads credential status but takes no key (omega serve) is a deployment: its environment holds them.
   const capabilities = connection.info?.capabilities;
-  const next = cause.kind === "credentials" ? credentialsNext(canAdd, readsKeyStatus(capabilities) && !takesKeys(capabilities)) : cause.next;
+  const deployment = readsKeyStatus(capabilities) && !takesKeys(capabilities);
+  // The words never send a person to a Retry that is not there.
+  const retryOffered = canRetry && checkpoint !== undefined && plan.state !== "refused" && plan.state !== "unavailable";
+  // A JavaScript graph gets no key of the shell that langgraph.json does not name, a model's key neither.
+  const byName = cause.variable !== undefined && (cause.kind === "variable" || (!canAdd && origin?.language === "node" && LANGGRAPH_FILE.test(origin.module)));
+  const next = byName ? variableNext(cause.variable!, { module: origin?.module, deployment, canRetry: retryOffered })
+    : cause.kind === "credentials" ? credentialsNext(canAdd, deployment, retryOffered) : cause.next;
 
   // Enter does the card's primary: it takes focus once it can act (Add a model at once; Retry once its plan is in),
   // unless someone is typing. The box this turn was sent from, untouched since, is not someone typing (send-focus.ts, K5).
+  // After a call without a known end Retry can make it a second time: it is a quiet button there and never takes focus.
+  const leads = filled && cause.kind !== "open-call";
   useEffect(() => {
-    if (!filled || (!canAdd && plan.state !== "ready")) return;
+    if (!leads || (!canAdd && plan.state !== "ready")) return;
     if (!typingIn(document.activeElement)) (canAdd ? addButton : primary).current?.focus({ preventScroll: true });
-  }, [plan.state, filled, canAdd]);
+  }, [plan.state, leads, canAdd]);
 
   // Your code changed since this turn (the dry run says so): the retry runs the new code, and its button says that.
   const newCode = plan.state === "ready" && retriesNewCode(plan.plan);
@@ -189,7 +201,7 @@ export function FailureCard({ runId, view, agent, failed, rejected, title, canRe
   const attempt = failed.declared > 1 && failed.declared >= failed.attempts ? `attempt ${failed.attempts} of ${failed.declared}` : failed.attempts > 1 ? `attempt ${failed.attempts}` : undefined;
   const head = [`step ${failed.step}`, attempt, failed.durationMs === undefined ? undefined : seconds(failed.durationMs)].filter(Boolean).join(" · ");
   return (
-    <section className="failure-card" data-testid="failure-card" data-step-node={failed.nodeId} data-cause={cause.kind}>
+    <section className="failure-card" data-testid="failure-card" data-step-node={failed.nodeId} data-cause={cause.kind} onKeyDown={stopHeldKey}>
       <header className="failure-head">
         <Icon name="cross" size={16} />
         <strong>{title(failed.nodeId)} {rejected === undefined ? "failed" : "was rejected"}</strong>
@@ -207,13 +219,13 @@ export function FailureCard({ runId, view, agent, failed, rejected, title, canRe
             {given && <ValueBlock label="Given" text={givenText(failed.input)} />}
           </div>
         )}
-        {canRetry && checkpoint !== undefined && plan.state !== "refused" && plan.state !== "unavailable" && (
+        {retryOffered && (
           <div className="failure-actions">
             {canAdd && (
               <button ref={addButton} type="button" className="button" data-variant={filled ? "primary" : "secondary"} data-testid="failure-add-model"
                 disabled={asking || busy} aria-busy={asking} onClick={addModel}>Add a model</button>
             )}
-            <button ref={primary} type="button" className="button" data-variant={filled && !canAdd ? "primary" : "secondary"} data-testid="retry-step"
+            <button ref={primary} type="button" className="button" data-variant={leads && !canAdd ? "primary" : "secondary"} data-testid="retry-step"
               disabled={plan.state !== "ready" || busy || refused !== null} title={refused ?? (plan.state === "loading" ? "Working out what a retry runs…" : undefined)} aria-busy={busy} onClick={retry}>
               {retryLabel}
             </button>

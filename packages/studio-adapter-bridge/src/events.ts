@@ -31,7 +31,7 @@
 // failed, which Studio records as cancelled.
 
 import { randomBytes, randomUUID } from "node:crypto";
-import { maskKnownSecretSpellingsInJson, validateAgainstSchema } from "@omega/core";
+import { maskKnownSecretSpellings, validateAgainstSchema } from "@omega/core";
 import type {
   AgentWorkflow, AgentWorkflowCheckpoint, AgentWorkflowRunInput, AgentWorkflowRunOutput, AgentWorkflowStepResult, AgentWorkflowStreamEvent,
   JsonObject, JsonValue, OmegaWorkflowResumeOptions, OmegaWorkflowRunOptions
@@ -41,6 +41,7 @@ import { ambientBridgeConfigurable } from "./ambient-configurable.js";
 import type { BridgeClient, BridgeRollbackOutcome, BridgeThreadCopyResult } from "./client.js";
 import { BridgeProtocolError, boundedLine, isCheckpointNamespace, isReplayNamespace, type BridgeDescribedEntry, type BridgeFrame, type BridgePause, type BridgePendingInterruptsResult, type BridgeRunRequest, type BridgeSeedResult, type BridgeSeedSuperstep, type BridgeTurn, type BridgeStoreOpRequest, type BridgeStoreOpResult,
   type BridgeNativeThreadState, type BridgeThreadStatesOptions, type BridgeThreadStatesResult } from "./protocol.js";
+import { stoppedBySignal } from "./process.js";
 import { drawnGroupIds, SubgraphStatus } from "./subgraph-status.js";
 import type { BridgeThreadState, BridgeThreadStore } from "./thread-state.js";
 import { readSubgraphCheckpoints, type BridgeSubgraphCheckpointsResult } from "./subgraph-checkpoints.js";
@@ -124,8 +125,8 @@ function checkpointIdentityCapable(entry: { readonly checkpointReplay?: string; 
 
 /**
  * Native ThreadState rows for a native LangGraph entry with root checkpoint identity. Every row goes through the secret
- * masker with this process's hidden values (bridge.env values, the token) before it leaves the adapter; when masking
- * fails the rows are withheld ("failed"), never passed on unmasked.
+ * masker with this process's hidden values (the secrets of bridge.env, the token) before it leaves the adapter; when masking
+ * fails the rows are withheld ("failed"), never passed on unmasked. Only texts are masked: `true`, a number and null say no secret.
  */
 async function readThreadStates(context: BridgeRunContext, threadId: string, limit: number, options?: BridgeThreadStatesOptions): Promise<BridgeThreadStatesResult> {
   if (!checkpointIdentityCapable(context.entry) || context.entry.framework !== "langgraph" || context.entry.state !== "native") return { status: "unsupported" };
@@ -133,12 +134,18 @@ async function readThreadStates(context: BridgeRunContext, threadId: string, lim
   if (result.status !== "ok") return result;
   const spellings = context.hidden.filter(value => value.length >= 4);
   try {
-    const masked = spellings.length === 0 ? result.states as unknown as JsonValue
-      : maskKnownSecretSpellingsInJson(result.states as unknown as JsonValue, spellings);
-    const text = JSON.stringify(masked);
+    const masked = spellings.length === 0 ? result.states as unknown as JsonValue : maskTexts(result.states as unknown as JsonValue, spellings);
+    const text = JSON.stringify(masked, (_key, value: unknown) => (typeof value === "number" || typeof value === "boolean" ? 0 : value));
     if (spellings.some(value => text.includes(value))) return { status: "failed" };
     return { status: "ok", states: masked as unknown as readonly BridgeNativeThreadState[] };
   } catch { return { status: "failed" }; }
+}
+
+function maskTexts(value: JsonValue, spellings: readonly string[]): JsonValue {
+  if (typeof value === "string") return maskKnownSecretSpellings(value, spellings);
+  if (value === null || typeof value !== "object") return value;
+  return Array.isArray(value) ? value.map((item) => maskTexts(item, spellings))
+    : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, maskTexts(item, spellings)]));
 }
 
 /** The app Studio runs the entry with (runs/executor.ts StudioWorkflowApp). */
@@ -179,6 +186,8 @@ export function bridgeApp(context: BridgeRunContext, workflow: AgentWorkflow) {
  * process (its thread's checkpoints restored to before the run) before its stream closes; any other abort cancels.
  */
 export const BRIDGE_ROLLBACK_REASON = "StudioRunRollback";
+/** How long a run that a stop signal cut off waits for the server to let go of it. A server's own grace time is shorter. */
+const STOPPED_WAIT_MS = 3_600_000;
 /** After an accepted rollback, how long the run's stream may take to deliver its last frame before it is closed. */
 const ROLLBACK_SETTLE_MS = 5_000;
 
@@ -328,7 +337,10 @@ export async function executeBridgeRun(
   const nativeCheckpointId = from === undefined ? undefined : bridgeReplayCheckpointId(from.checkpoint, context.entry.id, threadId);
   // Identity also serves state-edit-only entries (compile-time interrupts); only a replay-capable entry may replay or fork.
   const replayCapable = identity && context.entry.checkpointReplay === "idle-root-sdk-v1";
-  const replay = replayCapable && nativeCheckpointId !== undefined && !stateEdit && !recoveringEdit;
+  // A Continue behind an answer that the graph has used already (Studio's runs/cut-off-answer.ts): LangGraph's own way to go on from the
+  // thread's state, a run without an input. It answers nothing: a question that waits there is asked again.
+  const goesOn = replayCapable && !stateEdit && !recoveringEdit && forkKind === undefined && isObject(sourceBridge) && sourceBridge.studioGoesOn === true;
+  const replay = replayCapable && nativeCheckpointId !== undefined && !stateEdit && !recoveringEdit && !goesOn;
   // A Studio fork with state edits: one native update_state at the source checkpoint, then native continuation. The
   // edit (values, optional as_node) is carried by the fork's source checkpoint, never by the run's input.
   const forkEdit = forkKind === "state-edit-continue" && isObject(sourceBridge) && isObject(sourceBridge.studioForkEdit)
@@ -353,10 +365,10 @@ export async function executeBridgeRun(
   const forwarded = recoveringEdit || stateEdit ? {} : runBreakpoints;
   const original: JsonValue = freshEdit ? {} : from === undefined ? json(input) : json(Object.hasOwn(from.checkpoint.state, "input") ? from.checkpoint.state.input : null);
   const request: BridgeRunRequest = {
-    runId: id, entryId: context.entry.id, threadId, input: original,
+    runId: id, entryId: context.entry.id, threadId, input: goesOn ? null : original,
     previous: tier === "save" ? before?.previous ?? null : null,
     history: tier === "replay" ? before?.history ?? [] : [],
-    resume: from === undefined && !freshEdit ? null : json(input),
+    resume: (from === undefined && !freshEdit) || goesOn ? null : json(input),
     traceparent: traceparentOf(traceId),
     contentLane: options.studioContentLane !== false,
     ...(identity ? { checkpointIdentity: true as const } : {}),
@@ -374,7 +386,7 @@ export async function executeBridgeRun(
     ...(multitaskStrategy === "reject" || multitaskStrategy === "interrupt" ? { multitaskStrategy } : {}),
     ...(runContext === undefined ? {} : { context: runContext }),
     ...(recursionLimit === undefined ? {} : { recursionLimit }),
-    ...forwarded, ...langGraphAuthUserFields(context.entry, original, options)
+    ...forwarded, ...langGraphAuthUserFields(context.entry, goesOn ? null : original, options)
   };
   // A run that asked for LangGraph's debug parts: EVERY event it stores (the pre-native workflow.started and step.started,
   // the finishing events too) carries `langgraphDebug`, so Studio's tasks/checkpoints/debug frames are LangGraph's own
@@ -550,6 +562,12 @@ export async function executeBridgeRun(
         "command.update names a channel more than once, and a channel without a reducer takes one value per step (LangGraph's InvalidUpdateError). Name it once, or declare a reducer for it.",
         400, { field: "command.update", refusal: "bridge_command_update_repeated_key" });
     }
+    // Whatever else the graph refused before it ran anything: the run stays where it was, and can be answered or continued again.
+    if (!began && !replay && !recoveringEdit && next?.done === false && next.value.kind === "error"
+      && (next.value.code === "invalid_resume_command" || next.value.code === "unsupported_resume")) {
+      throw new StudioProtocolError("invalid_run", `${boundedLine(next.value.message, context.hidden)}. Nothing ran, and the run is as it was.`, 409,
+        { refusal: "bridge_resume_refused_before_execution", code: next.value.code });
+    }
     if (next?.done && next.value !== undefined) {
       if (next.value.status === "busy") throw new StudioProtocolError("thread_busy", "The agent's thread is busy", 409,
         { refusal: "bridge_thread_busy_before_execution" });
@@ -617,7 +635,8 @@ export async function executeBridgeRun(
           state: { input: original, bridge: { entryId: context.entry.id, state: tier,
             ...(stateEdit ? { stateEdit: "native-update-only-v1" } : {}),
             sdkCheckpoint: { threadId: threadId!, checkpointNs: stateEdit && isObject(command) && typeof command.checkpoint_ns === "string" ? command.checkpoint_ns : "",
-              checkpointId: frame.checkpointId } } }
+              checkpointId: frame.checkpointId },
+            ...(frame.messages === undefined ? {} : { messages: { ...frame.messages } }) } }
         };
         mappedCheckpoints.push(mapped);
         await markable((marked) => emit("workflow.checkpointed", { checkpoint: mapped, ...(marked ? { metadata: { langgraphNative: true } } : {}) }));
@@ -652,6 +671,15 @@ export async function executeBridgeRun(
   const accepted = answer === "accepted";
   if (settleTimer !== undefined) clearTimeout(settleTimer);
   if (outcome === undefined) outcome = signal?.aborted === true ? { kind: "cancelled" } : { kind: "error", message: "The agent's process ended the run without a final frame." };
+  // A signal to the whole process group (Ctrl+C, systemd) stops the agent's process at once, while the server still gives its runs time. The
+  // run was cut off then, it did not fail: it ends when the server lets go of it, or with this process, and can go on after a restart.
+  if ((outcome.kind === "error" || outcome.kind === "cancelled") && signal !== undefined && !signal.aborted && stoppedBySignal()) {
+    await new Promise<void>((resolve) => {
+      signal.addEventListener("abort", () => resolve(), { once: true });
+      setTimeout(resolve, STOPPED_WAIT_MS).unref();
+    });
+    outcome = { kind: "cancelled" };
+  }
   // Child runs the process never closed end with the run; the saved tree is kept on the final checkpoint.
   await subgraphStatus?.close(outcome.kind === "error" ? { kind: "error", message: boundedLine(outcome.message, context.hidden, 240) } : { kind: outcome.kind });
   const subgraphSaved = subgraphStatus?.saved();

@@ -950,6 +950,11 @@ export const CONTENT_ALLOWLIST = Object.freeze([
     reason: "a model catalogue id with a leading tilde, which the gateway must send as written",
   },
   {
+    path: "packages/core/src/model-registry/models-dev-limits.ts",
+    rule: "tilde-user-home",
+    reason: "generated list of the models.dev token limits, with model ids that have a leading tilde",
+  },
+  {
     path: "packages/cli/src/connect/models-dev-snapshot.ts",
     rule: "tilde-user-home",
     reason: "generated models.dev catalog snapshot includes model ids with a leading tilde",

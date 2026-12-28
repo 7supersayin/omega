@@ -28,7 +28,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Browser, Page } from "playwright";
 import type { StudioRunView } from "@omega/studio-protocol/client";
 import { STUDIO_SELECTORS as S, waitForRunStatus } from "../src/testing/page-objects.js";
-import { AT_REST_BUDGET, density } from "./density.js";
+import { AT_REST_BUDGET, budgetToday, density, type Today } from "./density.js";
 import {
   e2eEngines, killAllDevServers, launchEngine, startDev, watchedContext, workspace, type DevServer, type EngineName, type WatchedContext
 } from "./harness.js";
@@ -42,6 +42,11 @@ const ADDED = "Settings saved from the gear.";
 const stringsOf = (value: unknown): string[] => typeof value === "string" ? [value]
   : Array.isArray(value) ? value.flatMap(stringsOf) : value !== null && typeof value === "object" ? Object.values(value).flatMap(stringsOf) : [];
 
+/** The states that show more than their budget today, and the controls that carry them over it (density.ts). */
+const TODAY: Today = {
+  "settings-plan at 1440": [16, "monitor-open", "header-help", "project-choice-create"],
+};
+
 describe.each(e2eEngines())("U4 S2-EDIT settings, edit and rerun, edit code in %s (built omega dev; scripted)", (engine: EngineName) => {
   let ws: Awaited<ReturnType<typeof workspace>>;
   let dev: DevServer;
@@ -52,7 +57,7 @@ describe.each(e2eEngines())("U4 S2-EDIT settings, edit and rerun, edit code in %
   async function withinBudget(page: Page, state: string): Promise<void> {
     const found = await density(page);
     counts[state] = found;
-    expect(found.count, `${state}: ${found.counted.join(", ")}`).toBeLessThanOrEqual(AT_REST_BUDGET);
+    expect(found.count, `${state}: ${found.counted.join(", ")}`).toBeLessThanOrEqual(budgetToday(found, `${state} at ${page.viewportSize()?.width ?? 0}`, AT_REST_BUDGET, TODAY));
   }
 
   beforeAll(async () => {
@@ -129,6 +134,10 @@ describe.each(e2eEngines())("U4 S2-EDIT settings, edit and rerun, edit code in %
     expect(await page.locator(`${card("input")} [data-testid="node-gear-open"]`).count()).toBe(0);
     await withinBudget(page, "rest");
 
+    // The list of keys comes only after Save below: however slow it is, a model without a key is not saved.
+    let letKeysCome = (): void => {};
+    const keysHeld = new Promise<void>((resolve) => { letKeysCome = resolve; });
+    await page.route("**/studio/v1/model-keys", async (route) => { await keysHeld; await route.continue(); });
     await page.locator(`${card("route")} [data-testid="node-gear-open"]`).click();
     await inLeftColumn(page, "node-settings");
     expect((await page.locator('[data-testid="node-settings-title"]').innerText()).trim()).toBe("Settings for Route");
@@ -140,6 +149,7 @@ describe.each(e2eEngines())("U4 S2-EDIT settings, edit and rerun, edit code in %
     // A model with no credential here (the fixture's omega dev has no OpenAI key) is refused in words; nothing is saved.
     await page.locator('[data-testid="settings-model"]').fill("openai:gpt-5");
     await page.locator('[data-testid="settings-save"]').click();
+    letKeysCome();
     await expect.poll(() => page.locator('[data-testid="settings-problem"]').innerText())
       .toBe("openai:gpt-5 runs on OpenAI, and no credential for it is set here. Add one first, or pick another model.");
     expect((await dev.api(`/studio/v1/entries/router/presets`)).presets).toHaveLength(0);

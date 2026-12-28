@@ -62,8 +62,7 @@ export function attachedToolAnnotations(origin: AttachedToolOrigin): ToolAnnotat
   return strictestCompositeAnnotations(base, origin.components);
 }
 
-/** Risk levels in order, for comparing them. */
-export const RISK_RANK: Readonly<Record<ToolRiskLevel, number>> = { low: 1, medium: 2, high: 3, critical: 4 };
+import { riskRank } from "./tool-risk-level.js";
 
 /**
  * The composite rule of `attachedToolAnnotations`.
@@ -91,7 +90,7 @@ function strictestCompositeAnnotations(base: ToolAnnotations, components: readon
   let risk: ToolRiskLevel = base.risk ?? "medium";
   for (const c of gated) {
     const r = c.annotations.risk;
-    if (r !== undefined && RISK_RANK[r] > RISK_RANK[risk]) risk = r;
+    if (r !== undefined && riskRank(r) > riskRank(risk)) risk = r;
   }
   const always = gated.find((c) => c.annotations.approval?.mode === "always" || (c.annotations.approval === undefined && c.annotations.destructive === true));
   const approval: ToolApprovalPolicy = always !== undefined

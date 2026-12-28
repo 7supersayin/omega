@@ -13,7 +13,7 @@ const budget = (label: string) => {
 test("maxRunUsd with a priceTable: every call is reserved and capped, and the run is priced", async () => {
   const roomy = await outcome(budget("maxRunUsd: 0.05, priceTable"));
   assert.equal(roomy.answered, true);
-  assert.deepEqual(roomy.outputCaps, [1024, 1024], "reserveOutputTokens (1024) is sent as the output cap");
+  assert.deepEqual(roomy.outputCaps, [1180, 1180], "1,024 and what a sixteenth of the budget pays for is sent as the output cap");
   assert.equal(roomy.costUsd, 0.0009);
 
   const tight = await outcome(budget("maxRunUsd: 0.01, priceTable"));
@@ -23,14 +23,14 @@ test("maxRunUsd with a priceTable: every call is reserved and capped, and the ru
   assert.equal(tooSmall.calls, 1);
   assert.equal(tooSmall.refused?.dimension, "usd");
   assert.equal(tooSmall.refused?.limit, 0.004);
-  assert.match(tooSmall.refused?.message ?? "", /No output token fits the remaining USD budget/);
+  assert.match(tooSmall.refused?.message ?? "", /^Cost limit reached \(\$0\.00045 of \$0\.004 used\)\. The next call to /);
 });
 
 test("built-in pricing covers openai:gpt-6-luna; an empty priceTable refuses USD caps, while a token-only cap runs", async () => {
   const builtIn = await outcome(budget("maxRunUsd: 0.05"));
   assert.equal(builtIn.answered, true);
   assert.equal(builtIn.calls, 2);
-  assert.deepEqual(builtIn.outputCaps, [1024, 1024]);
+  assert.deepEqual(builtIn.outputCaps, [7274, 7274], "a sixteenth of the budget pays for more tokens of a cheaper model");
   assert.equal(builtIn.costUsd?.toFixed(6), "0.000020");
 
   const unpriced = await outcome({ maxRunUsd: 0.05, priceTable: {} });
@@ -41,7 +41,7 @@ test("built-in pricing covers openai:gpt-6-luna; an empty priceTable refuses USD
   const tokensOnly = await outcome(budget("maxRunTokens: 5000"));
   assert.equal(tokensOnly.answered, true, "a token-only cap does not require a USD price table");
   assert.equal(tokensOnly.calls, 2);
-  assert.deepEqual(tokensOnly.outputCaps, [1024, 1024]);
+  assert.deepEqual(tokensOnly.outputCaps, [1336, 1336], "1,024 and a sixteenth of 5,000");
 });
 
 test("maxRunTokens counts input plus the reserved output before each call", async () => {

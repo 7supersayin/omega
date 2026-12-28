@@ -405,7 +405,7 @@ describe("a script asks again for an answer that broke off part-way", { timeout:
           for (const replies of [
             [503, cut, 500],
             [cut, 503],
-            ["end after headers", ...(cut === "stall after text" ? [cut] : [cut, cut]), 429],
+            ["end after headers", ...(cut === "stall after text" ? [cut] : [cut, cut]), 500],
           ] as const) {
             const chat = world(vendor, replies);
             expect((await ask(chat, [])).code).toBe(1);
@@ -733,7 +733,7 @@ describe("--max-retries is the most one request is sent again", { timeout: 60_00
   for (const vendor of VENDOR_NAMES)
     for (const [surface, ask] of Object.entries(LINE_SURFACES))
       it(`${vendor}, ${surface}: waits the whole 0.5, 1 and 2 seconds, so that a short outage passes`, async () => {
-        for (const status of [500, 503, 429, "reset"] as const) {
+        for (const status of [500, 503, "reset"] as const) {
           const chat = world(vendor, [status]);
           await ask(chat, []);
           expect(chat.waits.map(Math.round), String(status)).toEqual([500, 1_000, 2_000]);
@@ -776,14 +776,29 @@ describe("--max-retries is the most one request is sent again", { timeout: 60_00
           expect((await ask(late, [])).out).toContain(WHOLE);
           expect(late.sent()).toBe(16);
         });
-  it("OMEGA_MODEL_RETRY=off: an empty answer is sent again 3 times and no more, as in 1.9.0", async () => {
-    for (const ask of Object.values(LINE_SURFACES)) {
-      const chat = world("openrouter", ["end after headers"]);
-      chat.env.OMEGA_MODEL_RETRY = "off";
-      await ask(chat, []);
-      expect(chat.sent()).toBe(4);
-    }
-  });
+  for (const vendor of VENDOR_NAMES)
+    it(`${vendor}: OMEGA_MODEL_RETRY=off sends a request once, whatever went wrong and whatever number was given`, async () => {
+      const surfaces = {
+        ...LINE_SURFACES,
+        "full screen": (chat: ReturnType<typeof world>, args: readonly string[]) =>
+          chat.fullScreen(args),
+      };
+      for (const [surface, ask] of Object.entries(surfaces))
+        for (const [reply, args] of [
+          [429, []],
+          [503, ["--max-retries", "3", "--retry-window", "30"]],
+          ["reset", []],
+          ["end after headers", []],
+          ["drop after headers", []],
+        ] as const) {
+          const chat = world(vendor, [reply]);
+          chat.env.OMEGA_MODEL_RETRY = "off";
+          const { out } = await ask(chat, args);
+          expect(chat.sent(), `${surface}, ${reply}`).toBe(1);
+          if (surface === "full screen" && reply === 429)
+            expect(out).toContain("Fix: wait a minute, then /retry, or switch models with /model.");
+        }
+    });
   // The numbers in brackets are what 1.9.0 sent, measured with its built CLI.
   for (const vendor of ["openrouter", "anthropic"] as const)
     it(`${vendor}: without a number, an empty answer uses up none of the tries for other failures`, async () => {
@@ -795,8 +810,8 @@ describe("--max-retries is the most one request is sent again", { timeout: 60_00
         [16, [503, 503, 503, no]], // (7)
         [8, [no, no, no, no, half]], // (7)
         [9, [no, no, no, no, no, 503]], // (8)
-        [12, [...Array<Reply>(8).fill(no), 429]], // (10)
-        [4, [503, 429, 500]], // (4)
+        [12, [...Array<Reply>(8).fill(no), 500]], // (10)
+        [5, [503, 429, 500]], // (4): a rate limit is none of the tries
       ] as const) {
         const chat = world(vendor, replies);
         expect((await LINE_SURFACES["--json"](chat, [])).code).toBe(1);
@@ -1103,7 +1118,7 @@ describe("an answer cut after some text", { timeout: 60_000 }, () => {
       expect(oneShot.code).toBe(1);
       // Stdout ends as 1.9.0 ended it: a script may look for this text.
       expect(oneShot.out).toMatch(
-        /\n {2}✗ The message failed: .+\n {2}Fix: .+, then run this command again\.\n {2}The message is saved in session (\S+)\. After the fix, `omega chat --session \1 .+` reopens it\.\n/u,
+        /\n {2}✗ The message failed: .+\n {2}Fix: .+, then run this command again\.\n {2}The message is saved in session (\S+)\. After the fix, `omega chat --session \1 .+` reopens it\.(?: Keep .+ set as now\.)?\n/u,
       );
       expect(oneShot.out).not.toContain("The connection dropped");
       expect(oneShot.err).toContain("The connection dropped before the answer was complete.");
@@ -1139,7 +1154,7 @@ describe("the wait a provider asks for", { timeout: 60_000 }, () => {
     message: "Too many requests",
     ...(wait === undefined ? {} : { wait }),
   });
-  const FIX = "The provider asks to wait 1 hour. Wait that long, then run this command again.";
+  const FIX = "account is used up for 1 hour. Wait that long, or use another provider with --backend, then run this command again.";
   const OLD = "Wait a minute, then run this command again.";
   it("a script: stdout keeps its text, and stderr names the time", async () => {
     const { code, out, err } = await world("openrouter", [refused("3600")]).line([]);
@@ -1149,7 +1164,9 @@ describe("the wait a provider asks for", { timeout: 60_000 }, () => {
     expect(err).toContain(FIX);
     const plain = await world("openrouter", [refused()]).line(["--max-retries", "0"]);
     const noId = (text: string) => text.replace(/chat-[0-9a-f-]{36}/gu, "chat");
-    expect(noId(out)).toBe(noId(plain.out));
+    // The command that opens the chat again repeats the option of the start.
+    expect(plain.out).toContain(" --max-retries 0");
+    expect(noId(out)).toBe(noId(plain.out).replaceAll(" --max-retries 0", ""));
     expect(plain.err).not.toContain("asks to wait");
   });
 
@@ -1160,7 +1177,7 @@ describe("the wait a provider asks for", { timeout: 60_000 }, () => {
       return (JSON.parse(row) as { recovery: Record<string, unknown> }).recovery;
     };
     const [named, none] = [await recovery("3600"), await recovery()];
-    expect(named.fix).toContain(FIX);
+    expect(named.fix).toContain("The provider asks to wait 1 hour. Wait that long, then run this command again.");
     expect(none.fix).toContain(OLD);
     expect(Object.keys(named)).toEqual(Object.keys(none));
   });
@@ -1170,14 +1187,14 @@ describe("the wait a provider asks for", { timeout: 60_000 }, () => {
     const script = await world("openrouter", replies).line([]);
     expect(script.out).toMatch(/retrying 1\/\d+…\n/u);
     expect(script.out).not.toContain("waiting");
-    expect(script.err).toContain("omega chat: waiting 20 s, as the provider asked.\n");
+    expect(script.err).toContain("omega chat: The provider asks for a pause; trying again in 20 s.\n");
     const terminal = await world("openrouter", replies).line([], ["one\n"], true, true);
-    expect(terminal.out).toMatch(/retrying 1\/\d+, waiting 20 s…/u);
+    expect(terminal.out).toContain("The provider asks for a pause; trying again in 20 s.");
     const unnamed = await world("openrouter", [refused(), "whole"]).line([]);
-    expect(unnamed.err).not.toContain("waiting");
+    expect(unnamed.err).toContain("omega chat: The provider asks for a pause; trying again in 1 s.\n");
     // The own step is longer than what the provider asked for.
     const short = await world("openrouter", [refused("0.1"), "whole"]).line([]);
-    expect(short.err).toContain("omega chat: waiting 1 s.\n");
+    expect(short.err).toContain("omega chat: The provider asks for a pause; trying again in 1 s.\n");
   });
 
   it("a time from the reset of a limit is a guess: it is waited for and not told", async () => {
@@ -1239,4 +1256,25 @@ describe("full screen: a vendor that answered 429 or a server error and then bre
       expect(times(out, WHOLE)).toBe(1);
     }
   });
+});
+// A second answer is paid for again, so there is one at most once text was shown. A refused request costs nothing.
+describe("full screen: one new answer in all for one that was cut or went silent", {
+  timeout: 60_000,
+}, () => {
+  for (const [replies, sent, answered] of [
+    [["stall after text", "drop after text", "whole"], 2, false],
+    [["drop after text", "stall after text", "whole"], 2, false],
+    [["drop after text", "stall after headers", "whole"], 3, true],
+    [["stall after text", 503, "whole"], 3, true],
+    [["drop after text", 503, "whole"], 3, true],
+    [["stall after headers", "drop after text", "whole"], 3, true],
+  ] as const)
+    for (const vendor of VENDOR_NAMES)
+      it(`${vendor}: ${replies.join(", then ")} is sent ${sent} times`, async () => {
+        vi.stubEnv("OMEGA_ANTHROPIC_SERVER_TOOLS", "off");
+        const chat = world(vendor, replies);
+        const { out } = await chat.fullScreen([]);
+        expect(chat.sent()).toBe(sent);
+        expect(out.includes(WHOLE)).toBe(answered);
+      });
 });

@@ -276,7 +276,7 @@ export function oneKeyGatewayEvidenceOf(value: unknown): OneKeyGatewayEvidence |
  * Match the dispatch classifier's bounded cause/aggregate walk; public lookalike fields do not count.
  */
 export function isOneKeyReplayForbidden(error: unknown, purpose?: "context-refit"): boolean {
-  // Only runtime's context-refit/correction path opts in; every automatic consumer omits purpose.
+  // Only the paths that send a smaller request opt in (runtime's context refit/correction, a spend ledger's shorter answer).
   return gatewayReplayObservers.getStore()?.terminal(purpose) !== undefined || hasOneKeyReplayForbiddenEvidence(error, purpose);
 }
 

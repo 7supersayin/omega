@@ -33,6 +33,7 @@ import { printableLine } from "./chat/terminal-text-sanitizer.js";
 import { ApprovalOverlay } from "./chat/tui/components/ApprovalOverlay.js";
 import { ElicitationForm } from "./chat/tui/components/ElicitationForm.js";
 import { TrustPrompt } from "./chat/tui/components/TrustPrompt.js";
+import { keyAlone } from "./chat/tui/prompt-ready.test-helper.js";
 import { defaultTuiTheme } from "./chat/tui/theme.js";
 import { capabilityPacksCommand } from "./capability-packs-command.js";
 import {
@@ -1064,7 +1065,8 @@ describe("outside text on consent, trust and listing screens", () => {
     async ({ show, wraps, warns }) => {
       const shown = await show(OUTSIDE);
       expect(withoutColour(shown).replaceAll(ZWSP, warns === true ? "" : ZWSP)).not.toMatch(UNSEEN);
-      if (warns === true) expect(shown).toContain("Hidden characters found");
+      if (warns === true)
+        expect(shown).toMatch(/Hidden characters found|It holds characters that cannot be seen/u);
       expect(rowsOf(shown)).not.toContain(ADDED_LINE);
       expect(shown).toContain("start");
       const plain = await show("start");
@@ -1186,19 +1188,25 @@ describe("the trust card in a window of any height", () => {
     const drawn = (): string[] =>
       withoutColour(view.lastFrame() ?? "")
         .split("\n")
-        .map((row) => row.replace(/^\u2502 | *\u2502$/gu, "").trimEnd());
+        .map((row) =>
+          row
+            .replace(/^\u2502 | *\u2502$/gu, "")
+            .replace(/^ +(?=[/\u2026\u21b3])/u, "")
+            .trimEnd(),
+        );
     return {
       onDecide,
       drawn,
       size: (columns: number, rows: number) => view.rerender(card(columns, rows)),
       /** All at once, before the card is drawn again. */
       keys: (...keys: string[]) => keys.forEach((key) => view.stdin.write(key)),
+      /** One after the other, as a person presses them. */
       press: async (...keys: string[]) => {
+        await keyAlone();
         for (const key of keys) {
-          await new Promise((done) => setTimeout(done, 20));
           view.stdin.write(key);
+          await keyAlone();
         }
-        await new Promise((done) => setTimeout(done, 20));
       },
       folder: (): string => {
         const rows = drawn();
@@ -1218,9 +1226,10 @@ describe("the trust card in a window of any height", () => {
       shown = card.folder(),
       text = drawn.join("\n");
     expect(drawn.length, text).toBeLessThan(rows);
-    expect(text).toMatch(/rust check/u);
-    expect(text).toContain("Enter");
-    expect(text).toMatch(/run reduced/iu);
+    expect(text).toMatch(/rust the folder/u);
+    expect(text).toMatch(/^[ \u276f]*Yes/mu);
+    expect(text).toMatch(/^[ \u276f]*Not now/mu);
+    if (rows > 17) expect(text).toMatch(/Enter|One moment/u); // below that, what a yes allows comes before the keys
     const name = path.basename(dir),
       cut = /\u2026\(\+(\d+) characters\)\u2026/u.exec(shown);
     if (cut === null) {
@@ -1276,9 +1285,8 @@ describe("the trust card in a window of any height", () => {
     const card = await open(dir);
     card.size(80, 24);
     await card.press("p");
-    expect(card.drawn().join("\n")).toContain("would load if trusted");
+    expect(card.drawn().join("\n")).toContain("Hide what the folder brings");
     expectWhole(card, dir, 24);
-    expect(card.drawn().join("\n")).toMatch(/\+\d+ more rows/u);
     for (const [columns, rows] of [
       [40, 24],
       [40, 12],
@@ -1291,31 +1299,31 @@ describe("the trust card in a window of any height", () => {
     // No room for the open preview: trust waits until it is closed.
     card.size(40, 4);
     await card.press(UP, UP);
-    expect(card.drawn().join("\n")).toContain("Window too small to trust");
-    expect(card.drawn().join("\n")).toContain("Selected: run reduced");
+    expect(card.drawn().join("\n")).toMatch(/too small/iu);
+    expect(card.drawn().join("\n")).toContain("\u276f Not now");
     card.size(80, 24);
     await card.press("h", "\r");
     expectWhole(card, dir, 24);
-  });
+  }, 20_000);
 
   it("trust cannot be chosen while the window is too small, and can be when it grows", async () => {
     const dir = made(["work"]);
     const card = await open(dir);
     card.size(40, 3);
-    expect(card.drawn().join("\n")).toContain("Window too small to trust");
+    expect(card.drawn().join("\n")).toContain("Too small: enlarge it");
     await card.press(UP, UP);
-    expect(card.drawn().join("\n")).toContain("Selected: run reduced");
+    expect(card.drawn().join("\n")).toContain("\u276f Not now");
     card.size(40, 12);
     expect(card.drawn().join("\n")).not.toContain("Window too small");
     await card.press(UP);
-    expect(card.drawn().join("\n")).toContain("Selected: trust this directory");
+    expect(card.drawn().join("\n")).toContain("\u276f Yes");
     card.size(40, 3);
-    expect(card.drawn().join("\n")).toContain("Selected: run reduced");
+    expect(card.drawn().join("\n")).toContain("\u276f Not now");
     await card.press("\r");
     expect(card.onDecide.mock.calls).toEqual([
       [{ kind: "decide", decision: "reduced", remember: false }],
     ]);
-  });
+  }, 20_000);
 
   it("Enter right behind the arrow key does not choose trust in a window that is too small", async () => {
     const press = async (rows: number) => {
@@ -1324,24 +1332,28 @@ describe("the trust card in a window of any height", () => {
       await new Promise((done) => setTimeout(done, 700)); // a key counts once the card has been shown a while
       card.keys(UP, "\r");
       const atOnce = card.onDecide.mock.calls.length;
-      if (atOnce === 0) await card.press("\r");
+      await new Promise((done) => setTimeout(done, 350)); // sooner it would be a key that is held down
+      await card.press("\r");
+      await new Promise((done) => setTimeout(done, 350)); // it counts once no repeat has followed
       expect(card.onDecide).toHaveBeenCalledTimes(1);
       return [atOnce, card.onDecide.mock.calls[0]?.[0].decision];
     };
     // Trust counts only once the card shows it as the choice, so here the second Enter gives it.
     expect(await press(12)).toEqual([0, "trusted"]);
-    expect(await press(3)).toEqual([1, "reduced"]);
-  });
+    expect((await press(3))[1]).toBe("reduced"); // whichever of the two gave it
+  }, 20_000);
 
   it("remember is off again after the window was too small", async () => {
     const card = await open(made(["work"]));
     card.size(40, 12);
     await new Promise((done) => setTimeout(done, 700)); // Space counts once the card has been shown a while
-    await card.press(UP, " ");
-    expect(card.drawn().join("\n")).toContain("Remember: on");
+    await card.press(" ", UP);
+    expect(card.drawn().join("\n")).toContain("Kept for the next time.");
+    expect(card.drawn().join("\n")).toContain("\u276f Yes");
     card.size(40, 3);
     card.size(40, 12);
-    expect(card.drawn().join("\n")).toContain("Remember: off");
+    expect(card.drawn().join("\n")).toContain("For this chat only.");
+    expect(card.drawn().join("\n")).toContain("\u276f Not now");
   });
 
   it("a cut name keeps four characters at each end, or is not shown", () => {

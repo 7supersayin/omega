@@ -82,7 +82,7 @@ export interface ChatSlashCommand<Ctx> {
    * Tab-completer. Used when an alias is useful for compatibility but should not be pushed as a default
    * first-run action.
    */
-  readonly hiddenCompletionAliases?: readonly string[];
+  readonly hiddenCompletionAliases?: readonly string[]; /** `match` reads the disk. */ readonly matchesFromDisk?: boolean;
 }
 
 /** A palette entry: the name + summary a `/help` renderer or Tab-completer needs. */
@@ -249,7 +249,7 @@ export function discoverExtensionCommands(
 ): { readonly accepted: readonly ExtensionCommandSpec[]; readonly notes: ExtensionLoadNote[] } {
   const dir = path.join(workspaceRoot, ".omega", "slash-commands");
   const readDir = io.readDir ?? ((d: string) => readdirSync(d));
-  const readFile = io.readFile ?? readTextFileSync;
+  const readFile = io.readFile ?? readPlainTextSync;
   let files: string[] = [];
   try {
     files = readDir(dir).filter((name) => name.toLowerCase().endsWith(".json")).sort();
@@ -390,16 +390,16 @@ export class ChatSlashRegistry<Ctx> {
     return dynamic === undefined ? undefined : { command: dynamic.command };
   }
 
-  /** {@link resolve} without the dynamic sources: those read their files anew each time, too slow for every key press. */
-  resolveRegistered(line: string): ChatSlashMatch<Ctx> | undefined {
+  /** {@link resolve} without the dynamic sources, which read their files anew each time. `inMemory`: nor with a command that reads the disk to know its lines. */
+  resolveRegistered(line: string, inMemory = false): ChatSlashMatch<Ctx> | undefined {
     const token = slashToken(line);
     const builtin = this.claimed.has(token) ? undefined : builtinSlashLine(line);
     if (builtin !== undefined) {
       const command = this.commands.find((candidate) => candidate.source !== "extension" && commandMatches(candidate, builtin));
       return command === undefined ? undefined : { command, line: builtin };
     }
-    const own = SLASH_NAMES_AFTER_1_9_0.has(token) ? this.ownSource().find((candidate) => commandMatches(candidate, line)) : undefined;
-    const command = own ?? this.commands.find((candidate) => commandMatches(candidate, line));
+    const own = !inMemory && SLASH_NAMES_AFTER_1_9_0.has(token) ? this.ownSource().find((candidate) => commandMatches(candidate, line)) : undefined;
+    const command = own ?? this.commands.find((candidate) => !(inMemory && candidate.matchesFromDisk === true) && commandMatches(candidate, line));
     return command === undefined ? undefined : { command };
   }
 
@@ -488,5 +488,5 @@ function withRegistryMetadata<Ctx>(command: ChatSlashCommand<Ctx>): ChatSlashCom
 import { maskCaughtErrorText, maskEchoedSpan, maskEchoedValue } from "./environment-variable-name.js";
 
 // Imported last (hoisted) so the lines above keep their numbers.
-import { parseJsonText, readTextFileSync } from "./json-file.js";
+import { parseJsonText } from "./json-file.js"; import { readPlainTextSync } from "./plain-file.js";
 import { BUILTIN_SLASH_PREFIX, builtinSlashLine, SLASH_NAMES_AFTER_1_9_0 } from "./chat/tui/slash-newer-commands.js";

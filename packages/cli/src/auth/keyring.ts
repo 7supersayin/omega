@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { mayClose } from "../chat/omega-dir.js";
 import {
   DEFAULT_GATEWAY_URL,
   resolveGatewayAuthPath,
@@ -304,9 +305,9 @@ export function loadAuthKeyring(env: NodeJS.ProcessEnv = process.env): MultiProv
 function writeKeyringAtomic(keyring: MultiProviderKeyring, env: NodeJS.ProcessEnv = process.env): string {
   const filePath = resolveGatewayAuthPath(env);
   const dir = path.dirname(filePath);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const made = mkdirSync(dir, { recursive: true, mode: 0o700 });
   try {
-    chmodSync(dir, 0o700);
+    if (mayClose(dir, made)) chmodSync(dir, 0o700);
   } catch {
     // non-POSIX fallback
   }

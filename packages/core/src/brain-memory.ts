@@ -54,7 +54,7 @@
  *   - A /vN protocol constant so callers can detect schema evolution.
  */
 
-import { createId, nowIso } from "./id.js";
+import { createId, nowIso } from "./id.js"; import { notYetSaid } from "./turn-recall-query.js";
 import {
   OMEGA_MEMORY_BACKEND_PROTOCOL,
   type MemoryBackendHit,
@@ -268,6 +268,11 @@ interface BrainEntry {
   strength: number;
   /** Hebbian association edges: itemId -> co-occurrence/ co-retrieval weight. */
   readonly assoc: Map<string, number>;
+  /**
+   * How well the entry fits the question it was last asked with. A run asks with the same question at every step, an entry's
+   * content and tags never change, and the similarity port is deterministic: only a new entry or a new question is compared.
+   */
+  fits?: { readonly query: string; readonly relevance: number };
 }
 
 // ---------------------------------------------------------------------------
@@ -541,14 +546,7 @@ export class BrainMemoryBackend implements OmegaMemoryBackend {
     if (k <= 0 || this.entries.size === 0) {
       return [];
     }
-    const nowMs = this.clock();
-    const scored = this.scoreAll(query, nowMs);
-
-    scored.sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0; // deterministic tiebreak
-    });
-    const hits = scored.slice(0, k);
+    const hits = this.best(query, Math.trunc(k), this.clock());
 
     // Hebbian write-back: co-retrieved items strengthen their mutual association
     // (the testing effect at the edge level). This is a use-as-write so future
@@ -561,7 +559,29 @@ export class BrainMemoryBackend implements OmegaMemoryBackend {
     return hits;
   }
 
-  private scoreAll(query: string, nowMs: number): MemoryBackendHit[] {
+  /** The `most` entries with the highest score, best first; the smaller id first when two are equal. */
+  private best(query: string, most: number, nowMs: number): MemoryBackendHit[] {
+    if (!(most > 0)) return [];
+    const sources = this.sourcesOf(query);
+    const kept: { readonly entry: BrainEntry; readonly parts: ScoreParts }[] = [];
+    // The newest first: they score highest as a rule, so that the many older ones are left at one comparison.
+    const entries = [...this.entries.values()];
+    for (let at = entries.length - 1; at >= 0; at -= 1) {
+      const entry = entries[at]!;
+      const parts = this.scoreOf(entry, query, sources, nowMs);
+      if (parts.score <= this.tau) continue; // THRESHOLD-GATE at tau.
+      let place = kept.length;
+      while (place > 0 && isBefore(entry, parts.score, kept[place - 1]!)) place -= 1;
+      if (place >= most) continue;
+      // What a request has already takes no place among the best.
+      if (notYetSaid([{ content: entry.record.content, ...(entry.record.metadata !== undefined ? { metadata: entry.record.metadata } : {}) }]).length === 0) continue;
+      kept.splice(place, 0, { entry, parts });
+      if (kept.length > most) kept.pop();
+    }
+    return kept.map(({ entry, parts }) => this.hitOf(entry, parts));
+  }
+
+  private sourcesOf(query: string): ReadonlyMap<string, number> {
     const queryTags = new Set(tokenize(query));
     // Spreading-activation sources: items whose sparse address (tags) overlaps the
     // query terms. These are the "active context elements" that pump activation
@@ -578,44 +598,44 @@ export class BrainMemoryBackend implements OmegaMemoryBackend {
       }
     }
 
-    const out: MemoryBackendHit[] = [];
-    for (const entry of this.entries.values()) {
-      const baseLevel = this.baseLevel(entry, nowMs);
-      const spreading = this.spreading(entry, sources);
-      const relevance = this.similarity.similarity(query, entry.record.content + " " + [...entry.tags].join(" "));
-      const importance = entry.record.importance;
+    return sources;
+  }
 
-      const composite =
-        this.weights.wBase * baseLevel +
-        this.weights.wSpread * spreading +
-        this.weights.wRel * relevance +
-        this.weights.wImp * importance;
-
-      // Strength gates the activation (Ebbinghaus / stigmergic evaporation): a
-      // faded trace contributes less even if it once matched.
-      const score = composite * entry.strength;
-      if (score <= this.tau) {
-        continue; // THRESHOLD-GATE at tau.
-      }
-
-      const breakdown: MemoryScoreBreakdown = {
-        baseLevel: round6(this.weights.wBase * baseLevel),
-        spreading: round6(this.weights.wSpread * spreading),
-        partialMatch: round6(this.weights.wRel * relevance),
-        importance: round6(this.weights.wImp * importance),
-        strength: round6(entry.strength)
-      };
-      out.push({
-        id: entry.record.id,
-        content: entry.record.content,
-        tags: entry.record.tags,
-        importance: entry.record.importance,
-        score,
-        breakdown,
-        ...(entry.record.metadata !== undefined ? { metadata: entry.record.metadata } : {})
-      });
+  private scoreOf(entry: BrainEntry, query: string, sources: ReadonlyMap<string, number>, nowMs: number): ScoreParts {
+    const baseLevel = this.baseLevel(entry, nowMs);
+    const spreading = this.spreading(entry, sources);
+    if (entry.fits?.query !== query) {
+      entry.fits = { query, relevance: this.similarity.similarity(query, entry.record.content + " " + [...entry.tags].join(" ")) };
     }
-    return out;
+    const relevance = entry.fits.relevance;
+    const composite =
+      this.weights.wBase * baseLevel +
+      this.weights.wSpread * spreading +
+      this.weights.wRel * relevance +
+      this.weights.wImp * entry.record.importance;
+    // Strength gates the activation (Ebbinghaus / stigmergic evaporation): a
+    // faded trace contributes less even if it once matched.
+    return { baseLevel, spreading, relevance, score: composite * entry.strength };
+  }
+
+  /** A hit as it is handed out. Only the ones that are returned are written out in full. */
+  private hitOf(entry: BrainEntry, { baseLevel, spreading, relevance, score }: ScoreParts): MemoryBackendHit {
+    const breakdown: MemoryScoreBreakdown = {
+      baseLevel: round6(this.weights.wBase * baseLevel),
+      spreading: round6(this.weights.wSpread * spreading),
+      partialMatch: round6(this.weights.wRel * relevance),
+      importance: round6(this.weights.wImp * entry.record.importance),
+      strength: round6(entry.strength)
+    };
+    return {
+      id: entry.record.id,
+      content: entry.record.content,
+      tags: entry.record.tags,
+      importance: entry.record.importance,
+      score,
+      breakdown,
+      ...(entry.record.metadata !== undefined ? { metadata: entry.record.metadata } : {})
+    };
   }
 
   /**
@@ -1056,6 +1076,18 @@ export class BrainMemoryBackend implements OmegaMemoryBackend {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+interface ScoreParts {
+  readonly baseLevel: number;
+  readonly spreading: number;
+  readonly relevance: number;
+  readonly score: number;
+}
+
+/** Whether `entry` with `score` stands before `other`: the higher score, then the smaller id. */
+function isBefore(entry: BrainEntry, score: number, other: { readonly entry: BrainEntry; readonly parts: ScoreParts }): boolean {
+  return score !== other.parts.score ? score > other.parts.score : entry.record.id < other.entry.record.id;
+}
 
 function round6(n: number): number {
   return Number(n.toFixed(6));

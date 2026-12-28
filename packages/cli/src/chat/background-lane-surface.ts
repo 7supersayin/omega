@@ -2,6 +2,7 @@ import { slashToken, type ChatSlashCommand } from "../chat-slash-registry.js";
 import { ownField } from "../own-fields.js";
 import {
   BACKGROUND_LANE_PROTOCOL,
+  bestOfAttempts,
   findBackgroundTask,
   formatBackgroundArtifact,
   formatBackgroundMergeUnavailable,
@@ -32,6 +33,7 @@ import { writePlainOut as writeOut } from "./utils.js";
 import { buildWorkflowCockpitSummary } from "./workflow-cockpit-summary.js";
 import type { ChatWorkflowTurnReceipt } from "./workflow-turn-receipt.js";
 import { listChatTaskSources, type ChatTaskSource } from "./task-source.js";
+import type { CommandOfTasks } from "./tui/work-beside.js";
 
 const COMMAND_ERROR_PROTOCOL = "omega-chat-command-error/v0";
 
@@ -54,8 +56,13 @@ export interface BackgroundLaneSlashCommandsInput {
   readonly io: ChatCommandIo;
   readonly json: boolean;
   readonly getBackgroundTasks: () => readonly ChatBackgroundTask[];
+  /** Commands that run beside the chat, or ended there. */
+  readonly commandsBeside?: () => readonly CommandOfTasks[];
   readonly waitForRunningBackgroundTasks: (maxMs: number) => Promise<void>;
-  readonly startBackgroundTask: (args: string, json: boolean) => Promise<void>;
+  /** What became of checkouts that earlier chats left behind (`ChatBackgroundRuntime.housekeepingNotes`). */
+  readonly housekeepingNotes?: () => readonly string[];
+  /** `signal`: the stop of the typed command, which cancels a task that is still starting. */
+  readonly startBackgroundTask: (args: string, json: boolean, signal?: AbortSignal) => Promise<void>;
   // GATE-CT-003 — both RETURN their receipt; this surface writes it to the io the command was
   // dispatched with, which is the only io that reaches the operator on every surface.
   readonly resumeBackgroundTask: (id: string, json: boolean) => Promise<string>;
@@ -120,13 +127,13 @@ export function createBackgroundLaneSlashCommands<Ctx extends BackgroundLaneSlas
           );
           return;
         }
-        await input.startBackgroundTask(parsed.rest, parsed.json);
+        await input.startBackgroundTask(parsed.rest, parsed.json, input.getSignal?.());
       },
     },
     {
       name: "/tasks",
       aliases: ["/bashes"],
-      summary: "list background lanes and their latest results",
+      summary: "list what runs beside the chat, and background lanes with their latest results",
       acceptsArgs: true,
       source: "builtin",
       run: async (line) => {
@@ -146,12 +153,13 @@ export function createBackgroundLaneSlashCommands<Ctx extends BackgroundLaneSlas
         writeOut(
           input.io,
           formatBackgroundTasks(input.getBackgroundTasks(), parsed.json, {
+            ...(input.commandsBeside !== undefined ? { commands: input.commandsBeside() } : {}),
             ...(input.getLastWorkflowReceipt !== undefined
               ? { workflow: buildWorkflowCockpitSummary(input.getLastWorkflowReceipt()) }
               : {}),
             ...(sourced.tasks.length > 0 ? { externalTasks: sourced.tasks } : {}),
             ...(sourced.errors.length > 0 ? { taskSourceErrors: sourced.errors } : {}),
-          }),
+          }) + (parsed.json ? "" : (input.housekeepingNotes?.() ?? []).join("")),
         );
       },
     },
@@ -235,9 +243,10 @@ export function createBackgroundLaneSlashCommands<Ctx extends BackgroundLaneSlas
           return;
         }
         await input.waitForRunningBackgroundTasks(1000);
-        const task = findBackgroundTask(input.getBackgroundTasks(), parsed.id);
+        const tasks = input.getBackgroundTasks();
+        const task = findBackgroundTask(tasks, parsed.id);
         if (parsed.action === undefined) {
-          writeOut(input.io, formatBackgroundArtifact(task, parsed.json));
+          writeOut(input.io, formatBackgroundArtifact(task, parsed.json, bestOfAttempts(task, tasks)));
           return;
         }
         if (task === undefined) {
@@ -479,7 +488,7 @@ const CONTINUE_REFUSAL_COPY: Readonly<Record<string, string>> = {
   not_found: "no background task has that id",
   missing_message: "the follow-up message is empty",
   unknown_agent: "the lane's agent is no longer on the roster",
-  worktree_released: "the lane's worktree was released, so it cannot continue in the same checkout",
+  worktree_released: "the lane's worktree was released, so it cannot continue in the same checkout", ran_on_own_model: "it ran on a model of your own computer or server, or with an earlier version that did not write down where, and this chat's model may not read it; /continue-task sends it there", open_elsewhere: "it is at work in another open window of this chat",
   task_tree_lane: "task-tree lanes keep their governed retry rules",
   workflow_lane: "workflow lanes are driven by /workflow-approve",
   script_lane: "script lanes answer a journaled step and cannot accept follow-ups",
@@ -527,7 +536,7 @@ export function formatBackgroundContinueReceipt(
     const why = CONTINUE_REFUSAL_COPY[result.reason] ?? result.reason;
     return [
       "",
-      `  Not continued: ${result.id} \u2014 ${why} (${result.reason}${status !== undefined ? `, status ${status}` : ""}).`,
+      `  Not continued: ${result.id} \u2014 ${why}${result.reason === "open_elsewhere" ? "" : ` (${result.reason}${status !== undefined ? `, status ${status}` : ""})`}.`,
       `  Next: ${continueRefusalNext(result)}`,
       "",
     ].join("\n");

@@ -6,11 +6,15 @@
 import type { IncomingMessage } from "node:http";
 import { normalizeWorkflowApprovalReason, workflowRunApprovalPath, workflowRunApprovalRequests, type AgentWorkflow, type JsonObject } from "@omega/core";
 import { isStudioRunControlBody, parseStudioContinueRequest, parseStudioResumeRequest, StudioProtocolError, type RunControlRecord, type RunControlResult, type StudioResumeRequest } from "@omega/studio-protocol";
+import { runRow } from "../runs/run-row.js";
 import { controlAnswer, controlRefusal, keepRunControl, liftPendingPause, parsedControlBody, pauseStudioRun, readRunControlBody, runScopeRecord, studioRunControlActorOf } from "../runs/run-control.js";
 import { busyRunsOf } from "../runs/multitask.js";
 import { parseJsonBody, readBody } from "../http/body.js";
-import { keepReplicaIncarnation, resumeApprovalChecks, startStudioExecution, type StudioExecution, type StudioExecutionContext, type StudioExecutionRequest } from "../run-execution.js";
-import { assertNativeHeadForContinue, assertNativeHeadForResume, continueAnswerAsResume, sameStudioContinuationWorkflow } from "../runs/continue.js";
+import { forkUnderNewGraph, keepReplicaIncarnation, resumeApprovalChecks, startStudioExecution, type StudioExecution, type StudioExecutionContext, type StudioExecutionRequest } from "../run-execution.js";
+import { assertNativeHeadForContinue, assertNativeHeadForResume, assertResumeAnswers, continueAnswerAsResume, questionStillOpen, sameStudioContinuationWorkflow } from "../runs/continue.js";
+import { rememberCut } from "../runs/cut-off-answer.js";
+import { refuseLostEdit, refuseOlderRun } from "../runs/newest-run.js";
+import { refuseRepeatedMessage } from "../runs/answer-messages.js";
 import { clientGone, joinStudioRun } from "../threads/run-join.js";
 import { prefersAsync, waitingRequest } from "../threads/run-start.js";
 import { assertRunPresetCurrent } from "../presets/incarnation.js";
@@ -63,14 +67,14 @@ export async function contextForRun(state: StudioServerState, runId: string): Pr
         } catch (error) { release(); throw error; }
       } }) }, context);
   };
-  let workflow: AgentWorkflow | undefined = (await state.devStore.runStore.index.get(runId))?.workflow;
+  let workflow: AgentWorkflow | undefined = (await runRow(state.devStore.runStore.index, runId))?.workflow;
   workflow ??= (await state.devStore.runs.get(runId))?.workflow;
   workflow ??= (await state.reads.legacy?.get(runId))?.workflow;
   if (workflow !== undefined) {
     const own = linked === null || linked === undefined ? undefined : state.executions.get(linked);
     if (own !== undefined && sameStudioContinuationWorkflow(workflow, own.fixture.workflow)) return admitted(own);
     for (const context of state.executions.values()) if (sameStudioContinuationWorkflow(workflow, context.fixture.workflow)) return admitted(context);
-    throw new StudioProtocolError("invalid_run", `Run ${runId} ran a graph no entry of this project declares any more`, 409, { runId });
+    throw new StudioProtocolError("invalid_run", `Run ${runId} ran a graph no entry of this project declares any more. ${linked == null || own !== undefined ? forkUnderNewGraph(runId) : `Its entry ${linked} is gone: add it to the project again to go on with the run.`}`, 409, { runId });
   }
   throw new StudioProtocolError("not_found", `run ${runId} was not found`, 404);
 }
@@ -78,13 +82,14 @@ export async function contextForRun(state: StudioServerState, runId: string): Pr
 /**
  * The context a resume or Continue of the run executes with. A bridged run on a thread first takes the thread's
  * admission (which checks deletion and quarantine before anything claims the record), then is refused while another
- * run executes on the thread, and a resume is refused once native state was edited after the run started waiting.
+ * run executes on the thread, and a resume is refused once native state was edited after the run started waiting, unless the thread's bridge shows its question still open.
  * HTTP continuations permit handle access only when the authenticated caller matches the recorded principal.
- * `release` lets go of the admission (undefined: none is held); startAdmittedExecution hands it to the attempt.
+ * `release` lets go of the admission (undefined: none is held); startAdmittedExecution hands it to the attempt. `edit` is the native checkpoint
+ * of Studio's newest edit of the thread's state behind the question, for assertNativeHeadForResume.
  */
 export async function admitRunAction(
   state: StudioServerState, runId: string, kind: "resume" | "continue", route?: StudioRouteContext
-): Promise<{ readonly context: StudioExecutionContext; readonly threadId: string | null | undefined; readonly release: (() => void) | undefined }> {
+): Promise<{ readonly context: StudioExecutionContext; readonly threadId: string | null | undefined; readonly release: (() => void) | undefined; readonly edit?: string }> {
   // A resume or a continue keeps the preset the run started with: not a preset created again under its deleted id.
   await assertRunPresetCurrent(state, runId);
   const context = await contextForRun(state, runId);
@@ -106,6 +111,7 @@ export async function admitRunAction(
     // This action owns admission through active-run publication; execution must not queue behind its own lease.
     const busy = (await busyRunsOf(state, threadId)).filter(id => id !== runId);
     if (busy.length > 0) throw new StudioProtocolError("thread_busy", "The bridge thread has another executing run", 409, { threadId, runIds: busy });
+    let edit: string | undefined;
     if (kind === "resume") {
       const runs = await state.devStore.records.threads.runsOf(threadId);
       let editedSinceWait = false;
@@ -119,12 +125,18 @@ export async function admitRunAction(
         const sdk = bridge.sdkCheckpoint;
         if (bridge.stateEditOutcome === "committed" && sdk !== null && typeof sdk === "object" && !Array.isArray(sdk)
             && typeof sdk.checkpointNs === "string" && sdk.checkpointNs !== "") continue;
+        if (bridge.stateEditOutcome === "committed" && sdk !== null && typeof sdk === "object" && !Array.isArray(sdk)
+            && typeof sdk.checkpointId === "string") { edit = sdk.checkpointId; continue; }
         if (bridge.stateEditOutcome !== "refused") { editedSinceWait = true; break; }
+      }
+      // An edit of the root state moves the thread's head. LangGraph takes the answer there; whether it still answers what this run asked, only the bridge can tell.
+      if (edit !== undefined && !editedSinceWait) {
+        editedSinceWait = !await questionStillOpen(admittedContext.fixture.app as BridgePendingInterruptsApp | undefined, admittedContext.fixture.workflow, await state.devStore.runStore.index.get(runId), threadId, edit);
       }
       if (editedSinceWait) throw new StudioProtocolError("invalid_run",
         "Native state was edited after this waiting run; resume was not dispatched and the waiting record is unchanged", 409, { runId, threadId });
     }
-    return { context: bindRequest(keepReplicaIncarnation(admittedContext, context)), threadId, release };
+    return { context: bindRequest(keepReplicaIncarnation(admittedContext, context)), threadId, release, ...(edit === undefined ? {} : { edit }) };
   } catch (error) { release(); throw error; }
 }
 
@@ -175,6 +187,8 @@ async function execute(context: StudioRouteContext, runId: string, kind: "resume
   continued: ReturnType<typeof parseStudioContinueRequest> | undefined, control?: () => RunControlRecord): Promise<void> {
     const { req, reply, state } = context;
     const background = prefersAsync(req);
+    // Before the admission: a message that has answered this run hears so in whatever state the run is now. The claimed record is asked again (resume-input.ts).
+    if (what.kind === "resume") refuseRepeatedMessage((await state.devStore.runStore.index.get(runId))?.input.metadata, what.request);
     // A request that waits follows the run from its first new event (an onDisconnect: cancel run counts it).
     const waiting = background ? undefined : waitingRequest(context);
     try {
@@ -183,7 +197,11 @@ async function execute(context: StudioRouteContext, runId: string, kind: "resume
       if (kind === "continue" && isBridgeWorkflow(admitted.context.fixture.workflow) && threadId !== undefined && threadId !== null) {
         // Native head, read while the thread's admission is held and before any claim or dispatch.
         try {
-          await assertNativeHeadForContinue(admitted.context.fixture.app as BridgePendingInterruptsApp | undefined, await state.devStore.runStore.index.get(runId), runId, threadId, continued!);
+          const entry = await state.devStore.runStore.index.get(runId);
+          const sent = await assertNativeHeadForContinue(admitted.context.fixture.app as BridgePendingInterruptsApp | undefined, entry, runId, threadId, continued!,
+            () => refuseOlderRun(state.devStore, runId, threadId));
+          if (sent !== undefined) await rememberCut(continued!, entry!, sent, state.controls.interrupts);
+          else if (entry !== undefined && continued!.answer === undefined) await refuseLostEdit(state.devStore, entry, threadId);
         } catch (error) { admitted.release?.(); throw error; }
       } else if (kind === "resume" && isBridgeWorkflow(admitted.context.fixture.workflow) && threadId !== undefined && threadId !== null) {
         // enforce native-head anchor check on plain /resume for bridged LangGraph runs.
@@ -204,9 +222,14 @@ async function execute(context: StudioRouteContext, runId: string, kind: "resume
             runId,
             threadId,
             resumeReq?.checkpointId,
-            expectedIds
+            expectedIds,
+            () => refuseOlderRun(state.devStore, runId, threadId),
+            admitted.edit
           );
         } catch (error) { admitted.release?.(); throw error; }
+      }
+      if (what.kind === "resume" && isBridgeWorkflow(admitted.context.fixture.workflow)) {
+        try { assertResumeAnswers(await state.devStore.runStore.index.get(runId), runId, what.request); } catch (error) { admitted.release?.(); throw error; }
       }
       const execution = startAdmittedExecution(admitted.context, what, admitted.release,
         { onRunId: (id) => waiting?.follow(id) });
@@ -272,7 +295,7 @@ async function pauseRun(context: StudioRouteContext): Promise<void> {
 
 /** A run started with durability `exit` that stopped before it ended kept no checkpoint: say so, rather than a generic refusal. */
 async function refuseWithoutCheckpoints(state: StudioServerState, runId: string): Promise<void> {
-  const entry = await state.devStore.runStore.index.get(runId);
+  const entry = await runRow(state.devStore.runStore.index, runId);
   if (entry === undefined || entry.lastCheckpointId !== undefined) return;
   const remote = state.devStore.runStoreExternal ? state.devStore.records.policies : undefined;
   if ((remote === undefined ? state.devStore.policies.get(runId) : await remote.get(runId))?.durability !== "exit") return;

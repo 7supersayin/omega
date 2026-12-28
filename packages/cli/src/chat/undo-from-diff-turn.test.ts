@@ -1,10 +1,13 @@
-/** /undo and /redo in the full-screen chat for turns whose old bytes it does not hold: real turns, real file tools. */
+/** /undo and /redo in the full-screen chat: real turns, real file tools, in the default mode and with full access. */
+import { execFileSync } from "node:child_process";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -21,9 +24,10 @@ import {
   type ToolCall,
 } from "@omega/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { recordDirectoryTrustDecision } from "./directory-trust.js";
+import { trustFolderAsItIs } from "./trusted-folder.test-helper.js";
 import { createLiveTuiController } from "./tui/live-controller.js";
-import type { TuiEventHandlers } from "./tui/types.js";
+import type { TuiApprovalRequest, TuiEventHandlers } from "./tui/types.js";
+import type { UndoPlan } from "./undo-plan.js";
 
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => {
@@ -80,10 +84,11 @@ class ScriptedProvider implements ModelProvider {
 
 const FULL_ACCESS = ["--dangerously-allow-all-tools"];
 async function chat(
-  files: Record<string, string | Buffer>,
+  files: Record<string, string | Buffer | { readonly linkTo: string }>,
   turns: readonly (readonly Call[])[],
   flags: readonly string[],
   sameId = false,
+  answer: "once" | "session" = "once",
 ) {
   const home = mkdtempSync(path.join(tmpdir(), "omega-undo-diff-home-"));
   const workspace = mkdtempSync(path.join(tmpdir(), "omega-undo-diff-ws-"));
@@ -96,15 +101,14 @@ async function chat(
   });
   for (const [name, content] of Object.entries(files)) {
     mkdirSync(path.dirname(path.join(workspace, name)), { recursive: true });
-    writeFileSync(path.join(workspace, name), content);
+    if (typeof content === "object" && "linkTo" in content)
+      symlinkSync(path.join(workspace, content.linkTo), path.join(workspace, name));
+    else writeFileSync(path.join(workspace, name), content);
   }
-  recordDirectoryTrustDecision({
-    workspaceRoot: workspace,
-    decision: "trusted",
-    sessionId: "ceremony",
-    env: process.env,
-  });
+  execFileSync("git", ["init", "--quiet", workspace]);
+  trustFolderAsItIs({ workspaceRoot: workspace });
   const messages: string[] = [];
+  const cards: TuiApprovalRequest[] = [];
   let settled = 0;
   const controller = createLiveTuiController({
     io: {
@@ -136,7 +140,10 @@ async function chat(
     onStatus: (status) => {
       if ((status as { settledTurn?: boolean }).settledTurn === true) settled += 1;
     },
-    onApproval: (request) => void controller.resolveApproval(request.id, "once"),
+    onApproval: (request) => {
+      cards.push(request);
+      void controller.resolveApproval(request.id, answer);
+    },
     onModelOptions: nothing,
     onSocietyTree: nothing,
     onExit: nothing,
@@ -153,7 +160,9 @@ async function chat(
     return messages.slice(from).join("\n");
   };
   return {
-    undo: (force?: boolean) => say(() => controller.undoEdits!(force)),
+    cards,
+    plan: () => controller.undoPlan!(),
+    undo: (force?: boolean, plan?: UndoPlan) => say(() => controller.undoEdits!(force, plan)),
     redo: (force?: boolean) => say(() => controller.redoEdits!(force)),
     read: (name: string) => readFileSync(path.join(workspace, name)),
     at: (name: string) => path.join(workspace, name),
@@ -163,23 +172,63 @@ async function chat(
 const write = (file: string, content: string): Call => ["file_write", { path: file, content }];
 const LATIN1 = Buffer.from("caf\u00e9\nfoo\n", "latin1");
 
-describe("/undo of a turn from its diffs", () => {
-  it("leaves a file alone that it cannot rebuild exactly, names it, and goes on to the turn before", async () => {
-    const { undo, read } = await chat(
-      { "a.txt": LATIN1, "b.txt": "old\n" },
-      [[write("b.txt", "new\n")], [write("a.txt", "caf\ufffd\nbar\n")]],
-      FULL_ACCESS,
+describe.each([
+  ["in the default mode", []],
+  ["with full access", FULL_ACCESS],
+])("/undo of a turn, %s", (_mode, flags) => {
+  it("takes back what every file tool did, byte for byte, and /redo brings all of it again in one step", async () => {
+    const text = Buffer.from("\ufeffone\r\ntwo\r\n");
+    const before: Record<string, Buffer> = {
+      ".gitignore": Buffer.from("*.log\n"),
+      "edited.txt": text,
+      "ignored.log": Buffer.from([0, 255, 13, 10]),
+      "latin1.txt": LATIN1,
+      "moved.txt": Buffer.from("moved\n"),
+      "over.txt": Buffer.from("over\n"),
+    };
+    const { undo, redo, read, at, cards } = await chat(
+      before,
+      [
+        [
+          write("latin1.txt", "new\n"),
+          write("made.txt", "made\n"),
+          ["edit_file", { path: "edited.txt", oldString: "two", newString: "three" }],
+          ["file_delete", { path: "ignored.log" }],
+          ["file_move", { from: "moved.txt", to: "over.txt", overwrite: true }],
+        ],
+      ],
+      flags,
     );
+    const now = (): Record<string, Buffer> =>
+      Object.fromEntries(
+        [...Object.keys(before), "made.txt"]
+          .filter((name) => existsSync(at(name)))
+          .map((name) => [name, read(name)]),
+      );
+    const after = now();
+    expect(Object.keys(after).sort()).toEqual([
+      ".gitignore",
+      "edited.txt",
+      "latin1.txt",
+      "made.txt",
+      "over.txt",
+    ]);
     expect(undo()).toMatch(
-      /^couldn't undo a\.txt: its old content cannot be rebuilt exactly .*Nothing was changed\. Run \/undo again/u,
+      /^. undid 6 file changes: restored \S+, \S+; removed made\.txt and 3 more · \/redo to reapply$/u,
     );
-    expect(read("a.txt").toString()).toBe("caf\ufffd\nbar\n");
-    expect(read("b.txt").toString()).toBe("new\n");
-    expect(undo()).toContain("undid 1 file change");
-    expect(read("b.txt").toString()).toBe("old\n");
+    expect(now()).toEqual(before);
+    expect(redo()).toMatch(
+      /^. redid 6 file changes: reapplied \S+, \S+; removed (moved\.txt|ignored\.log) and 3 more$/u,
+    );
+    expect(now()).toEqual(after);
+    // The card of the delete promised what happened.
+    const card = cards.find((one) => one.command.startsWith("delete "));
+    expect(card?.detail).toBe(
+      flags.length > 0 ? undefined : "/undo can bring this file back while this chat is open",
+    );
   }, 120_000);
 
-  it("undoes what it can of a turn, /redo puts only that back, and neither writes over a later change", async () => {
+  it("leaves alone, and names, a file somebody changed since; the others go back", async () => {
     const { undo, redo, read, put } = await chat(
       { "a.txt": LATIN1, "b.txt": "one\ntwo\n" },
       [
@@ -189,56 +238,97 @@ describe("/undo of a turn from its diffs", () => {
           write("b.txt", "one\nthree\nfour\n"),
         ],
       ],
-      FULL_ACCESS,
+      flags,
     );
     put("b.txt", "one\nthree\nfour\nmine\n");
-    expect(undo()).toMatch(/^couldn't undo .*b\.txt: the file is not as Omega left it/u);
+    expect(undo()).toMatch(
+      /undid 1 file change: restored a\.txt · left alone: b\.txt: the file is not as Omega left it/u,
+    );
+    expect(read("a.txt").equals(LATIN1)).toBe(true);
     expect(read("b.txt").toString()).toBe("one\nthree\nfour\nmine\n");
     put("b.txt", "one\nthree\nfour\n");
-    expect(undo()).toMatch(
-      /undid 1 file change .*left alone: a\.txt: its old content cannot be rebuilt/u,
-    );
-    expect([read("a.txt").toString(), read("b.txt").toString()]).toEqual(["new\n", "one\ntwo\n"]);
+    expect(undo()).toContain("undid 1 file change: restored b.txt");
+    expect(read("b.txt").toString()).toBe("one\ntwo\n");
     put("b.txt", "mine\n");
-    expect(redo()).toMatch(/^couldn't redo b\.txt: the file is not as Omega left it/u);
-    expect(read("b.txt").toString()).toBe("mine\n");
+    expect(redo()).toMatch(/redid 1 file change: reapplied a\.txt · left alone: b\.txt/u);
+    expect([read("a.txt").toString(), read("b.txt").toString()]).toEqual(["new\n", "mine\n"]);
     put("b.txt", "one\ntwo\n");
-    expect(redo()).toContain("redid 1 file change");
-    expect([read("a.txt").toString(), read("b.txt").toString()]).toEqual([
-      "new\n",
-      "one\nthree\nfour\n",
-    ]);
-    expect(undo()).toContain("undid 1 file change");
+    expect(redo()).toContain("redid 1 file change: reapplied b.txt");
+    expect(undo()).toContain("undid 2 file changes");
+    expect(read("a.txt").equals(LATIN1)).toBe(true);
     expect(read("b.txt").toString()).toBe("one\ntwo\n");
   }, 120_000);
 
-  it("with --force takes the edit out of a changed file after keeping a copy, but never writes damaged text", async () => {
-    const lines = Array.from({ length: 20 }, (_value, index) => `line ${index}\n`).join("");
+  it("with --force puts the old text back and keeps a copy of what was there", async () => {
     const { undo, redo, read, put } = await chat(
-      { "a.txt": LATIN1, "b.txt": lines },
-      [
-        [write("a.txt", "caf\ufffd\nbar\n")],
-        [["edit_file", { path: "b.txt", oldString: "line 3\n", newString: "three\n" }]],
-      ],
-      FULL_ACCESS,
+      { "b.txt": "one\ntwo\n" },
+      [[["edit_file", { path: "b.txt", oldString: "two", newString: "three" }]]],
+      flags,
     );
-    const mine = `${read("b.txt").toString()}mine\n`;
-    put("b.txt", mine);
+    put("b.txt", "one\nthree\nmine\n");
     expect(undo()).toMatch(/^couldn't undo b\.txt: .*Nothing was changed\. \/undo --force/u);
     const copy = /\.omega\/undo-copies\/\S+-b\.txt/u.exec(undo(true))![0];
-    expect(read(copy).toString()).toBe(mine);
-    expect(read("b.txt").toString()).toBe(`${lines}mine\n`);
+    expect(read(copy).toString()).toBe("one\nthree\nmine\n");
+    expect(read("b.txt").toString()).toBe("one\ntwo\n");
     put("b.txt", "other\n");
     expect(redo()).toMatch(/^couldn't redo b\.txt: .*\/redo --force/u);
-    expect(redo(true)).toMatch(/redid 1 file change .*undo-copies/u);
-    expect(read("b.txt").toString()).toBe(mine);
-    undo(true);
-    const refused = undo(true);
-    expect(refused).toMatch(/^couldn't undo a\.txt: its old content cannot be rebuilt exactly/u);
-    expect(refused).not.toContain("--force");
-    expect(read("a.txt").toString()).toBe("caf\ufffd\nbar\n");
+    expect(redo(true)).toMatch(/redid 1 file change: .*undo-copies/u);
+    expect(read("b.txt").toString()).toBe("one\nthree\n");
+  }, 120_000);
+});
+
+describe("one file outside the open folder", () => {
+  const folderOutside = (): { readonly list: string; readonly made: string } => {
+    const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-undo-outside-")));
+    cleanup.push(() => rmSync(folder, { recursive: true, force: true }));
+    writeFileSync(path.join(folder, "list.txt"), "milk\n");
+    return { list: path.join(folder, "list.txt"), made: path.join(folder, "made.txt") };
+  };
+  const text = (file: string): string => readFileSync(file, "utf8");
+
+  it("is changed after a yes to it, asks once with an answer for the chat, and /undo takes all of it back", async () => {
+    const { list, made } = folderOutside();
+    const { cards, undo, redo } = await chat(
+      {},
+      [
+        [
+          ["edit_file", { path: list, oldString: "milk", newString: "oat milk" }],
+          ["file_write", { path: list, content: "eggs\n", mode: "append" }],
+        ],
+        [write(made, "new\n")],
+      ],
+      [],
+      false,
+      "session",
+    );
+    expect(text(list)).toBe("oat milk\neggs\n");
+    expect(text(made)).toBe("new\n");
+    expect(cards.map(({ command }) => command)).toEqual(["edit list.txt", "write made.txt"]);
+    expect(cards.map(({ standing }) => standing?.length)).toEqual([1, 1]);
+    expect(cards[0]!.standing![0]).toMatch(/^outside the open folder omega-undo-diff-ws-\w+: \/.*list\.txt$/u);
+    expect(cards[0]!.standing![0]!.endsWith(`: ${list}`)).toBe(true);
+    expect(cards[0]!.workspaceContained).toBe(false);
+    expect(undo()).toContain("undid 1 file change");
+    expect(existsSync(made)).toBe(false);
+    expect(undo()).toContain("undid 1 file change");
+    expect(text(list)).toBe("milk\n");
+    redo();
+    expect(text(list)).toBe("oat milk\neggs\n");
   }, 120_000);
 
+  it("is left alone under full access, which asks nobody", async () => {
+    const { list, made } = folderOutside();
+    const { cards } = await chat(
+      {},
+      [[write(made, "new\n"), ["edit_file", { path: list, oldString: "milk", newString: "x" }]]],
+      FULL_ACCESS,
+    );
+    expect(cards).toEqual([]);
+    expect([existsSync(made), text(list)]).toEqual([false, "milk\n"]);
+  }, 120_000);
+});
+
+describe("/undo and /redo of turns", () => {
   it("finishes each /undo and /redo before the next one, when they are sent without a pause", async () => {
     const { undo, redo, read } = await chat(
       { "a.txt": "one\n" },
@@ -257,23 +347,120 @@ describe("/undo of a turn from its diffs", () => {
     ]);
     expect(read("a.txt").toString()).toBe("three\n");
   }, 120_000);
+});
 
-  it("leaves a file alone whose bytes were dropped from a long history", async () => {
-    const large = Buffer.alloc(17 * 1024 * 1024, Buffer.from("caf\u00e9 au lait\n", "latin1"));
-    const { undo, read } = await chat(
-      { "small.txt": LATIN1, "large.txt": large },
+describe("the question before /undo", () => {
+  it("is about whole messages, newest first, and names the older one", async () => {
+    const { plan, undo, redo, put, read, at } = await chat(
+      { "a.txt": "a\n", "b.txt": "b\n", "c.txt": "c\n" },
       [
-        [write("small.txt", "caf\ufffd\nbar\n")],
-        [["file_write", { path: "large.txt", content: "new\n", overwrite: true }]],
+        [write("a.txt", "one\n"), write("made.txt", "one\n")],
+        [write("b.txt", "two\n"), ["file_delete", { path: "c.txt" }], ["shell", { command: "mkdir d && cp a.txt d/a.txt" }]],
       ],
-      [],
+      FULL_ACCESS,
     );
-    expect(undo()).toContain("restored large.txt");
-    expect(read("large.txt").equals(large)).toBe(true);
-    expect(undo()).toMatch(/^couldn't undo small\.txt: its old content cannot be rebuilt exactly/u);
-    expect(read("small.txt").toString()).toBe("caf\ufffd\nbar\n");
-    expect(undo()).toContain("othing to undo");
+    const second = plan()!;
+    expect(second).toEqual({
+      question: "Take back 2 files of your last message: 1 changed, 1 deleted?",
+      notes: ["c.txt, b.txt", "what cp did stays"],
+      asks: true,
+      takes: true,
+      anyway: undefined,
+    });
+    put("b.txt", "mine\n");
+    expect(undo(false, second)).toContain("nothing was taken back. Send /undo again");
+    expect(existsSync(at("c.txt"))).toBe(false);
+    const now = plan()!;
+    expect(now).toMatchObject({ question: "Bring back c.txt, which your last message deleted?", anyway: "also b.txt (a copy is kept)" });
+    expect(undo(true, now)).toContain("undid 2 file changes");
+    expect(read("b.txt").toString()).toBe("b\n");
+    expect(plan()).toMatchObject({
+      question: 'Take back 2 files of your earlier message "turn 1: change the files": 1 changed, 1 new?',
+      asks: true,
+    });
+    undo(false, plan());
+    expect(read("a.txt").toString()).toBe("a\n");
+    expect(plan()).toBeUndefined();
+    redo();
+    expect(read("a.txt").toString()).toBe("one\n");
+  }, 90_000);
+
+  it("names a newer message whose command it passes over, once, and is marked on no then", async () => {
+    const { plan, undo, read, at } = await chat(
+      { "letter.txt": "dear\n" },
+      [
+        [write("first.txt", "1\n")],
+        [write("second.txt", "2\n")],
+        [["shell", { command: "mv letter.txt roof.txt" }]],
+        [],
+      ],
+      FULL_ACCESS,
+    );
+    const asked = plan()!;
+    expect(asked).toMatchObject({ asks: true, takes: true, passesOver: true });
+    expect(asked.question).toBe('Remove second.txt, which your earlier message "turn 2: change the files" made?');
+    expect(asked.notes).toEqual(['your message "turn 3: change the files": what mv did stays']);
+    // A no tells nothing off.
+    expect(plan()).toEqual(asked);
+    expect(undo(false, asked)).toContain("undid 1 file change");
+    expect([existsSync(at("second.txt")), read("roof.txt").toString()]).toEqual([false, "dear\n"]);
+    const next = plan()!;
+    expect(next.question).toContain("Remove first.txt, which your earlier message");
+    expect([next.notes, next.passesOver]).toEqual([[], undefined]);
   }, 120_000);
+
+  it("names it again after /redo", async () => {
+    const { plan, undo, redo } = await chat(
+      { "letter.txt": "dear\n" },
+      [[write("first.txt", "1\n")], [["shell", { command: "mv letter.txt roof.txt" }]]],
+      FULL_ACCESS,
+    );
+    const asked = plan()!;
+    expect(asked).toMatchObject({ passesOver: true, notes: ["your last message: what mv did stays"] });
+    expect(undo(false, asked)).toContain("undid 1 file change");
+    expect(redo()).toContain("first.txt");
+    expect(plan()).toEqual(asked);
+  }, 120_000);
+
+  it("names it until an /undo took something back", async () => {
+    const { plan, undo, put } = await chat(
+      { "letter.txt": "dear\n" },
+      [[write("first.txt", "1\n")], [["shell", { command: "mv letter.txt roof.txt" }]]],
+      FULL_ACCESS,
+    );
+    put("first.txt", "mine\n");
+    expect(undo()).toContain("couldn't undo first.txt");
+    expect(plan()!.notes).toContain("your last message: what mv did stays");
+    expect(undo(true)).toContain("undid 1 file change");
+    expect(plan()).toBeUndefined();
+  }, 120_000);
+
+  it("says it in the receipt when --force leaves the question out", async () => {
+    const { undo } = await chat(
+      { "letter.txt": "dear\n" },
+      [[write("first.txt", "1\n")], [["shell", { command: "mv letter.txt roof.txt" }]]],
+      FULL_ACCESS,
+    );
+    expect(undo(true)).toContain("your last message: what mv did stays");
+  }, 120_000);
+
+  it("names the message that changed files with a command when it is not the last one", async () => {
+    const { undo, plan } = await chat(
+      { "a.txt": "a\n" },
+      [[write("first.txt", "1\n")], [["shell", { command: "echo b >> a.txt" }]], []],
+      FULL_ACCESS,
+    );
+    expect(plan()).toBeUndefined();
+    expect(undo()).toContain('Nothing was taken back: your message "turn 2: change the files" changed a.txt with a command');
+    expect(plan()).toMatchObject({ notes: [] });
+  }, 120_000);
+
+  it("is not asked for one file of the last message", async () => {
+    const { plan, undo, at } = await chat({}, [[write("made.txt", "one\n")]], FULL_ACCESS);
+    expect(plan()).toMatchObject({ asks: false, question: "Remove made.txt, which your last message made?" });
+    expect(undo()).toBe("↩ undid 1 file change: removed made.txt · /redo to reapply");
+    expect(existsSync(at("made.txt"))).toBe(false);
+  }, 60_000);
 });
 
 describe("/undo when the file of the last turn is already as before it", () => {
@@ -291,7 +478,7 @@ describe("/undo when the file of the last turn is already as before it", () => {
       if (back === undefined) rmSync(at(file));
       else put(file, back);
       expect(undo()).toMatch(
-        /^nothing to undo in the last turn: \S+ is already as before it\. Nothing was changed\. Run \/undo again/u,
+        /^nothing to undo in the last message: \S+ is already as before it\. Nothing was changed\. Run \/undo again/u,
       );
       expect(read("a.txt").toString()).toBe("new\n");
       expect(undo()).toContain("undid 1 file change");
@@ -320,7 +507,7 @@ describe("/undo when the file of the last turn is already as before it", () => {
     expect([read("a.txt").toString(), read("b.txt").toString()]).toEqual(["a0\n", "b1\n"]);
     expect(undo()).toContain("undid 1 file change");
     expect(read("b.txt").toString()).toBe("b0\n");
-    expect(undo()).toContain("othing to undo");
+    expect(undo()).toContain("Nothing to undo");
   }, 120_000);
 });
 
@@ -332,7 +519,9 @@ describe("/undo and /redo of more than one change", () => {
       FULL_ACCESS,
     );
     put("b.txt", "mine\n");
-    expect(undo()).toMatch(/undid 1 file change .*left alone: b\.txt: .*\/undo --force tries it/u);
+    expect(undo()).toMatch(
+      /undid 1 file change: restored a\.txt · left alone: b\.txt: .*\/undo --force tries it/u,
+    );
     expect([read("a.txt").toString(), read("b.txt").toString()]).toEqual(["a0\n", "mine\n"]);
     expect(undo()).toMatch(/^couldn't undo b\.txt: the file is not as Omega left it/u);
     put("b.txt", "b1\n");
@@ -359,7 +548,36 @@ describe("/undo and /redo of more than one change", () => {
     put("a.txt", `${read("a.txt").toString()}mine\n`);
     expect(undo()).toContain("undid 1 file change");
     expect(undo(true)).toContain("undid 1 file change");
-    expect(read("a.txt").toString()).toBe(`${lines}mine\n`);
+    expect(read("a.txt").toString()).toBe(lines);
+  }, 120_000);
+
+  it("goes to the files behind the links that Omega wrote and copied through", async () => {
+    const { undo, redo, read, at } = await chat(
+      {
+        "a.txt": "a0\n",
+        "b.txt": "b0\n",
+        "c.txt": "c0\n",
+        "to-a.txt": { linkTo: "a.txt" },
+        "to-b.txt": { linkTo: "b.txt" },
+      },
+      [
+        [
+          ["file_move", { from: "c.txt", to: "to-a.txt", copy: true, overwrite: true }],
+          write("to-b.txt", "b1\n"),
+          ["file_delete", { path: "b.txt" }],
+        ],
+      ],
+      FULL_ACCESS,
+    );
+    const now = (): (string | undefined)[] =>
+      ["a.txt", "b.txt"].map((name) => (existsSync(at(name)) ? read(name).toString() : undefined));
+    expect(now()).toEqual(["c0\n", undefined]);
+    expect(undo()).toMatch(/undid 2 file changes: restored (?=.*\ba\.txt)(?=.*\bb\.txt)(?!.*to-)/u);
+    expect(now()).toEqual(["a0\n", "b0\n"]);
+    expect(redo()).toContain("removed b.txt");
+    expect(now()).toEqual(["c0\n", undefined]);
+    for (const link of ["to-a.txt", "to-b.txt"])
+      expect(lstatSync(at(link)).isSymbolicLink()).toBe(true);
   }, 120_000);
 
   it("knows which edit it took back when every call has the same id", async () => {
@@ -375,10 +593,11 @@ describe("/undo and /redo of more than one change", () => {
       true,
     );
     expect([read("a.txt").toString(), read("b.txt").toString()]).toEqual(["y\n", "b1\n"]);
-    undo();
-    expect([read("a.txt").toString(), read("b.txt").toString()]).toEqual(["one\n", "b1\n"]);
-    undo();
-    expect([read("a.txt").toString(), read("b.txt").toString()]).toEqual(["one\n", "b0\n"]);
+    const left = [1, 2, 3, 4].map(() => {
+      undo();
+      return `${read("a.txt").toString()}${read("b.txt").toString()}`;
+    });
+    expect(left).toEqual(["one\nb1\n", "x\nb1\n", "one\nb1\n", "one\nb0\n"]);
   }, 120_000);
 
   it("puts an edit_file and a file_write of one file back in the order they were made", async () => {
@@ -399,8 +618,8 @@ describe("/undo and /redo of more than one change", () => {
 });
 
 describe.each([
-  ["with the old bytes held", []],
-  ["with only a diff", FULL_ACCESS],
+  ["in the default mode", []],
+  ["with full access", FULL_ACCESS],
 ])("where /redo may write, %s", (_name, flags) => {
   it.each([
     ["the file is now a link to a new file outside", "n.txt", "n.txt"],
@@ -439,31 +658,26 @@ describe("/undo after a hook changed the file Omega wrote", () => {
   });
   const turn = [[write("a.txt", "new\n")]];
 
-  it("counts what the hook did as Omega's, and a later change as somebody else's", async () => {
-    const { undo, redo, read, put } = await chat(
-      { "a.txt": "old\n", ".omega/hooks.json": hooks },
-      turn,
-      [],
-    );
-    expect(read("a.txt").toString()).toBe("new\nformatted\n");
-    expect(undo()).toContain("restored a.txt");
-    expect(read("a.txt").toString()).toBe("old\n");
-    redo();
-    put("a.txt", `${read("a.txt").toString()}mine\n`);
-    expect(undo()).toContain("the file is not as Omega left it");
-    expect(read("a.txt").toString()).toBe("new\nmine\n");
-  }, 120_000);
-
-  it("asks for --force when the chat has only the diff", async () => {
-    const { undo, read } = await chat(
-      { "a.txt": "old\n", ".omega/hooks.json": hooks },
-      turn,
-      FULL_ACCESS,
-    );
-    expect(read("a.txt").toString()).toBe("new\nformatted\n");
-    expect(undo()).toMatch(
-      /^couldn't undo a\.txt: the file is not as Omega left it.*\/undo --force/u,
-    );
-    expect(read("a.txt").toString()).toBe("new\nformatted\n");
-  }, 120_000);
+  it.each([
+    ["in the default mode", []],
+    ["with full access", FULL_ACCESS],
+  ])(
+    "counts what the hook did as Omega's, and a later change as somebody else's, %s",
+    async (_mode, flags) => {
+      const { undo, redo, read, put } = await chat(
+        { "a.txt": "old\n", ".omega/hooks.json": hooks },
+        turn,
+        flags,
+      );
+      expect(read("a.txt").toString()).toBe("new\nformatted\n");
+      expect(undo()).toContain("restored a.txt");
+      expect(read("a.txt").toString()).toBe("old\n");
+      redo();
+      expect(read("a.txt").toString()).toBe("new\nformatted\n");
+      put("a.txt", "new\nformatted\nmine\n");
+      expect(undo()).toContain("the file is not as Omega left it");
+      expect(read("a.txt").toString()).toBe("new\nformatted\nmine\n");
+    },
+    120_000,
+  );
 });

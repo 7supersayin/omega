@@ -17,7 +17,7 @@
 import { type DurableRunRecord, type JsonObject } from "@omega/core";
 import type { SocietyTree, SocietyTreeNode } from "../../society/contract.js";
 import {
-  peekChatSessions,
+  peekChatSession,
   restoreBackgroundTaskRecords,
   restoreTaskTreeReceipts,
   type ChatSessionBackgroundTaskRecord,
@@ -66,8 +66,15 @@ export function todoHeadLabel(model: TodoModel, marker: "▾" | "▸" = "▾"): 
 
 const MAX_STEP_TITLE = 36;
 
+/** Two steps of the planner are named for the model; the plan keeps those names, the person reads these. */
+const STEP_NAMES: ReadonlyMap<string, string> = new Map([
+  ["Map capability stack", "List what Omega can use here"],
+  ["Map runtime organs", "Check the parts that run it"],
+]);
+
 function stepTitle(raw: string): string {
-  const flat = raw.replace(/\s+/g, " ").trim();
+  const named = raw.replace(/\s+/g, " ").trim();
+  const flat = STEP_NAMES.get(named) ?? named;
   return flat.length > MAX_STEP_TITLE ? `${flat.slice(0, MAX_STEP_TITLE - 1)}…` : flat;
 }
 
@@ -235,7 +242,7 @@ export async function loadResumedTodoModel(input: LoadResumedTodoModelInput): Pr
   try {
     const records = input.listRecords !== undefined
       ? await input.listRecords()
-      : await peekChatSessions([], input.workspaceRoot);
+      : await peekChatSession(input.workspaceRoot, input.sessionId);
     const record = records.find((candidate) => candidate.metadata?.chatSessionId === input.sessionId);
     return todoModelFromSessionRecord(record);
   } catch {

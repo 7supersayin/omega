@@ -73,22 +73,6 @@ export function formatSteerEmptyNotice(): string {
 }
 
 /**
- * What ⌃S is advertised as doing right now. Every surface that names the key renders THIS, so the
- * composer footer and the queue preview panel cannot promise different things about one keystroke.
- */
-export function busyComposerSteerVerb(modelTurnSteerable: boolean): string {
-  return modelTurnSteerable ? "⌃S steer now" : "⌃S queue now";
-}
-
-/**
- * The busy footer hint. It advertises steering ONLY when a steer would actually be registered; in the
- * queue state it says what Ctrl-S really does there, so the control and the copy cannot disagree.
- */
-export function busyComposerHint(context: BusyInputContext): string {
-  return `agent working · ⌃C stop · ⏎ queue next turn · ${busyComposerSteerVerb(resolveSteerDisposition(context) === "steer")}`;
-}
-
-/**
  * Commands that REPLACE or rewrite the session under the composer — `/new`, `/clear`, a resume
  * (typed, picker or Ctrl-X), `/rewind`, `/delete confirm`, `/undo`, `/redo`. What they do while
  * something is running, decided once.
@@ -113,17 +97,19 @@ export function resolveSessionMutationDisposition(context: { readonly busy: bool
 export const STARTUP_STATUS_LABEL = "starting";
 
 /**
- * The one-line refusal: what is running, that nothing changed, and the way through. Startup holds the
- * HUD busy too, but Esc does not end it, so that refusal says to wait instead of to stop.
+ * The refusal, in one line: why not now, and the way through. Esc does not end the start, so there it says to wait.
  */
 export function formatSessionMutationRefusedReceipt(command: string, runningLabel?: string): string {
-  const label = runningLabel?.trim();
-  if (label === STARTUP_STATUS_LABEL) {
-    return `⏸ ${command} not run — the session is still starting, and ${command} needs it ready. Nothing was changed. Wait for the ready prompt, then ${command} again.`;
-  }
-  const what = label !== undefined && label.length > 0 && label !== "ready" ? `${label} is still running` : "work is still running";
-  return `⏸ ${command} not run — ${what}, and ${command} would change the session under it. Nothing was changed. Press Esc (or /stop) first, then ${command} again.`;
+  return runningLabel?.trim() === STARTUP_STATUS_LABEL
+    ? `Omega is still starting. Type ${command} again in a moment.`
+    : `Omega is still working. Press Esc to stop it, then type ${command} again.`;
 }
+
+/** The same in the list of saved chats, for one that a person wants to delete there. */
+export const chatStaysWhileBusy = (runningLabel?: string): string =>
+  runningLabel?.trim() === STARTUP_STATUS_LABEL
+    ? "Not deleted yet: Omega is still starting. Try it again in a moment."
+    : "Not deleted: Omega is still working. Let it end or stop it first.";
 
 const COMPACT_READ_ONLY_FLAGS: ReadonlySet<string> = new Set(["--dry-run", "--preview", "--plan", "--auto"]);
 

@@ -1,5 +1,5 @@
-import { createHmac, randomBytes } from "node:crypto";
-import { execFile, execFileSync } from "node:child_process";
+import { createHmac, createSecretKey, randomBytes, type KeyObject } from "node:crypto";
+import { execFile, execFileSync } from "../own-programs.js";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -46,7 +46,7 @@ export const DIRECTORY_TRUST_PROTOCOL = "omega-directory-trust/v1";
 const GENESIS_HASH = "genesis";
 /** Bumped whenever the gate-policy contract copy changes — stamped into every receipt so we know
  *  which contract the user acknowledged. */
-export const TRUST_CONTRACT_VERSION = "v1";
+export const TRUST_CONTRACT_VERSION = "v2"; // v1: a yes covered whatever the folder brought later. Since v2 it covers what is there then (folder-things.ts).
 const KEY_HEX_PATTERN = /^[0-9a-f]{64}$/i;
 
 /** A directory is either `trusted` (full posture) or `reduced` (untrusted; recorded but not trusted). */
@@ -187,7 +187,7 @@ function loadOrCreateTrustKey(env: NodeJS.ProcessEnv): Buffer {
   return key;
 }
 
-function entryHash(key: Buffer, entry: Omit<DirectoryTrustEntry, "hash">): string {
+function entryHash(key: Buffer | KeyObject, entry: Omit<DirectoryTrustEntry, "hash">): string {
   return createHmac("sha256", key)
     .update([
       DIRECTORY_TRUST_PROTOCOL,
@@ -209,16 +209,18 @@ export function verifyDirectoryTrustChain(
   entries: readonly DirectoryTrustEntry[],
   env: NodeJS.ProcessEnv = process.env
 ): boolean {
-  if (entries.length === 0) {
-    return true;
-  }
-  const key = readTrustKey(env);
+  return entries.length === 0 || chainVerifiesUnder(readTrustKey(env), entries);
+}
+
+function chainVerifiesUnder(key: Buffer | undefined, entries: readonly DirectoryTrustEntry[]): boolean {
   if (key === undefined) {
-    return false;
+    return entries.length === 0;
   }
+  // Made once for the whole chain: from plain bytes some versions of Node need eight times as long for each hash.
+  const secret = createSecretKey(key);
   let prev = GENESIS_HASH;
   for (const entry of entries) {
-    if (entry.prevHash !== prev || entryHash(key, entry) !== entry.hash) {
+    if (entry.prevHash !== prev || entryHash(secret, entry) !== entry.hash) {
       return false;
     }
     prev = entry.hash;
@@ -278,20 +280,32 @@ function readQuarantineNotices(value: unknown, env: NodeJS.ProcessEnv): Director
     .filter((notice) => existsSync(path.join(home, notice.file)));
 }
 
+/**
+ * The log that verified last, word for word, and the key it verified under. The gate is asked again and again while a chat is drawn, and
+ * most of the answer was the same chain of hashes. Both files are still read each time: another byte in either means a new check, and a log
+ * that did not verify is never remembered.
+ */
+let verifiedLog: { readonly raw: Buffer; readonly key: Buffer; readonly entries: readonly DirectoryTrustEntry[]; readonly quarantined: unknown } | undefined;
+
 /** Load + verify the log. Missing file ⇒ empty, and trustworthy ONLY on a machine that has never
  *  recorded a decision (see `emptyStoreIsFreshInstall`). Unparseable JSON / invalid entries ⇒
  *  whatever survives parsing is returned for LISTING with `chainOk: false` (fail-closed). */
 export function loadDirectoryTrustLog(env: NodeJS.ProcessEnv = process.env): DirectoryTrustLog {
   const file = directoryTrustStorePath(env);
-  let raw: string;
+  let raw: Buffer;
   try {
-    raw = readFileSync(file, "utf8");
+    raw = readFileSync(file);
   } catch {
     return { entries: [], chainOk: emptyStoreIsFreshInstall(env) };
   }
+  const key = readTrustKey(env);
+  if (verifiedLog !== undefined && key !== undefined && verifiedLog.key.equals(key) && verifiedLog.raw.equals(raw)) {
+    const quarantined = readQuarantineNotices(verifiedLog.quarantined, env);
+    return { entries: verifiedLog.entries, chainOk: true, ...(quarantined.length > 0 ? { quarantined } : {}) };
+  }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = JSON.parse(raw.toString("utf8"));
   } catch {
     return { entries: [], chainOk: false };
   }
@@ -303,13 +317,19 @@ export function loadDirectoryTrustLog(env: NodeJS.ProcessEnv = process.env): Dir
   }
   const entries = list.filter(isTrustEntryShape);
   const allValid = entries.length === list.length;
+  // A chain without entries verifies trivially, so the empty case is decided separately:
+  // zero entries only verify on a machine that never recorded one.
+  const chainOk = allValid
+    && chainVerifiesUnder(key, entries)
+    && (entries.length > 0 || emptyStoreIsFreshInstall(env));
+  if (chainOk && key !== undefined) {
+    // The same entries answer every later question, so nobody who gets them can change one.
+    for (const entry of entries) Object.freeze(entry);
+    verifiedLog = { raw, key, entries: Object.freeze(entries), quarantined: container.quarantined };
+  }
   return {
     entries,
-    // `verifyDirectoryTrustChain([])` is trivially true, so the empty case is decided separately:
-    // zero entries only verify on a machine that never recorded one.
-    chainOk: allValid
-      && verifyDirectoryTrustChain(entries, env)
-      && (entries.length > 0 || emptyStoreIsFreshInstall(env)),
+    chainOk,
     ...(quarantined.length > 0 ? { quarantined } : {})
   };
 }
@@ -507,7 +527,7 @@ export function directoryTrustAutoApprovalGate(input: {
   return () => directoryTrustAllowsRelaxations({
     workspaceRoot: input.workspaceRoot,
     env: input.env ?? process.env
-  });
+  }) && !isGuardMissing(input);
 }
 
 /** "full" only when the directory's latest verified decision is `trusted`; every other state is "reduced". */
@@ -575,13 +595,13 @@ export function recordDirectoryTrustDecision(input: RecordDirectoryTrustInput): 
   return withFileLock(`${file}.lock`, () => appendTrustReceipt(input, env));
 }
 
-/** The store directory: created 0700. One an older build created wider (0755) loses its group/other
+/** The store directory: created 0700. One of Omega's own that an older build created wider (0755) loses its group/other
  *  bits; the owner's own bits are left alone, so an operator who made it read-only keeps it that way. */
 function ensureTrustStoreDir(dir: string): void {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const made = mkdirSync(dir, { recursive: true, mode: 0o700 });
   try {
     const mode = statSync(dir).mode & 0o777;
-    if ((mode & 0o077) !== 0) chmodSync(dir, mode & 0o700);
+    if ((mode & 0o077) !== 0 && mayClose(dir, made)) chmodSync(dir, mode & 0o700);
   } catch {
     // best-effort: not ours to change (a shared home); the files inside stay 0600 either way
   }
@@ -699,23 +719,23 @@ export function describeTrustPersistFailure(error: unknown): string {
 
 /** Shown once when a decision applies to this session but its receipt could not be written. */
 export function directoryTrustUnsavedNote(decision: DirectoryTrustDecision, reason: string): string {
-  const applied = decision === "trusted" ? "Directory trusted for this session" : "Running untrusted for this session";
-  return `${applied} — the decision could not be saved (${reason}), so the next launch here asks again.`;
+  const applied = forThisChat(decision);
+  return `${applied} Omega could not keep your answer (${reason}), so the next chat here asks again.`;
 }
 
 /** TUI-B08 (X15) — Esc on the launch card: `reduced` is held for this session only, and nothing is saved. */
 export const DIRECTORY_TRUST_LATER_NOTE =
-  "Decide later: this session runs reduced (answer not saved). The next launch here asks again; /trust decides it.";
+  "Not trusted in this chat, so Omega asks before it does more than read, unless you have allowed it. The next chat here asks again. /trust changes that.";
 
 /**
  * TUI-B08 (X15) — a choice made with "remember" off: it applies now and is not saved. `saved` is the directory's saved
- * decision, if any ({@link savedDirectoryTrustDecision}): the next launch uses it instead of asking.
+ * decision, if any ({@link savedDirectoryTrustDecision}): the next launch uses it instead of asking. `next`: `nextStartHere`.
  */
-export function directoryTrustSessionNote(decision: DirectoryTrustDecision, saved?: DirectoryTrustDecision): string {
-  const now = decision === "trusted" ? "Directory trusted for this session (answer not saved)." : "Running reduced for this session (answer not saved).";
+export function directoryTrustSessionNote(decision: DirectoryTrustDecision, saved?: DirectoryTrustDecision, next = "asks again"): string {
+  const now = forThisChat(decision); if (saved === decision) return `${decision === "trusted" ? "Trusted" : "Not trusted"}, here and in the next chats. /trust changes it.`;
   return saved === undefined
-    ? `${now} The next launch here asks again; /trust can save it.`
-    : `${now} The next launch here uses the saved choice, ${saved}; /trust can change it.`;
+    ? `${now} The next chat here ${next}.${next === "asks again" ? " /trust can keep your answer." : ""}`
+    : `${now} The next chat here goes by your answer from before: ${inWords(saved)}. /trust changes it.`;
 }
 
 /**
@@ -732,15 +752,15 @@ export function directoryTrustWithheldLine(files: readonly string[], fix: string
  * TUI-B08 — one line for the `/trust` card saying what applies now (pure; the caller resolved it). `saved` is the
  * directory's saved decision under a session-only one ({@link savedDirectoryTrustDecision}).
  */
-export function describeDirectoryTrustNow(resolution: DirectoryTrustResolution, saved?: DirectoryTrustDecision): string {
-  if (!resolution.chainOk) return "reduced — the trust log failed verification, so every directory runs reduced until you decide";
-  if (resolution.decision === undefined) return "not decided — runs reduced: its instruction files, agents, skills and saved approvals wait for a decision";
-  if (resolution.inHand === true) {
-    return saved === undefined
-      ? `${resolution.decision} for this session (not saved; the next launch asks again)`
-      : `${resolution.decision} for this session (not saved; the next launch uses the saved choice, ${saved})`;
+export function describeDirectoryTrustNow(resolution: DirectoryTrustResolution, saved?: DirectoryTrustDecision, next = "asks again"): string {
+  if (!resolution.chainOk) return "no folder is trusted until you answer, as Omega's list of your answers was damaged or changed by something else.";
+  if (resolution.decision === undefined) return `this folder is not trusted until you say so. The next chat here ${next}.`;
+  if (resolution.inHand === true && resolution.decision !== saved) {
+    const now = resolution.decision === "trusted" ? "this folder is trusted for this chat only." : "this folder is not trusted in this chat.";
+    return saved === undefined ? `${now} The next chat here ${next}.`
+      : `${now} The next chat here goes by your answer from before: ${inWords(saved)}.`;
   }
-  return `${resolution.decision} (saved ${resolution.decidedAt ?? "earlier"})`;
+  return resolution.decision === "trusted" ? "this folder stays trusted." : "this folder is still not trusted.";
 }
 
 /**
@@ -850,8 +870,10 @@ export function forgetDirectoryTrustDecision(input: {
         // An EMPTY store next to a key reads as a deleted log (`emptyStoreIsFreshInstall`), which would fail every
         // directory closed and quarantine the file on the next write. With no decision left anywhere, the honest
         // state is the one a machine that never decided is in: no store and no key.
-        rmSync(file, { force: true });
-        rmSync(directoryTrustKeyPath(env), { force: true });
+        for (const gone of [file, directoryTrustKeyPath(env)]) {
+          rmSync(gone, { force: true });
+          flushFolderOf(gone); // after a power cut it would be back, and the folder trusted again
+        }
       }
       return { outcome: "forgotten", decision: last.decision, session, removed: mine.length };
     });
@@ -869,7 +891,7 @@ function writeFileAtomic(file: string, content: string): void {
   } catch {
     // best-effort: the write itself succeeded; permissions stay whatever the platform allows
   }
-  replaceFileSync(tmp, file);
+  replaceFileOnDiskSync(tmp, file);
 }
 
 // ── The ceremony copy (pure data → thin Ink shell + unit-tested) ─────────────────────────────────
@@ -889,13 +911,13 @@ export const DIRECTORY_TRUST_GATE_POLICY: readonly string[] = [
   "Your decision is recorded per-directory in a tamper-evident receipt chain, out of tree — a cloned repo can never pre-approve itself."
 ] as const;
 
-/** Shown after choosing "run reduced" (untrusted) — honest about what that means today. */
-export const DIRECTORY_TRUST_REDUCED_NOTE =
-  "Running untrusted — recorded. Omega treats this directory's files as untrusted input: commands and network tools ask before they run, and the approval gates above stay in force. To trust it later: omega permissions trust-directory trusted.";
+/** `/trust` was left without an answer. */
+export const directoryTrustUnchangedLine = (at: { readonly workspaceRoot: string; readonly env?: NodeJS.ProcessEnv }, next: string): string =>
+  `Nothing changed: ${describeDirectoryTrustNow(resolveDirectoryTrust(at), savedDirectoryTrustDecision(at), next)}`;
 
-/** Shown after choosing "trust" — honest: trust is RECORDED and queryable, not a blanket auto-approve. */
-export const DIRECTORY_TRUST_TRUSTED_NOTE =
-  "Directory trusted — recorded. The approval gates above still apply; the decision is now on record for tools that scope to trusted directories.";
+/** What a yes to `/trust` brings in. */
+export const directoryTrustUsedLine = (things: readonly string[]): string =>
+  `${things.join(", ")} ${things.length === 1 ? "is" : "are"} used from your next message on.`;
 
 /** The git-root escalation assessment for one directory (pure). */
 export interface GitRootEscalation {
@@ -988,6 +1010,8 @@ export async function resolveGitRootAsync(
 }
 
 function defaultRunGit(workspaceRoot: string): string | undefined {
+  const byText = repositoryOnDisk(workspaceRoot);
+  if (byText !== undefined) return byText.top;
   try {
     const out = execFileSync("git", [...NO_GIT_PROGRAMS, "rev-parse", "--show-toplevel"], {
       cwd: workspaceRoot,
@@ -1002,6 +1026,8 @@ function defaultRunGit(workspaceRoot: string): string | undefined {
 }
 
 function defaultRunGitAsync(workspaceRoot: string): Promise<string | undefined> {
+  const byText = repositoryOnDisk(workspaceRoot);
+  if (byText !== undefined) return Promise.resolve(byText.top);
   return new Promise((resolve) => {
     execFile(
       "git",
@@ -1116,10 +1142,68 @@ function brokenLogForgetRefusal(now: DirectoryTrustResolution): string {
 // P-POLL B2 close-out (R57-1): the key check above calls the RegExp method own-fields.ts captured at load.
 import { regExpTest } from "../own-fields.js";
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
-import { replaceFileSync } from "../replace-file.js";
+import { flushFolderOf, replaceFileOnDiskSync } from "../replace-file.js"; import { mayClose } from "./omega-dir.js";
 import { NO_GIT_PROGRAMS } from "./git-programs.js";
+import { repositoryOnDisk } from "./repository-on-disk.js";
 
 /** The directories that a trust decision was ever recorded for, whatever it was. It allows nothing: ask {@link directoryTrustAllowsRelaxations}. */
 export function directoriesInTrustLog(env: NodeJS.ProcessEnv = process.env): readonly string[] {
   return [...new Set(loadDirectoryTrustLog(env).entries.map((entry) => entry.dir))];
 }
+
+/** Those of them whose last recorded answer was a no, with one read of the log. It allows nothing either: a folder that is missing here may be undecided. */
+export function directoriesWithNo(env: NodeJS.ProcessEnv = process.env): ReadonlySet<string> {
+  const last = new Map(loadDirectoryTrustLog(env).entries.map((entry) => [entry.dir, entry.decision]));
+  return new Set([...last].filter(([, decision]) => decision === "reduced").map(([dir]) => dir));
+}
+
+/**
+ * Whether the yes that holds for this folder is from a version whose yes covered whatever the folder brought later ({@link TRUST_CONTRACT_VERSION}
+ * `v1`). The version is part of the sealed receipt, so nothing else can make a folder look like one of those.
+ */
+export function isTrustedSinceEarlierVersion(input: { readonly workspaceRoot: string; readonly env?: NodeJS.ProcessEnv }): boolean {
+  const { decision, inHand } = resolveDirectoryTrust(input);
+  if (decision !== "trusted" || inHand === true) return false;
+  const dirs = directoryTrustLookupKeys(input.workspaceRoot);
+  return loadDirectoryTrustLog(input.env ?? process.env).entries.filter((entry) => dirs.includes(entry.dir)).at(-1)?.contractVersion === "v1";
+}
+
+/** A seal over `text` that only this computer's key can make; undefined while there is no key, so before the first decision is saved. */
+export function sealOfThisComputer(text: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const key = readTrustKey(env);
+  return key === undefined ? undefined : createHmac("sha256", key).update(text).digest("hex");
+}
+
+let coversLater: boolean | "asks as answered" = false;
+/** Set at the start of a run that can put no question to anybody (a pipe, `--json`, a prompt as an argument, CI): its yes to a folder covers what came later too. "asks as answered": "ask me before each change" still holds there. */
+export function letYesCoverWhatCameLater(is: boolean | "asks as answered"): void {
+  coversLater = is;
+}
+export const yesCoversWhatCameLater = (): boolean => coversLater !== false; export const asksAsAnswered = (): boolean => coversLater === "asks as answered";
+
+let guardsInForce: ((workspaceRoot: string, env: NodeJS.ProcessEnv) => boolean) | undefined;
+/** Set by what runs a folder's guards (lifecycle-hooks.ts): while one that the person knows is missing, every step asks as in a folder without a yes. */
+export function askWhileGuardsAreMissing(inForce: (workspaceRoot: string, env: NodeJS.ProcessEnv) => boolean): void {
+  guardsInForce = inForce;
+}
+
+/** Whether a check that the person's yes to this folder counted on does not run now. */
+export function isGuardMissing(input: { readonly workspaceRoot: string; readonly env?: NodeJS.ProcessEnv }): boolean {
+  return directoryTrustAllowsRelaxations(input) && guardsInForce?.(input.workspaceRoot, input.env ?? process.env) === false;
+}
+
+/** The permission level that holds in this folder now: while a guard is missing no level lets a step go without a question. "Only plans" stays. */
+export function levelInFolder<Level extends string>(level: Level, input: { readonly workspaceRoot: string; readonly env?: NodeJS.ProcessEnv }): Level | "default" {
+  return level !== "plan" && level !== "default" && isGuardMissing(input) ? "default" : level;
+}
+
+import { askTrustOfFolder } from "../own-programs.js";
+/** A program that the person's settings name may come from inside a project the person trusts, and in a chat one that the model starts (own-programs.ts). */
+export function askTrustForPrograms(env: NodeJS.ProcessEnv = process.env, chat = false): void {
+  askTrustOfFolder((folder) => directoryTrustAllowsRelaxations({ workspaceRoot: folder, env }), chat);
+}
+
+const inWords = (decision: DirectoryTrustDecision): string => (decision === "trusted" ? "trusted" : "not trusted");
+/** An answer that counts for this chat only. */
+const forThisChat = (decision: DirectoryTrustDecision): string =>
+  decision === "trusted" ? "Trusted for this chat only." : "Not trusted in this chat, so Omega asks before it does more than read, unless you have allowed it.";

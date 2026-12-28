@@ -113,7 +113,7 @@ describe("a one-shot `omega chat <prompt>` names no slash command (injected TTY 
       expect(result.text).not.toContain("Echo: hello");
       expect(result.stderr).toContain("No model is connected, so this non-interactive run was not sent.");
       expect(result.stderr).toContain("omega login <vendor> --api-key");
-      expect(result.stderr).toContain("omega chat --backend <vendor>");
+      expect(result.stderr).toContain("Connect one with `omega setup`, then ask again.");
       expect(commandsIn(result), result.text).toEqual([]);
     }, 60_000);
 
@@ -183,9 +183,8 @@ describe("a one-shot `omega chat <prompt>` names no slash command (injected TTY 
     const text = chunks.join("");
     expect(code, text).toBe(0);
     expect(text).toContain("/getstarted");
-    expect(text).toContain("resume later with /resume");
-    expect(text).toContain("Setup is incomplete.");
-    expect(text).toContain("Use /setup to review setup.");
+    expect(text).toContain("Write what you want done, for example:");
+    expect(text).toContain("Omega asks before it edits files and before most commands that change or send something.");
     // A local Ollama answers with no key: automatic guidance must not say a credential is required.
     expect(text).not.toMatch(/credential required for ollama|set OLLAMA_API_KEY/u);
   }, 60_000);

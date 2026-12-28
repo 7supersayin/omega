@@ -7,6 +7,7 @@
  *  5. Post-stream phantom thinking shimmer prevention when assistant message settles
  *  6. Post-/fork session attestation routing (never bumps stale pre-fork record updatedAt)
  */
+import { EMPTY_WHILE_IT_WORKS } from "./message-box.test-helper.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -78,6 +79,17 @@ describe("1. stateful streaming terminal-escape sanitizer", () => {
     expect(out).not.toContain("\x1b");
     expect(out).not.toContain("\r");
     expect(out).toContain("Hello RED SAFE\nNEXTOVERWRITE");
+  });
+
+  it("leaves a row of JSON as the model wrote it when it comes in one piece, and still hides what its field says is secret", () => {
+    for (const piece of ['{"id": 1, "tags": ["a", "b"]}\n', "[1, 2]\n", "\n  [ ]", '{\n  "id": 1\n}\n']) {
+      const sanitizer = createStreamTerminalSanitizer();
+      expect(sanitizer.push(piece) + sanitizer.push("[3, 4]\n") + sanitizer.flush()).toBe(`${piece}[3, 4]\n`);
+    }
+    const sanitizer = createStreamTerminalSanitizer();
+    const out = sanitizer.push('{"id": 1, "password": "Fixture7Value9Shaped3Body5"}\n') + sanitizer.push("next") + sanitizer.flush();
+    expect(out).not.toContain("Fixture7");
+    expect(out.endsWith("}\nnext"), out).toBe(true);
   });
 
   it("wires stateful buffering through safeTuiHandlers and flushes/resets cleanly on boundaries", () => {
@@ -216,7 +228,7 @@ describe("2. CommonMark nested code fences", () => {
     expect(closedSplit.stable).toBe(closed);
   });
 
-  it("renders inner fences inside outer code boxes without breaking out", () => {
+  it("renders inner fences inside an outer block of code as its text", () => {
     const doc = [
       "~~~text",
       "```bash",
@@ -226,10 +238,7 @@ describe("2. CommonMark nested code fences", () => {
     ].join("\n");
     const inst = render(<Markdown theme={resolveTuiTheme("color")} text={doc} columns={80} />);
     const frame = inst.lastFrame() ?? "";
-    const markerLine = frame.split("\n").find((line) => line.includes("STILL_INSIDE_TILDE_FENCE"));
-    expect(markerLine).toBeDefined();
-    expect(markerLine!.trimStart().startsWith("│")).toBe(true);
-    expect(markerLine!.trimEnd().endsWith("│")).toBe(true);
+    expect(frame.split("\n").map((line) => line.trimEnd())).toEqual([expect.stringMatching(/^▄{80,}$/u), "```bash", "echo STILL_INSIDE_TILDE_FENCE", "```", expect.stringMatching(/^▀{80,}$/u)]);
   });
 
   it("unwraps whole-message ````markdown wrappers while keeping balanced inner fences intact", () => {
@@ -251,7 +260,8 @@ describe("3. wide Unicode / CJK / ZWJ emoji table alignment", () => {
     expect(terminalDisplayWidth("日本語")).toBe(6);
     expect(terminalDisplayWidth("中文数据表格")).toBe(12);
     expect(terminalDisplayWidth("🚀")).toBe(2);
-    expect(terminalDisplayWidth("👨‍👩‍👧‍👦")).toBe(2);
+    // As many as Ink lays out and as the Linux console draws, which shows its four parts; most terminals need two of them.
+    expect(terminalDisplayWidth("👨‍👩‍👧‍👦")).toBe(8);
     expect(terminalDisplayWidth("e\u0301")).toBe(1);
     expect(terminalDisplayWidth("\x1b[31mhi\x1b[0m")).toBe(2);
   });
@@ -307,23 +317,23 @@ describe("4. cross-turn Ctrl-C reset in ChatApp", () => {
     };
 
     const inst = render(<ChatApp controller={controller} initialStatus={BASE_STATUS} columns={100} rows={30} />);
-    await vi.waitFor(() => expect(inst.lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(inst.lastFrame() ?? "").toContain("What should we do?"));
 
     // Turn 1: busy -> Ctrl-C interrupts cleanly and settles busy=false
     handlers!.onStatus({ busy: true, statusLabel: "thinking" });
-    await vi.waitFor(() => expect(inst.lastFrame() ?? "").toContain("working…"));
+    await vi.waitFor(() => expect(inst.lastFrame() ?? "").toMatch(EMPTY_WHILE_IT_WORKS));
     inst.stdin.write("\x03");
     await vi.waitFor(() => expect(interrupts).toBe(1));
-    await vi.waitFor(() => expect(inst.lastFrame() ?? "").not.toContain("working…"));
+    await vi.waitFor(() => expect(inst.lastFrame() ?? "").not.toMatch(EMPTY_WHILE_IT_WORKS));
     expect(stops).toBe(0);
 
     // Turn 2 (immediately, well within IDLE_CTRL_C_EXIT_WINDOW_MS): busy -> Ctrl-C must interrupt, NOT exit!
     handlers!.onStatus({ busy: true, statusLabel: "thinking" });
-    await vi.waitFor(() => expect(inst.lastFrame() ?? "").toContain("working…"));
+    await vi.waitFor(() => expect(inst.lastFrame() ?? "").toMatch(EMPTY_WHILE_IT_WORKS));
     inst.stdin.write("\x03");
     await vi.waitFor(() => expect(interrupts).toBe(2));
     expect(stops).toBe(0);
-    expect(inst.lastFrame() ?? "").not.toContain("session saved");
+    expect(inst.lastFrame() ?? "").not.toContain("Saved. ");
   });
 });
 

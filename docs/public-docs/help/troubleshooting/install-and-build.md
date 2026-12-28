@@ -51,7 +51,7 @@ npm install -g pnpm@10.12.1
 
 <details><summary>Source</summary>
 
-`install.sh:47-48`, `package.json:144`.
+`install.sh:47-48`, `package.json:145`.
 
 </details>
 
@@ -70,6 +70,16 @@ npm install -g pnpm@10.12.1
 `npmRetiredPath` and `clearLeftovers` in `packages/cli/src/update/staged-install.ts`.
 
 </details>
+
+## pnpm or Yarn installs an older version than the newest
+
+**What you see.** Right after you installed or updated Omega, `omega --version` shows an older version than the newest one.
+
+**Why.** pnpm 11 and later and recent Yarn 4 versions install a new version only when it is one day old, unless you set another time. npm 11.10 and later waits only when you set `min-release-age`.
+
+**Fix.** Wait until the newest version is a day old. For a global pnpm install, then run `pnpm update -g --latest @future-agi/omega`. Before that, this command or `pnpm add -g @future-agi/omega@latest` can put back an older version than the one you have.
+
+**Related:** [Upgrading](../upgrading.md)
 
 ## A workspace command says it is not built
 
@@ -137,7 +147,7 @@ runAgent: function
 
 <details><summary>Source</summary>
 
-`package.json:122`, `package.json:143-150`.
+`package.json:122`, `package.json:144-151`.
 
 </details>
 
@@ -186,7 +196,7 @@ Error [ERR_MODULE_NOT_FOUND]: Cannot find package '@omega/core' imported from <y
 
 <details><summary>Source</summary>
 
-`packages/cli/scripts/launcher-env-file.mjs:9-16`.
+`packages/cli/scripts/launcher-env-file.mjs:26-33`.
 
 </details>
 

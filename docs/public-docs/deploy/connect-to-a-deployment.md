@@ -90,7 +90,7 @@ Closing a stream leaves the run going. See also the [raw HTTP stream](../how-to/
 
 <details><summary>Source</summary>
 
-The stream and its `run`: `packages/sdk/src/remote/client.ts:1400-1404`; `lastEventId()` and `close()`: `packages/sdk/src/remote/types.ts:2310-2315`; the run stream route: `packages/studio/src/stream/run-stream.ts:28-61`.
+The stream and its `run`: `packages/sdk/src/remote/client.ts:1400-1404`; `lastEventId()` and `close()`: `packages/sdk/src/remote/types.ts:2313-2318`; the run stream route: `packages/studio/src/stream/run-stream.ts:28-61`.
 
 </details>
 
@@ -168,7 +168,7 @@ A refusal is a `RemoteAgentError` with the server's `status`, `code` and `detail
 | --- | --- | --- |
 | `invalid_token` | The token is empty, it is the token's `sha256:` digest, or it has a space, a line break or a non-ASCII character; or the server answered 401 `invalid_token` because it does not accept the token (malformed, unknown, expired or a digest). A LangGraph route (`{"detail":"Unauthorized"}`) and an A2A HTTP+JSON route (`UNAUTHENTICATED`) send no code in that 401 body; there the `WWW-Authenticate: Bearer error="invalid_token"` challenge marks it. | Pass the token file's contents. The digest is what the server checks tokens against. |
 | `invalid_url` | The URL is not an `http` or `https` URL, or it has a user name, a password, a query or a fragment. | Pass the URL `omega deploy` printed, and the token as `{ token }`. |
-| `unauthorized` | The request carried no token, or the deployment's project authentication refused it (HTTP 401). | Read the token file again: on a control plane, `omega deploy rotate-token` replaces the token. With project authentication (the message starts `No valid project identity.`), keep the bearer and send a user credential in `x-omega-project-authorization`; from the CLI, add `--project-auth-file`, as [project authentication](project-auth.md) describes. |
+| `unauthorized` | The request carried no token, or the deployment's project authentication refused it (HTTP 401). | Read the token file again: on a control plane, `omega deploy rotate-token` replaces the token. With project authentication (`details.expects` is `project_identity`), keep the bearer and send a user credential in `x-omega-project-authorization`; from the CLI, add `--project-auth-file`, as [project authentication](project-auth.md) describes. |
 | `redirect_refused` | The URL answered with a redirect, which the client does not follow. | Connect to the deployment's own URL. |
 | `network_error` | Nothing answered at the URL. | Check the URL, and that `omega deploy status` reports the deployment live. |
 
@@ -188,16 +188,16 @@ cache-control: no-store
 x-content-type-options: nosniff
 www-authenticate: Bearer error="invalid_token"
 content-type: application/json; charset=utf-8
-content-length: 250
+content-length: 286
 
-{"error":{"code":"invalid_token","message":"This request's bearer token is not accepted by this agent server. Pass the bearer token itself, not its sha256 digest: the contents of the token file that omega serve token wrote or omega deploy printed."}}
+{"error":{"code":"invalid_token","message":"This request's bearer token is not accepted by this agent server. Pass the bearer token itself, not its sha256 digest: the contents of the token file that omega serve token wrote or omega deploy printed.","details":{"expects":"serve_token"}}}
 ```
 
 On protected Studio routes, default bearer authentication returns 401 `invalid_token` for a rejected nonblank `Authorization` header, including one with a wrong serve token or a digest sent as the bearer. An absent or blank header gets 401 `unauthorized`.
 
 <details><summary>Source</summary>
 
-The SDK refusal: `packages/sdk/src/remote/client.ts:2141-2145`. The server's check hashes the presented bearer value: `packages/agent-server/src/serve/revision-control.ts:9-16`, `packages/studio-protocol/src/auth.ts:49-54`; the 401 and its challenge: `packages/agent-server/src/serve/front-server.ts:519-524`, `packages/agent-server/src/serve/auth/credential-refusal.ts:18-43`.
+The SDK refusal: `packages/sdk/src/remote/client.ts:2141-2145`. The server's check hashes the presented bearer value: `packages/agent-server/src/serve/revision-control.ts:9-16`, `packages/studio-protocol/src/auth.ts:49-54`; the 401 and its challenge: `packages/agent-server/src/serve/front-server.ts:520-525`, `packages/agent-server/src/serve/auth/credential-refusal.ts:18-43`.
 
 </details>
 
@@ -214,3 +214,4 @@ The SDK refusal: `packages/sdk/src/remote/client.ts:2141-2145`. The server's che
 - [SDK and core exports](../reference/sdk-api.md).
 - [Record feedback on a run from code](../how-to/deploy/record-run-feedback.md).
 - [Answer an approval over HTTP](answer-an-approval.md).
+- [Fleet client reference](fleet-client.md): run an agent of a Console or Workspace.

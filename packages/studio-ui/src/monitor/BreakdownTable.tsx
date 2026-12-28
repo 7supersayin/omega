@@ -58,7 +58,7 @@ export function BreakdownTable({ rows: given, by, groupsCutBuckets, narrow = fal
   const wrap = by === "model" ? { wordBreak: "normal", overflowWrap: "normal" } as const : { overflowWrap: "anywhere" } as const;
   const first: CSSProperties = { ...cell, ...wrap, position: "sticky", left: 0, zIndex: 1, background: "var(--surface)", minWidth: "7em", maxWidth: 240 };
   const head: CSSProperties = { position: "sticky", top: 0, zIndex: 2, background: "var(--ds-bg-subtle, var(--surface-2))", color: "var(--text-2)",
-    fontSize: 12, fontWeight: 500, whiteSpace: "nowrap", verticalAlign: "middle", borderBottom: "1px solid var(--border)" };
+    fontSize: 13, fontWeight: 500, whiteSpace: "nowrap", verticalAlign: "middle", borderBottom: "1px solid var(--border)" };
   const compact: CSSProperties = { padding: "8px 12px", borderBottom: "1px solid var(--border)", minWidth: 0, scrollMarginTop: 80 };
   const inline: CSSProperties = { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "0 12px", minWidth: 0 };
   const describedBy = by === "model" ? MODEL_NOTE_ID : undefined;
@@ -257,7 +257,7 @@ function errorRate(row: MonitorRow, compact = false): ReactElement {
   if (row.errorRate === null) return <>—<span className="sr-only"> (no finished runs)</span></>;
   const rate = formatRate(row.errorRate), sample = `${formatCount(row.errors)} of ${formatCount(row.finished)}`;
   return compact ? <>{`${rate} · ${sample}`}<span className="sr-only">{row.finished === 1 ? " finished run" : " finished runs"}</span></>
-    : <>{rate} <span className="muted" style={{ display: "block", fontSize: 12 }}>{`(${sample})`}</span></>;
+    : <>{rate} <span className="muted" style={{ display: "block", fontSize: 13 }}>{`(${sample})`}</span></>;
 }
 
 function cost(row: MonitorRow): ReactElement {
@@ -265,7 +265,7 @@ function cost(row: MonitorRow): ReactElement {
   return (
     <>
       {row.costUsd === null ? usd.shown : <><span title={usd.exact}>{usd.shown}</span><span className="sr-only">{` (exact ${usd.exact})`}</span></>}
-      {row.unpricedCalls > 0 && <span className="muted" style={{ display: "block", fontSize: 12 }}>{`+${formatCount(row.unpricedCalls)} unpriced`}</span>}
+      {row.unpricedCalls > 0 && <span className="muted" style={{ display: "block", fontSize: 13 }}>{`+${formatCount(row.unpricedCalls)} unpriced`}</span>}
     </>
   );
 }

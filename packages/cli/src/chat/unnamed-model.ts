@@ -24,19 +24,22 @@ import { loadGatewayAuth } from "../gateway-auth-store.js";
 import { savedProfileHomes, savedProviderStore } from "./key-stores.js";
 import {
   CHAT_MODEL_MEMORY_FILE,
+  type ChatModelMemory,
+  declinedEnvKeys,
   readChatModelMemory,
   withoutRefusedEnvKeys,
-  type ChatModelMemory,
+  givenUpEnvKeys,
+  markOfKey,
 } from "./chat-model-memory.js";
 import { writeChatConfigFileAtomically } from "./config.js";
 import { keyGoesToOtherServer } from "../connect/own-address.js";
-import { chatProviderCatalogEntryForBackend } from "./provider-catalog-data.js";
+import { chatProviderCatalogEntryForBackend } from "./provider-catalog-data.js"; import type { ChatSessionRoute } from "./session-route.js";
 import { loadCustomProviders } from "./custom-providers/with-overlay.js";
 import type { CustomProviderDef } from "./custom-providers/types.js";
 import { overlayProviderConfigured } from "../connect/model-registry-providers.js";
 import { loadModelRegistry } from "../connect/model-registry-overlay.js";
 import { profileConnectStore, profileHome } from "./profiles.js";
-import { ciEnvironment } from "./directory-trust-line-card.js";
+import { ciEnvironment } from "../cli-headless-exit.js";
 import { checkSignIn, keyInsteadOfSignIn, vertexPermitted } from "../sign-in-policy.js";
 import { loadManagedSettings, managedModelRefusal } from "./managed-settings.js";
 import { takeEnvKey } from "./taken-env-keys.js";
@@ -175,6 +178,19 @@ export function rememberEnvKey(env: NodeJS.ProcessEnv, envVar: string): boolean 
 }
 
 /**
+ * The provider refused the key in this variable, and the person has entered another one: the variable gives way to the saved
+ * key in every chat with a person ({@link dropRefusedEnvKeys}) for as long as it holds that same key.
+ */
+export function giveUpEnvKey(env: NodeJS.ProcessEnv, envVar: string, refusedKey: string): boolean {
+  const memory = readChatModelMemory(env);
+  return writeChatModelMemory(env, {
+    ...memory,
+    envKeys: memory.envKeys.filter((name) => name !== envVar),
+    givenUp: { ...memory.givenUp, [envVar]: markOfKey(envVar, refusedKey) },
+  });
+}
+
+/**
  * A sign-out takes back the yes for the key variables of `vendor`, or for all of them. With a saved profile it does so in
  * both homes when it signs out of all, or when the key it removed was in the default home (`keyDir`). `line` says so,
  * `names` are the variables. `error` says why the yes still counts.
@@ -195,12 +211,13 @@ export function takeBackEnvKeys(
   for (const home of both ? [env, defaultHome] : [env]) {
     const memory = readChatModelMemory(home);
     const gone = memory.envKeys.filter((name) => names?.includes(name) !== false);
-    if (gone.length === 0) continue;
+    const paid = (memory.paid ?? []).filter((name) => names !== undefined && !names.includes(name) && name !== vendor);
+    if (gone.length === 0 && paid.length === (memory.paid ?? []).length) continue;
     const envKeys = memory.envKeys.filter((name) => !gone.includes(name));
-    if (!writeChatModelMemory(home, { ...memory, envKeys })) {
+    if (!writeChatModelMemory(home, { ...memory, envKeys, paid })) {
       const file = path.join(profileHome(home), CHAT_MODEL_MEMORY_FILE);
       return {
-        error: `Could not take back your yes to the key in ${gone.join(" and ")}: ${file} can not be written.`,
+        error: `Could not take back your yes to the key in ${[...new Set([...gone, ...(memory.paid ?? []).filter((name) => !paid.includes(name))])].join(" and ")}: ${file} can not be written.`,
       };
     }
     for (const name of gone) taken.add(name);
@@ -428,6 +445,45 @@ export async function rememberChatVendor(env: NodeJS.ProcessEnv, vendor: string)
   writeChatModelMemory(env, { ...memory, lastVendor: vendor });
 }
 
+/**
+ * What pays for a chat on `route`: a saved key pays for a key, a saved sign-in for a plan. For what is not saved, `name` is the
+ * variable with its key, else the provider.
+ */
+async function payerOf(
+  env: NodeJS.ProcessEnv,
+  { provider, payer }: ChatSessionRoute,
+): Promise<{ readonly name: string; readonly isSaved: boolean }> {
+  if (payer === "gateway") return { name: payer, isSaved: false };
+  const saved = await storedChatVendors(env);
+  const modes = [provider, ...(provider === "openai" ? ["openai-chatgpt"] : [])].map((name) => saved.get(name as ConnectVendor));
+  const isSaved = modes.includes(payer === "key" ? "apiKey" : "oauth");
+  const vendor = CONNECT_VENDORS.find((each) => each === provider);
+  const variable = isSaved || payer !== "key" || vendor === undefined ? undefined : vendorEnvApiKey(vendor, env)?.envVar;
+  return { name: variable ?? provider, isSaved };
+}
+
+/** Remembers it once a chat got an answer that the person had started on `route` or moved there. Never a key. */
+export async function rememberPayer(env: NodeJS.ProcessEnv, route: ChatSessionRoute): Promise<void> {
+  const { name, isSaved } = await payerOf(env, route);
+  const memory = readChatModelMemory(env);
+  if (isSaved || memory.paid?.includes(name) === true) return;
+  writeChatModelMemory(env, { ...memory, paid: [...(memory.paid ?? []), name] });
+}
+
+/**
+ * Whether this person still uses what pays for `route`: it is saved, the provider takes no key, they added it themselves, they said yes
+ * to its key, or a chat of theirs got an answer that it paid. A key that is only in the environment is no choice, also not beside a
+ * sign-in with the same provider.
+ */
+export async function payerKnown(env: NodeJS.ProcessEnv, route: ChatSessionRoute): Promise<boolean> {
+  if (addedEndpoints(env).some(({ id }) => id === route.provider)) return true;
+  const vendor = CONNECT_VENDORS.find((each) => each === route.provider);
+  if (vendor !== undefined && VENDOR_PROFILES[vendor].keyless === true) return true;
+  const { name, isSaved } = await payerOf(env, route);
+  const { envKeys, paid = [] } = readChatModelMemory(env);
+  return isSaved || [...envKeys, ...paid].includes(name);
+}
+
 /** A person who can answer a question: the CLI's own terminal, not `--json`, a prompt argument, piped input or CI. */
 export function personAtTerminal(
   io: ChatCommandIo,
@@ -494,7 +550,7 @@ export function refusedKeyInUseLine(
   const vendor = sent?.source === "env" ? vendorForBackend(sent.vendor) : undefined;
   if (vendor === undefined || VENDOR_PROFILES[vendor].keyless === true) return undefined;
   const envVar = vendorEnvApiKey(vendor, env)?.envVar;
-  if (envVar === undefined || !readChatModelMemory(env).refusedEnvKeys.includes(envVar))
+  if (envVar === undefined || !declinedEnvKeys(env).includes(envVar))
     return undefined;
   return (
     `Using ${chatVendorName(vendor)} (${model}) with the key in ${envVar}. You said no to this key before: ` +
@@ -517,8 +573,10 @@ export function startedByPerson(env: NodeJS.ProcessEnv): boolean {
 export async function dropRefusedEnvKeys(
   env: NodeJS.ProcessEnv,
   person = startedByPerson(env),
+  /** A chat, in which somebody can read what is used, and not `omega -p`. */
+  isChat = false,
 ): Promise<void> {
-  const refused = person ? readChatModelMemory(env).refusedEnvKeys : [];
+  const refused = [...(person ? declinedEnvKeys(env) : []), ...(isChat ? givenUpEnvKeys(env) : [])];
   if (refused.length === 0) return;
   const asked = CONNECT_VENDORS.filter((vendor) => {
     const key = VENDOR_PROFILES[vendor].keyless === true ? undefined : vendorEnvApiKey(vendor, env);
@@ -539,7 +597,7 @@ export async function dropRefusedEnvKeys(
 
 /** The providers that would run on a key variable the person said no to. */
 function refusedVendors(env: NodeJS.ProcessEnv): readonly ConnectVendor[] {
-  const refused = readChatModelMemory(env).refusedEnvKeys;
+  const refused = declinedEnvKeys(env);
   if (refused.length === 0) return [];
   return CONNECT_VENDORS.filter((vendor) => {
     const profile = VENDOR_PROFILES[vendor];
@@ -567,10 +625,18 @@ export async function personAutoChoice(
   named?: string,
   person = startedByPerson(env),
 ): Promise<PersonAutoChoice> {
-  const { refusedEnvKeys } = readChatModelMemory(env);
+  const refusedEnvKeys = declinedEnvKeys(env);
   if (!person || refusedEnvKeys.length === 0) return { saved: new Map(), refused: new Set() };
   await dropRefusedEnvKeys(env, person);
-  const saved = await storedChatVendors(env);
+  const saved = new Map(await storedChatVendors(env));
+  const { dir } = profileConnectStore(env);
+  // A key in a file (`<provider>.key`) is a saved one too, and the variable gave way to it.
+  for (const vendor of vendorsOfEnvKeys(refusedEnvKeys))
+    if (
+      !saved.has(vendor) &&
+      (await readProviderKeyFile(dir, vendor, VENDOR_PROFILES[vendor].aliases ?? [])) !== undefined
+    )
+      saved.set(vendor, "apiKey");
   const refused = new Set<string>(
     refusedVendors(env).filter(
       (vendor) => !saved.has(vendor) && vendor !== vendorForBackend(named),

@@ -122,9 +122,9 @@ export const REVIEWED_COMPUTED_IMPORTS = Object.freeze([
     "module": "dist/module-scope.js",
     "line": 285,
     "call": "import",
-    "argument": "userModuleUrl(reference, cwd)",
+    "argument": "findProgramsAsUser(userModuleUrl(reference, cwd))",
     "count": 1,
-    "reason": "imports a validated file: URL for the user's project entry module"
+    "reason": "imports a validated file: URL for the user's project entry module; findProgramsAsUser returns the URL it is given"
   },
   {
     "artifact": "@omega/studio",
@@ -132,9 +132,9 @@ export const REVIEWED_COMPUTED_IMPORTS = Object.freeze([
     "module": "dist/module-scope.js",
     "line": 296,
     "call": "import",
-    "argument": "url",
+    "argument": "findProgramsAsUser(url)",
     "count": 1,
-    "reason": "imports an admitted file: URL after verifying new URL(url).protocol === \"file:\""
+    "reason": "imports an admitted file: URL after verifying new URL(url).protocol === \"file:\"; findProgramsAsUser returns the URL it is given"
   },
   {
     "artifact": "@omega/studio",
@@ -160,7 +160,7 @@ export const REVIEWED_COMPUTED_IMPORTS = Object.freeze([
     "artifact": "@omega/studio",
     "file": "dist/module-scope.js",
     "module": "dist/module-scope.js",
-    "line": 883,
+    "line": 903,
     "call": "import",
     "argument": "publishedUrl",
     "count": 1,
@@ -180,7 +180,7 @@ export const REVIEWED_COMPUTED_IMPORTS = Object.freeze([
     "artifact": "@omega/bridge-runtime-node",
     "file": "dist/adapters/claude-agent-sdk.js",
     "module": "dist/adapters/claude-agent-sdk.js",
-    "line": 156,
+    "line": 159,
     "call": "resolve",
     "argument": "IMPORT_ROOTS[0]",
     "count": 1,
@@ -190,7 +190,7 @@ export const REVIEWED_COMPUTED_IMPORTS = Object.freeze([
     "artifact": "@omega/bridge-runtime-node",
     "file": "dist/adapters/claude-agent-sdk.js",
     "module": "dist/adapters/claude-agent-sdk.js",
-    "line": 159,
+    "line": 162,
     "call": "import",
     "argument": "pathToFileURL(resolved).href",
     "count": 1,
@@ -200,47 +200,77 @@ export const REVIEWED_COMPUTED_IMPORTS = Object.freeze([
     "artifact": "@omega/bridge-runtime-node",
     "file": "dist/adapters/langgraph-js.js",
     "module": "dist/adapters/langgraph-js.js",
-    "line": 40,
+    "line": 47,
     "call": "resolve",
     "argument": "`${name}/package.json`",
     "count": 1,
-    "reason": "resolves the project's installed @langchain/langgraph package manifest relative to module.__file__"
+    "reason": "resolves the package manifest of the project's installed @langchain/langgraph or @langchain/core relative to module.__file__"
   },
   {
     "artifact": "@omega/bridge-runtime-node",
     "file": "dist/adapters/langgraph-js.js",
     "module": "dist/adapters/langgraph-js.js",
-    "line": 48,
+    "line": 61,
     "call": "import",
-    "argument": "pathToFileURL(destination).href",
+    "argument": "pathToFileURL(graph ).href",
     "count": 1,
-    "reason": "loads the containment-checked @langchain/langgraph export entry via file URL"
+    "reason": "loads the import build of the project's installed @langchain/langgraph via file URL: the file that the package's own package.json names, refused when its path leads out of the package folder"
+  },
+  {
+    "artifact": "@omega/bridge-runtime-node",
+    "file": "dist/adapters/langgraph-js.js",
+    "module": "dist/adapters/langgraph-js.js",
+    "line": 61,
+    "call": "import",
+    "argument": "pathToFileURL(messages ).href",
+    "count": 1,
+    "reason": "loads the import build of the messages of the project's installed @langchain/core via file URL: the file that the package's own package.json names, refused when its path leads out of the package folder"
+  },
+  {
+    "artifact": "@omega/bridge-runtime-node",
+    "file": "dist/adapters/langgraph-js.js",
+    "module": "dist/adapters/langgraph-js.js",
+    "line": 63,
+    "call": "require",
+    "argument": "required",
+    "count": 1,
+    "reason": "takes the require build of the project's installed @langchain/langgraph, an absolute path checked as the import build's, and only when the project's own module has loaded that file already (require.cache)"
+  },
+  {
+    "artifact": "@omega/bridge-runtime-node",
+    "file": "dist/adapters/langgraph-js.js",
+    "module": "dist/adapters/langgraph-js.js",
+    "line": 63,
+    "call": "require",
+    "argument": "beside",
+    "count": 1,
+    "reason": "takes the require build of the messages of the project's installed @langchain/core, an absolute path checked as the import build's, and only beside a require build of @langchain/langgraph that the project's own module has loaded"
   },
   {
     "artifact": "@omega/bridge-runtime-node",
     "file": "dist/adapters/mastra.js",
     "module": "dist/adapters/mastra.js",
-    "line": 20,
+    "line": 22,
     "call": "import",
     "argument": "pathToFileURL(resolve(dirname(packageFile), target)).href",
     "count": 1,
-    "reason": "loads the project's installed @mastra/core ./agent ESM export via file URL"
+    "reason": "loads the ./agent export of the project's installed @mastra/core, the copy for import or the one for require, via file URL"
   },
   {
     "artifact": "@omega/bridge-runtime-node",
     "file": "dist/adapters/vercel-ai.js",
     "module": "dist/adapters/vercel-ai.js",
-    "line": 25,
+    "line": 39,
     "call": "import",
-    "argument": "pathToFileURL(createRequire(module.__file__).resolve('ai')).href",
+    "argument": "pathToFileURL(copy).href",
     "count": 1,
-    "reason": "loads the project's installed Vercel AI SDK relative to module.__file__ via file URL"
+    "reason": "loads a copy of the project's installed Vercel AI SDK that its own package.json names (one for import, one for require), relative to module.__file__, via file URL"
   },
   {
     "artifact": "@omega/bridge-runtime-node",
     "file": "dist/registry.mjs",
     "module": "dist/registry.mjs",
-    "line": 62,
+    "line": 63,
     "call": "import",
     "argument": "pathToFileURL(file).href",
     "count": 1,
@@ -250,7 +280,7 @@ export const REVIEWED_COMPUTED_IMPORTS = Object.freeze([
     "artifact": "@omega/bridge-runtime-node",
     "file": "dist/registry.mjs",
     "module": "dist/registry.mjs",
-    "line": 128,
+    "line": 150,
     "call": "import",
     "argument": "pathToFileURL(plan.file).href",
     "count": 1,
@@ -260,7 +290,7 @@ export const REVIEWED_COMPUTED_IMPORTS = Object.freeze([
     "artifact": "@omega/bridge-runtime-node",
     "file": "dist/registry.mjs",
     "module": "dist/registry.mjs",
-    "line": 154,
+    "line": 203,
     "call": "import",
     "argument": "pathToFileURL(file).href",
     "count": 1,
@@ -270,7 +300,7 @@ export const REVIEWED_COMPUTED_IMPORTS = Object.freeze([
     "artifact": "@omega/bridge-runtime-node",
     "file": "dist/registry.mjs",
     "module": "dist/registry.mjs",
-    "line": 183,
+    "line": 250,
     "call": "import",
     "argument": "pathToFileURL(file).href",
     "count": 1,
@@ -280,7 +310,7 @@ export const REVIEWED_COMPUTED_IMPORTS = Object.freeze([
     "artifact": "@omega/bridge-runtime-node",
     "file": "dist/runtime.mjs",
     "module": "dist/runtime.mjs",
-    "line": 34,
+    "line": 36,
     "call": "import",
     "argument": "pathToFileURL(file).href",
     "count": 1,
@@ -290,7 +320,7 @@ export const REVIEWED_COMPUTED_IMPORTS = Object.freeze([
     "artifact": "@omega/studio-adapter-bridge",
     "file": "dist/node_runtime/adapters/claude-agent-sdk.js",
     "module": "dist/node_runtime/adapters/claude-agent-sdk.js",
-    "line": 156,
+    "line": 159,
     "call": "resolve",
     "argument": "IMPORT_ROOTS[0]",
     "count": 1,
@@ -300,7 +330,7 @@ export const REVIEWED_COMPUTED_IMPORTS = Object.freeze([
     "artifact": "@omega/studio-adapter-bridge",
     "file": "dist/node_runtime/adapters/claude-agent-sdk.js",
     "module": "dist/node_runtime/adapters/claude-agent-sdk.js",
-    "line": 159,
+    "line": 162,
     "call": "import",
     "argument": "pathToFileURL(resolved).href",
     "count": 1,
@@ -310,47 +340,77 @@ export const REVIEWED_COMPUTED_IMPORTS = Object.freeze([
     "artifact": "@omega/studio-adapter-bridge",
     "file": "dist/node_runtime/adapters/langgraph-js.js",
     "module": "dist/node_runtime/adapters/langgraph-js.js",
-    "line": 40,
+    "line": 47,
     "call": "resolve",
     "argument": "`${name}/package.json`",
     "count": 1,
-    "reason": "resolves the project's installed @langchain/langgraph package manifest relative to module.__file__"
+    "reason": "resolves the package manifest of the project's installed @langchain/langgraph or @langchain/core relative to module.__file__"
   },
   {
     "artifact": "@omega/studio-adapter-bridge",
     "file": "dist/node_runtime/adapters/langgraph-js.js",
     "module": "dist/node_runtime/adapters/langgraph-js.js",
-    "line": 48,
+    "line": 61,
     "call": "import",
-    "argument": "pathToFileURL(destination).href",
+    "argument": "pathToFileURL(graph ).href",
     "count": 1,
-    "reason": "loads the containment-checked @langchain/langgraph export entry via file URL"
+    "reason": "loads the import build of the project's installed @langchain/langgraph via file URL: the file that the package's own package.json names, refused when its path leads out of the package folder"
+  },
+  {
+    "artifact": "@omega/studio-adapter-bridge",
+    "file": "dist/node_runtime/adapters/langgraph-js.js",
+    "module": "dist/node_runtime/adapters/langgraph-js.js",
+    "line": 61,
+    "call": "import",
+    "argument": "pathToFileURL(messages ).href",
+    "count": 1,
+    "reason": "loads the import build of the messages of the project's installed @langchain/core via file URL: the file that the package's own package.json names, refused when its path leads out of the package folder"
+  },
+  {
+    "artifact": "@omega/studio-adapter-bridge",
+    "file": "dist/node_runtime/adapters/langgraph-js.js",
+    "module": "dist/node_runtime/adapters/langgraph-js.js",
+    "line": 63,
+    "call": "require",
+    "argument": "required",
+    "count": 1,
+    "reason": "takes the require build of the project's installed @langchain/langgraph, an absolute path checked as the import build's, and only when the project's own module has loaded that file already (require.cache)"
+  },
+  {
+    "artifact": "@omega/studio-adapter-bridge",
+    "file": "dist/node_runtime/adapters/langgraph-js.js",
+    "module": "dist/node_runtime/adapters/langgraph-js.js",
+    "line": 63,
+    "call": "require",
+    "argument": "beside",
+    "count": 1,
+    "reason": "takes the require build of the messages of the project's installed @langchain/core, an absolute path checked as the import build's, and only beside a require build of @langchain/langgraph that the project's own module has loaded"
   },
   {
     "artifact": "@omega/studio-adapter-bridge",
     "file": "dist/node_runtime/adapters/mastra.js",
     "module": "dist/node_runtime/adapters/mastra.js",
-    "line": 20,
+    "line": 22,
     "call": "import",
     "argument": "pathToFileURL(resolve(dirname(packageFile), target)).href",
     "count": 1,
-    "reason": "loads the project's installed @mastra/core ./agent ESM export via file URL"
+    "reason": "loads the ./agent export of the project's installed @mastra/core, the copy for import or the one for require, via file URL"
   },
   {
     "artifact": "@omega/studio-adapter-bridge",
     "file": "dist/node_runtime/adapters/vercel-ai.js",
     "module": "dist/node_runtime/adapters/vercel-ai.js",
-    "line": 25,
+    "line": 39,
     "call": "import",
-    "argument": "pathToFileURL(createRequire(module.__file__).resolve('ai')).href",
+    "argument": "pathToFileURL(copy).href",
     "count": 1,
-    "reason": "loads the project's installed Vercel AI SDK relative to module.__file__ via file URL"
+    "reason": "loads a copy of the project's installed Vercel AI SDK that its own package.json names (one for import, one for require), relative to module.__file__, via file URL"
   },
   {
     "artifact": "@omega/studio-adapter-bridge",
     "file": "dist/node_runtime/registry.mjs",
     "module": "dist/node_runtime/registry.mjs",
-    "line": 62,
+    "line": 63,
     "call": "import",
     "argument": "pathToFileURL(file).href",
     "count": 1,
@@ -360,7 +420,7 @@ export const REVIEWED_COMPUTED_IMPORTS = Object.freeze([
     "artifact": "@omega/studio-adapter-bridge",
     "file": "dist/node_runtime/registry.mjs",
     "module": "dist/node_runtime/registry.mjs",
-    "line": 128,
+    "line": 150,
     "call": "import",
     "argument": "pathToFileURL(plan.file).href",
     "count": 1,
@@ -370,7 +430,7 @@ export const REVIEWED_COMPUTED_IMPORTS = Object.freeze([
     "artifact": "@omega/studio-adapter-bridge",
     "file": "dist/node_runtime/registry.mjs",
     "module": "dist/node_runtime/registry.mjs",
-    "line": 154,
+    "line": 203,
     "call": "import",
     "argument": "pathToFileURL(file).href",
     "count": 1,
@@ -380,7 +440,7 @@ export const REVIEWED_COMPUTED_IMPORTS = Object.freeze([
     "artifact": "@omega/studio-adapter-bridge",
     "file": "dist/node_runtime/registry.mjs",
     "module": "dist/node_runtime/registry.mjs",
-    "line": 183,
+    "line": 250,
     "call": "import",
     "argument": "pathToFileURL(file).href",
     "count": 1,
@@ -390,7 +450,7 @@ export const REVIEWED_COMPUTED_IMPORTS = Object.freeze([
     "artifact": "@omega/studio-adapter-bridge",
     "file": "dist/node_runtime/runtime.mjs",
     "module": "dist/node_runtime/runtime.mjs",
-    "line": 34,
+    "line": 36,
     "call": "import",
     "argument": "pathToFileURL(file).href",
     "count": 1,
@@ -500,9 +560,10 @@ export function runtimeLoadSites(text, file, ts = loadTypeScript()) {
 
 /**
  * Check a set of files that ship as one artifact. `files` maps a path to its text. Returns problems
- * (empty when every load is a literal under a free name or a reviewed computed site) and the sites.
+ * (empty when every load is a literal under a free name or a reviewed computed site) and the sites. A reviewed row that
+ * matches nothing is a problem too, unless `everyRowUsed` is false: then `files` are a copy checked whole elsewhere.
  */
-export function checkRuntimeLoads(files, { artifact, reviewed = REVIEWED_COMPUTED_IMPORTS, ts = loadTypeScript() } = {}) {
+export function checkRuntimeLoads(files, { artifact, reviewed = REVIEWED_COMPUTED_IMPORTS, ts = loadTypeScript(), everyRowUsed = true } = {}) {
   const problems = [];
   const mine = reviewed.filter((entry) => entry.artifact === artifact);
   const hits = new Map(mine.map((entry) => [entry, 0]));
@@ -536,6 +597,7 @@ export function checkRuntimeLoads(files, { artifact, reviewed = REVIEWED_COMPUTE
     }
   }
   for (const [entry, count] of hits) {
+    if (!everyRowUsed && count === 0) continue;
     if (count !== entry.count) problems.push(`${entry.module}: the reviewed ${entry.call}(${entry.argument}) matched ${count} time(s), not ${entry.count}; re-review it, and never widen an entry`);
   }
   return { problems, sites };

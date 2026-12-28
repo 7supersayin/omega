@@ -402,6 +402,10 @@ OS="$(uname -s 2>/dev/null || echo unknown)"
 ARCH="$(uname -m 2>/dev/null || echo unknown)"
 say "omega installer — ${OS}/${ARCH}"
 
+if [ -n "${OMEGA_RELEASE_PUBLIC_KEY+set}" ] && [ -z "$(printf '%s' "${OMEGA_RELEASE_PUBLIC_KEY}" | tr -d '[:space:]')" ]; then
+  die "OMEGA_RELEASE_PUBLIC_KEY is set but blank. Set it to the path of your Ed25519 public key file (PEM), or unset it"
+fi
+
 # ── 4. Fetch the manifest / SHA256SUMS.txt (channel head or pinned version) ───
 if [ "${INSTALL_SOURCE}" = "github" ]; then
   GH_PIN="${PIN_VERSION#v}"
@@ -595,10 +599,10 @@ fi
 
 # The daily check (packages/cli/src/update/daily-check.ts) is on for a new copy. It stays off when the person said no
 # here or to the copy this one replaces, or set one of the switches against updates (auto-update.ts reads the same ones).
-# A version that does not have the check gets no file, and nothing is said about it.
+# A version that does not have the check says nothing about it. It only keeps a no, for the version that comes after it.
+OLD_CHOICE="${INSTALL_DIR}/.omega-daily-check"
+if [ -f "${OLD_CHOICE}" ] && [ "$(sed -n '2p' "${OLD_CHOICE}")" = "off" ]; then DAILY_CHECK="off"; fi
 if grep -rq 'omega-daily-check-v1' "${PACKAGE}" 2>/dev/null; then
-  OLD_CHOICE="${INSTALL_DIR}/.omega-daily-check"
-  if [ -f "${OLD_CHOICE}" ] && [ "$(sed -n '2p' "${OLD_CHOICE}")" = "off" ]; then DAILY_CHECK="off"; fi
   if [ "${DAILY_CHECK}" = "on" ]; then
     # shellcheck disable=SC2016 # JavaScript, not shell
     DAILY_CHECK="$(node -e '
@@ -620,6 +624,7 @@ if grep -rq 'omega-daily-check-v1' "${PACKAGE}" 2>/dev/null; then
   fi
   printf 'omega-daily-check-v1\n%s\n' "${DAILY_CHECK}" > "${STAGE}/.omega-daily-check"
 else
+  if [ "${DAILY_CHECK}" = "off" ]; then printf 'omega-daily-check-v1\noff\n' > "${STAGE}/.omega-daily-check"; fi
   DAILY_CHECK=""
 fi
 

@@ -82,6 +82,8 @@ export interface ShellLexResult {
   readonly spans: ReadonlyMap<ShellWord, readonly [start: number, end: number]>;
   /** The same for the words of its `$(…)` and `<(…)`. */
   readonly innerSpans: ReadonlyMap<ShellWord, readonly [start: number, end: number]>;
+  /** Where the comments of the line itself stand. */
+  readonly comments: readonly (readonly [start: number, end: number])[];
 }
 
 /** The part of a `''` or a `""` that the line writes in just these two characters. It is compared by identity: `$''` or an empty value never is it. */
@@ -108,6 +110,8 @@ const BEFORE_A_COMMAND: ReadonlySet<string> = new Set(["{", "}", "if", "then", "
 const BEFORE_A_NAME: ReadonlySet<string> = new Set(["for", "select", "function", "coproc"]);
 const PLAIN_PARAM = /^(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!\-])$/;
 const REDIRECT_AT = /(?:[0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})?(<<<|<<-|<<|<>|<&|<|>>|>\||>&|>)/y;
+/** Every descriptor that Bash knows. */
+const DESCRIPTOR = /^(?:([0-9]+)|\{[A-Za-z_]\w*(?:\[[^]*\])?\})$/;
 const PARAM_AT = /[A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!\-]/y;
 const WORD_BREAK = new Set([" ", "\t", "\n", ";", "&", "|", "(", ")", "<", ">"]);
 
@@ -115,7 +119,7 @@ const WORD_BREAK = new Set([" ", "\t", "\n", ";", "&", "|", "(", ")", "<", ">"])
  * What only Bash reads as one thing, or as something of its own. Looked for in the line with its {@link joinedLines}. Where
  * the shells differ in the end of a `${…}` or of a here-document, the lexer says so itself (`anomalies`).
  */
-export const BASH_ONLY_SYNTAX = /\[\[|\(\(|&>|\$['"[]|\+=|\]=|\{\w+\}[<>]|\bfunction\b/;
+export const BASH_ONLY_SYNTAX = /\[\[|\(\(|&>|\$['"[]|\+=|\]=|\{\w+(?:\[\S{0,60}\])?\}[<>]|\bfunction\b/;
 
 /** `text` without its `\⏎`, which a shell takes out before it reads a sign or a name (not in single quotes). */
 export function joinedLines(text: string): string {
@@ -124,7 +128,7 @@ export function joinedLines(text: string): string {
 
 /** A sign, a `$name` or the number before a `<` that a `\⏎` splits. The shells put it together again; this lexer does not. */
 const SPLIT_SIGN = /\$(?:\\\n)+['"({[\w@*#?$!-]|\$\w+(?:\\\n)+\w|<(?:\\\n)+[<>&(-]|>(?:\\\n)+[>&|(]|&(?:\\\n)+[&>]|\|(?:\\\n)+[|&]|;(?:\\\n)+[;&]|\((?:\\\n)+\(|\d(?:\\\n)+\d*[<>]/;
-const NAMED_DESCRIPTOR = /\{(?:\w|\\\n)+\}(?:\\\n)*[<>]/g;
+const NAMED_DESCRIPTOR = /\{(?:\w|\\\n)+(?:\[(?:\S|\\\n){0,60}\](?:\\\n)*)?\}(?:\\\n)*[<>]/g;
 function splitsASign(text: string): boolean {
   return text.includes("\\\n") && (SPLIT_SIGN.test(text) || [...text.matchAll(NAMED_DESCRIPTOR)].some(([sign]) => sign.includes("\\\n")));
 }
@@ -154,7 +158,7 @@ export function lexShellLine(line: string, plainSh = false, simple: boolean | "p
   const tokens = lexer.list(false);
   const unread = simple === "partly" ? lexer.seen.differs === true : !simple && lexer.seen.unread === true && (lexer.seen.noList === true || lexer.anomalies.some((anomaly) => anomaly.startsWith(TOO_DEEP)) || !hasOpenEnd(line));
   if ((unread || lexer.seen.unread === true) && lexer.anomalies.length === 0) lexer.anomalies.push("a part whose end is not certain");
-  return { tokens, anomalies: lexer.anomalies, unread, differs: lexer.seen.differs === true, lists: lexer.seen.lists === true, noSum: lexer.seen.noSum === true, oldSums: lexer.seen.oldSums ?? [], early: lexer.seen.endsEarly === true, spans: lexer.spans, innerSpans: lexer.innerSpans };
+  return { tokens, anomalies: lexer.anomalies, unread, differs: lexer.seen.differs === true, lists: lexer.seen.lists === true, noSum: lexer.seen.noSum === true, oldSums: lexer.seen.oldSums ?? [], early: lexer.seen.endsEarly === true, spans: lexer.spans, innerSpans: lexer.innerSpans, comments: lexer.comments };
 }
 
 /**
@@ -177,7 +181,7 @@ export function isSum(text: string): boolean {
 
 /** What {@link lexShellLine} reads in another way by its simpler rules than "partly" by them. */
 export const READS_PARTLY = /\$['[]|\(\(|""/;
-const SPLIT = "a sign that goes on after a `\\` at the end of a line";
+export const SPLIT = "a sign that goes on after a `\\` at the end of a line";
 /** How a `'` between the braces of a `${…}` is read: as Bash does, without its `$'…'`, or as text, as others do in a `"…"`. */
 type Quotes = "bash" | "plain" | "text";
 const QUOTE_OR_TEXT = "a `'` in a `${…}` that not every shell reads as a quote";
@@ -297,6 +301,7 @@ class Lexer {
   private names = new Map<string, ShellWord>();
   private pending: PendingHeredoc[] = [];
   readonly spans = new Map<ShellWord, readonly [number, number]>();
+  readonly comments: (readonly [number, number])[] = [];
   readonly innerSpans = new Map<ShellWord, readonly [number, number]>();
   search: ShellSearch = { signs: 0 };
 
@@ -374,6 +379,7 @@ class Lexer {
       if (ch === "#") {
         const start = this.i;
         while (this.i < src.length && src[this.i] !== "\n") this.i += 1;
+        this.comments.push([start, this.i]);
         if (start === behind && src[this.i - 1] === "\\") behind = this.i + 1; // the line may go on
         continue;
       }
@@ -441,6 +447,12 @@ class Lexer {
       }
       const start = this.i;
       const word = this.word();
+      if (this.isDescriptor(start)) {
+        // For the shells that do not know it, it is a word of the command.
+        this.seen.differs = true;
+        if (word.parts.some(({ kind }) => kind !== "text")) this.notRead("a descriptor whose index is worked out");
+        continue;
+      }
       if (start === behind) near.add(word);
       if ((start === behind || (evaluated >= from && behind > evaluated)) && this.mayBelong(word, start)) {
         joined.add(word);
@@ -539,10 +551,26 @@ class Lexer {
     return lexer;
   }
 
+  /** Whether what stands from `start` to here is the descriptor of the redirect behind it. */
+  private isDescriptor(start: number): boolean {
+    const next = this.src[this.i];
+    if ((next !== "<" && next !== ">") || this.src[this.i + 1] === "(" || this.seen.simple === true) return false;
+    const found = DESCRIPTOR.exec(joinedLines(this.src.slice(start, this.i)));
+    return found !== null && (found[1] !== undefined || this.seen.plainSh !== true);
+  }
+
   private emptyAssignment(): ShellWord {
     const word: ShellWord = { kind: "word", parts: [{ kind: "text", text: "_=", quoted: false }] };
     this.spans.set(word, [this.i, this.i]);
     return word;
+  }
+
+  /** Behind `<&` and `>&` a `-` is the whole target for Bash. For other shells it can be the start of a name, and that reading counts too. */
+  private dashAlone(op: string): ShellWord | undefined {
+    if ((op !== "<&" && op !== ">&") || this.seen.simple === true || this.src[this.i] !== "-") return undefined;
+    this.i += 1;
+    if (this.i < this.src.length && !WORD_BREAK.has(this.src[this.i]!)) this.seen.differs = true;
+    return { kind: "word", parts: [{ kind: "text", text: "-", quoted: false }] };
   }
 
   private redirect(op: string): ShellRedirect {
@@ -556,7 +584,7 @@ class Lexer {
       return { kind: "redirect", op };
     }
     const start = this.i;
-    const target = this.word();
+    const target = this.dashAlone(op) ?? this.word();
     this.spans.set(target, [start, this.i]);
     const result: { kind: "redirect"; op: string; target: ShellWord; heredoc?: readonly ShellPart[]; heredocSpan?: readonly [number, number] } = { kind: "redirect", op, target };
     if (op === "<<" || op === "<<-") {

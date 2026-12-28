@@ -253,7 +253,7 @@ test("the front-door commands: no stray values, no parent usage on subcommands, 
   const chat = cmd("chat");
   assert.ok(chat.doc.markdown.startsWith("`omega chat` is an agent chat in the terminal."));
   assert.ok(!/Release v1|Operator reference|house model|OMEGA_CHAT_LIVE is set/.test(chat.doc.markdown));
-  assert.equal(chat.cli.usage[0].includes("[--fullscreen]"), true);
+  assert.equal(chat.cli.usage[0].includes("[--fullscreen | --no-fullscreen]"), true);
 });
 
 test("the omega shard publishes no README that only reprints omega --help", { skip }, () => {

@@ -43,6 +43,28 @@ describe("workflow run input builder", () => {
     });
   });
 
+  it.each([
+    "using socity, cn u run 1500 agents at once?",
+    "use the task tree to see what is failing in the current run",
+  ])("adds no note to a person's message that names agent work: %s", (text) => {
+    const built = buildChatWorkflowRunInput({ input: text, routeText: text, history: [], societyRoutesViaTaskTree: true, personAtTerminal: true });
+    expect(built.route).toEqual({ routeMode: "auto", source: "auto" });
+    expect(built.runInput).toEqual({ input: text });
+  });
+
+  it("routes the words of a script, an operator route and the opt-in as before", () => {
+    const text = "use the task tree to list the files";
+    const options = { input: text, routeText: text, history: [], societyRoutesViaTaskTree: true };
+    for (const built of [
+      buildChatWorkflowRunInput(options),
+      buildChatWorkflowRunInput({ ...options, personAtTerminal: true, override: "organism" }),
+      buildChatWorkflowRunInput({ ...options, personAtTerminal: true, organismAutoRoute: true }),
+    ]) {
+      expect(built.route.routeMode).toBe("organism");
+      expect(parseChatWorkflowTurnRouteControl(String(built.routeControl?.content))?.suggestedTool).toBe("run_task_tree");
+    }
+  });
+
   it("keeps signal-heavy coding prompts free of run_task_tree control by default", () => {
     const built = buildChatWorkflowRunInput({
       input: "refactor utils.py and add tests",
@@ -382,12 +404,25 @@ describe("workflow run input builder", () => {
     });
   });
 
+  it.each(["run the tests and tell me which failed", "remove the running total from the task page", "is the server running?"])(
+    "%s: no word makes a turn that starts nothing, neither a person's nor a script's",
+    (prompt) => {
+      const built = (more: object) => buildChatWorkflowRunInput({ input: prompt, routeText: prompt, history: [], ...more });
+      for (const personAtTerminal of [true, false]) {
+        expect(built({ personAtTerminal }).statusControl).toBeUndefined();
+        expect(built({ personAtTerminal }).history).toEqual([]);
+      }
+      expect(built({ organismAutoRoute: true }).statusControl).toBeDefined(); // the words may choose the way
+    },
+  );
+
   it("keeps progress/pause questions direct while injecting read-only status inspection control", () => {
     const prompt = "what's the progress? should we wait for the run to complete or are we continuing a new thing?";
     const built = buildChatWorkflowRunInput({
       input: prompt,
       routeText: prompt,
       history: [],
+      organismAutoRoute: true,
     });
 
     expect(built.choice.route).toBe("direct");
@@ -418,6 +453,7 @@ describe("workflow run input builder", () => {
       input: prompt,
       routeText: prompt,
       history: [],
+      organismAutoRoute: true,
     });
 
     expect(built.choice.route).toBe("direct");

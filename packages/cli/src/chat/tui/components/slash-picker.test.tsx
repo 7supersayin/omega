@@ -1,35 +1,30 @@
+import { messageBoxText } from "../message-box.test-helper.js";
 import { useState, type ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "ink-testing-library";
 import { Composer, type ComposerSubmitOptions } from "./Composer.js";
 import {
   SLASH_MENU_RECENT_MAX,
-  SLASH_PANEL_ROWS,
   SlashMenu,
   filterSlashEntries,
-  highlightMatches,
   slashMenuAction,
-  slashMenuArgHint,
-  slashMenuCategoryTabs,
-  slashMenuHiddenCount,
-  slashMenuStripFits,
   type SlashMenuEntry,
 } from "./SlashMenu.js";
+import { highlightMatches } from "./found-words.js";
 import { defaultTuiTheme, plainTuiTheme } from "../theme.js";
 import { allSlashCommandEntries, unlistedSlashTokens } from "../slash.js";
 // Loaded here, because the command list loads them on first use and a test's time limit should not cover that.
 import "../../command-palette.js";
 import "../../external-platform-surface.js";
-import { resolveSlashMenuEnter } from "../slash-menu-enter.js";
+import { resolveSlashMenuEnter, SLASH_WAITS_FOR_WORDS } from "../slash-menu-enter.js";
 import { SLASH_NAMES_THAT_RAN_ANOTHER } from "../slash-newer-commands.js";
 import { slashRecency } from "../slash-fuzzy.js";
-import { slashDiscoveryVisibility } from "../slash-discovery.js";
+import { slashMenuOffers, slashMenuPlace } from "../slash-menu-words.js";
 import { computeSlashMenus } from "../slash-menu-state.js";
 import type { SlashArgSources } from "../slash-args.js";
 
 /**
- * The slash-command picker: fuzzy search with highlighted matches, recent-first ranking, argument hints and
- * value completion, one steady height, and keys that mean one thing each (Tab completes, Enter runs, Esc
+ * The slash-command picker: fuzzy search with highlighted matches, recent-first ranking, value completion, and keys that mean one thing each (Tab completes, Enter runs, Esc
  * closes) — including when the keys arrive faster than the screen repaints.
  */
 
@@ -105,7 +100,16 @@ describe("filterSlashEntries — fuzzy, highlighted, recent-aware", () => {
     expect(filterSlashEntries("/mo", CATALOG, { recency })[0]?.name).toBe("/motion");
   });
 
-  it("bare / lists the recently used commands first, then the core tier, and still counts what it holds back", () => {
+  it("a command that ends, deletes or starts something again does not come first because it was used last", async () => {
+    const catalog = await allSlashCommandEntries();
+    const used = ["/status", "/delete", "/logout", "/new", "/continue", "/exit"];
+    const view = filterSlashEntries("/", catalog, { recency: slashRecency(used) });
+    expect(view.filter((entry) => entry.recent === true).map((entry) => entry.name)).toEqual(["/status"]);
+    expect(view[1]?.name).toBe("/model");
+    expect(view.some((entry) => entry.name === "/exit")).toBe(true);
+  }, 30_000);
+
+  it("bare / lists the recently used commands first, then every other command once", () => {
     const plainView = filterSlashEntries("/", CATALOG);
     expect(plainView.some((entry) => entry.recent === true)).toBe(false);
     const recency = slashRecency(["/code-review", "/status", "/code-review", "/review"]);
@@ -114,10 +118,9 @@ describe("filterSlashEntries — fuzzy, highlighted, recent-aware", () => {
     expect(recent).toEqual(["/code-review", "/review", "/status"]);
     expect(recent.length).toBeLessThanOrEqual(SLASH_MENU_RECENT_MAX);
     expect(view.slice(0, 3).map((entry) => entry.name)).toEqual(recent);
-    // Nothing is listed twice, and the held-back count covers exactly what is not on the list.
+    expect(view[3]?.name).toBe("/model");
     expect(new Set(view.map((entry) => entry.name)).size).toBe(view.length);
-    const canonical = CATALOG.filter((entry) => entry.isAlias !== true).length;
-    expect(view.length + slashMenuHiddenCount(view)).toBe(canonical);
+    expect(view).toHaveLength(CATALOG.filter((entry) => entry.isAlias !== true).length);
   });
 });
 
@@ -145,9 +148,9 @@ describe("Enter never swaps a command typed in full for another (live catalog)",
       const ranItself =
         outcome.kind === "run" &&
         (outcome.text.toLowerCase() === token || top.name.toLowerCase() === token);
-      // A new name that used to run another command is filled in, never swapped: the next Enter runs it.
+      // A new name that used to run another command is filled in, never swapped: the next Enter runs it. So is one that is nothing without words.
       const filledIn =
-        SLASH_NAMES_THAT_RAN_ANOTHER.has(token) &&
+        (SLASH_NAMES_THAT_RAN_ANOTHER.has(token) || SLASH_WAITS_FOR_WORDS.has(token)) &&
         outcome.kind === "complete" &&
         outcome.name === token;
       if (!ranItself && !filledIn) offenders.push(`${token} → ${JSON.stringify(outcome)}`);
@@ -156,29 +159,7 @@ describe("Enter never swaps a command typed in full for another (live catalog)",
   }, 30_000);
 });
 
-describe("SlashMenu rows — argument hints and highlighted matches", () => {
-  it("shows each command's argument hint in its own column", () => {
-    expect(slashMenuArgHint({ name: "/model", summary: "", usage: "/model [model]" })).toBe(
-      "[model]",
-    );
-    expect(
-      slashMenuArgHint({ name: "/background", summary: "", usage: "/background <agent> <task>" }),
-    ).toBe("<agent> <task>");
-    expect(slashMenuArgHint({ name: "/effort", summary: "" })).toBe("<off|low|medium|high|xhigh|max>");
-    expect(slashMenuArgHint({ name: "/help", summary: "" })).toBeUndefined();
-    const frame = plain(
-      render(
-        <SlashMenu
-          theme={defaultTuiTheme}
-          entries={filterSlashEntries("/m", CATALOG)}
-          selected={0}
-          columns={100}
-        />,
-      ).lastFrame(),
-    );
-    expect(frame).toMatch(/\/model\s+\[model\]\s+.*choose which AI model to use/u);
-  });
-
+describe("SlashMenu rows — highlighted matches", () => {
   it("marks the matched letters bold and underlined without changing the row's text", () => {
     const nodes = highlightMatches("/model", [1, 3, 5], defaultTuiTheme) as readonly (
       | string
@@ -213,28 +194,7 @@ describe("SlashMenu rows — argument hints and highlighted matches", () => {
       render(
         <SlashMenu theme={defaultTuiTheme} entries={entries} selected={0} columns={100} />,
       ).lastFrame() ?? "";
-    expect(plain(frame)).toContain("▸ /model");
-  });
-
-  it("holds the card at the locked height whatever the number of rows", () => {
-    for (const count of [1, 3, 8, 20]) {
-      const entries = Array.from({ length: count }, (_, i) => ({
-        name: `/cmd${i}`,
-        summary: `summary ${i}`,
-      }));
-      const frame = plain(
-        render(
-          <SlashMenu
-            theme={defaultTuiTheme}
-            entries={entries}
-            selected={0}
-            columns={80}
-            lockedRows={SLASH_PANEL_ROWS}
-          />,
-        ).lastFrame(),
-      );
-      expect(frame.split("\n").length, frame).toBe(SLASH_PANEL_ROWS);
-    }
+    expect(plain(frame)).toContain("❯ /model");
   });
 
   it("a value row shows a long id whole, so ids that share a prefix stay apart", () => {
@@ -252,56 +212,10 @@ describe("SlashMenu rows — argument hints and highlighted matches", () => {
             selected={0}
             surface="value"
             columns={columns}
-            lockedRows={SLASH_PANEL_ROWS}
           />,
         ).lastFrame(),
       );
       for (const id of ids) expect(frame, frame).toContain(id);
-    }
-  });
-
-  it("a held value card on a short terminal keeps its header on one row and every row it lists intact", () => {
-    const context = {
-      name: "/mode",
-      summary: "what Omega can do without asking — default | auto-edit | plan | full-access",
-    };
-    const values = [
-      { name: "default", summary: "balanced permissions" },
-      { name: "auto-edit", summary: "edit autonomously within normal gates" },
-      { name: "plan", summary: "plan before taking actions" },
-      { name: "full-access", summary: "maximum local autonomy under configured safety" },
-    ];
-    for (const maxRows of [6, 7, 8, 9]) {
-      const frame = plain(
-        render(
-          <SlashMenu
-            theme={defaultTuiTheme}
-            entries={values}
-            selected={0}
-            surface="value"
-            columns={80}
-            maxRows={maxRows}
-            lockedRows={SLASH_PANEL_ROWS}
-            contextEntry={context}
-            contextLabel="choose"
-          />,
-        ).lastFrame(),
-      );
-      const lines = frame.split("\n");
-      expect(lines.length, frame).toBe(maxRows);
-      expect(lines.filter((line) => line.includes("choose /mode value")).length, frame).toBe(1);
-      expect(frame, frame).toContain("▸ default");
-      // A row is drawn whole or not at all: no row shows another's summary, and no count line sits on a row.
-      for (const value of values) {
-        const row = lines.find(
-          (line) => line.startsWith(`│ ▸ ${value.name} `) || line.startsWith(`│   ${value.name} `),
-        );
-        if (row !== undefined) expect(row, frame).toContain(value.summary.slice(0, 12));
-      }
-      expect(
-        lines.some((line) => /more\s+\d\s/u.test(line)),
-        frame,
-      ).toBe(false);
     }
   });
 
@@ -317,6 +231,7 @@ interface HarnessProps {
   readonly commandEntries?: readonly SlashMenuEntry[];
   readonly history?: readonly string[];
   readonly argumentChoices?: SlashArgSources;
+  readonly argumentNow?: (command: string) => string | undefined;
   readonly columns?: number;
 }
 
@@ -335,15 +250,14 @@ function Harness(props: HarnessProps) {
       commandEntries={props.commandEntries ?? CATALOG}
       {...(props.history !== undefined ? { history: props.history } : {})}
       {...(props.argumentChoices !== undefined ? { argumentChoices: props.argumentChoices } : {})}
+      {...(props.argumentNow !== undefined ? { argumentNow: props.argumentNow } : {})}
     />
   );
 }
 
 /** The draft line inside the composer box. */
 function draftLine(frame: string | undefined): string {
-  const lines = plain(frame).split("\n");
-  const prompt = [...lines].reverse().find((line) => line.includes("› "));
-  return (prompt ?? "").replace(/^.*› /u, "").replace(/[▍│\s]+$/u, "");
+  return messageBoxText(frame ?? "");
 }
 
 describe("Composer slash picker — keys outrun frames", () => {
@@ -352,7 +266,7 @@ describe("Composer slash picker — keys outrun frames", () => {
     await settle();
     stdin.write("/mo\t");
     await vi.waitFor(() => expect(draftLine(lastFrame())).toBe("/model"));
-    expect(plain(lastFrame())).not.toContain("/help ");
+    expect(plain(lastFrame())).not.toContain("❯ /help");
   });
 
   it("`/mo` + Enter in one chunk runs /model — Enter runs the highlighted command", async () => {
@@ -404,7 +318,7 @@ describe("Composer slash picker — what each key does", () => {
     );
     await settle();
     stdin.write("/ex");
-    await vi.waitFor(() => expect(plain(lastFrame())).toContain("⏎ fill /exit"));
+    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ /exit"));
     stdin.write("\r");
     await vi.waitFor(() => expect(draftLine(lastFrame())).toBe("/exit"));
     expect(onSubmit).not.toHaveBeenCalled();
@@ -415,22 +329,28 @@ describe("Composer slash picker — what each key does", () => {
     const { stdin, lastFrame } = render(<Harness onSubmit={onSubmit} />);
     await settle();
     stdin.write("/backg");
-    await vi.waitFor(() => expect(plain(lastFrame())).toContain("⏎ add arguments to /background"));
+    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ /background"));
     stdin.write("\r");
     await vi.waitFor(() => expect(draftLine(lastFrame())).toBe("/background"));
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
-  it("on a bare / Enter fills the highlighted command; it runs only a row the arrows chose", async () => {
+  it("on a bare / Enter runs the marked command at once; Tab puts it into the box", async () => {
     const onSubmit = vi.fn();
     const { stdin, lastFrame } = render(<Harness onSubmit={onSubmit} history={["/status"]} />);
     await settle();
     stdin.write("/");
-    await vi.waitFor(() => expect(plain(lastFrame())).toContain("▸ /status"));
-    expect(plain(lastFrame())).toContain("⏎ fill /status");
-    stdin.write("\r");
+    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ /status"));
+    stdin.write("\t");
     await vi.waitFor(() => expect(draftLine(lastFrame())).toBe("/status"));
     expect(onSubmit).not.toHaveBeenCalled();
+    stdin.write("\u0015");
+    await vi.waitFor(() => expect(draftLine(lastFrame())).not.toContain("/status"));
+    stdin.write("/");
+    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ /status"));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    expect(onSubmit.mock.calls[0]![0]).toBe("/status");
   });
 
   it("from a partial name, a command that asks the AI is filled in, never run", async () => {
@@ -438,7 +358,7 @@ describe("Composer slash picker — what each key does", () => {
     const { stdin, lastFrame } = render(<Harness onSubmit={onSubmit} />);
     await settle();
     stdin.write("/revi");
-    await vi.waitFor(() => expect(plain(lastFrame())).toContain("⏎ fill /review"));
+    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ /review"));
     stdin.write("\r");
     await vi.waitFor(() => expect(draftLine(lastFrame())).toBe("/review"));
     expect(onSubmit).not.toHaveBeenCalled();
@@ -466,13 +386,13 @@ describe("Composer slash picker — what each key does", () => {
     await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledWith("/profile"));
   });
 
-  it("the hint line names what Enter will run before it is pressed", async () => {
+  it("the line that Enter takes is marked before it is pressed, and the keys are said in one hint", async () => {
     const { stdin, lastFrame } = render(<Harness />);
     await settle();
     stdin.write("/stat");
-    await vi.waitFor(() => expect(plain(lastFrame())).toContain("⏎ run /status"));
-    expect(plain(lastFrame())).toContain("⇥ complete");
-    expect(plain(lastFrame())).toContain("esc dismiss");
+    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ /status"));
+    expect(plain(lastFrame())).toContain("Enter chooses · Esc back");
+    expect(plain(lastFrame())).not.toMatch(/⏎|⇥|1-9|esc dismiss/u);
   });
 
   it("←/→ move the cursor once a query is typed (they browse group tabs only on a bare /)", async () => {
@@ -487,14 +407,14 @@ describe("Composer slash picker — what each key does", () => {
     await vi.waitFor(() => expect(draftLine(lastFrame()).replace(/[▍ ]/gu, "")).toBe("/mdo"));
   });
 
-  it("Esc closes the menu and keeps the text", async () => {
+  it("Esc closes the menu and takes the beginning of a name back", async () => {
     const { stdin, lastFrame } = render(<Harness />);
     await settle();
     stdin.write("/mo");
-    await vi.waitFor(() => expect(plain(lastFrame())).toContain("▸ /model"));
+    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ /model"));
     stdin.write(ESC);
-    await vi.waitFor(() => expect(plain(lastFrame())).not.toContain("▸ /model"));
-    expect(draftLine(lastFrame())).toBe("/mo");
+    await vi.waitFor(() => expect(plain(lastFrame())).not.toContain("❯ /model"));
+    expect(draftLine(lastFrame())).toBe("");
   });
 });
 
@@ -512,10 +432,10 @@ describe("Composer slash picker — value completion", () => {
     stdin.write("/model ");
     await vi.waitFor(() => expect(plain(lastFrame())).toContain("claude-opus-5"));
     stdin.write("opus");
-    await vi.waitFor(() => expect(plain(lastFrame())).toContain("▸ claude-opus-5"));
-    expect(plain(lastFrame())).not.toContain("gpt-5-mini");
-    // `/model` takes any id, alias or shorthand, so Enter runs what was typed; the arrows or ⇥ pick a row.
-    expect(plain(lastFrame())).toContain("⏎ run /model opus");
+    await vi.waitFor(() => expect(plain(lastFrame())).not.toContain("gpt-5-mini"));
+    // `/model` takes any id, alias or shorthand, so Enter runs what was typed and nothing is marked yet; the arrows or Tab pick a row.
+    expect(plain(lastFrame())).toContain("  claude-opus-5");
+    expect(plain(lastFrame())).not.toContain("❯ claude-opus-5");
   });
 
   it("in the open `/model` list, Enter runs the typed id, ↓ then Enter runs the row, ⇥ fills it", async () => {
@@ -527,9 +447,11 @@ describe("Composer slash picker — value completion", () => {
     stdin.write("\r");
     await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledWith("/model o3", undefined));
     stdin.write("/model gpt");
-    await vi.waitFor(() => expect(plain(lastFrame())).toContain("▸ gpt-5"));
+    await vi.waitFor(() => expect(plain(lastFrame())).toContain("  gpt-5-mini"));
     stdin.write(DOWN);
-    await vi.waitFor(() => expect(plain(lastFrame())).toContain("⏎ run /model gpt-5-mini"));
+    await vi.waitFor(() => expect(plain(lastFrame())).toMatch(/❯ gpt-5 /u));
+    stdin.write(DOWN);
+    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ gpt-5-mini"));
     stdin.write("\r");
     await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledWith("/model gpt-5-mini", undefined));
     stdin.write("/model clau\t");
@@ -553,14 +475,34 @@ describe("Composer slash picker — value completion", () => {
     const { stdin, lastFrame } = render(<Harness onSubmit={onSubmit} />);
     await settle();
     stdin.write("/mode ");
-    await vi.waitFor(() => expect(plain(lastFrame())).toContain("▸ default"));
+    await vi.waitFor(() => expect(plain(lastFrame())).toContain("  default"));
     stdin.write(DOWN);
-    await vi.waitFor(() => expect(plain(lastFrame())).toContain("▸ auto-edit"));
+    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ default"));
+    stdin.write(DOWN);
+    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ auto-edit"));
     stdin.write("fu");
-    await vi.waitFor(() => expect(plain(lastFrame())).toContain("⏎ fill /mode full-access"));
+    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ full-access"));
     stdin.write("\r");
     await vi.waitFor(() => expect(draftLine(lastFrame())).toBe("/mode full-access"));
     expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("the value in use is marked and says so; Enter there keeps it, and an arrow goes on from it", async () => {
+    const onSubmit = vi.fn();
+    const { stdin, lastFrame } = render(<Harness onSubmit={onSubmit} argumentNow={(command) => (command === "/effort" ? "medium" : undefined)} />);
+    await settle();
+    stdin.write("/effort ");
+    await vi.waitFor(() => expect(plain(lastFrame())).toMatch(/❯ medium .* now *$/mu));
+    expect(plain(lastFrame()).match(/ now *$/gmu)).toHaveLength(1);
+    expect(plain(lastFrame())).toContain("Enter chooses · Esc back");
+    stdin.write(DOWN);
+    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ high"));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledWith("/effort high", undefined));
+    stdin.write("/effort ");
+    await vi.waitFor(() => expect(plain(lastFrame())).toMatch(/❯ medium/u));
+    stdin.write("\r"); // says which one is in use, and sets nothing
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenLastCalledWith("/effort", undefined));
   });
 
   it("a digit on a value that discards something fills it and waits: `/clear ` then `2`", async () => {
@@ -587,42 +529,7 @@ describe("Composer slash picker — value completion", () => {
   });
 });
 
-describe("Composer slash picker — one steady height (no jumping as the list narrows)", () => {
-  it("every card of a line being picked holds the same height: bare /, each narrowing step, a value list and a typo", async () => {
-    const catalog = await allSlashCommandEntries();
-    const heights = new Map<string, number>();
-    for (const draft of ["/", "/m", "/mo", "/mod", "/model", "/effort ", "/zzqx"]) {
-      const frame = plain(
-        render(
-          <Composer
-            theme={defaultTuiTheme}
-            value={draft}
-            onChange={() => {}}
-            onSubmit={() => {}}
-            commandEntries={catalog}
-            columns={80}
-          />,
-        ).lastFrame(),
-      );
-      heights.set(draft, frame.split("\n").length);
-    }
-    expect(new Set(heights.values()).size, JSON.stringify([...heights])).toBe(1);
-    // The arguments card of a chosen command keeps its own (smaller) height: no blank box while typing args.
-    const args = plain(
-      render(
-        <Composer
-          theme={defaultTuiTheme}
-          value="/review "
-          onChange={() => {}}
-          onSubmit={() => {}}
-          commandEntries={catalog}
-          columns={80}
-        />,
-      ).lastFrame(),
-    );
-    expect(args.split("\n").length).toBeLessThan(heights.get("/")!);
-  }, 30_000);
-
+describe("Composer slash picker — every width", () => {
   it("at 80 and at 40 columns every line of every card fits the width", async () => {
     const catalog = await allSlashCommandEntries();
     for (const columns of [80, 40]) {
@@ -646,78 +553,53 @@ describe("Composer slash picker — one steady height (no jumping as the list na
   }, 30_000);
 });
 
-/** The bare-"/" menu over the live catalog, as the composer computes it, and its tabs in order. */
-async function bareSlashMenus() {
-  const catalog = await allSlashCommandEntries();
-  const menus = computeSlashMenus({
-    value: "/",
-    commandEntries: catalog,
-    knownCommandTokens: new Set<string>(),
-    menuDismissed: false,
-    slashCategory: undefined,
-    slashArgDismissed: false,
-  });
-  const tabs = slashMenuCategoryTabs(menus.rawMenuMatches, undefined, menus.activeSlashCategory);
-  return { catalog, menus, tabs };
-}
-
-describe("Composer slash picker — group tabs on a bare / (live catalog)", () => {
-  it("a bare / opens on Essentials, and the group tabs after it hold every command the menu offers", async () => {
-    const { catalog, menus, tabs } = await bareSlashMenus();
-    expect(tabs.length).toBeGreaterThan(1);
-    expect(tabs[0]).toMatchObject({ label: "Essentials", active: true });
-    // Essentials is the curated list itself, which still counts the commands it holds back.
-    expect(menus.menuMatches.length).toBeGreaterThan(0);
-    expect(menus.menuMatches.every((entry) => entry.coreTier === true)).toBe(true);
-    expect(slashMenuHiddenCount(menus.menuMatches)).toBeGreaterThan(0);
-    const browsed = menus.rawMenuMatches.filter((entry) => entry.coreTier !== true);
-    const offered = catalog.filter(
-      (entry) => entry.isAlias !== true && slashDiscoveryVisibility(entry) !== "advanced",
-    );
-    expect(new Set(browsed.map((entry) => entry.name))).toEqual(
-      new Set(offered.map((entry) => entry.name)),
-    );
-    expect(browsed.every((entry) => entry.matchKind === "browse")).toBe(true);
-  }, 30_000);
-
-  it("→ and ← switch the tabs, and a tab switch alone runs nothing: Enter fills every group's first row", async () => {
-    const { catalog, tabs } = await bareSlashMenus();
-    const onSubmit = vi.fn();
-    const { stdin, lastFrame } = render(<Harness commandEntries={catalog} onSubmit={onSubmit} />);
-    const label = (index: number): string => `[${tabs[index]!.label} ${tabs[index]!.count}]`;
-    await settle();
-    stdin.write("/");
-    await vi.waitFor(() => expect(plain(lastFrame())).toContain(label(0)));
-    expect(plain(lastFrame())).toContain("←/→ tabs");
-    // Round the strip once with →, back to Essentials.
-    for (const index of [...tabs.keys()].slice(1).concat(0)) {
-      stdin.write(RIGHT);
-      await vi.waitFor(() => expect(plain(lastFrame())).toContain(label(index)));
-      expect(plain(lastFrame())).toMatch(/⏎ (fill|add arguments to) \//u);
-      expect(plain(lastFrame())).not.toContain("⏎ run");
+describe("Composer slash picker — a bare / (live catalog)", () => {
+  it("lists every command the menu offers, the everyday ones first and the rare ones last", async () => {
+    const catalog = await allSlashCommandEntries();
+    const { menuMatches } = computeSlashMenus({
+      value: "/",
+      commandEntries: catalog,
+      knownCommandTokens: new Set<string>(),
+      menuDismissed: false,
+      slashArgDismissed: false,
+    });
+    const offered = catalog.filter((entry) => entry.isAlias !== true && slashMenuOffers(entry));
+    expect(menuMatches.map((entry) => entry.name).sort()).toEqual(offered.map((entry) => entry.name).sort());
+    const rare = offered.filter((entry) => slashMenuPlace(entry) === "rare").map((entry) => entry.name);
+    expect(menuMatches.slice(-rare.length).map((entry) => entry.name).sort()).toEqual([...rare].sort());
+    expect(menuMatches.every((entry) => entry.matchKind === "browse")).toBe(true);
+    // Commands that do nothing in this version, or only with a start flag, are found when typed and not listed here.
+    for (const name of ["/focus", "/offload", "/scripts", "/debug", "/forge"]) {
+      expect(offered.some((entry) => entry.name === name), name).toBe(false);
+      expect(filterSlashEntries(name, catalog)[0]?.name).toBe(name);
     }
-    // ← from Essentials wraps to the last group; Enter there fills its first row and sends nothing.
-    stdin.write(LEFT);
-    await vi.waitFor(() => expect(plain(lastFrame())).toContain(label(tabs.length - 1)));
-    stdin.write("\r");
-    await vi.waitFor(() => expect(draftLine(lastFrame())).toMatch(/^\/[a-z]/u));
-    expect(plain(lastFrame())).not.toContain(label(tabs.length - 1));
-    expect(onSubmit).not.toHaveBeenCalled();
   }, 30_000);
 
-  it("typing after a tab switch searches every command again: the strip goes and ←/→ move the cursor", async () => {
-    const { catalog } = await bareSlashMenus();
+  it("/help is on the screen without scrolling at 60x20, also behind three recent commands", async () => {
+    const catalog = await allSlashCommandEntries();
+    const entries = filterSlashEntries("/", catalog, { recency: slashRecency(["/theme", "/tasks", "/review"]) });
+    expect(entries.slice(0, 3).every((entry) => entry.recent === true)).toBe(true);
+    const lines = plain(render(<SlashMenu theme={defaultTuiTheme} entries={entries} selected={0} columns={60} maxRows={14} />).lastFrame()).split("\n");
+    expect(lines).toHaveLength(1 + 10);
+    expect(lines.filter((line) => /^ *\/help +See what you can do here *$/u.test(line)), lines.join("\n")).toHaveLength(1);
+  }, 30_000);
+
+  it("← and → turn the tabs of a bare /, All first, and come back to it", async () => {
+    const catalog = await allSlashCommandEntries();
     const { stdin, lastFrame } = render(<Harness commandEntries={catalog} />);
     await settle();
     stdin.write("/");
-    await vi.waitFor(() => expect(plain(lastFrame())).toContain("[Essentials"));
+    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ /model"));
+    const list = (): string => plain(lastFrame()).split("\n").filter((line) => /^ *(?:❯ )?\/\w/u.test(line)).join("\n");
+    const before = list();
     stdin.write(RIGHT);
-    await vi.waitFor(() => expect(plain(lastFrame())).not.toContain("[Essentials"));
+    stdin.write(RIGHT);
+    await vi.waitFor(() => expect(list()).not.toBe(before));
+    stdin.write(LEFT);
+    stdin.write(LEFT);
+    await vi.waitFor(() => expect(list()).toBe(before));
     stdin.write("mo");
-    await vi.waitFor(() => expect(plain(lastFrame())).toContain("▸ /mo"));
-    // No key would change a strip here, so none is drawn, and the hint line offers no tabs.
-    expect(plain(lastFrame())).not.toMatch(/\[[A-Z][A-Za-z &]+ \d+\]/u);
-    expect(plain(lastFrame())).not.toContain("←/→ tabs");
+    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ /mo"));
     stdin.write(LEFT);
     await settle();
     stdin.write("d");
@@ -734,61 +616,10 @@ describe("Composer slash picker — recent use never arms a restart (live catalo
     );
     await settle();
     stdin.write("/co");
-    await vi.waitFor(() => expect(plain(lastFrame())).toContain("▸ /continue"));
-    expect(plain(lastFrame())).toContain("⏎ fill /continue");
+    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ /continue"));
     stdin.write("\r");
     await vi.waitFor(() => expect(draftLine(lastFrame())).toBe("/continue"));
     expect(onSubmit).not.toHaveBeenCalled();
   }, 30_000);
 });
 
-describe("SlashMenu group tabs on a short terminal (live catalog)", () => {
-  it("the strip gives way before a scrolled row loses its ↑ and ↓ lines; at one row more it is back", async () => {
-    const catalog = await allSlashCommandEntries();
-    const menus = computeSlashMenus({
-      value: "/",
-      commandEntries: catalog,
-      knownCommandTokens: new Set<string>(),
-      menuDismissed: false,
-      slashCategory: "basics",
-      slashArgDismissed: false,
-    });
-    const third = menus.menuMatches[2]!.name;
-    // 80x12 leaves the card six rows; ↓ twice on the Basics tab puts the highlight between two more-lines.
-    for (const budget of [6, 7]) {
-      const frame = plain(
-        render(
-          <SlashMenu
-            theme={defaultTuiTheme}
-            entries={menus.menuMatches}
-            tabEntries={menus.rawMenuMatches}
-            activeCategory="basics"
-            selected={2}
-            columns={80}
-            maxRows={budget}
-            lockedRows={budget}
-          />,
-        ).lastFrame(),
-      );
-      const lines = frame.split("\n");
-      expect(lines.length, frame).toBeLessThanOrEqual(budget);
-      expect(
-        lines.some((line) => line.includes(`▸ ${third} `)),
-        frame,
-      ).toBe(true);
-      expect(
-        lines.some((line) => /^│ +↑ \d+ more +│$/u.test(line)),
-        frame,
-      ).toBe(true);
-      expect(
-        lines.some((line) => /^│ +↓ \d+ more +│$/u.test(line)),
-        frame,
-      ).toBe(true);
-      expect(frame.includes("[Basics "), frame).toBe(budget === 7);
-    }
-    // A context line (a value card's header) takes the strip's row first.
-    expect(slashMenuStripFits(6, SLASH_PANEL_ROWS, false)).toBe(false);
-    expect(slashMenuStripFits(7, SLASH_PANEL_ROWS, false)).toBe(true);
-    expect(slashMenuStripFits(7, SLASH_PANEL_ROWS, true)).toBe(false);
-  }, 30_000);
-});

@@ -26,6 +26,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { isOwnedHost, loadDistribution } from "./coordinates.mjs";
+import { START_PACK, startPackProblems } from "../../packages/cli/scripts/start-pack.mjs";
 import { GUIDANCE_KEYS, collectComments, commentRanges, isSourceFile, loadTypeScript, parse } from "./rewrite-specifiers.mjs";
 
 /** The one sentence about held names a published file may carry: stagedReadme's warning, once per README. */
@@ -85,9 +86,12 @@ export function unownedZoneUrls(text) {
   return [...text.matchAll(FUTUREAGI_URL)].filter((match) => !isOwnedHost(match[1])).map((match) => ({ index: match.index, url: match[0] }));
 }
 
-/** Install instructions for names we must never send a reader to. */
+/**
+ * Install instructions for names we must never send a reader to. The one form that is safe names both: the short name
+ * that the code imports and, behind `npm:`, the published package that gets installed under it (HELD_NAME_ALIAS).
+ */
 const SQUAT_INSTRUCTIONS = [
-  /\b(?:npm|pnpm|yarn|bun)\s+(?:i|install|add)\b[^\n`]*?@omega\//,
+  /\b(?:npm|pnpm|yarn|bun)\s+(?:i|install|add)\b[^\n`]*?@omega\/(?![a-z0-9-]+@npm:@future-agi\/omega-[a-z0-9-]+@)/,
   /\bnpx\s+(?:-y\s+|--yes\s+)?@omega\//,
   /\bpip3?\s+install\b[^\n`]*\bomega[-_]agents\b/i,
   /\buv\s+(?:pip\s+install|add)\b[^\n`]*\bomega[-_]agents\b/i
@@ -112,6 +116,16 @@ const PYTHON_HELD_CODE = [
 ];
 
 // GUIDANCE_KEYS (rewrite-specifiers.mjs): properties whose value is install guidance; staging maps shipped names in them.
+/** The value of a dependency that installs a published package under a short name. */
+const HELD_NAME_ALIAS = /^npm:@future-agi\/omega-([a-z0-9-]+)@\^?\d+(?:\.\d+){0,2}$/;
+
+/** `"@omega/core": "npm:@future-agi/omega-core@^1"` in a package.json: both names, and the same package. */
+function isAliasedDependency(file, parsed, at, value) {
+  if (path.posix.basename(file) !== "package.json") return false;
+  const [, name] = /^@omega\/([a-z0-9-]+)$/.exec(value) ?? [];
+  return name !== undefined && at === "$.dependencies key" && HELD_NAME_ALIAS.exec(String(parsed.dependencies[value]))?.[1] === name;
+}
+
 /** Keys that make an object literal with a `name` a package manifest a command writes out. */
 const MANIFEST_KEYS = new Set(["private", "exports", "scripts", "main", "module", "types", "bin", "files", "dependencies", "devDependencies", "peerDependencies"]);
 const HELD_PACKAGE_VALUE = /^@omega\/|^omega[-_]agents$/i;
@@ -252,7 +266,7 @@ export function lintText(file, text, { scope = "@futureagi", ts = loadTypeScript
     }
     for (const { at, value } of jsonStrings(parsed)) {
       const declaredBin = file === 'package.json' && at === '$.bin key' && commands.includes(value);
-      if (!declaredBin && HELD_MENTION.test(value)) add("held-mention-in-json", text.indexOf(value), `${at}: ${value.slice(0, 120)}`);
+      if (!declaredBin && !isAliasedDependency(file, parsed, at, value) && HELD_MENTION.test(value)) add("held-mention-in-json", text.indexOf(value), `${at}: ${value.slice(0, 120)}`);
     }
     return found;
   }
@@ -286,6 +300,10 @@ export async function lintStagedText(stageDir, { workspace, scope = "@futureagi"
   const commands = manifest.bin && typeof manifest.bin === 'object' ? Object.keys(manifest.bin) : [];
   for (const file of await walk(stageDir)) {
     if (isBrowserAsset(file)) continue;
+    if (file === START_PACK) {
+      problems.push(...(await startPackProblems(stageDir))); // its text is the one of chunks/, which is looked at there
+      continue;
+    }
     const bytes = await readFile(path.join(stageDir, file));
     if (bytes.includes(0)) continue;
     for (const finding of lintText(file, bytes.toString("utf8"), { scope, commands, distribution })) {

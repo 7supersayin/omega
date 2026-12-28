@@ -14,6 +14,7 @@ import {
   type ModelResponse,
 } from "@omega/core";
 import { createChatBackgroundRuntime } from "./background-runtime.js";
+import { taskTreeLaneBaseFor } from "./background-worktree-base.js";
 import { formatBackgroundArtifact, formatBackgroundTasks } from "./background-tasks.js";
 import { browserOriginPolicyFromConfig } from "./browser-origin-policy.js";
 
@@ -91,7 +92,7 @@ async function coderLaneSummarizing(prepare: (workspace: string) => void = () =>
     provider,
     memory,
     tools: [],
-    io: { stdout: { write: (text: string) => { print(text); return true; } } },
+    io: { stdout: { write: (text: string) => { print(text); return true; } }, stderr: { write: (text: string) => { print(text); return true; } } },
     isTty: false,
     json: false,
     sessionStore,
@@ -115,7 +116,14 @@ async function coderLaneSummarizing(prepare: (workspace: string) => void = () =>
   expect(started).toMatchObject({ ok: true, id: "bg-1" });
   // The model has answered; the lane is now summarizing its checkout.
   await entered;
-  const startAgain = async () => start((await sessionStore.get(sessionRecord.id))!);
+  /** The chat before ended without closing. Its process is gone, so its marks in the checkouts count no more. */
+  const startAgain = async () => {
+    const folders = path.join(workspace, ".git", "worktrees");
+    for (const name of existsSync(folders) ? readdirSync(folders, { recursive: true, encoding: "utf8" }) : []) {
+      if (/omega-window-[\d-]+$/u.test(name)) rmSync(path.join(folders, name));
+    }
+    return start((await sessionStore.get(sessionRecord.id))!);
+  };
   return { runtime, release, lane: runtime.tasks[0]!, startAgain };
 }
 
@@ -435,7 +443,18 @@ describe("chat background runtime: a lane's checkout is removed only when the la
     makeOld(checkout);
     await startAgain();
     expect(existsSync(checkout)).toBe(true);
-    expect(printed).toContain(`kept 1 old lane checkout with work that is saved nowhere else. To remove it: ${removal(checkout)}`);
+    expect(printed).toContain(`A helper of an earlier chat left work that is saved nowhere else, in ${checkout}. To remove it: ${removal(checkout)}`);
+  });
+
+  it("names the folder of an old checkout whose project is gone: git removes nothing there", async () => {
+    let printed = "";
+    const { checkout, startAgain } = await finished(commitNew, undefined, (text) => { printed += text; });
+    rmSync(path.join(checkout, ".git"));
+    writeFileSync(path.join(checkout, ".git"), `gitdir: ${path.join(folder(), "gone")}/.git/worktrees/bg-1\n`);
+    makeOld(checkout);
+    await startAgain();
+    expect(existsSync(checkout)).toBe(true);
+    expect(printed).toContain(`A helper of an earlier chat left work that is saved nowhere else, in ${checkout}. To remove it: delete that folder\n`);
   });
 
   const ignoring = (workspace: string): void => { writeFileSync(path.join(workspace, ".gitignore"), "*.log\n"); git(workspace, "add", "-A"); git(workspace, "commit", "-qm", "ignore"); };
@@ -685,7 +704,7 @@ exec '${real}' "$@"
     makeOld(checkout);
     const next = await startAgain();
     expect(existsSync(checkout)).toBe(false);
-    expect(printed).toContain(`their files that are not merged are saved in ${next.tasks[0]!.recoveryPatch!.path}. To take them: git apply <patch>`);
+    expect(printed).toContain(`Their changes that you have not taken over are saved in ${next.tasks[0]!.recoveryPatch!.path}. To take them: git apply <patch>`);
     expect(formatBackgroundArtifact(next.tasks[0]!, false)).toContain(`patch     : ${next.tasks[0]!.recoveryPatch!.path}`);
     expect(formatBackgroundTasks(next.tasks, false)).toContain(`patch   : ${next.tasks[0]!.recoveryPatch!.path}`);
     expect(readFileSync(next.tasks[0]!.recoveryPatch!.path, "utf8")).toContain("+later\n");
@@ -705,6 +724,51 @@ exec '${real}' "$@"
       await runtime.recordMergeReceipt({ taskId: "bg-1", artifactId: lane.artifact!.id, turn: 1, deltas: [{ path: "new.txt", before: null, after: "work" }] });
       expect(lane.artifact?.mergeReceipts?.at(-1)?.status).toBe("applied");
       expect(existsSync(checkout)).toBe(stays);
+    }
+  });
+
+  it("a merge that left a file out says so, and the next lane starts from the project as before", async () => {
+    const { runtime, lane, checkout } = await finished((own) => { writeNew(own); writeFileSync(path.join(own, "left-out.txt"), "work\n"); });
+    writeFileSync(path.join(workspaces.at(-1)!, "new.txt"), "reviewed\n");
+    await runtime.recordMergeReceipt({ taskId: "bg-1", artifactId: lane.artifact!.id, turn: 1, deltas: [{ path: "new.txt", before: null, after: "reviewed\n" }] });
+    const receipt = lane.artifact!.mergeReceipts!.at(-1)!;
+    expect([receipt.status, receipt.pending]).toEqual(["applied", ["left-out.txt", "new.txt"]]);
+    expect(existsSync(checkout)).toBe(false);
+    expect(readFileSync(receipt.notComplete!.keptIn!, "utf8")).toContain("left-out.txt");
+    const node = (id: string, dependsOn: string[]) => ({ source: "dispatch_task_tree", rootTask: "t", node: { id, dependsOn } });
+    const draft = { ...lane, origin: node("draft", []) } as unknown as Parameters<typeof taskTreeLaneBaseFor>[1][number];
+    expect(taskTreeLaneBaseFor(node("polish", ["draft"]) as unknown as Parameters<typeof taskTreeLaneBaseFor>[0], [draft])).toMatchObject({ kind: "dependencies", sources: [], mergedTaskIds: ["bg-1"] });
+  });
+
+  it("a merge names the checkout for a file that the task committed and then changed again, and keeps it", async () => {
+    const { runtime, lane, checkout } = await finished((own) => { commitNew(own); writeFileSync(path.join(own, "new.txt"), "changed again\n"); });
+    writeFileSync(path.join(workspaces.at(-1)!, "new.txt"), "work\n");
+    await runtime.recordMergeReceipt({ taskId: "bg-1", artifactId: lane.artifact!.id, turn: 1, deltas: [{ path: "new.txt", before: null, after: "work\n" }] });
+    const receipt = lane.artifact!.mergeReceipts!.at(-1)!;
+    expect([receipt.status, receipt.pending]).toEqual(["applied", ["new.txt"]]);
+    expect(receipt.notComplete!.text.join("\n")).toContain(`What it left last is in its checkout, ${checkout}.`);
+    expect(readFileSync(path.join(checkout, "new.txt"), "utf8")).toBe("changed again\n");
+  });
+
+  it("a second merge takes as settled what the first one settled", async () => {
+    const { runtime, lane, checkout } = await finished((own) => { writeNew(own); writeFileSync(path.join(own, "README.md"), "task\n"); });
+    const project = workspaces.at(-1)!;
+    const pending = async (turn: number): Promise<readonly string[] | undefined> => {
+      await runtime.recordMergeReceipt({ taskId: "bg-1", artifactId: lane.artifact!.id, turn, deltas: [] });
+      return lane.artifact?.mergeReceipts?.at(-1)?.pending;
+    };
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now - 60_000);
+    try {
+      runtime.prepareMergeTask("bg-1");
+      writeFileSync(path.join(project, "README.md"), "both\n");
+      expect(await pending(1)).toEqual(["new.txt"]);
+      clock.mockReturnValue(now + 60_000);
+      runtime.prepareMergeTask("bg-1");
+      nodeFs.copyFileSync(path.join(checkout, "new.txt"), path.join(project, "new.txt"));
+      expect(await pending(2)).toBeUndefined();
+    } finally {
+      clock.mockRestore();
     }
   });
 });

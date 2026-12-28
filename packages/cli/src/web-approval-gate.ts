@@ -39,8 +39,8 @@
  * anti-leak (`web-command.ts` `webSandboxFactory`) remain the layer that governs at execution time.
  */
 import { builtInToolCallName, classifyHardenedCommandRisk, classifyOmegaCommandRisk, terminalExecArgumentsNeedShell, type OmegaCommandRiskLevel, type SandboxCommandInspection, type ToolApprovalDecision, type ToolApprovalRequest } from "@omega/core";
-import { SHELL_LIKE_TOOL_NAMES, SHELL_LINE_ESCALATIONS, notOmegasCommandRefusal, outsideWorkspacePathForWorkspace, refuseWithoutShell, terminalCommandEscalation } from "./chat/approval-gate.js";
-import { hasHiddenApprovalText } from "./chat/terminal-text-sanitizer.js";
+import { SHELL_LIKE_TOOL_NAMES, SHELL_LINE_ESCALATIONS, extractShellPathCandidates, notOmegasCommandRefusal, outsideAsTheShellReads, outsideWorkspacePathForWorkspace, refuseWithoutShell, terminalCommandEscalation } from "./chat/approval-gate.js";
+import { askedFirstRefusal } from "./chat/asked-first.js"; import { hasHiddenApprovalText } from "./chat/terminal-text-sanitizer.js"; import { refuseTooManyWords } from "./chat/too-many-words.js";
 import { assessWebFetchEgress, webFetchEgressApprovalRequirement } from "./chat/web-fetch-egress-gate.js";
 import { REDUCED_TRUST_WAY_OUT, reducedNetworkApprovalRequirement, reducedTrustSessionNotice, unattendedReducedTrustDecision, unattendedReducedTrustRefusal } from "./chat/unattended-trust-gate.js";
 import { commandLineFromArgs } from "./chat/utils.js"; import { quotedCommandLineFromArgs } from "./chat/quoted-command-line.js"; import { approvalToolSource, approvalToolSourceLabel, vouchedReadOnly } from "./chat/approval-tool-source.js";
@@ -101,7 +101,7 @@ export function createWebApprovalHandler(
       hint: REDUCED_TRUST_WAY_OUT
     });
     if (withheld !== undefined) {
-      return withheld;
+      const reason = withheld.approved ? undefined : askedFirstRefusal(String(request.toolName), { workspaceRoot: options.workspaceRoot ?? process.cwd(), env: options.env ?? process.env }); return reason === undefined ? withheld : { approved: false, reason };
     }
     const command = commandLineFromArgs(request.arguments), notOmegas = builtIn === ""; // a tool that is not Omega's own: never more permissive
     if (!SHELL_LIKE_TOOL_NAMES.has(builtIn) && (!notOmegas || command.length === 0)) {
@@ -133,7 +133,7 @@ export function createWebApprovalHandler(
     if (command.length === 0) {
       return { approved: true, reason: "Empty command." };
     }
-    let inspection: SandboxCommandInspection | undefined; try { inspection = await options.inspect?.(request); } catch (error) { return refuseWithoutShell(error); } // a command line a tool that is not Omega's own carries gets Omega's own command tools' checks first
+    const tooMany = refuseTooManyWords(request, extractShellPathCandidates); if (tooMany !== undefined) return tooMany; let inspection: SandboxCommandInspection | undefined; try { inspection = await options.inspect?.(request); } catch (error) { return refuseWithoutShell(error); } // a command line a tool that is not Omega's own carries gets Omega's own command tools' checks first
     if (inspection?.refusal !== undefined) {
       return { approved: false, reason: notOmegas ? notOmegasCommandRefusal(request, inspection.refusal) : inspection.refusal, metadata: { posture: "sandbox-policy" } };
     }
@@ -174,7 +174,7 @@ export function createWebApprovalHandler(
       ...(structuredTerminalExec ? { escalateFileWrites: true } : SHELL_LINE_ESCALATIONS),
       ...(stdin !== undefined ? { stdin } : {}),
       ...(cwd !== undefined ? { cwd } : {})
-    }) ?? (outsideWorkspacePathForWorkspace(request, options.workspaceRoot) !== undefined ? "outside_workspace_path" : undefined);
+    }) ?? ((outsideWorkspacePathForWorkspace(request, options.workspaceRoot) ?? (structuredTerminalExec ? undefined : await outsideAsTheShellReads({ command: "bash", args: ["-c", command], ...(cwd !== undefined ? { cwd } : {}) }, options.workspaceRoot))) !== undefined ? "outside_workspace_path" : undefined);
     if (escalation !== undefined) {
       return {
         approved: false,

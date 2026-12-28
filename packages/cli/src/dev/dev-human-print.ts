@@ -30,6 +30,8 @@ export interface StudioDevHumanInput {
   readonly runnable: ReadonlySet<string>;
   /** Line 3's first half (dev-models.ts `modelsLine`). */
   readonly models: string;
+  /** Said when a model's key is in the project's .env, which omega dev does not read by itself (dev-env-file.ts). */
+  readonly envFile?: string;
   /** The models of the project that their provider ends, a line for each (dev-ending-models.ts). */
   readonly ending?: readonly string[];
   readonly storePath: string;
@@ -38,8 +40,14 @@ export interface StudioDevHumanInput {
   readonly keys: boolean;
   /** "Open in Future AGI: <link>" when a Future AGI app may frame Studio (--embed-origin, FI_APP_URL or FI keys). */
   readonly platformLine?: string;
+  /** True when OMEGA_STUDIO_TOKEN gave the key: `pageUrl` is then the plain address, as the terminal masks that value. */
+  readonly keyFromVariable?: boolean;
   /** The project's key file (`.omega/studio.key`) when the link's key is kept there; not when OMEGA_STUDIO_TOKEN gave it. */
   readonly keyFile?: string;
+  /** True when others may read that file (dev-key.ts `shared`). */
+  readonly keyShared?: boolean;
+  /** Why the key is a new one, or that this drive cannot keep it (dev-key.ts `note`). */
+  readonly keyNote?: string;
 }
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
@@ -74,8 +82,8 @@ export function projectLines(project: StudioDevHumanInput["project"], runnable: 
 /** One line for an agent that loaded but that the server cannot run: why, and the fix. */
 export function cannotRunLine(label: string, kind: string): string {
   return `${label} can't run here: ${kind === "agent"
-    ? "nothing to chat with it on; export app (createOmega) beside it."
-    : "its module exports no app (createOmega) to run it with."}`;
+    ? "nothing to chat with it on; export app beside it, as a function, so that its tools can ask you: export const app = (studio) => createOmega({ ...studio, agents: [agent] });"
+    : "its module exports no app to run it with; export one as a function, so that its tools can ask you: export const app = (studio) => createOmega({ ...studio });"}`;
 }
 
 /** One line for an agent that did not load: what is wrong (its first line) and the fix, when there is one. */
@@ -88,24 +96,40 @@ export function problemLine(label: string, message: string, hint: string | null)
 /** Live Omega Studio quickstart guide shown in the terminal start banner. */
 export const STUDIO_GUIDE_URL = omegaDocsUrl("components/studio");
 
-/** The terminal start lines (more only when an agent did not load or cannot run; no key line for OMEGA_STUDIO_TOKEN's key). */
+/** The terminal start lines (more only when an agent did not load or cannot run). */
 export function studioDevHumanLines(input: StudioDevHumanInput): string[] {
   const store = relativeStore(input.root, input.storePath);
   return [
     whereLine(input),
     ...(input.platformLine === undefined ? [] : [input.platformLine]),
-    ...(input.keyFile === undefined ? [] : [keyFileLine(input.keyFile)]),
+    ...(input.keyFile === undefined ? [] : [keyFileLine(input.keyFile, input.keyShared)]),
+    ...(input.keyNote === undefined ? [] : [input.keyNote]),
+    ...(input.keyFromVariable === true ? [keyVariableLine(input.url)] : []),
     ...projectLines(input.project, input.runnable),
     `${input.models} · conversations are kept in ${store} on this machine`,
+    ...(input.envFile === undefined ? [] : [input.envFile]),
     ...(input.ending ?? []),
     `Guide: ${STUDIO_GUIDE_URL} (press ? inside Studio for shortcuts and help)`,
     ...(input.keys ? ["Press o to open Studio, q to stop"] : [])
   ];
 }
 
+/**
+ * The same for a key that OMEGA_STUDIO_TOKEN gave, and the command that prints a link with it. The link itself is never
+ * printed then: omega's output masks the value of a variable that holds a credential, so it would end in "[redacted]".
+ */
+export function keyVariableLine(url: string): string {
+  return `Key: the value of OMEGA_STUDIO_TOKEN (paste it when Studio asks for the Studio key). A link with it: echo "${url}/#t=${studioTokenInShell()}"`;
+}
+
+/** The value of OMEGA_STUDIO_TOKEN as a command writes it: PowerShell reads `$NAME` as a variable of its own, which is empty. */
+export function studioTokenInShell(): string {
+  return process.platform === "win32" ? "$env:OMEGA_STUDIO_TOKEN" : "$OMEGA_STUDIO_TOKEN";
+}
+
 /** Where the Studio key is, for a tab that asks for it (the same file the script listing names, dev-print.ts). */
-export function keyFileLine(keyFile: string): string {
-  return `Key: ${keyFile} (only you can read it; paste it when Studio asks for the Studio key)`;
+export function keyFileLine(keyFile: string, shared = false): string {
+  return `Key: ${keyFile} (${shared ? "" : "only you can read it; "}paste it when Studio asks for the Studio key)`;
 }
 
 function relativeStore(root: string, storePath: string): string {

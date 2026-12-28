@@ -12,7 +12,7 @@
  *   path or anything under it (case-insensitively, which only over-matches).
  */
 import { readdir } from "node:fs/promises";
-import path from "node:path"; import { askDisk } from "./disk-paths.js";
+import path from "node:path"; import { askDisk } from "./disk-paths.js"; import { driveReadings } from "./windows-paths.js";
 import { cannotBeResolved, type PathLookup } from "./path-lookups.js";
 import { ownField } from "./own-fields.js";
 import type { ShellPiece } from "./shell-line-expand.js";
@@ -40,6 +40,8 @@ const POSIX_CLASSES: Record<string, RegExp> = {
 /** A pattern by its path segments. `widened`: a bracket expression that shells may read in different ways counts as a `*` in it. */
 export interface FieldGlob {
   readonly absolute: boolean;
+  /** How many `/` it starts with: with two it names a share on Windows. */
+  readonly slashes: number;
   readonly segments: GlobSegment[];
   readonly widened?: boolean;
 }
@@ -63,7 +65,7 @@ export function fieldGlobSegments(pieces: readonly ShellPiece[]): FieldGlob | un
     const atom = atoms[i]!;
     const segment = segments[segments.length - 1]!;
     if ("digits" in atom) { segment.push({ kind: "digits" }); wildcard = true; continue; }
-    if (atom.ch === "/") { segments.push([]); continue; }
+    if (atom.ch === "/" || (path.sep === "\\" && atom.ch === "\\")) { segments.push([]); continue; } // on Windows a `\` that is still there stood in quotes or in a value
     if (atom.active && atom.ch === "*") { if (segment[segment.length - 1]?.kind !== "star") segment.push({ kind: "star" }); wildcard = true; continue; }
     if (atom.active && atom.ch === "?") { segment.push({ kind: "one" }); wildcard = true; continue; }
     if (atom.active && atom.ch === "[") {
@@ -74,7 +76,8 @@ export function fieldGlobSegments(pieces: readonly ShellPiece[]): FieldGlob | un
   }
   if (!wildcard) return undefined;
   const absolute = segments[0]!.length === 0 && segments.length > 1;
-  return { absolute, segments: segments.filter((segment) => segment.length > 0), ...(widened ? { widened } : {}) };
+  const slashes = segments.findIndex((segment) => segment.length > 0);
+  return { absolute, slashes: slashes < 0 ? segments.length - 1 : slashes, segments: segments.filter((segment) => segment.length > 0), ...(widened ? { widened } : {}) };
 }
 
 /** Where the bracket expression ends that has a member at a place: "open" where shells may differ, undefined where it does not end. */
@@ -213,6 +216,21 @@ export function matchGlobSegment(segment: GlobSegment, name: string, leadingDot:
   return places.length > 0 && (star || places.at(-1) === chars.length);
 }
 
+const PARENT: GlobSegment = [{ kind: "char", ch: "." }, { kind: "char", ch: "." }];
+/**
+ * The pattern with `..` in place of each part that an older bash also takes for the folder above, such as `.?`, `.[!a]` and `.*`.
+ * Undefined when there is none. `hidden`: a `.*` or `.?*` at the end is not one of them: so the
+ * hidden files of a folder are listed, and of the folder above a list shows names at most.
+ */
+export function withParents(segments: readonly GlobSegment[], hidden = false): GlobSegment[] | undefined {
+  const isParent = segments.map((segment, index) =>
+    segmentHasWildcard(segment) && matchGlobSegment(segment, "..", true, false) && !(hidden && index === segments.length - 1 && segment.at(-1)!.kind === "star" && segment.slice(1).every((token) => token.kind === "star" || token.kind === "one")));
+  return isParent.includes(true) ? segments.map((segment, index) => (isParent[index] === true ? PARENT : segment)) : undefined;
+}
+
+/** A part of a pattern as text. A sign that stands for others is a `*`. */
+export const textOfSegment = (segment: GlobSegment): string => segment.map((token) => (token.kind === "char" ? token.ch : "*")).join("");
+
 /** Normalise `.` / `..` segments of an absolute pattern (`..` removes the segment before it). */
 export function normalizeGlobSegments(base: string, segments: readonly GlobSegment[]): GlobSegment[] {
   const out: GlobSegment[] = base.split(SEPARATOR).filter(Boolean).map((part) => [...part].map((ch) => ({ kind: "char" as const, ch })));
@@ -308,7 +326,42 @@ function joinKept(dir: string, name: string): string {
 
 /** The segments of a literal path (`/a/b` -> `a`, `b`), each matching only itself. */
 export function literalSegments(text: string): GlobSegment[] {
-  return text.split("/").filter(Boolean).map((part) => [...part].map((ch) => ({ kind: "char" as const, ch })));
+  return text.split(SEPARATOR).filter(Boolean).map((part) => [...part].map((ch) => ({ kind: "char" as const, ch })));
+}
+
+/** The text of a part without a wildcard, undefined for any other. */
+const literalPart = (segment: GlobSegment): string | undefined => (segmentHasWildcard(segment) ? undefined : segment.map((token) => (token.kind === "char" ? token.ch : "")).join(""));
+
+/** Whether a pattern starts with a drive (`C:/work/*`): on Windows that is a full path, too. */
+export const startsAtDrive = (segments: readonly GlobSegment[]): boolean => segments.length > 1 && /^[a-z]:$/i.test(literalPart(segments[0]!) ?? "");
+
+/** A folder on a drive that a pattern is read from. */
+export interface PatternStart {
+  readonly folder: string;
+  /** The folder as the pattern writes it, with a `/` at its end. */
+  readonly written: string;
+  /** What is left of the pattern. */
+  readonly segments: readonly GlobSegment[];
+}
+
+/** The folders on a drive a full pattern leads to on Windows (`windows-paths.ts`); for one that starts with a drive that drive comes first. */
+export function patternStarts(segments: readonly GlobSegment[], isShare: boolean, temp: readonly string[]): PatternStart[] | "overflow" {
+  const names = segments.map(literalPart);
+  if (!startsAtDrive(segments)) {
+    const found = driveReadings(names, isShare, temp);
+    return found === "overflow" ? found : found.readings.map(({ folder, from, written }) => ({ folder, written, segments: segments.slice(from) }));
+  }
+  const drive = names[0]!.slice(0, 1);
+  const out: PatternStart[] = [{ folder: `${drive.toUpperCase()}:\\`, written: `${drive}:/`, segments: segments.slice(1) }];
+  if (!names.includes("..")) return out;
+  // The drive is `/c` in Git Bash and `/mnt/c` in WSL. After `cd /usr` it is none at all: that folder was read as one on the drive.
+  for (const above of [[drive], ["mnt", drive], []]) {
+    const found = driveReadings([...above, ...names.slice(1)], false, temp);
+    if (found === "overflow") return found;
+    const own = above.length > 0 ? 1 : 0; // the first reading is the pattern itself
+    out.push(...found.readings.slice(own).map(({ folder, from, written }) => ({ folder, written, segments: segments.slice(from - above.length + 1) })));
+  }
+  return out;
 }
 
 /**

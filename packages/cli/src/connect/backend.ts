@@ -33,7 +33,7 @@ import {
 import { refreshTokens } from "./oauth-flow.js";
 import {
   OmegaConnectStore,
-  type ConnectCredential, type ConnectVendor
+  type ConnectCredential, type ConnectVendor, type EndedMark
 } from "./store.js";
 import { ollamaHostBaseUrl } from "./ollama-host.js";
 import { canonicalizeModelAlias } from "./model-aliases.js";
@@ -982,7 +982,7 @@ export async function resolveConnectBackend(
       ...(options.firstByteTimeoutMs !== undefined ? { firstByteTimeoutMs: options.firstByteTimeoutMs } : {}),
       ...(options.streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs: options.streamIdleTimeoutMs } : {}),
       fetch: oauthFetch
-    }), { vendor, source: "store", authMode: "oauth", place: "connect", held: () => connectCredentialHeld(store, vendor, storedUsable) });
+    }), { vendor, source: "store", authMode: "oauth", place: "connect", held: () => connectCredentialHeld(store, vendor, storedUsable), renewalCutOff: () => cutOffRenewals.has(storedUsable) });
     return { ok: true, provider, authMode: "oauth", source: "store", model };
   }
 
@@ -1043,10 +1043,10 @@ export async function resolveConnectBackend(
       ok: true,
       provider: withRouteIdentity(built, {
         ...resolved.route,
-        limits: localServerLimits(meetLimits(
+        limits: localServerLimits(withShippedModelLimits(meetLimits(
           meetLimits(liveLimits, resolved.route.limits),
           (explicitModel === undefined || options.chosenByOmega === true) && credential.authMode !== "oauth" ? defaultModelLimits(vendor, model) : {}
-        ), credential)
+        ), providerId, model) ?? {}, credential)
       }, undefined, authMethod) // an OAuth route is plan-billed: omega chat gives its turns no USD figure
     };
   };
@@ -1076,7 +1076,7 @@ export async function resolveConnectBackend(
       : undefined;
     return {
       ok: true,
-      provider: withProviderCredential(routed.provider, source === "local" ? undefined : { vendor, source, authMode: credential.authMode, place, held, ...(credential.authMode === "oauth" ? { elsewhere: otherServerFor(vendor, env, credential.meta) } : {}) }),
+      provider: withProviderCredential(routed.provider, source === "local" ? undefined : { vendor, source, authMode: credential.authMode, place, held, meta: credential.meta, ...(credential.authMode === "oauth" ? { ...(vendor === "github-copilot" ? { models: async () => await (await import("./copilot-models.js")).copilotModels(credential, env, options.fetch ?? fetch) } : {}), elsewhere: otherServerFor(vendor, env, credential.meta), renewalCutOff: () => cutOffRenewals.has(credential) } : { models: async () => await (await import("./model-list-refresh.js")).modelsForKey({ vendor, baseUrl: vendorBaseUrl(vendor, VENDOR_PROFILES[vendor], env, credential), key: credential.secret.reveal() }, env, options.fetch ?? fetch) }), ...(place === "connect" ? endedRecord(store, vendor, credential, held) : {}) }),
       authMode: credential.authMode,
       source,
       model,
@@ -1191,7 +1191,7 @@ export async function resolveConnectBackend(
         },
       });
       // The provider itself asks before each request whether the account it is about to use is still saved.
-      withProviderCredential(provider, { vendor, source: "store", authMode: primaryAuthMode, place: "accounts", account: candidates[0]!.account, elsewhere: providerCredential(candidates[0]!.provider)?.elsewhere, held: async () => {
+      withProviderCredential(provider, { vendor, source: "store", authMode: primaryAuthMode, place: "accounts", account: candidates[0]!.account, elsewhere: providerCredential(candidates[0]!.provider)?.elsewhere, meta: providerCredential(candidates[0]!.provider)?.meta, ...(primaryAuthMode === "apiKey" ? { models: async () => await providerCredential(candidates[0]!.provider)?.models?.() } : {}), held: async () => {
         for (const { account, authMode } of candidates) {
           if (await providerAccountHeld(providerStore, account.id, authMode === "oauth" ? undefined : expectedSecrets.get(account.id)?.secret)) return true;
         }
@@ -1305,7 +1305,7 @@ function credentialPrincipal(
  * reach a model server that is not on localhost; every other vendor, and Ollama with the variable unset or
  * blank, keeps the profile's address.
  */
-function vendorBaseUrl(
+export function vendorBaseUrl(
   vendor: ConnectVendor,
   profile: VendorProfile,
   env: NodeJS.ProcessEnv,
@@ -1393,6 +1393,7 @@ function createOAuthTokenManager(
       accessToken = stored.secret.reveal();
       refreshToken = stored.refreshToken ?? refreshToken;
       expiresAt = stored.expiresAt;
+      cutOffRenewals.delete(credential);
     }
   });
   const oauthCfg = resolveOAuthProviderConfig(vendor, {
@@ -1432,6 +1433,7 @@ function createOAuthTokenManager(
     if (currentRefresh === undefined || oauthCfg === undefined) {
       return false;
     }
+    cutOffRenewals.add(credential); // until the provider answers
     try {
       const rotated = await refreshTokens({
         provider: oauthCfg,
@@ -1440,6 +1442,7 @@ function createOAuthTokenManager(
         now: () => Date.now(),
         ...(signal !== undefined ? { signal } : {})
       });
+      cutOffRenewals.delete(credential);
       accessToken = rotated.accessToken.reveal();
       refreshToken = rotated.refreshToken ?? currentRefresh;
       expiresAt = rotated.expiresAt ?? expiresAt;
@@ -1454,7 +1457,8 @@ function createOAuthTokenManager(
         ...(held.meta !== undefined ? { meta: held.meta } : {})
       });
       return true;
-    } catch {
+    } catch (error) {
+      if (isRenewalRefused(error)) cutOffRenewals.delete(credential);
       return false;
     }
   };
@@ -1542,7 +1546,8 @@ function buildProvider(
       ...(customAnthropicBaseUrl !== undefined ? { baseUrl: customAnthropicBaseUrl } : {}),
       ...(options.totalTimeoutMs !== undefined ? { totalTimeoutMs: options.totalTimeoutMs } : {}),
       ...(options.firstByteTimeoutMs !== undefined ? { firstByteTimeoutMs: options.firstByteTimeoutMs } : {}),
-      ...(options.streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs: options.streamIdleTimeoutMs } : {}), ...(options.fetch !== undefined ? { fetch: options.fetch } : {})
+      ...(options.streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs: options.streamIdleTimeoutMs } : {}), ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
+      ...claudeOutputOptions(model, options.env ?? process.env, () => options.fetch ?? globalModelFetch())
     });
   }
   if (profile.kind === "openai-responses") {
@@ -1585,6 +1590,7 @@ function buildProvider(
           renewed = renewedSignIn(store, stored, accountId);
           accessToken = stored.secret.reveal();
           refreshToken = stored.refreshToken ?? refreshToken;
+          cutOffRenewals.delete(credential);
         }
       });
       const performRefresh = async (signal: AbortSignal | undefined): Promise<boolean> => await inTurn(() => renew(signal), signal);
@@ -1593,6 +1599,7 @@ function buildProvider(
         if (currentRefreshToken === undefined || oauthCfg === undefined) {
           return false;
         }
+        cutOffRenewals.add(credential); // until the provider answers
         try {
           const t = await refreshTokens({
             provider: oauthCfg,
@@ -1601,6 +1608,8 @@ function buildProvider(
             now: () => Date.now(),
             ...(signal !== undefined ? { signal } : {})
           });
+          // Also when it answered for another account: this sign-in can not be renewed any more.
+          cutOffRenewals.delete(credential);
           // A refresh is bound to the account selected at login. Do not adopt an account returned by
           // a different session, and never send the rejected prompt with that account's header.
           if (t.accountId !== undefined && t.accountId.trim() !== accountId) return false;
@@ -1623,6 +1632,7 @@ function buildProvider(
           return true;
         } catch (error) {
           if (isAbortFailure(error, signal)) throw abortReason(signal, error);
+          if (isRenewalRefused(error)) cutOffRenewals.delete(credential);
           return false;
         }
       };
@@ -1798,7 +1808,7 @@ function buildProvider(
         model,
         baseUrl: normalizeOpenAIBaseUrl(customOpenAiBaseUrl),
         apiKey: credential.secret.reveal(),
-        env: effectiveEnv,
+        env: effectiveEnv, ...toolPictures(model, effectiveEnv),
         ...(openAiApiRefusesTemperature(model) ? { supportsTemperature: false } : {}),
         ...(options.totalTimeoutMs !== undefined ? { totalTimeoutMs: options.totalTimeoutMs } : {}),
       ...(options.firstByteTimeoutMs !== undefined ? { firstByteTimeoutMs: options.firstByteTimeoutMs } : {}),
@@ -1925,7 +1935,7 @@ export { DEFAULT_MODELS, API_KEY_ENV };
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { ownField, regExpTest } from "../own-fields.js";
 // The stream first-byte pause for the pre-header retry wait in fetchWithRefresh.
-import { pauseModelStreamFirstByte } from "@omega/core";
+import { globalModelFetch, pauseModelStreamFirstByte } from "@omega/core";
 // The GitHub Copilot OAuth route sends chat requests with a Copilot API token exchanged for the stored GitHub token.
 import { createCopilotOAuthFetch } from "./copilot-token-exchange.js";
 import {
@@ -1944,7 +1954,7 @@ import { RenewedSignIn, type SignInPlace } from "./renewed-sign-in.js";
 import { resolveGatewayAuthPath } from "../gateway-auth-store.js";
 import { keyGoesToOtherServer } from "./own-address.js";
 import { otherServerFor } from "./other-server.js";
-import { savedKeyRefusal } from "./saved-key-address.js";
+import { savedKeyRefusal } from "./saved-key-address.js"; import { toolPictures } from "./tool-pictures.js";
 
 type OAuthTokenManager = ReturnType<typeof createOAuthTokenManager>;
 
@@ -2028,5 +2038,40 @@ export async function accountSignIn(
 import type { ProviderAccount, ProviderSecretMaterial } from "../providers/account.js";
 import type { AccountSignIn } from "../providers/resolve-selection.js";
 import { keyInsteadOfSignIn, keyInsteadOfSignInLine } from "../sign-in-policy.js";
-import { sharedRenewal } from "./shared-renewal.js";
+import { isThisSignIn, sharedRenewal } from "./shared-renewal.js";
 import { agreedKeyBeside } from "./agreed-key.js";
+import { claudeOutputOptions } from "./claude-output-limit.js";
+
+/** The sign-ins whose last renewal the provider did not answer (`ProviderCredential.renewalCutOff`). */
+const cutOffRenewals = new WeakSet<ConnectCredential>();
+
+/**
+ * Whether the provider itself said no to a renewal: not a lost connection, a busy server, the page of a proxy, or a no that
+ * is about the moment or the place and not about the sign-in.
+ */
+const isRenewalRefused = (error: unknown): boolean =>
+  regExpTest(/token refresh failed: (?:40[01] \{|[a-z_]+\b)|\binvalid_grant\b/u, String(error)) &&
+  !regExpTest(/temporarily|server_error|slow_down|rate_limit|too_many|overloaded|unsupported_country/iu, String(error));
+
+/** What connect.json knows about the end of `credential`, and whether it has a newer one in its place, saved in another window say. */
+function endedRecord(store: OmegaConnectStore, vendor: ConnectVendor, credential: ConnectCredential, held: () => Promise<boolean>) {
+  // A renewal changes the secret, so that tells two entries apart only where nothing renews them.
+  const isIt = (saved: ConnectCredential): boolean =>
+    credential.refreshToken === undefined
+      ? saved.authMode === credential.authMode && saved.secret.reveal() === credential.secret.reveal()
+      : isThisSignIn(saved, credential);
+  let isReplaced = false;
+  return {
+    ended: credential.ended,
+    markEnded: (ended: EndedMark | undefined) => store.markEnded(vendor, ended, isIt),
+    hasNewer: async () => {
+      const saved = (await store.load()).credentials[vendor];
+      // From a sign-in to a key, or back, the person decides: another one pays then.
+      if (saved !== undefined && saved.authMode === credential.authMode && saved.ended === undefined && !isIt(saved)) isReplaced = true;
+      return isReplaced;
+    },
+    held: async () => !isReplaced && (await held()),
+  };
+}
+// Imported last (imports are hoisted) so the lines above keep the numbers the docs cite.
+import { withShippedModelLimits } from "@omega/core";

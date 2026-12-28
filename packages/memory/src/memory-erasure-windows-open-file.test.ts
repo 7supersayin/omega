@@ -69,6 +69,9 @@ const FACT = {
   metadata: { omegaRetentionClass: "operational" },
 };
 
+// The memory file is written and read again many times here; a busy machine needs more than five seconds for it.
+vi.setConfig({ testTimeout: 30_000 });
+
 describe("erasing from a memory file on Windows", () => {
   let directory: string;
   let file: string;

@@ -74,6 +74,8 @@ describe("a model whose own id starts with the provider's name", () => {
     [["--model", `nvidia/${NEMOTRON}`], NEMOTRON],
     [["--backend", "nvidia", "--model", NEMOTRON], NEMOTRON],
     [["--backend", "nvidia", "--model", `nvidia:${NEMOTRON}`], NEMOTRON],
+    // Every id NVIDIA lists holds a `/`, and its own begin with its name: so does one that is not listed yet.
+    [["--model", "nvidia/not-in-the-list"], "nvidia/not-in-the-list"],
   ])("omega chat %j sends %s", async (args, model) => {
     expect(await sent(args)).toBe(model);
   });
@@ -89,7 +91,7 @@ describe("a model whose own id starts with the provider's name", () => {
     [["--model", "openrouter/api/openai/gpt-4o-mini"], "openai/gpt-4o-mini"],
     [["--model", "openrouter/api/openrouter/free"], "openrouter/free"],
     [["--model", "nvidia/meta/llama-3.3-70b-instruct"], "meta/llama-3.3-70b-instruct"],
-    [["--model", "nvidia/not-in-the-list"], "not-in-the-list"],
+    [["--backend", "groq", "--model", "groq:openai/gpt-oss-120b"], "openai/gpt-oss-120b"],
     [["--model", "groq/llama-3.3-70b-versatile"], "llama-3.3-70b-versatile"],
   ])("omega chat %j still sends %s", async (args, model) => {
     expect(await sent(args)).toBe(model);
@@ -174,14 +176,11 @@ describe("a model whose own id starts with the provider's name", () => {
       expect(await asked("openrouter", name)).toBe("openrouter/free");
     expect(await asked("openrouter", "openrouter/openai/gpt-4o-mini")).toBe("openai/gpt-4o-mini");
     expect(await asked("nvidia", `nvidia/${NEMOTRON}`)).toBe(NEMOTRON);
-    // Sent as typed, as before: nothing says that these repeat the backend.
-    for (const [backend, name] of [
-      ["nvidia", "nvidia/not-in-the-list"],
-      ["openai", "openai/gpt-4o"],
-      ["openrouter", "openai/gpt-4o-mini"],
-    ] as const) {
-      expect(await asked(backend, name)).toBe(name);
-    }
+    for (const name of ["nvidia/not-in-the-list", "nvidia:not-in-the-list"])
+      expect(await asked("nvidia", name)).toBe("nvidia/not-in-the-list");
+    expect(await asked("openai", "openai/gpt-4o")).toBe("gpt-4o");
+    // Sent as typed: the name in front is another one's.
+    expect(await asked("openrouter", "openai/gpt-4o-mini")).toBe("openai/gpt-4o-mini");
   });
 
   it("the advice after a failed message names the id that was sent", () => {
@@ -213,7 +212,8 @@ describe("a model whose own id starts with the provider's name", () => {
     expect(wholeModelId("acme", "Fast", list("acme/fast"))).toBe("acme/fast");
     expect(wholeModelId("acme", "fast", list("acme/fast", "fast"))).toBeUndefined();
     expect(wholeModelId("openrouter", "mine", list("mine"))).toBeUndefined();
-    expect(modelIdTypedForBackend("ollama", "ollama:qwen2.5")).toBeUndefined();
+    expect(modelIdTypedForBackend("ollama", "ollama:qwen2.5")).toBe("qwen2.5");
+    expect(modelIdTypedForBackend("ollama", "qwen:7b")).toBeUndefined();
     expect(modelIdTypedForBackend(undefined, "openrouter/free")).toBeUndefined();
     // Every OpenRouter id in the bundled list has a `/`, and none starts with `openrouter:`.
     const ids = bundledCatalogForVendor("openrouter")!.models;

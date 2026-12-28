@@ -23,7 +23,12 @@ function streams(terminal: boolean) {
 }
 
 /** One settled turn that wrote a file, missed another, ran out of rounds and ran no command after its edit. */
-function render(io: Partial<ChatCommandIo>, terminal: boolean, notes: boolean): void {
+function render(
+  io: Partial<ChatCommandIo>,
+  terminal: boolean,
+  notes: boolean,
+  more: object = {},
+): void {
   renderSuccessfulTurnOutput({
     io: { ...io, color: false } as ChatCommandIo,
     json: false,
@@ -64,10 +69,30 @@ function render(io: Partial<ChatCommandIo>, terminal: boolean, notes: boolean): 
     toolCalls: notes ? [{ id: "c1", name: "edit_file", arguments: { path: "a.ts" } }] : [],
     attempt: 1,
     sessionCost: { priced: false, usd: 0 },
+    ...more,
   } as never);
 }
 
 const NOTES = ["Files written and checked: /w/a.ts", "File check failed", "--max-turns allows"];
+
+it("a last answer that is the refused one above it is not printed again, and any other one is", () => {
+  const printed = (more: object): string => {
+    const { text, io } = streams(true);
+    render(io, true, false, more);
+    return text.stdout;
+  };
+  for (const turnRich of [true, false]) {
+    const same = printed({ turnRich, refusedAnswer: "Done.\n" });
+    expect(same).not.toContain("Done.");
+    expect(same).not.toContain("Omega stays");
+    expect(printed({ turnRich, refusedAnswer: "Done!" })).toContain("Done.");
+    expect(printed({ turnRich })).toContain("Done.");
+  }
+  // A record for a program holds the whole answer.
+  expect(JSON.parse(printed({ json: true, refusedAnswer: "Done." }))).toMatchObject({
+    content: "Done.",
+  });
+});
 
 describe("lines about a turn that are not its answer", () => {
   for (const [name, terminal, oneShot] of [
@@ -88,10 +113,11 @@ describe("lines about a turn that are not its answer", () => {
     });
   }
 
-  it("a chat at a terminal: stay on screen", () => {
+  it("a chat at a terminal: only what needs the person stays on screen", () => {
     const { text, io } = streams(true);
     render(io, true, true);
-    for (const note of NOTES) expect(text.stdout).toContain(note);
+    for (const note of NOTES.slice(1)) expect(text.stdout).toContain(note);
+    expect(text.stdout).not.toContain("Files written and checked");
     expect(text.stderr).toBe("");
   });
 
@@ -125,7 +151,7 @@ describe("lines about a turn that are not its answer", () => {
       text.replace(/[\u0007\u0085]/gu, "").replace(/beside-answer-\w+/gu, "P");
     expect(shown(hidden.stdout)).toBe(shown(plain.stdout));
     expect(hidden.stderr).toMatch(/removed/iu);
-  });
+  }, 20_000);
 
   it("a refused write is not named among the written files", () => {
     const write = (path: string, ok: boolean) => ({

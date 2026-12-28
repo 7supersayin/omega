@@ -8,15 +8,18 @@
  *   - zero height when nothing runs; steady-state rows (a connected MCP server, a schedule waiting for
  *     its time, the foreground society the activity line already shows) never appear;
  *   - a row that stops running stays for {@link TRAY_LINGER_MS} with ✓, ✗ or ↻, then leaves, so a
- *     finish is seen, not inferred from a vanished row;
+ *     finish is seen, not inferred from a vanished row; a `!` line that ended leaves at once, because
+ *     the chat shows how it ended;
  *   - work the TUI waits on appears only once it has taken {@link ACTIVITY_SHOW_AFTER_MS}, and a
  *     sub-second one leaves no ✓ behind, so instant operations never flash;
  *   - every row says how to stop it, when it can be stopped: `/ps` opens the process panel, where
  *     ↑↓ pick a row and `k` stops it.
  */
-import type { RunningProcess } from "../process-registry.js";
+import { beforePartHiddenNote } from "../terminal-text-sanitizer.js";
+import { COMMAND_OF_A_STEP, type RunningProcess } from "../process-registry.js";
 import type { LaneAttention } from "../lane-attention.js";
-import { formatActivityElapsed, plainLine } from "./live-activity.js";
+import { runningName } from "./command-words.js";
+import { formatActivityElapsed, plainLine } from "./live-activity.js"; import { redactApprovalVisibleText } from "../sensitive-text-redaction.js";
 
 /** How long a finished row stays on screen. */
 export const TRAY_LINGER_MS = 8_000;
@@ -35,6 +38,8 @@ export interface TrayEntry {
   readonly kind: TrayKind;
   readonly label: string;
   readonly detail?: string;
+  /** The whole line of a command, with its keys masked: whoever stops it reads what it is. `label` is its short name. */
+  readonly line?: string;
   /** When the work started (epoch ms). */
   readonly since: number;
   readonly status: TrayStatus;
@@ -43,6 +48,10 @@ export interface TrayEntry {
   readonly reason?: string;
   /** A `!` line that ended without a result: the word the row shows instead of a time. */
   readonly noResult?: string;
+  /** A `!` line of the person. The chat shows what it printed or that it was stopped, so it leaves no ✓ here. */
+  readonly ownLine?: true;
+  /** A `!` line that the chat waits for: it can be let go. */
+  readonly holdsChat?: true;
   /** Background-lane attention; activity/shell/MCP rows leave this absent. */
   readonly attention?: LaneAttention;
 }
@@ -71,8 +80,8 @@ function startedAt(iso: string | undefined, fallback: number): number {
 
 /**
  * The process rows the tray watches, as entries. Background lanes and controller shells while they
- * run; an MCP server only while it is starting or restarting. A lane's final status is kept so the
- * tray can show ✓/✗/↻ when it stops.
+ * run; an MCP server only while it is starting or restarting. The final status of a lane and of a command beside
+ * the chat is kept, so the tray can show ✓/✗/↻ when it stops.
  */
 export function trayEntriesFromProcesses(
   processes: readonly RunningProcess[],
@@ -90,15 +99,21 @@ export function trayEntriesFromProcesses(
         status: p.status,
         ...(p.attention !== undefined ? { attention: p.attention } : {}),
       });
-    } else if (p.kind === "shell" && (p.status === "running" || p.noResult !== undefined)) {
+    } else if (p.kind === "shell" && p.detail === COMMAND_OF_A_STEP) {
+      continue; // its step names it, while it runs and when it ends
+    } else if (p.kind === "shell" && (p.status === "running" || p.noResult !== undefined || p.id.startsWith("job_"))) {
       out.push({
         id: `shell:${p.id}`,
         kind: "shell",
-        label: p.label,
+        label: runningName(p.label),
+        line: plainLine(redactApprovalVisibleText(p.label)),
         ...(p.output !== undefined && p.output.trim().length > 0 ? { detail: p.output } : {}),
         since: startedAt(p.startedAt, now),
-        status: p.status,
+        ...(p.endedAt !== undefined && p.status !== "running" ? { endedAt: startedAt(p.endedAt, now) } : {}),
+        status: p.stopped === true ? "stale" : p.status,
         ...(p.noResult !== undefined ? { noResult: p.noResult } : {}),
+        ...(p.detail?.startsWith("! shell") === true ? { ownLine: true } : {}),
+        ...(p.holdsChat === true ? { holdsChat: true } : {}),
       });
     } else if (p.kind === "mcp" && p.status === "running" && MCP_CONNECTING.test(p.detail ?? "")) {
       out.push({
@@ -111,6 +126,27 @@ export function trayEntriesFromProcesses(
     }
   }
   return out;
+}
+
+/** Without what the answer itself waits for: the rows above the input name that command. `commands` are those that run now. */
+export function besideTheAnswer(entries: readonly TrayEntry[], commands: readonly string[]): readonly TrayEntry[] {
+  const words = (text: string): string => text.replace(/["'\\]/gu, "").replace(/\s+/gu, " ").replace(/…$/u, "").trim();
+  const waited = commands.map((command) => words(beforePartHiddenNote(command) ?? command)).filter((command) => command !== "");
+  return entries.filter(({ id, kind, label }) => {
+    if (kind !== "shell") return true;
+    if (id.startsWith("shell:tool-")) return false;
+    return !(id.startsWith("shell:pid-") && waited.some((command) => words(label).includes(command)));
+  });
+}
+
+/** The names of connected tools that do not answer. */
+export function brokenToolsOf(processes: readonly RunningProcess[]): readonly string[] {
+  return processes.filter((p) => p.kind === "mcp" && p.status === "failed").map((p) => plainLine(p.label));
+}
+
+/** The schedules that wait for their time. */
+export function schedulesOf(processes: readonly RunningProcess[]): number {
+  return processes.filter((p) => p.kind === "scheduled" && p.status === "running").length;
 }
 
 function attentionCounts(entries: readonly TrayEntry[]): TrayAttentionCounts {
@@ -138,15 +174,24 @@ export function advanceTray(
   now: number,
 ): TrayState {
   const before = new Map(prev.entries.map((e) => [e.id, e]));
+  const ids = new Set(observed.map((e) => e.id));
+  // A command that is listed under another id a moment later is the same command: it did not end, and its clock goes on.
+  const goesOn = (entry: TrayEntry): TrayEntry | undefined =>
+    prev.entries.find((e) => e.status === "running" && e.kind === entry.kind && e.label === entry.label && !ids.has(e.id) && !seen.has(e.id));
   const seen = new Set<string>();
   const next: TrayEntry[] = [];
   for (const entry of observed) {
+    const earlier = before.get(entry.id) ?? (entry.status === "running" ? goesOn(entry) : undefined);
     seen.add(entry.id);
-    const earlier = before.get(entry.id);
+    if (earlier !== undefined) seen.add(earlier.id);
     if (entry.status === "running") {
       next.push(
         earlier !== undefined && earlier.status === "running"
-          ? { ...entry, since: Math.min(earlier.since, entry.since) }
+          ? {
+              ...entry,
+              since: Math.min(earlier.since, entry.since),
+              ...(earlier.ownLine === true ? { ownLine: true as const } : {}),
+            }
           : entry,
       );
       continue;
@@ -160,7 +205,10 @@ export function advanceTray(
   }
   for (const earlier of prev.entries) {
     if (seen.has(earlier.id)) continue;
+    // Listed under two ids for a moment, as its process and as the job of the chat: one of them is left.
+    if (earlier.status === "running" && observed.some((e) => e.status === "running" && e.kind === earlier.kind && e.label === earlier.label)) continue;
     if (earlier.status === "running") {
+      if (earlier.ownLine === true) continue;
       // It vanished while running: it finished (a shell exits, an MCP server finishes connecting).
       next.push({ ...earlier, status: "done", endedAt: now });
     } else if (earlier.endedAt !== undefined && now - earlier.endedAt < TRAY_LINGER_MS) {
@@ -200,7 +248,9 @@ function sameTray(a: readonly TrayEntry[], b: readonly TrayEntry[]): boolean {
       e.endedAt === o.endedAt &&
       e.label === o.label &&
       e.detail === o.detail &&
+      e.line === o.line &&
       e.reason === o.reason &&
+      e.holdsChat === o.holdsChat &&
       e.attention?.state === o.attention?.state
     );
   });
@@ -259,7 +309,7 @@ export function trayView(state: TrayState, now: number, columns: number): TrayVi
     const time =
       e.status === "running"
         ? formatActivityElapsed(now - e.since)
-        : e.noResult ?? `${e.status === "done" ? "done" : e.status === "stale" ? "stopped, resumable" : "failed"} after ${formatActivityElapsed((e.endedAt ?? now) - e.since)}`;
+        : e.noResult ?? `${e.status === "done" ? "done" : e.status === "stale" ? (e.kind === "task" ? "stopped, resumable" : "stopped") : "failed"} after ${formatActivityElapsed((e.endedAt ?? now) - e.since)}`;
     const tag = TAGS[e.kind];
     const reason = e.status === "failed" && e.reason !== undefined ? ` — ${e.reason}` : "";
     const free = width - 2 - (tag.trim().length > 0 ? tag.length + 1 : 0) - time.length - 3;

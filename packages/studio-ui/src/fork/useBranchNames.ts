@@ -8,6 +8,7 @@ import { useStepName } from "./StepNames.js";
 import { useEffect, useMemo, useState } from "react";
 import type { StudioClient, StudioRunView, StudioThreadRun } from "@omega/studio-protocol/client";
 import { useConnection } from "../connection/ConnectionProvider.js";
+import { readInTurn } from "../connection/list-reads.js";
 import { turnsOf, type ConversationRun } from "../story/turn-model.js";
 import { branchName } from "./fork-name.js";
 import { forkEdits, forkUnchanged } from "./fork-edits.js";
@@ -64,14 +65,16 @@ export function useBranchNames(threadIds: readonly string[], refresh = ""): Read
   const [read, setRead] = useState<{ readonly which: string; readonly connection: unknown; readonly epoch: number; readonly value: Read }>();
   useEffect(() => {
     if (ids.length === 0) return undefined;
-    let live = true;
+    // What is read for other threads than the ones asked for now is not used: it is broken off.
+    const left = new AbortController();
     // A read that throws before it starts is a failed read too.
-    const call = <T,>(work: (api: StudioClient) => Promise<T>) => new Promise<T>((resolve) => { resolve(connection.call(work)); });
+    const call = <T,>(work: (api: StudioClient) => Promise<T>) => readInTurn(connection, left.signal, (signal) => new Promise<T>((resolve) => { resolve(connection.call(work, signal)); }));
     void (async () => {
       const threads = new Map<string, readonly StudioThreadRun[]>();
       await each(ids, async (id) => {
         try {
           const thread = await call((api) => api.getThread(id));
+          if (thread === undefined) return;
           threads.set(id, Object.hasOwn(thread, "runs") && Array.isArray(thread.runs) ? thread.runs : []);
         } catch { /* unnamed */ }
       });
@@ -85,11 +88,11 @@ export function useBranchNames(threadIds: readonly string[], refresh = ""): Read
       }
       const views = new Map<string, StudioRunView>();
       await each([...wanted], async (id) => {
-        try { views.set(id, await call((api) => api.getRun(id))); } catch { /* named by its kind only */ }
+        try { const view = await call((api) => api.getRun(id)); if (view !== undefined) views.set(id, view); } catch { /* named by its kind only */ }
       });
-      if (live) setRead({ which, connection, epoch, value: { threads, views } });
+      if (!left.signal.aborted) setRead({ which, connection, epoch, value: { threads, views } });
     })();
-    return () => { live = false; };
+    return () => { left.abort(); };
     // `which` names the threads; `refresh` asks for the same threads again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connection, epoch, which, refresh]);
@@ -106,7 +109,7 @@ export function namesOf({ threads, views }: Read, stepName?: (id: string) => str
       const view = views.get(run.id);
       const lineage = view !== undefined && Object.hasOwn(view, "lineage") ? view.lineage : undefined;
       return {
-        id: run.id, createdMs: Number.NaN, parentRunId: run.parentRunId, relation: run.relation,
+        id: run.id, createdMs: Number.NaN, parentRunId: run.parentRunId, relation: run.relation, chat: run.chat,
         ...(lineage === undefined ? {} : { editedNodeIds: lineage.editedNodeIds, parentStep: lineage.parentStep,
           edits: forkEdits(view, views.get(lineage.parentRunId)), unchanged: forkUnchanged(view, views.get(lineage.parentRunId)) })
       };

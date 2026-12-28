@@ -19,7 +19,9 @@ import {
   fileComposerDraftStore,
   tuiComposerDraftFilePath,
 } from "./chat/tui/composer-draft-store.js";
+import { unsentWordsFiles } from "./chat/tui/unsent-words.js";
 import { tuiInputHistoryFilePath } from "./chat/tui/input-history-store.js";
+import { SHORT_KEYS } from "./chat/typed-keys.js";
 import { contentToText } from "./chat/utils.js";
 import { readJsonFileSync } from "./json-file.js";
 import { ownField, regExpReplace } from "./own-fields.js";
@@ -340,9 +342,20 @@ function lookForWords(erased: ErasedChatWords): ChatWordsLeft {
     unclearTurns: found.unclear,
     unclearFiles: [...places.unclear],
     unread,
-    drafts: [...new Set(sessions.map(({ sessionId }) => sessionId))]
-      .filter((name) => hasDraft(name, env))
-      .map((name) => tuiComposerDraftFilePath(name, env)),
+    drafts: [
+      ...[...new Set(sessions.map(({ sessionId }) => sessionId))]
+        .filter((name) => hasDraft(name, env))
+        .map((name) => tuiComposerDraftFilePath(name, env)),
+      // Of a start in this folder that never became a chat.
+      ...(erased.workspaceRoot === undefined
+        ? []
+        : unsentWordsFiles(
+            erased.workspaceRoot,
+            env,
+            // A name that a record has masked can be anybody of this folder.
+            users.some(isMasked) ? undefined : users.length === 0 ? [undefined] : users,
+          )),
+    ],
     ...(setup.unread !== undefined ? { unreadConfig: setup.unread } : {}),
     servers: [...servers].filter((server) => server !== undefined),
     ...promptsLeft(
@@ -419,11 +432,13 @@ const MARK = "[redacted]";
 
 /** A text with its secrets marked alike: a saved chat and a record of a past turn each have marks of their own. */
 function markedAlike(text: string): string {
-  return regExpReplace(
-    redactSensitiveText(redactSecretsInText(text)),
+  const marked = regExpReplace(
+    redactSensitiveText(redactSecretsInText(regExpReplace(text, SHORT_KEYS, MARK))),
     /\[redacted[^\]]{0,80}\]/giu,
     MARK,
-  ).trim();
+  );
+  // The short form of a key takes a word along that stands straight before it.
+  return regExpReplace(marked, /(?<![\w.-])[\w.-]{1,60}(?=\[redacted\])/gu, "").trim();
 }
 
 /** How much of a marked text is not a mark: any two secrets look the same there. */

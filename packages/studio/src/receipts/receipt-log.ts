@@ -86,6 +86,9 @@ export class StudioReceiptLog {
   /** The audit file's interprocess lock, which does not take the dev store's lock or deliver staged deletions. */
   withAuditWriter<T>(write: () => T): T { return this.file.withWriter(write); }
 
+  /** Who started each run, also of runs that are deleted (names/evidence.ts). */
+  starts(): ReturnType<StudioAuditFile["starts"]> { return this.file.starts(); }
+
   private atHead(draft: StudioReceiptDraft, reviewedInput?: JsonValue): StudioReceipt {
     if (this.closed) throw new Error("The Studio audit log is closed");
     this.loaded();

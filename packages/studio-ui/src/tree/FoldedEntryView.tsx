@@ -27,6 +27,7 @@ import { RunBar } from "../run/RunBar.js";
 import { notRunnableReason } from "../run/runnable.js";
 import { isRunContinuable, isRunExecuting, isRunOver } from "../run/status.js";
 import { useRun } from "../run/useRun.js";
+import { useContinueGuard } from "../run/ContinueAgain.js";
 import { NoCheckpointsNote } from "../run-options/NoCheckpointsNote.js";
 import { DEFAULT_RUN_OPTIONS, runOptionsNote, runPolicyOf, type RunOptions } from "../run-options/run-options.js";
 import { STATELESS_NOTE } from "../input/stateless-words.js";
@@ -133,15 +134,18 @@ export function FoldedEntryView<Item, Fold>({ route, entryId, navigate, onThread
   const stopReplay = replay.stop;
   const latestRunId = useRef(runId);
   useEffect(() => { if (latestRunId.current !== runId) { latestRunId.current = runId; stopReplay(); } }, [runId, stopReplay]);
+  // Every Continue asks first when a step that was at work starts again (run/ContinueAgain.tsx).
+  const continueGuard = useContinueGuard({ shown: model === undefined ? undefined : { runId: model.runId, status: model.status, view: model.view }, entry: undefined, graph: undefined, go: run.continueRun,
+    look: selectNode });
   useEntryKeys({
     primary: () => {
-      if (model !== undefined && isRunContinuable(model.status) && blocked === undefined) { if (!run.busy) run.continueRun(); }
+      if (model !== undefined && isRunContinuable(model.status) && blocked === undefined) { if (!run.busy) continueGuard.ask(model.runId); }
       else if (model === undefined && blocked === undefined) setInputOpen(true);
     },
     cancel: () => { if (model !== undefined && isRunExecuting(model.status)) run.cancel(); },
     step: (move) => { if (count > 0) scrub({ previous: position - 1, next: position + 1, first: 1, last: count }[move]); },
     node: (move) => { const id = stepNodeId(order, route.nodeId, move); if (id !== undefined) selectNode(id); },
-    openNode: () => undefined,
+    openNode: selectNode,
     fit: () => undefined,
     escape: () => {
       if (help) setHelp(false);
@@ -168,7 +172,7 @@ export function FoldedEntryView<Item, Fold>({ route, entryId, navigate, onThread
         <RunBar notRunnable={blocked}
           title={title} run={model} gone={run.gone} inputOpen={selection?.kind === "input"} busy={run.busy}
           reconnecting={run.reconnecting} problem={run.problem} onOpenInput={() => { go(withoutPanel(route)); setInputOpen(true); }}
-          onCancel={run.cancel} onContinue={run.continueRun} onNewRun={newRun}
+          onCancel={run.cancel} onContinue={() => { if (model !== undefined) continueGuard.ask(model.runId); }} onNewRun={newRun}
           note={<><OlderGraphNote runId={runId} status={model?.status} /><NoCheckpointsNote run={model} /></>}
           menu={<RunMenuFor items={runMenuItems(STUDIO_MENU_ITEMS, blocked !== undefined)} context={menuContext}
             queueRefused={refusedReason(connection.info, "queues:add")} />}
@@ -188,7 +192,8 @@ export function FoldedEntryView<Item, Fold>({ route, entryId, navigate, onThread
           selectTab={(tab) => go(withTab(route, tab))} readOnly={blocked !== undefined} onRun={startRun} runNote={runNote} close={closePanel} />
       )}
       {selection?.kind === "node" && view.panel(selection.nodeId, shown, position, route.tab, (tab) => go(withTab(route, tab)), closePanel, runId)}
-      {help && <ShortcutsSheet close={() => setHelp(false)} />}
+      {help && <ShortcutsSheet workspace="tree" close={() => setHelp(false)} />}
+      {continueGuard.sheet}
       {optionsOpen && (
         <RunOptionsSheet value={runOptions} close={() => setOptionsOpen(false)} onDone={(next) => { setRunOptions(next); setOptionsOpen(false); }} />
       )}

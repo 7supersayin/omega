@@ -9,18 +9,18 @@
  * 413 or a `context_length_exceeded` refusal with one cut and one more send: a new, smaller request, not a replay.
  */
 import { contextOverflowRejection } from "./context-overflow-rejection.js";
+import { requestLimitRefusal, type RequestLimitCause } from "./request-length-refusal.js";
 import { traceEvent } from "./tracing.js";
 import type { ContextOverflowTrim } from "./context-overflow-guard.js";
 import type { Message, ModelProvider, TraceEvent } from "./types.js";
+
+export { requestLimitRefusal, type RequestLimitCause };
 
 /**
  * The request-body limit the one-key gateway route gets when it declares none: 1.8 MiB, a margin under the relay's
  * 2 MiB body limit for the difference between the estimate and the bytes on the wire.
  */
 export const ONE_KEY_REQUEST_BODY_LIMIT_BYTES = 1_887_436;
-
-/** Why a request was cut or refused for its size: its body passed the route's byte limit, or its tokens the model's window. */
-export type RequestLimitCause = "body_too_large" | "context_length";
 
 /**
  * The route's request-body limit in bytes: `override` when it is a number (`false` turns the limit off), else the
@@ -67,22 +67,6 @@ export function messageBodyBytes(message: Message): number {
     ...(message.toolCallId !== undefined ? { tool_call_id: message.toolCallId } : {}),
     ...(calls !== undefined && calls.length > 0 ? { tool_calls: calls } : {})
   }));
-}
-
-/**
- * A refusal of a request for its size: HTTP 413 (`body_too_large`), or a context-length refusal (`context_length`) on
- * the Chat Completions, Responses or Anthropic routes: the `context_length_exceeded` code, "maximum context length",
- * "prompt is too long" or "context window". Undefined for any other failure. A refusal that states the model's window
- * is read by context-overflow-rejection.ts; this one also covers a refusal that states no number.
- */
-export function requestLimitRefusal(error: unknown): { readonly cause: RequestLimitCause; readonly status?: number } | undefined {
-  // Only an Error's own data fields are read: a getter, a proxy trap or a `toString` of a failure is not run here.
-  if (!(error instanceof Error)) return undefined;
-  const { status, text } = refusalFields(error);
-  if (status === 413) return { cause: "body_too_large", status };
-  if (status !== undefined && status !== 400 && status !== 422) return undefined;
-  if (CONTEXT_LENGTH_REFUSAL.test(text)) return { cause: "context_length", ...(status !== undefined ? { status } : {}) };
-  return undefined;
 }
 
 /**
@@ -177,41 +161,10 @@ function tooLargeMessage(details: ModelRequestTooLargeDetails): string {
   return `${parts.join(", ")}.${refused}${cause} The run's own tool results and turns were cut as far as they can be; the system prompt, the history, the input and the newest turn are kept.`;
 }
 
-/** The HTTP status and the message and code text of `error` and its causes, from own data fields only. */
-function refusalFields(error: Error): { readonly status: number | undefined; readonly text: string } {
-  const parts: string[] = [];
-  let status: number | undefined;
-  let entry: unknown = error;
-  for (let depth = 0; depth < 8 && entry !== null && typeof entry === "object"; depth += 1) {
-    const message = dataField(entry, "message");
-    if (typeof message === "string") parts.push(message);
-    const code = dataField(entry, "code");
-    if (typeof code === "string") parts.push(code);
-    for (const key of ["status", "statusCode", "httpStatus"]) {
-      const value = dataField(entry, key);
-      if (status === undefined && typeof value === "number" && Number.isInteger(value) && value >= 100 && value <= 599) status = value;
-    }
-    entry = dataField(entry, "cause");
-  }
-  return { status, text: parts.join("\n") };
-}
-
-/** An own data field of `value`, without running a getter or a proxy trap that throws. */
-function dataField(value: object, key: string): unknown {
-  try {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 function utf8Bytes(text: string | undefined): number {
   return text === undefined ? 0 : Buffer.byteLength(text, "utf8");
 }
 
-/** A context-length refusal as the Chat Completions, Responses and Anthropic routes word it, number or not. */
-const CONTEXT_LENGTH_REFUSAL = /context_length_exceeded|maximum context length|prompt is too long|exceeds the context window|context window exceeded|model_context_window_exceeded|input is too long|input too long|request is too large for the model|too many input tokens/i;
 /** The model name, `stream`, sampling and option fields a body carries besides its messages and tools. */
 const REQUEST_ENVELOPE_BYTES = 512;
 /** A smaller limit leaves no room for a system prompt and one turn. */

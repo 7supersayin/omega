@@ -23,6 +23,11 @@ export const LANGGRAPH_ERROR_DETAILS: Readonly<Record<string, string>> = Object.
   thread_busy: "Thread is busy with a run. Wait for it to finish or choose a different multitask strategy.",
   thread_exists: "Thread already exists.",
   run_not_cancellable: "Run is not cancellable.",
+  // Keys of ours, for the refusal of an answer whose question does not wait (mount.ts answerRefusal).
+  interrupt_already_answered: "This question has been answered already; another one waits. Nothing ran. Read the thread's state and answer the question that waits by its interrupt id.",
+  interrupt_not_pending: "No question with this interrupt id waits. Nothing ran. Read the thread's state and answer the question that waits by its interrupt id.",
+  // Only for a run start that names a checkpoint: there the code has this one reason (see mount.ts).
+  checkpoint_not_forkable: "This thread cannot start a run from an earlier checkpoint. Send the run without a checkpoint to go on from the newest state. To go on from that checkpoint, call update_state with its checkpoint_id first, if the graph takes state updates, and then start the run without a checkpoint.",
   agent_messages_before_answer: "Cannot edit agent messages at a checkpoint before the agent answered. Call updateState with the message id and type from getState, without asNode or checkpoint.",
   idempotency_conflict: "Idempotency key was already used with a different request.",
   idempotency_in_flight: "A request with this idempotency key is still in progress.",
@@ -1143,7 +1148,8 @@ const RUN_STATUS: Readonly<Record<string, string>> = {
 export function langgraphRunStatus(run: { readonly status: string; readonly policy?: { readonly cancellationReason?: string } | undefined }): string {
   if (run.status !== "cancelled") return Object.hasOwn(RUN_STATUS, run.status) ? RUN_STATUS[run.status]! : "error";
   const reason = run.policy !== undefined && Object.hasOwn(run.policy, "cancellationReason") ? run.policy.cancellationReason : undefined;
-  return reason === undefined || reason === "interrupted" ? "interrupted" : "error";
+  // A run another run of its thread carries on for keeps the word it had while it waited: nothing went wrong in it.
+  return reason === undefined || reason === "interrupted" || reason === "superseded" ? "interrupted" : "error";
 }
 const THREAD_STATUS: Readonly<Record<string, string>> = { idle: "idle", busy: "busy", waiting: "interrupted", paused: "interrupted", interrupted: "error", error: "error" };
 /** Studio thread status → LangGraph's (idle | busy | interrupted | error). */
@@ -1330,6 +1336,21 @@ const numberOf = (value: unknown): number | undefined => typeof value === "numbe
 
 /** The fixed text of every wire frame that reports a failed step or run. */
 const RUN_FAILED_MESSAGE = "The run failed.";
+
+/** What the Python bridge says (adapters/langgraph.py) of a run without an input that has nothing to go on from: on a thread without a state, and without a thread. */
+export const NOTHING_TO_GO_ON_FROM: readonly string[] = Object.freeze([
+  "This thread has no state to go on from; send an input", "Adapter execution failed: TypeError: Expected the graph's native JSON state input"
+]);
+/**
+ * A failed run's error as LangGraph names it: its own `EmptyInputError` for a run without an input that had nothing to go on from, else
+ * the one fixed text. Nothing of a stored text is sent.
+ */
+export function langgraphRunFailure(run: unknown): { readonly error: string; readonly message: string } {
+  const output = isObject(run) ? own(run, "output") : undefined, steps = isObject(run) ? own(run, "steps") : undefined;
+  const first: unknown = Array.isArray(steps) ? steps[0] : undefined;
+  return isObject(output) && NOTHING_TO_GO_ON_FROM.includes(own(output, "error") as string) && isObject(first) && own(first, "input") === null
+    ? { error: "EmptyInputError", message: "Received no input for __start__" } : { error: "RunError", message: RUN_FAILED_MESSAGE };
+}
 
 /**
  * The only error class names a wire frame may carry. A failed step's stored text names its class before the first colon

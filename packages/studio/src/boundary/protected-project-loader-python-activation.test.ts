@@ -222,6 +222,26 @@ describe("imported Python inline env staging", () => {
     } finally { capture.mockRestore(); }
   });
 
+  it("says the bridge's line on LangGraph releases once, although the project is started twice", async () => {
+    optionalRequirements = [["SYNTHETIC_OPTIONAL"]];
+    vi.stubEnv("SYNTHETIC_OPTIONAL", "optional-inline-companion");
+    const said = "LangGraph: this project has langgraph 9.8.7, which this Omega release was not tested with.\n";
+    let stderr = "";
+    const capture = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => { stderr += String(chunk); return true; });
+    const original = ports.start.getMockImplementation()!;
+    ports.start.mockImplementation(async (options: StartOptions): Promise<BridgeStart> => {
+      options.output?.(`a line of the project\n${said}`, "stderr");
+      const started = await original(options) as BridgeStart;
+      options.outputClosed?.();
+      return started;
+    });
+    try {
+      await loadInline(async () => undefined);
+      expect(ports.start).toHaveBeenCalledTimes(2);
+      expect(stderr).toBe(`a line of the project\n${said}a line of the project\n`);
+    } finally { capture.mockRestore(); }
+  });
+
   it("ROW28-R06 keeps stdout masking state separate from interleaved stderr and flushes each pipe", async () => {
     vi.stubEnv("STUDIO_TEST_INLINE", undefined);
     let stderr = "";
@@ -296,7 +316,8 @@ describe("protected Python automatic optionalEnv activation", () => {
     expect(ports.start.mock.calls[1]![0].source.env).toEqual([name]);
     expect(forwarded[0]).not.toHaveProperty(name);
     expect(forwarded[1]).toHaveProperty(name, "true");
-    expect(beforeImport).toHaveBeenNthCalledWith(2, ["true"]);
+    // `true` is no secret: hidden, it would go from every answer.
+    expect(beforeImport).toHaveBeenNthCalledWith(2, []);
     expect(stopped[0]).toHaveBeenCalledTimes(1);
     for (const excluded of ["FI_CREWAI_UNRELATED", "OMEGA_CREWAI_UNRELATED", "CREWAI_UNRELATED", ...crewaiControls.filter((control) => control !== name)]) {
       expect(forwarded[1]).not.toHaveProperty(excluded);

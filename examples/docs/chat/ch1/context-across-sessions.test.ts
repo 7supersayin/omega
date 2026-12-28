@@ -1,5 +1,5 @@
 // chat/sessions-and-context "What the model sees after a restart": the resumed session's first request
-// carries AGENTS.md, the fact the model saved with `remember`, the restored turns and the new message.
+// carries AGENTS.md, the fact the model saved with `remember`, the restored turns, the record of what was done for them and the new message.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AGENTS_MD, FACT, main } from "./context-across-sessions.ts";
@@ -19,7 +19,7 @@ test("instructions, memory and the restored transcript reach the model after --c
     "  system prompt, recalled memory: - [mem:<id>] [workspace] recorded-at=<time> Releases ship on Fridays after the smoke test.",
     "  user: Releases ship on Fridays after the smoke test. Remember that.",
     "  assistant: Noted: releases ship on Fridays.",
-    "  user: When do we ship?"
+    "  user: What you did for the earlier messages of this chat (Omega's record; the calls themselves are not shown above):\n- remember: ok\n\nWhen do we ship?"
   ]);
   const system = textOf(resumed.messages[0]!.content);
   assert.ok(system.includes(`## AGENTS.md\nSource: AGENTS.md\n${AGENTS_MD}`));

@@ -4,6 +4,7 @@ import path from "node:path";
 
 import type { SocietyTreeStreamEvent } from "@omega/core";
 import type { SocietyBoardEvent } from "@omega/studio-protocol";
+import { farFilesOf } from "../far-files.js";
 import { detectLocalAttachmentRefs } from "../image-input.js";
 import type { ChatSessionSummary, ChatSessionUsageSummary } from "../session-controls.js";
 import type { SocietyEvent, SocietyTree } from "../../society/contract.js";
@@ -974,7 +975,7 @@ export function createManagedTuiController(options: ManagedTuiControllerOptions)
           handlers?.onStreamEnd();
         }
         if (runStatus !== undefined) {
-          emitStatus({ busy: false, statusLabel: statusLabel(runStatus, phase), settledTurn: true });
+          emitStatus({ busy: false, statusLabel: statusLabel(runStatus, phase), settledTurn: true, ...(runStatus === "done" ? { turnEnd: "done" as const } : runStatus === "error" ? { turnEnd: "failed" as const } : {}) });
         }
         societyTreeThrottle.cancel();
         const settledTree: SocietyTree = societyFold.snapshot();
@@ -1159,7 +1160,7 @@ export function createManagedTuiController(options: ManagedTuiControllerOptions)
       if (stopped) return;
       const input = text.trim();
       if (input.length === 0) return;
-      const localAttachments = detectLocalAttachmentRefs(input);
+      const localAttachments = detectLocalAttachmentRefs(input).filter(farFilesOf(true).isThere);
       if (localAttachments.length > 0) {
         emitSystem(
           "managed tasks cannot read local attachments; attach the file from the managed Library, " +

@@ -117,7 +117,7 @@ describe.each([
 ])("full screen: a turn stopped %s", (_, answer) => {
   it.each([
     ["/rewind 1", /Rewound 1 turn/u],
-    ["/resume other", /switched to session other/u],
+    ["/resume other", /is open again/u],
     ["/checkpoint-fresh", /fresh/iu],
     ["/delete confirm", /delete/iu],
   ])(
@@ -134,10 +134,10 @@ describe.each([
   );
 
   it.each([
-    ["/context", /context/iu],
-    ["/resume s1", /Restored/u],
-    ["/fork f1", /f1/u],
-    ["/compact --keep 0", /Compacted|folded/iu],
+    ["/context", /counted roughly: /u],
+    ["/resume s1", /is loaded again/u],
+    ["/fork f1", /You are in a copy of the chat now/u],
+    ["/compact --keep 0", /summed up now/u],
   ])(
     "%s leaves it in the chat: /continue runs it again",
     async (command, receipt) => {

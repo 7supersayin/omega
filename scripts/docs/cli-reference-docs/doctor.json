@@ -1,0 +1,5 @@
+{
+  "flags": {
+    "--verbose": "Print every check, also the ones that are fine. Without it a terminal shows only what needs you; a pipe and `--json` always get every check."
+  }
+}

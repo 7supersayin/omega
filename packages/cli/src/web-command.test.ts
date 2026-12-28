@@ -116,7 +116,7 @@ describe("omega web — dependency-free web chat GUI", () => {
     expect(resp.headers.get("content-type")).toMatch(/text\/html/);
     const html = await resp.text();
     expect(html).toContain("<title>Omega Chat</title>");
-    expect(html).toContain("/api/chat"); // the client posts here
+    expect(html).toContain("/api/conversation"); // the client posts here, and follows the conversation here
     expect(html).toContain('rel="manifest"'); // installable app metadata
     expect(html).toContain("navigator.clipboard"); // copy responses on mobile
     expect(html).toContain("Notification"); // completion notifications
@@ -754,7 +754,7 @@ describe("omega web — gateway model options", () => {
       ...(environmentModel === undefined ? {} : { OMEGA_MODEL: environmentModel })
     });
     const options = await captureGatewayOptions({ backend: "gateway", model: "requested-model", env });
-    expect(options).toEqual({ env, model: "requested-model", retry: { isTransient: expect.any(Function) } });
+    expect(options).toEqual({ env, model: "requested-model", retry: { isTransient: expect.any(Function), rateLimitBackoff: expect.anything() } });
     // An account whose plan is used up is asked once, and a rate limit again.
     const { isTransient } = options?.retry as core.ModelRetryOptions;
     expect(isTransient?.(new core.ModelProviderHttpError("429 The usage limit has been reached", 429))).toBe(false);
@@ -769,7 +769,7 @@ describe("omega web — gateway model options", () => {
       ...(environmentModel === undefined ? {} : { OMEGA_MODEL: environmentModel })
     });
     const options = await captureGatewayOptions({ backend: "gateway", env });
-    expect(options).toEqual({ env, retry: { isTransient: expect.any(Function) } });
+    expect(options).toEqual({ env, retry: { isTransient: expect.any(Function), rateLimitBackoff: expect.anything() } });
     expect(options?.env).toBe(env);
     expect(options).not.toHaveProperty("model");
   });
@@ -1012,7 +1012,7 @@ describe("omega web — CLI entry (webCommand)", () => {
       const stderr = run.stderr();
       const warnings = stderr.split("\n").filter((line) => line.startsWith("warning:"));
       expect(warnings).toHaveLength(1);
-      expect(warnings[0]).toMatch(/--allow-remote exposes the unauthenticated web GUI \(authenticates no one\) over plain HTTP, with no TLS here/);
+      expect(warnings[0]).toMatch(/--allow-remote opens omega web to the network over plain HTTP, with no TLS: whoever can read the traffic can take over the login/);
       expect(warnings[0]).toMatch(/TLS-terminating proxy/);
       expect(warnings[0]).not.toContain("192.0.2.1");
       expect(stderr).toContain("fixture bind failure");

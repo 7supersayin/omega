@@ -1,5 +1,6 @@
 import type { Message } from "@omega/core";
 import { slashToken, type ChatSlashCommand } from "../chat-slash-registry.js";
+import { laidOutLine, printableName, printableNames } from "../consent-text.js";
 import { regExpTest } from "../own-fields.js";
 import { personTypesLines } from "./own-slash-commands.js";
 import type {
@@ -8,7 +9,7 @@ import type {
   RewindRestoreResult
 } from "./rewind-checkpoints.js";
 import type { ChatCommandIo, ChatConfirmRequest } from "./types.js";
-import { writeOut } from "./utils.js";
+import { writeOut, writePlainOut } from "./utils.js";
 import {
   buildWorkflowCockpitSummary,
   formatWorkflowCockpitSummary,
@@ -375,7 +376,7 @@ const MAX_NOT_RESTORED_NAMES = 20;
 
 function shortList(paths: readonly string[]): string {
   const more = paths.length - MAX_NOT_RESTORED_NAMES;
-  return paths.slice(0, MAX_NOT_RESTORED_NAMES).join(", ") + (more > 0 ? `, and ${more} more` : "");
+  return printableNames(paths.slice(0, MAX_NOT_RESTORED_NAMES)) + (more > 0 ? `, and ${more} more` : "");
 }
 
 /**
@@ -392,7 +393,7 @@ function formatNotRestored(diff: RewindDiffSummary, forPerson: boolean, isOver: 
   return [`  Not restored by default (${held.length}; these may be your own edits, --include-unscoped reverts them too): ${shortList(held)}`];
 }
 
-const NOT_HELD = "not in the checkpoint, which outside git takes up to 5,000 files, 8 MB each and 64 MB together";
+const NOT_HELD = "not in the checkpoint, which outside git and in a home folder kept in git takes up to 5,000 files, 8 MB each and 64 MB together, and fewer in a very large folder";
 
 /** What the turns leave behind and a restore never takes away: moved files, and files no checkpoint holds. Every path is named. */
 function formatMovesNotUndone(files: Pick<RewindRestoreResult, "applied" | "diff"> | undefined, includeUnscoped: boolean): string[] {
@@ -410,13 +411,13 @@ function formatMovesNotUndone(files: Pick<RewindRestoreResult, "applied" | "diff
     ...(files?.applied === true && !includeUnscoped && (files.diff?.modified.length ?? 0) + (files.diff?.deleted.length ?? 0) > 0
       ? ["  /redo puts back the files this /rewind modified or removed."]
       : [])
-  ];
+  ].map((line) => laidOutLine(line));
 }
 
 /** A person reads the moves in the receipt. A script gets its text as before, and the moves on stderr. */
 function writeRewindReceipt(io: ChatCommandIo, receipt: Omit<ExtendedRewindReceiptInput, "forPerson">): void {
   const forPerson = personTypesLines(io);
-  writeOut(io, formatExtendedRewindReceipt({ ...receipt, forPerson }));
+  writePlainOut(io, formatExtendedRewindReceipt({ ...receipt, forPerson }));
   if (!forPerson && !receipt.json) writeMovesForScript(io, receipt.files, receipt.includeUnscoped);
 }
 
@@ -436,17 +437,17 @@ function formatDiffLines(diff: RewindDiffSummary, includeUnified: boolean, forPe
       `${diff.added.length} recreated, ${diff.modified.length} modified, ${diff.deleted.length} removed.`
     );
     for (const file of diff.added) {
-      lines.push(`    A ${file}`);
+      lines.push(`    A ${printableName(file)}`);
     }
     for (const file of diff.modified) {
-      lines.push(`    M ${file}`);
+      lines.push(`    M ${printableName(file)}`);
     }
     for (const file of diff.deleted) {
-      lines.push(`    D ${file}`);
+      lines.push(`    D ${printableName(file)}`);
     }
   }
   if (diff.preservedUntracked.length > 0) {
-    lines.push(`  Preserved pre-existing untracked files (${diff.preservedUntracked.length}): ${diff.preservedUntracked.join(", ")}`);
+    lines.push(`  Preserved pre-existing untracked files (${diff.preservedUntracked.length}): ${printableNames(diff.preservedUntracked)}`);
   }
   lines.push(...formatNotRestored(diff, forPerson, isOver), ...(forPerson ? moveLines : []));
   if (includeUnified && diff.unifiedDiff.length > 0) {
@@ -618,7 +619,7 @@ async function approveFileRestore(
   const confirm = input.confirmRestore ?? input.io.confirm;
   if (confirm === undefined) {
     const isPerson = personTypesLines(input.io);
-    writeOut(input.io, parsed.json
+    writePlainOut(input.io, parsed.json
       ? `${JSON.stringify({ rewind: { protocol: "omega-chat-rewind/v0", mode, status: "needs-confirmation", filesUntouched: true, diff: preview.diff, next: { apply: `${command} --yes` } } })}\n`
       : [
           "",

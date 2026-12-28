@@ -194,23 +194,26 @@ class HangingSearchMemory extends InMemoryMemoryStore {
 }
 
 /**
- * A memory store that is really broken: its search hangs until released and then fails, and its
- * `list()` (the fallback `/forget` scans) throws EACCES — a failure that has nothing to do with Esc.
+ * A memory store that is really broken: its `list()`, which `/forget` reads, hangs until released and then
+ * throws EACCES — a failure that has nothing to do with Esc.
  */
 class BrokenMemory extends InMemoryMemoryStore {
   broken = false;
   searching = false;
-  private releaseSearch: () => void = () => {};
-  release(): void { this.releaseSearch(); }
+  private releaseRead: () => void = () => {};
+  private readonly released = new Promise<void>((resolve) => { this.releaseRead = resolve; });
+  release(): void { this.releaseRead(); }
+  /** The first read, whichever it is, hangs until the test lets it go. */
+  private async hang(): Promise<void> { this.searching = true; await this.released; }
   override async search(...args: Parameters<InMemoryMemoryStore["search"]>): ReturnType<InMemoryMemoryStore["search"]> {
     if (!this.broken) return super.search(...args);
-    this.searching = true;
-    await new Promise<void>((resolve) => { this.releaseSearch = resolve; });
+    await this.hang();
     throw new Error("search backend down");
   }
   override async list(...args: Parameters<InMemoryMemoryStore["list"]>): ReturnType<InMemoryMemoryStore["list"]> {
-    if (this.broken) throw Object.assign(new Error("EACCES: permission denied, open 'memory.db'"), { code: "EACCES" });
-    return super.list(...args);
+    if (!this.broken) return super.list(...args);
+    await this.hang();
+    throw Object.assign(new Error("EACCES: permission denied, open 'memory.db'"), { code: "EACCES" });
   }
 }
 
@@ -235,7 +238,7 @@ describe("live TUI controller — Esc/Ctrl-C/stop reach backend slash commands",
       if (controller.shutdown !== undefined) await controller.shutdown();
       else controller.stop();
     }));
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 });
   });
 
   function mkController(provider: ModelProvider, sessionStore?: InMemoryDurableRunStore, memory?: InMemoryMemoryStore): ChatTuiController {
@@ -367,7 +370,7 @@ describe("live TUI controller — Esc/Ctrl-C/stop reach backend slash commands",
     const messageFloor = c.messages.length;
     const statusFloor = c.status.length;
     controller.dispatchSlash!("/cost");
-    await vi.waitFor(() => expect(c.messages.slice(messageFloor).some((m) => /tok in/.test(m.text))).toBe(true), { timeout: 5_000 });
+    await vi.waitFor(() => expect(c.messages.slice(messageFloor).some((m) => /this chat: /.test(m.text))).toBe(true), { timeout: 5_000 });
     // Its output is its OWN: nothing of the still-running /sessions leaked into it.
     expect(c.messages.slice(messageFloor).every((m) => !/session list|sessions:/i.test(m.text))).toBe(true);
     await tick(100);
@@ -411,10 +414,10 @@ describe("live TUI controller — Esc/Ctrl-C/stop reach backend slash commands",
     const labels = c.status.slice(0, framesAtFirstDelta)
       .map((s) => s.statusLabel)
       .filter((label): label is string => typeof label === "string");
-    const reconnectAt = labels.findIndex((label) => /^↻ reconnecting 1\/\d+ — rate limited, waiting /.test(label));
+    const reconnectAt = labels.findIndex((label) => /^↻ The provider asks for a pause; trying again in /.test(label));
     expect(reconnectAt).toBeGreaterThanOrEqual(0);
     // The label that was showing before the backoff comes back: the answer never streams under
-    // "waiting 0.5s", and the transport layer never borrows the whole-turn "↻ retrying" wording.
+    // "trying again in 0.5s", and the transport layer never borrows the whole-turn "↻ retrying" wording.
     expect(labels[reconnectAt + 1]).toBe(labels[reconnectAt - 1]);
     expect(labels.at(-1)).not.toMatch(/^↻/);
     expect(c.status.some((s) => s.statusLabel?.startsWith("↻ retrying"))).toBe(false);
@@ -455,7 +458,7 @@ describe("live TUI controller — Esc/Ctrl-C/stop reach backend slash commands",
     // in a turn's settle tail, or a drained queue item; the composer itself routes Enter to the answer).
     const messageFloor = c.messages.length;
     controller.dispatchSlash!("/cost");
-    await vi.waitFor(() => expect(c.messages.slice(messageFloor).some((m) => /tok in/.test(m.text))).toBe(true), { timeout: 5_000 });
+    await vi.waitFor(() => expect(c.messages.slice(messageFloor).some((m) => /this chat: /.test(m.text))).toBe(true), { timeout: 5_000 });
     expect(questions.pending()?.id).toBe(open.id);
     // Still answerable: the wizard moves on to its next question.
     expect(questions.answer("")).toBe(true);

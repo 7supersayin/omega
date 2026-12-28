@@ -6,7 +6,7 @@
  * `--live <vendor:model>` runs the entry on that model with your keys. The keys are checked by NAME:
  * the command prints `set` or `missing`, never a value, and never writes or logs one. With
  * `--env-file`, names are read from the file and the file is handed to the child as Node's own
- * `--env-file`. A community entry asks first ("This runs code from ... on your machine").
+ * `--env-file`. An entry that did not come from Omega asks first ("This runs code from ... on your machine").
  *
  * `--any-model` runs a model the manifest does not list. When the manifest names no key for its vendor,
  * the key checked is the one Omega's own route for that vendor reads (`groq:` reads GROQ_API_KEY); a local
@@ -128,8 +128,19 @@ export async function runCommand(id: string, checkout: HubCheckout, options: Hub
     if (blocked.text) io.out(blocked.text);
     if (!blocked.proceed) return 1;
   }
-  const question = manifest && manifest.author?.kind !== "maintainer" ? `This runs code from ${consentText(located.label)} (by @${consentText(String(manifest.author?.github), CONSENT_NAME_MAX)}) on your machine. Continue?` : undefined;
+  const question = manifest ? runQuestion(located, manifest, checkout, io.env) : undefined;
   return runEntry(located, checkout, options, io, question);
+}
+
+/**
+ * What is asked before the entry in `located` runs; undefined for one of Omega's own: it stands in the checkout this command
+ * line runs from, or `omega hub add` fetched it from Omega (hub-own.ts). An entry can say anything about its author.
+ */
+function runQuestion(located: { dir: string; label: string }, manifest: HubManifest, checkout: HubCheckout, env: NodeJS.ProcessEnv): string | undefined {
+  const [from, by] = [consentText(located.label), consentText(String(manifest.author?.github), CONSENT_NAME_MAX)];
+  if (manifest.author?.kind !== "maintainer") return `This runs code from ${from} (by @${by}) on your machine. Continue?`;
+  if (isInOwnCheckout(checkout.repoRoot, located.dir) || cameFromOmega(env, located.dir)) return undefined;
+  return `This runs code from ${from} on your machine. It says that it is by @${by}, but Omega has no note that it came from there. Continue?`;
 }
 
 /**
@@ -241,3 +252,4 @@ import { maskEchoedValue } from "../environment-variable-name.js";
 import { modelRefusal } from "../model-policy.js";
 import { CONSENT_NAME_MAX, consentText, terminalColumns, wrapOutside } from "../consent-text.js";
 import { wordToCopy } from "../copy-line.js";
+import { cameFromOmega, isInOwnCheckout } from "./hub-own.js";

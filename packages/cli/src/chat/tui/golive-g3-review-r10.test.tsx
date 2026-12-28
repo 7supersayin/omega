@@ -1,4 +1,6 @@
+import { messageBoxText } from "./message-box.test-helper.js";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { promptTakesEnter } from "./prompt-ready.test-helper.js";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -16,19 +18,6 @@ afterEach(() => { cleanup(); for (const home of homes.splice(0)) rmSync(home, { 
 const STATUS: TuiStatus = { model: "fixture", branch: "main", sandbox: true, turn: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, costPriced: false, bgTasks: 0, busy: false, statusLabel: "ready" };
 const pause = (ms = 160): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 function burst(stdin: { write(text: string): void }, text: string): void { for (const ch of text) stdin.write(ch); }
-function draft(frame: string): string {
-  const lines = frame.split("\n"); let start = -1;
-  for (let i = 0; i < lines.length; i++) if (lines[i]?.startsWith("╭")) start = i;
-  if (start < 0) return "";
-  const out: string[] = [];
-  for (const line of lines.slice(start + 1)) {
-    if (line.startsWith("╰")) break;
-    const inner = line.replace(/^│/, "").replace(/│\s*$/, "");
-    out.push((out.length === 0 ? inner.replace(/^ › /, "") : inner.replace(/^ {3}/, "")).replace(/▍/g, "").trimEnd());
-  }
-  const text = out.join("\n").replace(/\n+$/, "");
-  return ["type a task, or /help", "working…"].some(p => text.startsWith(p)) ? "" : text;
-}
 function fixture() {
   let handlers!: TuiEventHandlers;
   const submit = vi.fn(); const stop = vi.fn(); const dispatchSlash = vi.fn();
@@ -47,10 +36,10 @@ async function retain(ui: ReturnType<typeof render>, f: ReturnType<typeof fixtur
   if (collapsed) { ui.stdin.write(BIG); await pause(); }
   if (source === "card") {
     f.h().onApproval({ id: "delete", command: "delete fixture.txt", risk: "delete", kind: "file_delete", allowedDecisions: ["once", "deny"] });
-    await pause();
+    await promptTakesEnter();
   }
   ui.stdin.write(KEPT); await pause(); ui.stdin.write("\x1b"); await pause(350);
-  expect(draft(ui.lastFrame() ?? "")).toContain(KEPT);
+  expect(messageBoxText(ui.lastFrame() ?? "")).toContain(KEPT);
 }
 function durableHome() {
   const home = mkdtempSync(path.join(tmpdir(), "omega-g3-r10-")); homes.push(home);
@@ -65,14 +54,14 @@ describe("G3 r10 authoritative composer lifetime", () => {
     await retain(ui, f, source);
     burst(ui.stdin, "/sta"); await pause();
     ui.stdin.write("\x03"); await pause();
-    expect(draft(ui.lastFrame() ?? "")).toBe("");
+    expect(messageBoxText(ui.lastFrame() ?? "")).toBe("");
     ui.stdin.write("\x03"); await pause(60); ui.stdin.write("\x03"); await pause();
     expect(f.stop).toHaveBeenCalled(); expect(f.submit).not.toHaveBeenCalled();
     expect(saved(home)).toContain(KEPT); expect(saved(home)).toContain("/sta");
     ui.unmount();
     const reopened = render(<ChatApp controller={fixture().controller} initialStatus={STATUS} columns={100} workspaceRoot={home} env={env} detectReusableLogins={() => []} />);
     await pause(); reopened.stdin.write("\x1b[A"); await pause();
-    expect(draft(reopened.lastFrame() ?? "")).toContain(KEPT);
+    expect(messageBoxText(reopened.lastFrame() ?? "")).toContain(KEPT);
   });
 
   it.each(["/exit", "/quit"])("G3-USER-001 G3-SAFETY-01: %s preserves retained collapsed payloads", async command => {
@@ -82,7 +71,7 @@ describe("G3 r10 authoritative composer lifetime", () => {
     burst(ui.stdin, command); ui.stdin.write("\r"); await pause();
     expect(f.stop).toHaveBeenCalled(); expect(f.submit).not.toHaveBeenCalled();
     expect(saved(home)).toContain(KEPT); expect(saved(home)).toContain("retained payload 19");
-    expect(saved(home)).not.toContain("[pasted 20 lines");
+    expect(saved(home)).not.toContain("[20 pasted lines");
   });
 
   it("G3-SAFETY-01: keyboard exit from a busy slash draft preserves both parts and collapsed payloads", async () => {
@@ -112,14 +101,14 @@ describe("G3 r10 authoritative composer lifetime", () => {
     const ui = render(<ChatApp controller={f.controller} initialStatus={STATUS} columns={100} workspaceRoot={home} env={env} readClipboard={readClipboard} detectReusableLogins={() => []} />);
     await retain(ui, f, "card", true);
     burst(ui.stdin, "/paste"); ui.stdin.write("\r"); await pause();
-    const prompt = draft(ui.lastFrame() ?? "");
+    const prompt = messageBoxText(ui.lastFrame() ?? "");
     expect(readClipboard).toHaveBeenCalledOnce(); expect(f.submit).not.toHaveBeenCalled();
-    expect(prompt).toContain(KEPT); expect(prompt).toContain("pasted 20 lines");
-    expect(prompt).toContain(kind === "image" ? "g3-fixture-image.png" : kind === "collapsed" ? "pasted 22 lines" : "fresh clipboard text");
+    expect(prompt).toContain(KEPT); expect(prompt).toContain("20 pasted lines");
+    expect(prompt).toContain(kind === "image" ? "g3-fixture-image.png" : kind === "collapsed" ? "22 pasted lines" : "fresh clipboard text");
     ui.stdin.write("\x03"); await pause();
     expect(saved(home)).toContain("retained payload 19");
     expect(saved(home)).toContain(kind === "image" ? "g3-fixture-image.png" : kind === "collapsed" ? "clipboard payload 21" : "fresh clipboard text");
-    expect(saved(home)).not.toContain("[pasted 20 lines"); expect(saved(home)).not.toContain("[pasted 22 lines");
+    expect(saved(home)).not.toContain("[20 pasted lines"); expect(saved(home)).not.toContain("[22 pasted lines");
   });
 });
 
@@ -149,20 +138,20 @@ async function archive(ui: ReturnType<typeof render>, f: ReturnType<typeof fixtu
 describe("G3 r10 checklist ownership and retirement", () => {
   it("G3-SAFETY-03: archive retires the reader generation, not only the painted panel", async () => {
     const f = fixture(); const feed = background(f);
-    const ui = render(<ChatApp controller={f.controller} initialStatus={STATUS} columns={100} />);
+    const ui = render(<ChatApp stepsOpen controller={f.controller} initialStatus={STATUS} columns={100} />);
     await archive(ui, f);
     expect(readLiveTaskTreeTodo(f.controller)).toBeUndefined();
     feed.next(); expect(readLiveTaskTreeTodo(f.controller)?.steps[0]?.state).toBe("running");
   });
   it("G3-SAFETY-03: archive then unrelated turn cannot resurrect old background work", async () => {
     const f = fixture(); background(f);
-    const ui = render(<ChatApp controller={f.controller} initialStatus={STATUS} columns={100} />);
+    const ui = render(<ChatApp stepsOpen controller={f.controller} initialStatus={STATUS} columns={100} />);
     await archive(ui, f); f.h().onStatus({ busy: true, inputTokens: 17 }); await pause();
     expect(panel(ui)).toBe("");
   });
   it("G3-SAFETY-03 G3-USER-002: archive then society plan survives token and settlement status", async () => {
     const f = fixture(); background(f);
-    const ui = render(<ChatApp controller={f.controller} initialStatus={STATUS} columns={100} />);
+    const ui = render(<ChatApp stepsOpen controller={f.controller} initialStatus={STATUS} columns={100} />);
     await archive(ui, f);
     f.h().onStatus({ busy: true }); f.h().onSocietyTree?.(currentTree()); f.h().onStatus({ inputTokens: 21 }); await pause();
     expect(panel(ui)).toContain("current society step"); expect(panel(ui)).not.toContain("old background");
@@ -173,13 +162,13 @@ describe("G3 r10 checklist ownership and retirement", () => {
   });
   it("G3-USER-002: active background does not overwrite the foreground society plan", async () => {
     const f = fixture(); background(f, "running");
-    const ui = render(<ChatApp controller={f.controller} initialStatus={STATUS} columns={100} />);
+    const ui = render(<ChatApp stepsOpen controller={f.controller} initialStatus={STATUS} columns={100} />);
     await pause(); f.h().onStatus({ busy: true }); f.h().onSocietyTree?.(currentTree()); f.h().onStatus({ inputTokens: 19 }); await pause();
     expect(panel(ui)).toContain("current society step"); expect(panel(ui)).not.toContain("old background");
   });
   it("G3-SAFETY-03 positive control: active background survives its dispatching turn", async () => {
     const f = fixture(); background(f, "running");
-    const ui = render(<ChatApp controller={f.controller} initialStatus={STATUS} columns={100} />);
+    const ui = render(<ChatApp stepsOpen controller={f.controller} initialStatus={STATUS} columns={100} />);
     await pause(); f.h().onStatus({ busy: true }); await pause();
     f.h().onStatus({ busy: false, settledTurn: true }); await pause();
     f.h().onStatus({ inputTokens: 7 }); await pause();

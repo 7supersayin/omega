@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { CHANNEL_APPROVED_FAILED, CHANNEL_DENIED } from "./channel-send.js";
+import { CHANNEL_APPROVED_FAILED, CHANNEL_DENIED, runReply } from "./channel-send.js";
 import { channelApprovalDecidedText, channelApprovalNotAllowed, channelApprovalPrompt, channelApprovalRecord, channelDecisionReason } from "./channel-approval-text.js";
 import { getDomain } from "tldts";
 import { maskKnownCredentialValues } from "@omega/core";
@@ -336,7 +336,7 @@ export function createGmailApprovals(config: GmailChannelConfig, options: Approv
     // A failed or cancelled run takes post()'s terminal path, which reads the resolution Studio recorded.
     if (await post(client, joined, approval.message, approval.item)) return;
     if (joined.status !== "succeeded") throw fault();
-    await options.deliver(approval.item, approval.message, joined.output);
+    await options.deliver(approval.item, approval.message, runReply(joined));
   }
 
   async function decide(approval: Approval, thread: ApproverThread, key: string, decision: "approve" | "reject") {
@@ -383,7 +383,7 @@ export function createGmailApprovals(config: GmailChannelConfig, options: Approv
     if (joined.status === "failed" || joined.status === "refused" || joined.status === "cancelled") { await complete(approval.item, approval.message, decision === "reject"); return; }
     if (await post(client, joined, approval.message, approval.item)) return;
     if (joined.status !== "succeeded") throw fault();
-    await options.deliver(approval.item, approval.message, joined.output);
+    await options.deliver(approval.item, approval.message, runReply(joined));
   }
 
   /**

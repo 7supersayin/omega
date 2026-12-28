@@ -357,3 +357,9 @@ describe.skipIf(!existsSync(bin))("omega release --help from the bin (built CLI)
     }
   }, 65_000);
 });
+
+it("a flag of the chat with a slip in it gets that flag, and no command of a like name", () => {
+  expect(unknownCommandHint("--modle", ["x"])).toContain("Did you mean omega --model?");
+  expect(unknownCommandHint("--continu")).toContain("Did you mean omega --continue?");
+  expect(unknownCommandHint("--chat")).toContain("Did you mean omega chat?");
+});

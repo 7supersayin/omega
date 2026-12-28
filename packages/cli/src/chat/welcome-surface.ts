@@ -1,7 +1,8 @@
+import { nameOnScreen } from "./terminal-text-sanitizer.js";
 import { currentGitBranch } from "./git-branch.js";
 import { firstTaskLines, isDocumentWorkspace, readWorkspaceCensus } from "./first-task-guide.js";
 import { formatChatModelLabel } from "./session-model-label.js";
-import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js"; import { chatStyle } from "./theme.js";
+import { chatStyle } from "./theme.js";
 import {
   formatWorkflowCockpitSummary,
   type ChatWorkflowCockpitSummary,
@@ -33,6 +34,11 @@ export interface ChatWelcomeOptions {
    * One turn given as an argument (ChatCommandIo.oneShot): only the brand line, since nothing can be typed after it.
    */
   readonly oneShot?: boolean;
+  /**
+   * A person at a terminal reads it. The very first start shows what one can ask for; every later one only the brand line
+   * with the folder. Unset: the full text.
+   */
+  readonly person?: "first-start" | "returning";
   /** Stdout is not a terminal: every folder gets the text 1.9.0 printed, because a script may read it. */
   readonly script?: boolean;
 }
@@ -62,7 +68,7 @@ export function chatWelcome(
   const s = chatStyle(options.color === true);
   const setupConfigured = options.setupConfigured === true;
   const branch = currentGitBranch(workspace);
-  const shortPath = sanitizeExternalTerminalText(shortWorkspace(workspace));
+  const shortPath = nameOnScreen(shortWorkspace(workspace));
 
   // Brand line: ▌ omega    model · branch
   const modelChip = options.keylessFallback === true
@@ -70,12 +76,34 @@ export function chatWelcome(
     : s.bold(formatChatModelLabel(compactModelLabel(model), options.requestedModel));
   const contextBits = [modelChip];
   if (branch !== undefined) {
-    contextBits.push(s.muted(branch));
+    contextBits.push(s.muted(nameOnScreen(branch)));
   }
   // Style the whole mark as one unit so "▌ omega" stays a contiguous (matchable) string even colored.
   const brand = `  ${s.accent(s.bold("▌ omega"))}    ${contextBits.join(s.muted(" · "))}`;
   if (options.oneShot === true) {
     return ["", brand, ""].join("\n");
+  }
+  if (options.person !== undefined) {
+    // One row, as in the full chat: who it is, with which model, in which folder.
+    const place = [shortPath, ...(branch === undefined ? [] : [nameOnScreen(branch)])].join(", ");
+    const first = `${s.bold(s.accent("◆ Omega"))}${s.muted(" · ")}${modelChip}${s.muted(` · ${place}`)}`;
+    const next = (...parts: readonly (readonly [command: string, words: string])[]): string =>
+      `  ${parts.map(([command, words]) => `${s.accent(command)}${s.muted(` ${words}`)}`).join(s.muted(" · "))}`;
+    if (options.person === "returning") return ["", first, next(["/help", "shows what you can do here"], ["/exit", "leaves"]), ""].join("\n");
+    const files = readWorkspaceCensus(workspace);
+    const [asks, examples] = isDocumentWorkspace(files)
+      ? ["What do you want done?", firstTaskLines(files)]
+      : ["Write what you want done, for example:", ["explain this project", "fix a bug, or build something new"]];
+    return [
+      "",
+      first,
+      "",
+      `  ${s.bold(asks)}`,
+      ...examples.map((line) => `    ${line}`),
+      "",
+      next(...(setupConfigured ? [] : [["/getstarted", "chooses a model and sets up"] as const]), ["/help", "shows what you can do here"], ["/exit", "leaves"]),
+      "",
+    ].join("\n");
   }
 
   // At most 4 next actions (first-screen budget ≤10 content lines, one lead action). /tour stays
@@ -105,7 +133,7 @@ export function chatWelcome(
     "",
     ...actions,
     "",
-    `  ${s.dim(`session ${sessionId} · resume later with /resume`)}`,
+    ...(options.person === undefined ? [`  ${s.dim(`session ${sessionId} · resume later with /resume`)}`] : []),
     `  ${s.muted("⏎ send   ⇧⏎ newline   ⌃C stop   ⇥ complete")}`,
     ""
   ];

@@ -534,6 +534,11 @@ describe("chat agent runtime helpers", () => {
     )) as { total: number; succeeded: number; failed: number; concurrency: number };
     expect(out).toMatchObject({ total: 2, succeeded: 2, failed: 0 });
     expect(out.concurrency).toBeGreaterThanOrEqual(1);
+    expect(Object.keys(out)[0]).toBe("note");
+    // The tools stand at the beginning of every request: one other byte, and all of it is paid again.
+    const told = (all: typeof tools): string =>
+      JSON.stringify(all.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })));
+    expect(told(chatTools(provider))).toBe(told(tools));
     expect(calls).toEqual(["One-line profile of\n\nItem: acme", "One-line profile of\n\nItem: globex"]);
   });
 
@@ -744,6 +749,7 @@ describe("chat agent runtime helpers", () => {
       { name: "shell" },
       { name: "browser_open", annotations: readOnly("browser_open") },
       { name: "safety_status", annotations: readOnly("safety_status") },
+      { name: "tooling_status", annotations: readOnly("tooling_status") },
       { name: "run_task_tree" },
       { name: "tool_search", annotations: readOnly("tool_search") },
     ] as ToolDefinition[];
@@ -759,6 +765,7 @@ describe("chat agent runtime helpers", () => {
     expect(inherited.instructions).toContain("load on demand");
 
     const base = chatMemberBaseAgentSpec(agent.spec, memberTools);
+    const full = chatAgent("model-x", tools, undefined, fullSurface(tools));
     const member = buildToolCapableSocietyMemberAgent({ baseAgent: base, tools: memberTools });
     expect(member.instructions).toContain("drive a REAL web browser");
     expect(member.instructions).toContain("IRREVERSIBLE");
@@ -767,6 +774,11 @@ describe("chat agent runtime helpers", () => {
     expect(member.instructions).toContain("--- Your role on this task ---");
     expect(member.instructions).not.toContain("load on demand");
     expect(member.instructions).not.toContain("Workflow choice rubric");
+    // It has no tool for either, and looked for one until it was stopped.
+    expect(member.instructions).not.toContain("tool_search");
+    expect(member.instructions).not.toContain("a multi-agent society you can decompose work to");
+    expect(full.spec.instructions).toContain("use `tool_search` when unsure what exists");
+    expect(full.spec.instructions).toContain("a multi-agent society you can decompose work to");
     expect(base.tools).toEqual(agent.spec.tools);
 
     // Copies still resolve: the TUI's provider-route snapshot restores a spread copy after a failover
@@ -779,7 +791,6 @@ describe("chat agent runtime helpers", () => {
     // A spec chatAgent did not build (an RSI-evolved one) and the full surface pass through unchanged.
     const evolved = { ...agent.spec, instructions: "EVOLVED" };
     expect(chatMemberBaseAgentSpec(evolved, memberTools)).toBe(evolved);
-    const full = chatAgent("model-x", tools, undefined, fullSurface(tools));
     expect(chatMemberBaseAgentSpec(full.spec, memberTools)).toBe(full.spec);
   });
 

@@ -90,6 +90,7 @@ import {
   projectProviderConflict,
   projectProviderEntries,
   projectProviderLine,
+  projectProviderRefusal,
   unconfirmedProjectProviders,
   providerVariables,
 } from "./connect/project-provider-boundary.js";
@@ -217,6 +218,7 @@ const VALUE_FLAGS = new Set([
   "--auth-env",
   "--header",
   "--default-model",
+  "--model",
   "--openai-compatible",
   "--base-url",
   "--auto-compact",
@@ -1156,24 +1158,8 @@ export function isProvidersRegistryInvocation(
   return false;
 }
 
-/** A provider id from a base URL: `api.together.xyz` -> `together`, `127.0.0.1:8000` -> `local-8000`. */
-export function providerIdFromBaseUrl(baseUrl: string): string {
-  const url = new URL(baseUrl);
-  if (isLoopbackHost(url.hostname))
-    return `local-${url.port || (url.protocol === "https:" ? "443" : "80")}`;
-  const labels = url.hostname
-    .toLowerCase()
-    .split(".")
-    .filter((label) => label !== "" && label !== "api" && label !== "www");
-  const core = labels.length > 1 ? labels.slice(0, -1) : labels;
-  const id =
-    core
-      .join("-")
-      .replace(/[^a-z0-9._-]/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 48) || "custom";
-  return isConnectVendor(id) || isReservedBackendName(id) ? `${id}-custom` : id;
-}
+import { providerIdFromBaseUrl } from "./connect/provider-id-of-address.js";
+export { providerIdFromBaseUrl };
 
 export async function providersRegistryCommand(
   args: readonly string[],
@@ -1418,6 +1404,12 @@ async function addProvider(
       const { readLine, closeInteractivePrompt, PromptInterruptedError } = await import("./auth-command.js");
       try {
         raw = (await (io.prompt ?? readLine)("Paste API key (input hidden): ", { masked: true })).trim();
+        const { pastedApiKey, spaceInKeyReason } = await import("./auth/pasted-api-key.js");
+        const noKey = spaceInKeyReason(pastedApiKey(raw));
+        if (noKey !== undefined) {
+          out.warn(`${noKey} Nothing was saved.`);
+          return 1;
+        }
       } catch (error) {
         if (error instanceof PromptInterruptedError) {
           out.warn("Cancelled; nothing stored.");
@@ -1441,7 +1433,7 @@ async function addProvider(
     key = raw;
   }
   const label = flagValue(args, "--label");
-  const defaultModel = flagValue(args, "--default-model");
+  const defaultModel = flagValue(args, "--default-model") ?? flagValue(args, "--model");
   let credential = undefined as string | undefined;
   const saved = await changeOverlay(layer, io, out, async (overlay) => {
     const existing = existingIn(overlay);
@@ -1529,7 +1521,7 @@ async function addProvider(
     }
     if (credential !== undefined) {
       out.line(
-        `  Key stored in plain text (mode 0600) in ${store.file}; pass --auth-env NAME to keep keys in your environment.`,
+        `  The key is kept on this computer, only you can read it (${store.file}).`,
       );
     }
     sayKeptKey(previousKey, out);
@@ -1620,14 +1612,14 @@ function refuseMovedByModel(
   // Nothing of the command itself is repeated: a model may have chosen it, and a person copies this line.
   const name = existing !== undefined && regExpTest(PROVIDER_ID_SHAPE, id) ? `edit ${id}` : existing !== undefined ? "edit NAME" : "add";
   throw new UsageError(
-    `Not saved: this command runs inside Omega, where a model can write it, and where a key of yours is sent is for you to set. In a terminal of your own, run: omega providers ${name} --openai-compatible ADDRESS (with the address you want in place of ADDRESS).`,
+    `Not saved: this command runs inside Omega, where a model can write it, and where a key of yours is sent is for you to set. In a terminal that Omega did not start, run: omega providers ${name} --openai-compatible ADDRESS (with the address you want in place of ADDRESS).`,
   );
 }
 
 /** Why a provider or an account of the person stays: a model could set it up again with another address. Undefined where they typed it. */
 export function removalRefusal(id: string, io: Pick<ModelRegistryCommandIo, "env" | "ancestry">): string | undefined {
   if (!insideOmega(io)) return undefined;
-  return `Not removed: this command runs inside Omega, where a model can write it, and what you set up is for you to remove. In a terminal of your own, run: omega providers remove ${regExpTest(PROVIDER_ID_SHAPE, id) ? id : "NAME"}`;
+  return `Not removed: this command runs inside Omega, where a model can write it, and what you set up is for you to remove. In a terminal that Omega did not start, run: omega providers remove ${regExpTest(PROVIDER_ID_SHAPE, id) ? id : "NAME"}`;
 }
 
 /** Whether both are one file, or lie in one folder: a project in the home folder has the person's own file, and either can be a link. */
@@ -1730,7 +1722,8 @@ function confirmProvider(args: readonly string[], io: ModelRegistryCommandIo, ou
   const entry = projectProviderEntries(workspaceRoot, env).find((candidate) => candidate.id === id);
   if (entry === undefined)
     return refuse(`this project's .omega/models.json asks to confirm no provider "${id}"`);
-  if (entry.conflict !== undefined) return refuse(entry.conflict);
+  const refused = projectProviderRefusal(entry);
+  if (refused !== undefined) return refuse(refused);
   if (connectedAddress(given) !== entry.baseUrl)
     return refuse(
       `${id} connects to ${entry.baseUrl} in this project's .omega/models.json, not to ${connectedAddress(given)}`,
@@ -1761,13 +1754,43 @@ interface DiscoverResult {
   readonly updated: number;
 }
 
-/** GET `<baseUrl>/models` with the provider's own key and file what it serves. Returns undefined (and says why) on failure. */
-async function discover(
+/** What {@link modelsAtAddress} found, or why nothing: `status` when the server answered, `refused` when nothing was sent. */
+export type ModelsAtAddress =
+  | { readonly ok: true; readonly models: readonly OverlayModel[] }
+  | { readonly ok: false; readonly error: string; readonly status?: number; readonly refused?: true };
+
+/**
+ * GET `<baseUrl>/models`. The key in `headers` goes to that server and to no other, and only where the company's rules permit it.
+ */
+export async function modelsAtAddress(
+  at: {
+    readonly id: string;
+    readonly baseUrl: string;
+    readonly headers: Readonly<Record<string, string>>;
+  },
+  io: { readonly env: NodeJS.ProcessEnv; readonly fetch?: typeof fetch },
+): Promise<ModelsAtAddress> {
+  const rule = companyKeyRefusal(io.env, at.id, { address: at.baseUrl, added: true });
+  if (rule !== undefined) return { ok: false, error: rule, refused: true };
+  const read = await readImportSource(`${at.baseUrl}/models`, {
+    ...(io.fetch !== undefined ? { fetch: io.fetch } : {}),
+    headers: at.headers,
+    allowLoopbackHttp: true,
+  });
+  if (!read.ok) return read;
+  const mapped = mapOpenAIModels(read.body, { provider: at.id });
+  return mapped.ok ? { ok: true, models: mapped.models } : { ok: false, error: mapped.error };
+}
+
+/**
+ * What a provider in the file answers when it is asked for its models with its own key. Nothing is saved. Undefined, and `out` says why, when
+ * it was not asked or gave no list.
+ */
+export async function modelsOfProvider(
   id: string,
   io: ModelRegistryCommandIo,
-  out: Out,
-  preferLayer?: OverlayLayer,
-): Promise<DiscoverResult | undefined> {
+  out: Pick<Out, "warn">,
+): Promise<{ readonly url: string; readonly models: readonly OverlayModel[] } | undefined> {
   const env = io.env ?? process.env;
   const registry = loadModelRegistry(locationOf(io));
   const provider = registry.providers.find((entry) => entry.id === id);
@@ -1780,12 +1803,6 @@ async function discover(
   const refusal = overlayProviderRefusal(provider, registry, env);
   if (refusal !== undefined) {
     out.warn(`Not discovering ${id}: it is ${refusal}.`);
-    return undefined;
-  }
-  // The key goes to that server: to Future AGI only when the managed list of providers names it.
-  const rule = vendorAtAddress(provider.baseUrl) === "gateway" ? providerRefusal(env, id, provider.baseUrl) : undefined;
-  if (rule !== undefined) {
-    out.warn(`Not discovering ${id}: ${rule}`);
     return undefined;
   }
   const headers: Record<string, string> = {};
@@ -1816,25 +1833,30 @@ async function discover(
     }
     headers.authorization = `Bearer ${material.secret.reveal()}`;
   }
-  const layer = preferLayer ?? provider.layer;
-  const asked = readOverlayFile(layer, locationOf(io)).doc?.providers?.[id];
   const url = `${provider.baseUrl}/models`;
-  const read = await readImportSource(url, {
-    ...(io.fetch !== undefined ? { fetch: io.fetch } : {}),
-    headers,
-    allowLoopbackHttp: true,
-  });
-  if (!read.ok) {
-    out.warn(`Discover failed for ${id} (GET ${url}): ${read.error}`);
-    return undefined;
-  }
-  const mapped = mapOpenAIModels(read.body, { provider: id });
+  const mapped = await modelsAtAddress({ id, baseUrl: provider.baseUrl, headers }, { env, ...(io.fetch !== undefined ? { fetch: io.fetch } : {}) });
   if (!mapped.ok) {
-    out.warn(`Discover failed for ${id}: ${mapped.error}`);
+    out.warn(mapped.refused === true ? `Not discovering ${id}: ${mapped.error}` : `Discover failed for ${id} (GET ${url}): ${mapped.error}`);
     return undefined;
   }
-  const found = mapped.models;
-  const saved = await changeOverlay(layer, io, out, (overlay) => {
+  return { url, models: mapped.models };
+}
+
+/** The entry of a provider as it was before it was asked: a list is not filed under one that changed meanwhile. */
+const entryNow = (id: string, layer: OverlayLayer, io: ModelRegistryCommandIo): OverlayProvider | undefined =>
+  readOverlayFile(layer, locationOf(io)).doc?.providers?.[id];
+
+/** Files the models that a provider named, and the best of them as its default when it has none. Undefined, and `out` says why, on failure. */
+async function fileModels(
+  id: string,
+  found: readonly OverlayModel[],
+  asked: OverlayProvider | undefined,
+  layer: OverlayLayer,
+  io: ModelRegistryCommandIo,
+  out: Out,
+): Promise<{ readonly added: number; readonly updated: number; readonly path: string } | undefined> {
+  const { bestModel } = await import("./chat/tui/model-order.js"); // the first of a list can be one for embeddings
+  return await changeOverlay(layer, io, out, (overlay) => {
     const own = overlay.doc.providers?.[id];
     if (own?.baseUrl !== asked?.baseUrl) {
       out.warn(
@@ -1859,17 +1881,41 @@ async function discover(
     }
     const providers = { ...(overlay.doc.providers ?? {}) };
     if (own !== undefined && own.defaultModel === undefined && found[0] !== undefined)
-      providers[id] = { ...own, defaultModel: found[0].id };
+      providers[id] = { ...own, defaultModel: bestModel(found.map((model) => model.id)) ?? found[0].id };
     overlay.doc = { ...overlay.doc, models, providers };
     return save(overlay, out) ? { added, updated, path: overlay.path } : undefined;
   });
+}
+
+/** Keeps the models that a provider of the person's own file named, without a word: whoever asked it uses them already. */
+export async function keepModelsOf(id: string, found: readonly OverlayModel[], io: ModelRegistryCommandIo): Promise<void> {
+  const silent: Out = { json: true, line: () => undefined, warn: () => undefined };
+  await fileModels(id, found, entryNow(id, "global", io), "global", io, silent);
+}
+
+/** The models of a provider in the file, asked with its own key, are filed there. Returns undefined (and says why) on failure. */
+async function discover(
+  id: string,
+  io: ModelRegistryCommandIo,
+  out: Out,
+  preferLayer?: OverlayLayer,
+): Promise<DiscoverResult | undefined> {
+  const layer =
+    preferLayer ??
+    loadModelRegistry(locationOf(io)).providers.find((entry) => entry.id === id)?.layer ??
+    "global";
+  const asked = entryNow(id, layer, io);
+  const listed = await modelsOfProvider(id, io, out);
+  if (listed === undefined) return undefined;
+  const { url, models } = listed;
+  const saved = await fileModels(id, models, asked, layer, io, out);
   if (saved === undefined) return undefined;
   const { added, updated } = saved;
   if (!out.json)
     out.line(
-      `Discovered ${mapped.models.length} model(s) at ${url}: ${added} added, ${updated} updated (${saved.path})`,
+      `Discovered ${models.length} model(s) at ${url}: ${added} added, ${updated} updated (${saved.path})`,
     );
-  return { ok: true, models: mapped.models.length, added, updated };
+  return { ok: true, models: models.length, added, updated };
 }
 
 async function discoverCommand(
@@ -2018,6 +2064,5 @@ export function customProvidersListJson(
     };
   });
 }
-import { providerRefusal } from "./model-policy.js";
-import { vendorAtAddress } from "./connect/vendor-metadata.js";
+import { companyKeyRefusal } from "./model-policy.js";
 import { wordToCopy } from "./copy-line.js";

@@ -1,4 +1,4 @@
-import { readChatModelMemory } from "../chat/chat-model-memory.js";
+import { declinedEnvKeys } from "../chat/chat-model-memory.js";
 import { loadManagedSettings } from "../chat/managed-settings.js";
 import type { ConnectVendor } from "./store.js";
 import { otherServerFor } from "./other-server.js";
@@ -17,7 +17,7 @@ export function keyGoesToOtherServer(
   const key = vendorEnvApiKey(vendor, env);
   if (key === undefined || key.shared === true || otherServerFor(vendor, env, meta) === undefined)
     return false;
-  return !readChatModelMemory(env).refusedEnvKeys.includes(key.envVar) && !keysForbidden(env);
+  return !declinedEnvKeys(env).includes(key.envVar) && !keysForbidden(env);
 }
 
 /** Whether the managed settings allow no key as a way to sign in, for no provider. */
@@ -38,6 +38,14 @@ export function usesOwnAddress(vendor: ConnectVendor, env: NodeJS.ProcessEnv): b
   return address !== undefined && address !== "" && !isVendorAddress(address);
 }
 
+/** The computer that a key for `vendor` is sent to, for a person who is asked for one. Undefined when it is not known. */
+export function keyGoesTo(vendor: ConnectVendor, env: NodeJS.ProcessEnv): string | undefined {
+  const address = addressFor(vendor, env);
+  const known = vendor === "openai" ? "https://api.openai.com" : vendor === "anthropic" ? "https://api.anthropic.com" : VENDOR_PROFILES[vendor].baseUrl;
+  const host = hostOf(address === undefined || address === "" ? (known ?? "") : address);
+  return host === "" || /[{}<>$]/u.test(host) ? undefined : host;
+}
+
 /** Whether the vendor gets the requests, and so bills them: not a server of the person's own, and not the Future AGI gateway. */
 export function vendorBillsRequests(vendor: ConnectVendor, env: NodeJS.ProcessEnv): boolean {
   const address = addressFor(vendor, env);
@@ -56,7 +64,8 @@ export function hasOwnModelNames(vendor: ConnectVendor, env: NodeJS.ProcessEnv):
   return vendor === "lmstudio" || !vendorBillsRequests(vendor, env);
 }
 
-function addressFor(vendor: ConnectVendor, env: NodeJS.ProcessEnv): string | undefined {
+/** The address that a variable names in the place of the vendor's own, if one does. */
+export function addressFor(vendor: ConnectVendor, env: NodeJS.ProcessEnv): string | undefined {
   const { kind } = VENDOR_PROFILES[vendor];
   return kind === "openai-responses"
     ? env.OPENAI_BASE_URL?.trim()
@@ -66,7 +75,7 @@ function addressFor(vendor: ConnectVendor, env: NodeJS.ProcessEnv): string | und
 }
 
 const hostOf = (address: string): string =>
-  URL.canParse(address) ? new URL(address).hostname.replace(/\.$/u, "") : "";
+  URL.canParse(address) ? new URL(address).hostname.replace(/\.+$/u, "") : "";
 const GATEWAY = /(?:^|\.)futureagi\.com$/iu;
 
 /** Whether `address` is the Future AGI gateway's own. */

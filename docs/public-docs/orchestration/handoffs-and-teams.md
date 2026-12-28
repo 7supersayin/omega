@@ -132,7 +132,7 @@ Billing got its own instructions, not triage's tools. Both agents got the [ask t
 
 <details><summary>Source</summary>
 
-The tool schema and the conversion of its call (`packages/core/src/runtime.ts:11233-11274`, `packages/core/src/runtime.ts:11452-11472`, `:6247-6284`), where the tool is offered (`packages/core/src/runtime.ts:4848-4857`), and where the run ends on a request (`packages/core/src/runtime.ts:9167-9181`). The routing loop is `OmegaApp.run` (`packages/core/src/framework.ts:1956-2055`), the request a hop repeats is at `packages/core/src/framework.ts:5207-5218`, and the payload and `handoffFrom` are passed on at `packages/core/src/framework.ts:2026-2028`. A caller's own `handoffFrom` is dropped at `packages/core/src/framework.ts:5495-5499`, and the target reads it at `packages/core/src/contexts.ts:630-634`. `HandoffRequest` (`packages/core/src/types.ts:969-974`).
+The tool schema and the conversion of its call (`packages/core/src/runtime.ts:11379-11420`, `packages/core/src/runtime.ts:11598-11618`, `:6332-6376`), where the tool is offered (`packages/core/src/runtime.ts:4889-4898`), and where the run ends on a request (`packages/core/src/runtime.ts:9297-9311`). The routing loop is `OmegaApp.run` (`packages/core/src/framework.ts:1956-2055`), the request a hop repeats is at `packages/core/src/framework.ts:5207-5218`, and the payload and `handoffFrom` are passed on at `packages/core/src/framework.ts:2026-2028`. A caller's own `handoffFrom` is dropped at `packages/core/src/framework.ts:5495-5499`, and the target reads it at `packages/core/src/contexts.ts:640-644`. `HandoffRequest` (`packages/core/src/types.ts:969-974`).
 
 </details>
 
@@ -347,6 +347,7 @@ By default each later agent gets the original input and the previous answer (`ha
 > - CI sends a routed handoff to the Vertex AI Gemini provider over a recorded-shape wire (`packages/core/src/vertex-routed-handoff.test.ts`), not to Vertex itself; the live runs, such as `handoffs.live.test.ts`, are opt-in.
 > - Team agents do not see an earlier agent's tool results, only its answers (all of them with `handoff: "transcript"`; only the previous one with `handoff: "previous"`).
 > - Only the graph object `defineTeam` returned carries its agents' tool code. A copy or a graph read from JSON needs the agents registered on the app or passed as `app.runWorkflow(team, input, { agents })`.
+> - An agent that is stopped for going in circles does not fail the team, nor an agent flow. The next agent gets what it wrote, if anything, with one sentence more: that it did not finish, and why.
 > - Teams are strictly sequential; for parallel branches, use a fan-out [workflow](workflows.md).
 > - The society-membership, quorum and resolution judges of a team protocol fail on any run that records no society, decision or resolution receipt, even with a minimum of 0.
 

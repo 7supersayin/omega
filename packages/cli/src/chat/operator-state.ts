@@ -1,6 +1,7 @@
 import { planTerminalExecCommand } from "@omega/core";
 import { hasHiddenApprovalText } from "./terminal-text-sanitizer.js"; import { SessionToolApprovals } from "./session-tool-approvals.js";
 import { formatChatEmptyStateReceipt } from "./empty-state-next-steps.js";
+import { writtenDown } from "./written-down.js";
 import {
   canonicalChatEffortMode,
   effectiveChatEffort,
@@ -95,7 +96,7 @@ export const PLAN_MODE_REFUSAL_PREFIX = "plan mode (read-only):";
  * `default|auto-edit|plan|full-access`; a hidden `yolo`, `bypass` or `all` alias would be a quiet
  * weaken path. Full access takes the loud, named `/mode full-access` (or the launch flag).
  */
-const HIDDEN_FULL_ACCESS_ALIASES: ReadonlySet<string> = new Set(["yolo", "bypass", "all"]);
+const HIDDEN_FULL_ACCESS_ALIASES: ReadonlySet<string> = new Set(["yolo", "bypass", "all", "rarely asks"]);
 
 /** Is this user-typed token one of the hidden full-access aliases every surface refuses? */
 export function isHiddenFullAccessAlias(token: string): boolean {
@@ -118,9 +119,9 @@ export function hiddenFullAccessRefusal(token: string, surface?: string): string
 export function normalizePermissionMode(token: string): ChatPermissionMode | undefined {
   const t = token.trim().toLowerCase();
   switch (t) {
-    case "default": case "ask": case "normal": return "default";
-    case "auto-edit": case "autoedit": case "edit": case "edits": case "accept-edits": return "auto-edit";
-    case "plan": case "read-only": case "readonly": case "ro": return "plan";
+    case "default": case "ask": case "normal": case "asks first": return "default";
+    case "auto-edit": case "autoedit": case "edit": case "edits": case "accept-edits": case "edits without asking": return "auto-edit";
+    case "plan": case "read-only": case "readonly": case "ro": case "only plans": return "plan";
     case "full-access": case "full": return "full-access";
     default: return undefined;
   }
@@ -214,7 +215,10 @@ export interface ChatOperatorSnapshot {
   readonly activeAgent: string | undefined;
   readonly sideNotes: readonly string[];
   readonly feedbackCount: number;
+  /** Everything the person allowed for this chat, with `/approve` and on cards. */
   readonly approvedCommands: readonly string[];
+  /** What the person allowed and declined on the cards of this chat, in words. */
+  readonly chatAnswers?: { readonly allowed: readonly string[]; readonly declined: readonly string[] };
   readonly extraReadDirs: readonly string[];
   readonly extraWritableDirs?: readonly string[];
   readonly archivedAt: string | undefined;
@@ -275,7 +279,7 @@ export function createChatOperatorState(defaults: ChatOperatorDefaults | undefin
     }
   }
   if (defaults.title !== undefined && defaults.title.trim().length > 0) {
-    state.title = truncateText(defaults.title.trim(), 120);
+    state.title = shortWithoutSecrets(defaults.title.trim(), 120);
   }
   if (defaults.theme !== undefined) {
     state.theme = defaults.theme;
@@ -314,7 +318,9 @@ export function operatorSnapshot(state: ChatOperatorState): ChatOperatorSnapshot
     activeAgent: state.activeAgent,
     sideNotes: [...state.sideNotes],
     feedbackCount: state.feedbackItems.length,
-    approvedCommands: [...state.approvedCommandPrefixes],
+    approvedCommands: [...state.approvedCommandPrefixes, ...state.approvedToolCalls.allowed],
+    ...(state.approvedToolCalls.allowed.length + state.approvedToolCalls.noes.length > 0
+      ? { chatAnswers: { allowed: state.approvedToolCalls.allowed, declined: state.approvedToolCalls.noes } } : {}),
     extraReadDirs: [...state.extraReadDirs],
     ...(state.extraWritableDirs !== undefined && state.extraWritableDirs.length > 0
       ? { extraWritableDirs: [...state.extraWritableDirs] }
@@ -426,26 +432,27 @@ export function isThemeMode(value: string): value is ChatThemeMode {
   return value === "auto" || value === "plain" || value === "color";
 }
 
-export function handleFeedbackCommand(note: string, state: ChatOperatorState, json: boolean): string {
+export function handleFeedbackCommand(note: string, state: ChatOperatorState, json: boolean, forPerson = false): string {
   if (note.length === 0) {
     const items = state.feedbackItems.map(({ id, text, createdAt }) => ({ id, text, createdAt }));
     if (json) {
       return `${JSON.stringify({ feedback: { items } })}\n`;
     }
     if (items.length === 0) {
-      return "\n  No feedback recorded in this session.\n";
+      return !forPerson ? "\n  No feedback recorded in this session.\n" : "\n  What do you think? Type it behind the command, for example: /feedback the answers are too long\n";
     }
-    return `\n  feedback (${items.length}):\n${items.map((item) => `    ${item.id}  ${item.text}`).join("\n")}\n`;
+    if (!forPerson) return `\n  feedback (${items.length}):\n${items.map((item) => `    ${item.id}  ${item.text}`).join("\n")}\n`;
+    return `\n  Written down in this chat (${items.length}):\n${items.map((item) => `    ${item.text}`).join("\n")}\n`;
   }
   const item: ChatFeedbackItem = {
     id: `fb-${state.feedbackItems.length + 1}`,
-    text: truncateText(note, 500),
+    text: cutBeforeKey(note, 500),
     createdAt: new Date().toISOString()
   };
   state.feedbackItems.push(item);
   return json
     ? `${JSON.stringify({ feedback: { ok: true, item } })}\n`
-    : `\n  feedback recorded: ${item.id}\n`;
+    : !forPerson ? `\n  feedback recorded: ${item.id}\n` : `\n${writtenDown("feature_request.yml", item.text).map((line) => `  ${line}\n`).join("")}`;
 }
 
 export function handleSideNoteCommand(note: string, state: ChatOperatorState, json: boolean): string {
@@ -466,7 +473,7 @@ export function handleSideNoteCommand(note: string, state: ChatOperatorState, js
       ? `${JSON.stringify({ side: { cleared } })}\n`
       : `\n  cleared ${cleared} side note(s).\n`;
   }
-  pushUniqueBounded(state.sideNotes, truncateText(note, 240), 12);
+  pushUniqueBounded(state.sideNotes, cutBeforeKey(note, 240), 12);
   return json
     ? `${JSON.stringify({ side: { ok: true, notes: state.sideNotes } })}\n`
     : `\n  side note added (${state.sideNotes.length} active).\n`;
@@ -603,3 +610,6 @@ export function applyLaunchBrowserAutonomy<T extends { browserAutonomy: ChatBrow
   }
   return state;
 }
+
+// Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.
+import { cutBeforeKey, shortWithoutSecrets } from "./shown-secrets.js";

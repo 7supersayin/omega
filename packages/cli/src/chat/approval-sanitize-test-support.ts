@@ -7,6 +7,16 @@ import type { ChatCommandIo } from "./types.js";
 
 // Proposed copy, deliberately asserted byte-for-byte. No production change in this pick.
 export const WARNING = "Hidden characters found. View hides unsafe types; you approve the original.";
+/**
+ * The same on a card that is one question, and above its opened text. The line card, a notice, and the small, the script and the
+ * sign-in card say WARNING. "; they are shown here as codes" follows where the text of the request holds a code.
+ */
+export const CARD_WARNING = "It holds characters that cannot be seen";
+/** The rows of a screen say that characters are hidden. A wrap can take a space, and a frame is no letter. */
+export const warnsOfHidden = (drawn: string): boolean => {
+  const letters = (text: string): string => text.replace(/[^A-Za-z]/gu, "");
+  return [WARNING, CARD_WARNING].some((said) => letters(drawn).includes(letters(said)));
+};
 export const cp = (...points: number[]): string => String.fromCodePoint(...points);
 export interface Probe { readonly id: string; readonly value: string; readonly points: readonly number[] }
 const c0 = Array.from({ length: 32 }, (_, n) => n).filter((n) => n !== 9 && n !== 10);
@@ -55,7 +65,7 @@ export function measure(id: string, surface: string, field: string, probe: Probe
   const row: Measurement = { id, surface, field, probe: probe.id, spans: spans.length,
     unsafeCount: points.filter(unsafe).length,
     rawCount: points.filter((point) => probe.points.includes(point)).length,
-    warning: rendered.includes(WARNING), printablePreserved: spans.some((span) => span === probe.value) };
+    warning: rendered.includes(WARNING) || rendered.includes(CARD_WARNING), printablePreserved: spans.some((span) => span === probe.value) };
   measurements.push(row);
   return row;
 }
@@ -75,6 +85,8 @@ export type Producer = "SHELL" | "TERMEXEC" | "EDITPATH" | "DELETEPATH" | "MCPNA
 export const lineProducers: readonly Producer[] = ["SHELL", "TERMEXEC", "EDITPATH", "DELETEPATH", "MCPNAME",
   "MCPARGS", "MCPKEY", "MCPTITLE", "ORCH", "SANDBOX", "EDITOLD", "EDITNEW", "EDITUNREAD",
   "EDITFALLBACKOLD", "EDITFALLBACKNEW", "EDITMISMATCH", "WRITEPATH", "WRITEREMOVED", "WRITEADDED", "WRITENEW"];
+/** What reading a file as text gives when one byte of it is no UTF-8. The gate is not certain about an edit of such a file, so it asks, and the card says that the edit does not match. */
+const NOT_UTF8 = "before\uFFFD\n";
 export function producerInput(producer: Producer, value: string): {
   request: ToolApprovalRequest; current: string; unreadable: boolean; workspace: string;
 } {
@@ -95,11 +107,12 @@ export function producerInput(producer: Producer, value: string): {
     case "ORCH": toolName = "run_task_tree"; args = { task: value }; break;
     case "SANDBOX": toolName = "shell"; args = { command: "chmod 777 fixture" }; workspace = "/" + value; break;
     case "EDITOLD": current = value + "\n"; args = { ...args, oldString: value }; break;
-    case "EDITNEW": args = { ...args, newString: value }; break;
+    // A new text with a NUL fits no text file, so such an edit is asked about only when the file is no UTF-8 text either.
+    case "EDITNEW": args = { ...args, newString: value }; if (value.includes("\0")) current = NOT_UTF8; break;
     case "EDITUNREAD": args = { ...args, path: value + ".txt" }; unreadable = true; break;
     case "EDITFALLBACKOLD": args = { ...args, oldString: value }; unreadable = true; break;
     case "EDITFALLBACKNEW": args = { ...args, newString: value }; unreadable = true; break;
-    case "EDITMISMATCH": args = { ...args, oldString: value }; break;
+    case "EDITMISMATCH": current = NOT_UTF8; args = { ...args, oldString: value }; break;
     case "WRITEPATH": toolName = "file_write"; args = { path: value + ".txt", content: "after\n" }; break;
     case "WRITEREMOVED": toolName = "file_write"; current = value + "\n"; args = { path: "fixture.txt", content: "after\n" }; break;
     case "WRITEADDED": toolName = "file_write"; args = { path: "fixture.txt", content: value + "\n" }; break;
@@ -117,7 +130,10 @@ export function fixtureSandbox(input: ReturnType<typeof producerInput>): LocalSa
     if (input.unreadable) throw new Error("fixture file unavailable");
     return input.current;
   };
-  const readFileBytes = async (): Promise<Uint8Array> => new TextEncoder().encode(await readFile());
+  const readFileBytes = async (): Promise<Uint8Array> => {
+    const text = await readFile();
+    return text === NOT_UTF8 ? Buffer.from("before\xff\n", "latin1") : new TextEncoder().encode(text);
+  };
   return { root: input.workspace, readFile, readFileBytes } as unknown as LocalSandbox;
 }
 export function prepareLineCard(producer: Producer, value: string) {

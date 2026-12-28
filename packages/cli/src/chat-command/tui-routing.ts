@@ -6,7 +6,7 @@ import { formatWorkspaceLaunchRefusal, launchFlagValue, workspaceLaunchFlagProbl
 import { CHAT_USER_FLAGS, chatUserIdLaunchRefusal, formatChatRefusal, type ChatRefusal } from "../chat/chat-user-id.js";
 import { CHAT_INITIATOR_FLAGS, chatInitiatorLaunchRefusal } from "../chat/run-initiator.js";
 import { CHAT_TUI_HARNESS_VALUE_FLAGS, chatHarnessFlagsAllowed, chatLaunchFlagRedirect, chatLaunchFlagTakesValue } from "./launch-flag-redirects.js";
-import { hasEmptyChatPromptArgument, splitAtPromptText } from "./launch-args.js";
+import { chatPromptArgument, EMPTY_PROMPT, hasEmptyChatPromptArgument, noMessage, splitAtPromptText } from "./launch-args.js";
 import { loadWithProductionReact } from "../chat/tui/react-production-load.js";
 
 export function shouldRouteToChatTui(
@@ -33,6 +33,12 @@ export function shouldRouteToChatTui(
     io.provider === undefined &&
     stdinIsTty
   );
+}
+
+/** Whether this start opens a screen: not for one message (`-p`, or a prompt), but for a prompt that `--tui` sends in the chat. */
+export function chatScreenOpens(args: readonly string[], io: ChatCommandIo, stdinIsTty?: boolean): boolean {
+  if (!shouldRouteToChatTui(args, io, stdinIsTty) || splitAtPromptText(args).flags.includes("-p")) return false;
+  return hasFlag(args, "--tui") || chatPromptArgument(args) === undefined;
 }
 
 /**
@@ -78,7 +84,7 @@ const ORCHESTRATION_TOGGLE_FLAGS: readonly string[] = ["--orchestration-scripts"
 
 /** Boolean flags the chat launch accepts; `chat/help-text.test.ts` checks each is in `omega chat --help`. */
 export const CHAT_TUI_BOOL_FLAGS: readonly string[] = [
-  "--tui", "--classic", "--no-tui", "--json", "--events", "--demo", "--fullscreen", "--continue", "--shared",
+  "--tui", "--classic", "--no-tui", "--json", "--events", "--demo", "--fullscreen", "--no-fullscreen", "--continue", "--shared",
   "--onboarding", "--getstarted", "--no-onboarding", "--local", "--in-process",
   "--no-auto-compact", "--no-learning", "--no-memory-blocks", "--no-learned-skills", "--rsi", "--forge-tools", "--forge-tools-in-process", "--no-forge-tools", "--forge-governed", "--no-forge-governed",
   ...ORCHESTRATION_TOGGLE_FLAGS,
@@ -262,13 +268,21 @@ export function chatLaunchError(
       : { message: unread, exitCode: 2 };
   }
   if (hasEmptyChatPromptArgument(launchArgs)) {
-    const msg = "omega chat did not start: prompt must not be empty.";
+    const msg = EMPTY_PROMPT;
     if (json) {
       return { message: `${JSON.stringify({ ok: false, error: msg })}\n`, exitCode: 2, stdout: true };
     }
-    return { message: `${msg}\n`, exitCode: 2 };
+    return { message: `${noMessage()}\n`, exitCode: 2 };
   }
   return undefined;
+}
+
+/** A refusal that goes to stdout with every option or the whole help, in one sentence for stderr: a calling program may show only that. */
+export function launchRefusalSentence(launchArgs: readonly string[], env?: NodeJS.ProcessEnv): string {
+  const message = chatLaunchError(launchArgs, env)?.message ?? "";
+  const missing = message.startsWith(chatHelpText()) ? missingChatLaunchValues(splitAtPromptText(launchArgs).flags) : [];
+  if (missing.length > 0) return `omega chat did not start: ${missing.join(", ")} needs a value.`;
+  return message.split("\nSupported flags:", 1)[0]!.trim().replaceAll("\n", " ");
 }
 
 function otherChatLaunchRefusal(args: readonly string[], env?: NodeJS.ProcessEnv): string | undefined {
@@ -341,16 +355,18 @@ function missingChatLaunchValues(args: readonly string[]): string[] {
  * `--resume` names one saved chat and is never a prompt for another one (`named`): alone, where the full screen `opens`
  * with the other arguments, it becomes `--continue=<word>`, which it starts without when no chat has that title. More words
  * are the prompt for that chat, as after `--continue`, and an unknown title then ends the run, as it does elsewhere.
+ * Without a word, a person at the full screen chooses from the list of chats (`list`); a script goes on with the last one.
  */
 export function chatArgsWithResume(
   args: readonly string[],
   opens: (others: readonly string[]) => boolean,
-): { readonly args: readonly string[]; readonly named: boolean } {
+): { readonly args: readonly string[]; readonly named: boolean; readonly list?: true } {
   const end = args.indexOf("--"), index = args.findIndex((token) => token === "--resume" || token.startsWith("--resume="));
   if (index < 0 || (end >= 0 && index > end) || args.includes("--continue") || args.includes("--session")) return { args, named: false };
   const next = args.findIndex((token, at) => at > index && token.startsWith("-"));
   const before = args.slice(0, index), after = next < 0 ? [] : args.slice(next);
   const words = [args[index]!.slice("--resume=".length), ...args.slice(index + 1, next < 0 ? undefined : next)].filter((word) => word.trim() !== "");
+  if (words.length === 0 && opens([...before, ...after])) return { args: [...before, ...after], named: false, list: true };
   const title = words.length === 1 && opens([...before, ...after]) ? [`--continue=${words[0]!}`] : ["--continue", ...words];
   return { args: [...before, ...title, ...after], named: words.length > 0 };
 }

@@ -131,6 +131,10 @@ export async function checkBundleUpdate(input: {
   const nodeMajor = seams.nodeMajor ?? runningNodeMajor();
   const githubMode = isGitHubReleasesSource(baseUrl, channel);
   const probeUrl = githubMode ? githubChecksumsUrl(baseUrl) : manifestUrl;
+  const pinnedPublicKeyPem = env["OMEGA_RELEASE_PUBLIC_KEY"]?.trim();
+  if (pinnedPublicKeyPem === "") {
+    return { kind: "error", reason: "OMEGA_RELEASE_PUBLIC_KEY is set but blank. Set it to your Ed25519 public key in PEM form, or unset it", manifestUrl: probeUrl, baseUrl };
+  }
 
   let raw: string;
   try {
@@ -148,8 +152,7 @@ export async function checkBundleUpdate(input: {
 
   // Note on checksum origin: latest.json / SHA256SUMS.txt is fetched over HTTPS from the release origin.
   // When OMEGA_RELEASE_PUBLIC_KEY (Ed25519 PEM) is configured, require a valid detached .sig before trusting sha256.
-  const pinnedPublicKeyPem = env["OMEGA_RELEASE_PUBLIC_KEY"]?.trim();
-  if (pinnedPublicKeyPem) {
+  if (pinnedPublicKeyPem !== undefined) {
     try {
       const sigRes = await fetchImpl(`${probeUrl}.sig`, { signal: AbortSignal.timeout(DEFAULT_FETCH_TIMEOUT_MS) });
       if (!isAllowedResponseUrl(sigRes.url) || !sigRes.ok) {
@@ -200,10 +203,14 @@ export async function performBundleUpdate(input: {
   readonly currentVersion: string;
   readonly installDir: string;
   readonly confirmed: boolean;
-  /** Optional version to skip during automatic updates (e.g. a version the user explicitly rolled back from). */
-  readonly skipVersion?: string;
+  /** Did the user roll back from this version? An update that runs by itself does not install it again. */
+  readonly isSkipped?: (version: string) => boolean;
   /** Asked right before the swap: false replaces nothing and keeps the verified download for the next run. */
   readonly mayReplace?: () => Promise<boolean>;
+  /** The longest that the whole download may take (an hour when it is not given). */
+  readonly downloadLimitMs?: number;
+  /** How far the download is, for a person who waits. */
+  readonly onDownload?: DownloadProgress;
   readonly env?: NodeJS.ProcessEnv;
   readonly seams?: BundleUpdateSeams;
 }): Promise<BundleUpdateOutcome> {
@@ -231,7 +238,7 @@ export async function performBundleUpdate(input: {
     return { kind: "node-too-old", remoteVersion: plan.remoteVersion, requiredNode: plan.requiredNode, haveNode: plan.haveNode };
   }
   // plan.kind === "update-available"
-  if (input.skipVersion !== undefined && plan.manifest.version === input.skipVersion) {
+  if (input.isSkipped?.(plan.manifest.version) === true) {
     return { kind: "up-to-date", currentVersion: input.currentVersion, remoteVersion: plan.manifest.version };
   }
   if (!input.confirmed) {
@@ -249,14 +256,13 @@ export async function performBundleUpdate(input: {
   let bytes: Uint8Array | undefined = await readFile(kept).catch(() => undefined);
   if (bytes === undefined || verifyTarballSha(manifest.sha256, computeSha256(bytes)).kind === "sha-mismatch") {
     try {
-      const response = await fetchImpl(manifest.url, { signal: AbortSignal.timeout(DEFAULT_FETCH_TIMEOUT_MS * 8) });
-      if (!isAllowedResponseUrl(response.url)) {
-        return { kind: "error", reason: "download refused: redirected to non-https release URL" };
-      }
-      if (!response.ok) {
-        return { kind: "error", reason: `download failed: HTTP ${response.status} for ${manifest.url}` };
-      }
-      bytes = new Uint8Array(await response.arrayBuffer());
+      const limits = { silenceMs: DOWNLOAD_SILENCE_MS, wholeMs: input.downloadLimitMs ?? DOWNLOAD_LIMIT_MS };
+      const loaded = await loadWhole((signal) => fetchImpl(manifest.url, { signal }), limits, (response) => {
+        if (!isAllowedResponseUrl(response.url)) return "download refused: redirected to non-https release URL";
+        return response.ok ? undefined : `download failed: HTTP ${response.status} for ${manifest.url}`;
+      }, input.onDownload);
+      if (typeof loaded === "string") return { kind: "error", reason: loaded };
+      bytes = loaded;
     } catch (error) {
       return { kind: "error", reason: maskCaughtErrorText(error, `download failed: ${(error as Error).message}`) };
     }
@@ -359,5 +365,6 @@ function defaultApplySwap(args: { readonly tarballPath: string; readonly install
 }
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { DOWNLOAD_LIMIT_MS, DOWNLOAD_SILENCE_MS, loadWhole, type DownloadProgress } from "./slow-download.js";
 import { maskCaughtErrorText, maskEchoedSpan } from "../environment-variable-name.js";
 import { githubChecksumsUrl, githubDownloadBaseUrl, isGitHubReleasesSource, parseGitHubChecksumsManifest } from "./github-release-source.js";

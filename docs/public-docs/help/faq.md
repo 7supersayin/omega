@@ -5,7 +5,7 @@ Short answers to the questions readers ask most. Each answer links the page that
 
 ## Can I install Omega from npm?
 
-Omega's npm coordinates are `@future-agi/omega` for the CLI and 24 libraries under the `@future-agi` scope, each at <!-- n: version:@omega/cli -->1.11.0<!-- /n -->. [Installation](../get-started/installation.md) covers npm installation and source builds. [Versioning](versioning.md) explains the stability policy.
+Omega's npm coordinates are `@future-agi/omega` for the CLI and 24 libraries under the `@future-agi` scope, each at <!-- n: version:@omega/cli -->1.15.2<!-- /n -->. [Installation](../get-started/installation.md) covers npm installation and source builds. [Versioning](versioning.md) explains the stability policy.
 
 ## What do I need installed?
 
@@ -32,7 +32,7 @@ Change the `model` string, for example to `anthropic:claude-sonnet-4-6`, and set
 
 <details><summary>Source</summary>
 
-The routes and their key variables: `packages/core/src/models.ts:6969-6979`; Anthropic and the fallthrough to the models.dev catalog: `packages/core/src/models.ts:7198-7236`; the catalog route and the refusal of any other prefix: `packages/core/src/models.ts:10133-10179`.
+The routes and their key variables: `packages/core/src/models.ts:6972-6982`; Anthropic and the fallthrough to the models.dev catalog: `packages/core/src/models.ts:7201-7239`; the catalog route and the refusal of any other prefix: `packages/core/src/models.ts:10145-10191`.
 
 </details>
 
@@ -104,7 +104,7 @@ Per project, under `<workspace>/.omega/`: run stores, chat memory and sessions, 
 
 ## Is omega web safe to expose on a network?
 
-Not by default, and it has a login of one kind only: the one-time address `omega web` prints. The first visit trades its token for a session cookie, and every `/api/` request without that session gets `401`, from loopback too. It also binds to `127.0.0.1` and refuses requests whose `Host` or `Origin` header does not match, which stops other websites. Anyone who can read that address once can sign in, so it is not a user account system. See [Web console security](../deploy/web-gui.md#security).
+Not by default, and it has a login of one kind only: the one-time address `omega web` prints. The first visit trades its token for a session that the page keeps for 8 hours at most, and every `/api/` request without that session gets `401`, from loopback too. It also binds to `127.0.0.1` and refuses requests whose `Host` or `Origin` header does not match, which stops other websites. Anyone who can read that address once can sign in, so it is not a user account system. See [Web console security](../deploy/web-gui.md#security).
 
 ## Can several people share one Telegram bot?
 

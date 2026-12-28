@@ -21,6 +21,6 @@ export function RunMark({ runId, status }: { readonly runId: string; readonly st
 }
 
 function EndedRunMark({ runId, status }: { readonly runId: string; readonly status: RunPhase }): ReactElement {
-  const loaded = useLoad(`list-run-look:${runId}`, (api) => api.getRun(runId));
+  const loaded = useLoad(`list-run-look:${runId}`, (api) => api.getRun(runId), true);
   return <StatusMark look={listLook(status, loaded.state === "ready" ? loaded.value : undefined)} compact />;
 }

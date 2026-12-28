@@ -108,7 +108,7 @@ Model provider openai:gpt-6-luna failed: 404 {"error":{"message":"The model `gpt
 
 <details><summary>Source</summary>
 
-`createProviderFromModel` splits the string at the first colon and passes the rest as `model`, unchecked (`packages/core/src/models.ts:7185-7187`, `packages/core/src/models.ts:7260-7276`).
+`createProviderFromModel` splits the string at the first colon and passes the rest as `model`, unchecked (`packages/core/src/models.ts:7188-7190`, `packages/core/src/models.ts:7263-7279`).
 
 </details>
 
@@ -128,7 +128,7 @@ Anthropic says `prompt is too long`:
 Model provider anthropic:claude-sonnet-4-6 failed: 400 {"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 215402 tokens > 200000 maximum"}}
 ```
 
-**Why.** The request is longer than the model's context window. Once Omega knows the window (declared `limits`, or a refusal that states it, as both above do), it cuts the run's oldest tool results to fit, and sends a refused request once more. It does not cut the instructions, the `history` you pass, the input or the newest turn: here those alone are too long, or the refusal named no window.
+**Why.** The request is longer than the model's context window. Once Omega knows the window (declared `limits`, or a refusal that states it, as both above do), it cuts the run's oldest tool results to fit, and sends a refused request once more. It does not cut the instructions, the `history` you pass or the input, and of the newest turn only the results: here the rest alone is too long, or the refusal named no window.
 
 **Fix.** Send less: trim or summarise `history` before the run ([Long conversations](../../components/short-term-memory.md#long-conversations)), shorten what the model sees of large tool results ([Tool results](../../components/context-engineering.md#tool-results)), or choose a model with a larger window. For a run with many tool turns, give the app a `contextManager` ([Keep long runs bounded](../../components/context-engineering.md#keep-long-runs-bounded)).
 
@@ -136,7 +136,7 @@ Model provider anthropic:claude-sonnet-4-6 failed: 400 {"type":"error","error":{
 
 <details><summary>Source</summary>
 
-Without a `contextManager` the runtime neither bounds nor compacts the transcript (`packages/core/src/runtime.ts:2055-2070`); with one, `assemble` chooses each request's messages (`packages/core/src/runtime.ts:5030-5037`).
+Without a `contextManager` the runtime neither bounds nor compacts the transcript (`packages/core/src/runtime.ts:2056-2071`); with one, `assemble` chooses each request's messages (`packages/core/src/runtime.ts:5071-5078`).
 
 </details>
 
@@ -149,7 +149,7 @@ Without a `contextManager` the runtime neither bounds nor compacts the transcrip
 Model provider openai:gpt-6-luna failed: 429 {"error":{"message":"Rate limit reached for gpt-6-luna.","type":"requests","code":"rate_limit_exceeded"}}
 ```
 
-**Why.** You sent more requests or tokens per minute than your account allows. A `vendor:model` provider already sends a rate-limited request again, up to 3 times, waiting 0.5 s doubling to 8 s or as long as the vendor's `Retry-After` asks (up to 60 s). This error means those retries ran out, or the vendor asked for a longer wait.
+**Why.** You sent more requests or tokens per minute than your account allows. A `vendor:model` provider already sends a rate-limited request again, up to 3 times, waiting 0.5 s doubling to 8 s or as long as the vendor's `Retry-After` asks (up to 60 s). This error means those retries ran out, or the vendor asked for a longer wait. `omega chat` waits up to 90 seconds.
 
 **Fix.** Give the default retry more room:
 
@@ -175,13 +175,13 @@ export async function main(model = "openai:gpt-6-luna") {
 ```
 
 <!-- annotations -->
-1. Six retries instead of three, and a `Retry-After` of up to 2 minutes is waited out instead of 1. The options change the default; they keep its rule, so a spent quota is still not resent and a `502`, `503`, `504` or `529` still is. Wrapping the provider in `createRetryingModelProvider` instead replaces that rule with yours ([Retry failed model calls](../../how-to/models/retry-failed-model-calls.md)).
+1. Six retries instead of three, and a `Retry-After` of up to 2 minutes is waited out instead of 1. The options keep the default's rule: a spent quota is not resent, and a `502`, `503`, `504` or `529` is. `rateLimitBackoff` [waits longer](../../how-to/models/retry-failed-model-calls-options.md#wait-for-a-rate-limit-to-pass). Wrapping the provider in `createRetryingModelProvider` instead replaces that rule with yours ([Retry failed model calls](../../how-to/models/retry-failed-model-calls.md)).
 
 **Related:** [Retry failed model calls](../../how-to/models/retry-failed-model-calls.md)
 
 <details><summary>Source</summary>
 
-`runAgent` builds the provider with `providerFromModel` when no `providers` are passed (`packages/core/src/framework.ts:2993-2995`). `createProviderFromModel` wraps every provider in the retry unless `retry: false` or `OMEGA_MODEL_RETRY=off`, and options keep the default rule (`packages/core/src/models.ts:7132-7163`, `packages/core/src/models.ts:7166-7169`). A refused request is a 408, 409, 502, 503, 504, 529 or a 429 that is not a spent quota (`packages/core/src/model-provider-http-error.ts:18-20`, `packages/core/src/model-provider-http-error.ts:23`, `packages/core/src/model-provider-http-error.ts:90`). The defaults: 500 ms before the first retry, doubling to 8 s, 3 retries at most (`packages/core/src/model-retry.ts:41-46`), and a `Retry-After` waited out up to 60 s (`packages/core/src/model-retry.ts:262-263`).
+`runAgent` builds the provider with `providerFromModel` when no `providers` are passed (`packages/core/src/framework.ts:2993-2995`). `createProviderFromModel` wraps every provider in the retry unless `retry: false` or `OMEGA_MODEL_RETRY=off`, and options keep the default rule (`packages/core/src/models.ts:7135-7166`, `packages/core/src/models.ts:7169-7172`). A refused request is a 408, 409, 502, 503, 504, 529 or a 429 that is not a spent quota (`packages/core/src/model-provider-http-error.ts:18-20`, `packages/core/src/model-provider-http-error.ts:23`, `packages/core/src/model-provider-http-error.ts:90`). The defaults: 500 ms before the first retry, doubling to 8 s, 3 retries at most (`packages/core/src/model-retry.ts:41-46`), and a `Retry-After` waited out up to 60 s (`packages/core/src/model-retry.ts:262-263`).
 
 </details>
 
@@ -198,7 +198,7 @@ Model provider openai:gpt-6-luna failed: 429 {"error":{"message":"You exceeded y
 
 **Fix.** Add credit or raise the limit in the vendor's billing settings. The default retry already leaves a spent quota alone; keep `insufficient_quota` out of any retry check of your own. To stop a run before it spends too much, set a [spend budget](../../production/cost-and-budgets.md).
 
-An account sign-in, such as ChatGPT, answers `usage_limit_reached` when the plan's limit is used up. Credit does not help there: wait until it resets, or use another provider. `omega chat` asks again only when the limit resets within a minute, or for as long as `--retry-window <seconds>` says.
+An account sign-in, such as ChatGPT, answers `usage_limit_reached` when the plan's limit is used up. Credit does not help there: use another provider, or wait. The chat [says how long, and can go on by itself](../../chat/while-omega-works.md#when-a-plan-is-used-up).
 
 **Related:** [Cost and budgets](../../production/cost-and-budgets.md)
 
@@ -261,7 +261,7 @@ export async function main(baseUrl = "https://api.openai.com/v1", timeoutMs = 60
 
 <details><summary>Source</summary>
 
-The default idle limit is `packages/core/src/models.ts:303`, applied to each call by `modelCall` (`packages/core/src/model-call-deadline.ts:78-329`). `createProviderFromModel` takes `timeoutMs` and `totalTimeoutMs` and passes them to the provider it builds (`packages/core/src/models.ts:7036-7048`, `packages/core/src/models.ts:7193`).
+The default idle limit is `packages/core/src/models.ts:303`, applied to each call by `modelCall` (`packages/core/src/model-call-deadline.ts:78-329`). `createProviderFromModel` takes `timeoutMs` and `totalTimeoutMs` and passes them to the provider it builds (`packages/core/src/models.ts:7039-7051`, `packages/core/src/models.ts:7196`).
 
 </details>
 
@@ -332,7 +332,7 @@ export async function main(fetchThroughProxy: typeof fetch) {
 
 <details><summary>Source</summary>
 
-`createProviderFromModel` passes `fetch` to the provider it builds (`packages/core/src/models.ts:7219`, `packages/core/src/models.ts:7254`, `packages/core/src/models.ts:7254`), which keeps `options.fetch ?? globalModelFetch()` from then on (`packages/core/src/models.ts:1177`, `packages/core/src/models.ts:2460`, `packages/core/src/models.ts:4546`).
+`createProviderFromModel` passes `fetch` to the provider it builds (`packages/core/src/models.ts:7222`, `packages/core/src/models.ts:7257`, `packages/core/src/models.ts:7257`), which keeps `options.fetch ?? globalModelFetch()` from then on (`packages/core/src/models.ts:1177`, `packages/core/src/models.ts:2460`, `packages/core/src/models.ts:4546`).
 
 </details>
 

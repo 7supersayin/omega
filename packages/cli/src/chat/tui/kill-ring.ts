@@ -9,7 +9,7 @@
  * end-of-line never buries a real entry.
  *
  * A paste-collapse token (W1-13) is cut and yanked as its exact token substring — never split — so a
- * yanked `[pasted N lines — sent in full]` re-matches the W1-13 span/render helpers and stays atomic
+ * yanked `[N pasted lines]` re-matches the W1-13 span/render helpers and stays atomic
  * with zero special-casing here.
  */
 

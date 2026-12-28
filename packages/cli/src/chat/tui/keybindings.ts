@@ -30,7 +30,7 @@ export const KEYBINDINGS: readonly KeyBindingGroup[] = [
       { keys: "⇥", action: "complete / apply slash item" },
       { keys: "↑ ↓", action: "history (or move in the slash menu)" },
       // W1-03 pop-to-edit (finding 34): the App's global handler claims alt+↑ while items are queued.
-      { keys: "⌥↑", action: "edit the newest queued item (pops it into the composer)" },
+      { keys: "⌥↑", action: "edit the newest queued item (pops it into the composer; ↑ in an empty box does the same)" },
       { keys: "⌃A · ⌃E · Home · End", action: "line start · line end (⌃Home · ⌃End: whole draft)" },
       { keys: "⌃← ⌃→ · ⌥← ⌥→", action: "move by word" },
       { keys: "⌃W · ⌥⌫", action: "delete word before cursor" },
@@ -39,7 +39,8 @@ export const KEYBINDINGS: readonly KeyBindingGroup[] = [
       // W4-06 — Emacs kill ring + composer undo/redo (real handled composer keys).
       { keys: "⌃Y", action: "yank the last ⌃K/⌃U/⌃W cut (survives submit)" },
       { keys: "⌃⇧Z · ⌃_", action: "undo · redo the draft (up to 200 steps)" },
-      { keys: "⌃R", action: "reverse history search", rebind: "history-search" },
+      { keys: "⌃R", action: "search your earlier messages", rebind: "history-search" },
+      { keys: "⌃L", action: "draw the screen again · open the paste under the cursor" },
       { keys: "⌃V", action: "paste clipboard (text · image attaches as @file)", rebind: "clipboard-paste" },
       { keys: "⌃G", action: "edit draft in $EDITOR", rebind: "editor" }
     ]
@@ -51,10 +52,12 @@ export const KEYBINDINGS: readonly KeyBindingGroup[] = [
       { keys: "⌃C", action: "interrupt the turn · clear the draft · exit when idle (press twice)" },
       { keys: "⌃P", action: "command palette", rebind: "palette" },
       // App's global handler opens it before any keymap lookup (and /keymap reserves the chord).
+      { keys: "⌃O", action: "all steps, also while Omega works (your helpers when the message has a team)" },
+      { keys: "⌃F", action: "find words in the chat (↑ ↓ the next one)" },
       { keys: "⌃T", action: "transcript pager — full tool output · /copy · /raw" },
       { keys: "⌃X", action: "switch session (resume picker)", rebind: "sessions" },
-      // CALM-B — the App's global handler opens the Society Watch drill-in, but only while a society runs.
-      { keys: "⌃A", action: "watch the society — per-member activity (while a society runs)" },
+      // The App's global handler opens the team board, but only on an empty line while helpers work.
+      { keys: "⌃A", action: "see your helpers (on an empty line while they work; /team always)" },
       // W2-18 — the App's global handler steps reasoning effort down/up (routes through /effort).
       { keys: "⌃,", action: "reasoning effort — lower (⌥, also)", rebind: "effort-down" },
       { keys: "⌃.", action: "reasoning effort — deeper (⌥. also)", rebind: "effort-up" }
@@ -64,13 +67,23 @@ export const KEYBINDINGS: readonly KeyBindingGroup[] = [
     title: "overlays (model · session · approval · onboarding)",
     bindings: [
       { keys: "↑ ↓", action: "move" },
-      { keys: "1–9", action: "quick-pick in pickers; at an armed approval: 1 once · 2 session · 3 always (when offered)" },
+      { keys: "1–9", action: "quick-pick in pickers; when Omega asks: 1 takes the first line, 2 and 3 mark the yes that covers more and Enter chooses it" },
       { keys: "⏎", action: "choose" },
       { keys: "↑ ↓ ⇥", action: "approval: move (workspace edits open on once; commands/hidden diffs open on deny)" },
       { keys: "⏎", action: "approval: confirm highlighted option (`always` needs a second Enter)" },
       { keys: "v · ⌃O", action: "approval: view full hidden diff or command" },
       { keys: "esc", action: "back / cancel / approval deny (while submitting: stop waiting)" },
       { keys: "⌃C", action: "approval: deny and stop the turn" }
+    ]
+  },
+  {
+    title: "message box at the bottom (/message-box)",
+    bindings: [
+      { keys: "wheel · PgUp · PgDn", action: "scroll the chat (Esc, End, or ⏎ in an empty box, goes to the newest line)" },
+      { keys: "⇧↑ ⇧↓", action: "go to your message above, or to the next one (a click on the one at the top goes there too)" },
+      { keys: "drag", action: "mark and copy (two clicks take a word, three a line)" },
+      // The terminal then keeps the mouse to itself: Option in iTerm2, Shift in most others.
+      { keys: "⌥ drag · ⇧ drag", action: "mark the terminal's own way" }
     ]
   },
   {
@@ -118,4 +131,33 @@ export function renderKeybindings(keymap?: TuiKeymap): string {
     lines.push("");
   }
   return lines.join("\n").replace(/\n+$/, "");
+}
+
+/** A chord as it is said: `ctrl+o` is `Ctrl+O`. */
+function keyInWords(binding: KeyBindingSpec): string {
+  const input = binding.input === "enter" ? "Enter" : binding.input.toUpperCase();
+  return `${binding.ctrl ? "Ctrl+" : ""}${binding.meta ? "Alt+" : ""}${binding.shift ? "Shift+" : ""}${input}`;
+}
+
+/** `/keys`: what most people need, each key in words, on one screen of any size. `/keys all` has the rest. */
+export function keysInShort(keymap?: TuiKeymap): string {
+  const now = (action: TuiKeymapAction, usual: string): string => {
+    const active = keymap?.get(action);
+    return active === undefined ? usual : keyInWords(active);
+  };
+  const rows: readonly (readonly [string, string])[] = [
+    [now("submit", "Enter"), "send"],
+    [now("newline", "Ctrl+J"), "a new line in your message"],
+    ["Up, Down", "your earlier messages"],
+    ["Esc", "stop Omega, or go back"],
+    ["Shift+Tab", "change what Omega may do without asking"],
+    ["Ctrl+O", "every step of the work"],
+    ["Ctrl+F", "find words in the chat"],
+    [now("clipboard-paste", "Ctrl+V"), "paste text or a picture"],
+    [now("palette", "Ctrl+P"), "search the commands"],
+    ["Ctrl+C", "stop, or clear what you typed; twice leaves"],
+    ["/  @  !", "a command, a file, a shell command"],
+  ];
+  const width = Math.max(...rows.map(([keys]) => keys.length));
+  return [...rows.map(([keys, action]) => `${keys.padEnd(width)}   ${action}`), "", "/keys all shows every key."].join("\n");
 }

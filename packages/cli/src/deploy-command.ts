@@ -2,6 +2,7 @@
 // (--local-docker) or through a control plane (--control-plane, the omega-deploy/1 contract). Parsing,
 // help and printing live here; the bundle, the deployers and the wire contract in @omega/agent-server.
 
+import { noAnswerAfterStop } from "./after-stop.js";
 import { existsSync, lstatSync, mkdirSync, type Stats } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -1221,7 +1222,7 @@ export interface DeployCommandIo {
 }
 
 async function askAtTerminal(prompt: string): Promise<string> {
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const rl = noAnswerAfterStop(createInterface({ input: process.stdin, output: process.stdout }));
   try {
     return await rl.question(prompt);
   } finally {
@@ -3857,8 +3858,10 @@ import {
   osvBaseUrl,
   ReleaseCommandUnproven,
   withBundleAllowedSecretFiles,
+  withBundleCredentials,
   withBundleSecretFiles,
 } from "@omega/agent-server";
+import { ownKeys } from "./deploy-own-keys.js";
 import { deployOutputDestination, writeDeployOutput } from "./deploy-output-file.js";
 import { profileBundleCredentialPaths } from "./chat/profiles.js";
 import { deployProfileSelectionEnv } from "./deploy-profile-connection.js";
@@ -3871,6 +3874,7 @@ export function deployCommand(
 ): Promise<number> {
   // Archive exclusions are path metadata, not endpoint or authentication fallback. Resolve
   // them only when a project is checked or bundled (including build/dockerfile and watch).
+  const packed = <T>(operation: () => T) => withBundleCredentials(ownKeys(args, io), operation);
   return withBundleSecretFiles(
     () => {
       try {
@@ -3892,9 +3896,11 @@ export function deployCommand(
           allowed.push(tok.slice("--allow-secret-file=".length));
         }
       }
-      return allowed.length > 0
-        ? withBundleAllowedSecretFiles(allowed, () => runDeployCommand(args, io))
-        : runDeployCommand(args, io);
+      return packed(() =>
+        allowed.length > 0
+          ? withBundleAllowedSecretFiles(allowed, () => runDeployCommand(args, io))
+          : runDeployCommand(args, io),
+      );
     },
   );
 }
@@ -3962,6 +3968,7 @@ function platformFlags(): DeployFlag[] {
 // and env pull's usage error (exit 2).
 import { unquoteEnvValue } from "./env-file-quoting.js";
 import { DeployEnvPullUsageError } from "./deploy-env-pull.js";
+import { refuseMaskedValues } from "./deploy-masked-value.js";
 
 /** The --local-docker help rows about the deployment's front (appended here so the line numbers above are unchanged). */
 function localFrontHelp(): string[] {
@@ -4162,6 +4169,7 @@ async function withProjectEnv(
     ...(parsed.envFile === undefined ? {} : { envFile: parsed.envFile, envFileKeys }),
     ...(parsed.noProjectEnv === true ? { noProjectEnv: true } : {}),
   });
+  refuseMaskedValues({ ...found.settings, ...found.secrets });
   const recorded = await recordedSecretNames(root, name, undefined, undefined, true); // a plain redeploy: a removed live container's image proves it
   const kept = keptValues(
     secretScope(root, name, parsed.prefix),
@@ -4189,7 +4197,16 @@ async function withProjectEnv(
     parsed: { ...parsed, env: found.settings },
     secrets,
     leftOut,
-    notices: found.notices,
+    notices: [
+      ...found.notices,
+      ...settingsLeftInShell(
+        [
+          ...Object.keys({ ...found.settings, ...secrets }),
+          ...(parsed.resetSettings === true ? [] : settingsSetByHand(root, name)),
+        ],
+        io.env,
+      ),
+    ],
     kept: Object.keys(kept),
   };
 }
@@ -4202,7 +4219,8 @@ function showProjectEnv(
   for (const line of local.notices) io.printError(output.text(line));
   if (!local.parsed.json) announceKept(io, output, local.kept);
 }
-import { localSettingsValue, projectEnvironment } from "./deploy-project-env.js";
+import { localSettingsValue, projectEnvironment, settingsSetByHand } from "./deploy-project-env.js";
+import { settingsLeftInShell } from "./deploy-provider-settings.js";
 // Each local command's own --help page (deploy --local-docker, env set/unset, scale, rollback, teardown); imported last so the lines above keep their numbers.
 import { deployCommandHelp, localStatusHelpLines } from "./deploy-command-help.js";
 // A flag a local command does not read is refused with exit 2 (round 8, S15); imported last so the lines above keep their numbers.

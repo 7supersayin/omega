@@ -4,13 +4,18 @@ import path from "node:path";
 import {
   InMemoryDurableRunStore,
   InMemoryMemoryStore,
+  ModelProviderHttpError,
   type ModelProvider,
   type ModelRequest,
   type ModelStreamEvent,
 } from "@omega/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chatCommand } from "../chat-command.js";
-import { createLeftOutOutputLimitNote } from "./left-out-output-limit.js";
+import {
+  createChatOutputLimit,
+  createLeftOutOutputLimitNote,
+  fitOutputLimit,
+} from "./left-out-output-limit.js";
 import { createLiveTuiController } from "./tui/live-controller.js";
 import type { ChatTuiController, TuiEventHandlers, TuiMessage } from "./tui/types.js";
 
@@ -162,6 +167,41 @@ describe("an output limit on a service that takes none", () => {
     ).toBeUndefined();
   }, 60_000);
 
+  it("sends the limit in a line chat too, with every message", async () => {
+    const provider = service(true);
+    const result = await chat(["--max-output-tokens", "9000"], {
+      provider,
+      stdin: lines("one", "two"),
+    });
+    expect(result.code, result.stdout).toBe(0);
+    expect(provider.limits).toEqual([9000, 9000]);
+  }, 60_000);
+
+  it("answers every message of a line chat where the limit is more than the window leaves", async () => {
+    const provider = service(true);
+    const { generate, stream } = provider;
+    const seen: (number | undefined)[] = [];
+    const strict = (request: ModelRequest): void => {
+      if (request.agent.id === "omega-chat") seen.push(request.maxOutputTokens);
+      if ((request.maxOutputTokens ?? 0) >= 64_000)
+        throw new ModelProviderHttpError(
+          "This model's maximum context length is 64000 tokens.",
+          400,
+          undefined,
+        );
+    };
+    provider.generate = async (request) => (strict(request), generate(request));
+    provider.stream = (request) => (strict(request), stream!(request));
+    const result = await chat([], {
+      provider,
+      env: { OMEGA_MAX_OUTPUT_TOKENS: "64000" },
+      stdin: lines("one", "two"),
+    });
+    expect(result.code, result.stdout).toBe(0);
+    expect(result.stdout.match(/Hello there\./gu)?.length).toBeGreaterThanOrEqual(2);
+    expect(seen).toEqual([64_000, undefined, undefined]);
+  }, 60_000);
+
   it("shows it once in the full screen, as a message", async () => {
     vi.stubEnv("OMEGA_MAX_OUTPUT_TOKENS", "9000");
     const messages: TuiMessage[] = [];
@@ -202,4 +242,64 @@ describe("an output limit on a service that takes none", () => {
     ).toHaveLength(1);
     expect(stderr).not.toMatch(LINE);
   }, 60_000);
+});
+
+describe("the output limit of a chat", () => {
+  const inUse = (model: string, vendor = "anthropic", takesLimit = true) => ({
+    provider: service(takesLimit),
+    vendor,
+    model,
+  });
+  afterEach(() => createChatOutputLimit([], {}));
+
+  it("is what its own turns carry, and one line for each model that writes less says so", () => {
+    const { tokens, note } = createChatOutputLimit(["--max-output-tokens", "100000"], {});
+    expect([tokens(inUse("claude-opus-5-6")), note(inUse("claude-opus-5-6"))]).toEqual([
+      100_000,
+      undefined,
+    ]);
+    expect(tokens(inUse("claude-haiku-4-5"))).toBe(64_000);
+    expect(note(inUse("claude-haiku-4-5"))).toBe(
+      "claude-haiku-4-5 writes at most 64,000 tokens in one answer; Omega uses that.",
+    );
+    expect(note(inUse("claude-haiku-4-5"))).toBeUndefined();
+    expect(note(inUse("claude-opus-4-1"))).toContain("claude-opus-4-1 writes at most 32,000");
+  });
+
+  it("is none without a number, or with a service that takes none, and as it was set for a model Omega does not know", () => {
+    expect(createChatOutputLimit([], {}).tokens(inUse("claude-opus-5-6"))).toBeUndefined();
+    const { tokens, note } = createChatOutputLimit([], { OMEGA_MAX_OUTPUT_TOKENS: "400000" });
+    expect(tokens(inUse("claude-opus-5-6"))).toBe(128_000);
+    expect(tokens(inUse("anthropic/claude-opus-5.6", "openrouter"))).toBe(128_000);
+    expect(note(inUse("anthropic/claude-opus-5.6", "openrouter"))).toBe(
+      "anthropic/claude-opus-5.6 writes at most 128,000 tokens in one answer; Omega uses that.",
+    );
+    expect(tokens(inUse("gpt-6-luna", "openai", false))).toBeUndefined();
+    expect(tokens(inUse("made-up-model", "openrouter"))).toBe(400_000);
+    expect(note(inUse("made-up-model", "openrouter"))).toBeUndefined();
+  });
+});
+
+it("a refused setting is told once for each service, also when two of them have a model of the same name", async () => {
+  const said: string[] = [];
+  const ask = async (providerId: string): Promise<void> => {
+    const leaf = {
+      id: `${providerId}:one-name`,
+      supports: ["text"],
+      route: { providerId, modelId: "one-name" },
+      async generate(request: ModelRequest) {
+        if (request.maxOutputTokens !== undefined)
+          throw new ModelProviderHttpError("Unsupported parameter: 'max_tokens'", 400, undefined);
+        return { content: "Hello there." };
+      },
+    } as unknown as ModelProvider;
+    fitOutputLimit(leaf, ["--max-output-tokens", "500"], {}, (line) => said.push(line));
+    const messages = [{ role: "user", content: "hello" }];
+    await leaf.generate({ messages, tools: [], maxOutputTokens: 500 } as unknown as ModelRequest);
+  };
+  for (const service of ["first-service", "first-service", "second-service"]) await ask(service);
+  expect(said).toHaveLength(2);
+  expect(said[0]).toBe(
+    "--max-output-tokens 500 is not used: the model service of this chat takes no output limit.",
+  );
 });

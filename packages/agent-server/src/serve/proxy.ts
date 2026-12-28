@@ -10,6 +10,7 @@ import { PRESET_DECISION_HEADER, type ServePresetDecider } from "./preset-decisi
 import { request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from "node:http";
 import { serveAuthUsers } from "./auth-user.js";
 import { ASK_PRINCIPAL_HEADER, serveAskPrincipals } from "./ask-principal.js";
+import { runCallerHeader, serveRunCallers } from "./auth/run-caller.js";
 
 /** Original keys for requests whose authenticated user key the front scoped. Never forwarded. */
 export const originalIdempotencyKeys = new WeakMap<IncomingMessage, string>();
@@ -106,6 +107,7 @@ export function forwardRequest(req: IncomingMessage, res: ServerResponse, option
         // The front's verified user, only beside Studio's own token (auth-user.ts); a client's copy never passes.
         ...(options.authorization !== null && serveAuthUsers.has(req) ? { "x-omega-auth-user": serveAuthUsers.get(req)! } : {}),
         ...(options.authorization !== null && serveAskPrincipals.has(req) ? { [ASK_PRINCIPAL_HEADER]: serveAskPrincipals.get(req)! } : {}),
+        ...(options.authorization !== null ? runCallerHeader(serveRunCallers.get(req)) : {}),
         ...(threadStamp === undefined ? {} : { "x-omega-thread-stamp": threadStamp }),
         ...(projectScope === undefined ? {} : { "x-omega-project-scope": projectScope }),
         ...(threadScope === undefined ? {} : { "x-omega-thread-scope": threadScope }),
@@ -182,7 +184,7 @@ export function requestHeaders(headers: IncomingHttpHeaders): OutgoingHttpHeader
   for (const [name, value] of Object.entries(headers)) {
     // x-api-key is a LangGraph client's bearer (mounts/langgraph): it is admission material, never forwarded.
     if (name.toLowerCase() === "x-api-key") continue;
-    if (["x-omega-actor", "x-omega-thread-stamp", "x-omega-thread-scope", "x-omega-project-scope", "x-omega-command-runs", "x-omega-thread-create", "x-omega-preset-move", "x-omega-preset-target", "x-omega-preset-decision", "x-omega-checkpoint-read", "x-omega-expire-before", "x-omega-serve-scoped-key", "x-omega-dispatch-scope", "x-omega-auth-user", ASK_PRINCIPAL_HEADER, "x-omega-caller-may", "x-omega-cron-run", "x-omega-cron-cleanup", "x-omega-serve-auth", "x-omega-source-address", "x-omega-public-origin", STUDIO_TRUSTED_RUN_BODY_HEADER].includes(name.toLowerCase())) continue;
+    if (["x-omega-actor", "x-omega-run-caller", "x-omega-thread-stamp", "x-omega-thread-scope", "x-omega-project-scope", "x-omega-command-runs", "x-omega-thread-create", "x-omega-preset-move", "x-omega-preset-target", "x-omega-preset-decision", "x-omega-checkpoint-read", "x-omega-expire-before", "x-omega-serve-scoped-key", "x-omega-dispatch-scope", "x-omega-auth-user", ASK_PRINCIPAL_HEADER, "x-omega-caller-may", "x-omega-cron-run", "x-omega-cron-cleanup", "x-omega-serve-auth", "x-omega-source-address", "x-omega-public-origin", STUDIO_TRUSTED_RUN_BODY_HEADER].includes(name.toLowerCase())) continue;
     if (value === undefined || HOP_BY_HOP.has(name) || name === "host" || name === "origin" || name === "authorization" || name.startsWith("x-forwarded-")) continue;
     out[name] = value;
   }

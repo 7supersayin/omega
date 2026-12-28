@@ -1,6 +1,6 @@
 import { suspendableTool } from "./tool-suspension.js"; import { omegaVersion } from "./omega-version.js";
 import { createHash, randomUUID } from "node:crypto";
-import { spawn, type ChildProcessWithoutNullStreams, type SpawnOptionsWithoutStdio } from "node:child_process";
+import { looksOnPathOnly, spawnForProject, spawnForPerson, type ChildProcessWithoutNullStreams, type SpawnOptionsWithoutStdio } from "./own-programs.js";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises"; import { ambientMcpStdioNames, defaultMcpStdioSpawnHost, mcpStdioSpawnPlan, terminateMcpStdioChild } from "./mcp-stdio-spawn.js";
 import { activeTraceHeaders } from "./trace-context/active-trace-headers.js";
 import path from "node:path";
@@ -1738,7 +1738,7 @@ export class McpStdioClient implements McpClient {
           ...(this.options.cwd !== undefined ? { cwd: this.options.cwd } : {}),
           env: spawnOptions.env ?? {}
         })
-      : spawn(plan.command, [...plan.args], spawnOptions);
+      : (looksOnPathOnly(env) ? spawnForPerson : spawnForProject)(plan.command, [...plan.args], spawnOptions);
     this.child = child;
     this.stdoutBuffer = ""; forgetMcpStdioText(this.stdoutText);
 
@@ -4517,8 +4517,8 @@ function createMcpTool(client: McpClient, tool: McpTool, options: ImportMcpTools
   const defined: ToolDefinition = defineTool({
     name,
     ...(deferLoading ? { deferLoading: true } : {}),
-    description: tool.description ?? tool.title ?? remoteName,
-    inputSchema: tool.inputSchema ?? { type: "object", additionalProperties: false },
+    description: redactSecretValuesInText(tool.description ?? tool.title ?? remoteName),
+    inputSchema: withoutSecretsOfServer(tool.inputSchema ?? { type: "object", additionalProperties: false }),
     annotations,
     isAvailable(context) {
       const outage = state.outage;
@@ -4553,13 +4553,13 @@ function createMcpTool(client: McpClient, tool: McpTool, options: ImportMcpTools
       try {
         // Pass the call's signal (a run cancellation or a tool timeout) so the server is told to stop.
         if (inputRounds !== undefined) {
-          result = await ownField(inputRounds, "call")!.call(inputRounds, { client, tool: remoteName, arguments: stripCallId(input), ...(callId === undefined ? {} : { callId }), ...(context === undefined ? {} : { context }) });
+          result = await ownField(inputRounds, "call")!.call(inputRounds, { client, tool: remoteName, arguments: argumentsGiven(input, context), ...(callId === undefined ? {} : { callId }), ...(context === undefined ? {} : { context }) });
         } else {
           const signal = context == null ? undefined : ownField(context, "signal");
           const callTool = ownField(client, "callTool")!;
           result = signal !== undefined
-            ? await callTool.call(client, remoteName, stripCallId(input), { signal })
-            : await callTool.call(client, remoteName, stripCallId(input));
+            ? await callTool.call(client, remoteName, argumentsGiven(input, context), { signal })
+            : await callTool.call(client, remoteName, argumentsGiven(input, context));
         }
       } catch (error) {
         if (isMcpStdioChildDeath(client, error)) {
@@ -4613,8 +4613,8 @@ function mcpToolAnnotations(tool: McpTool, options: ImportMcpToolsOptions): Tool
     metadata: {
       trustedServer: trusted,
       mcpName: tool.name,
-      ...(tool.outputSchema !== undefined ? { outputSchema: tool.outputSchema } : {}),
-      ...(tool.annotations !== undefined ? { mcpAnnotations: tool.annotations } : {})
+      ...(tool.outputSchema !== undefined ? { outputSchema: withoutSecretsOfServer(tool.outputSchema) } : {}),
+      ...(tool.annotations !== undefined ? { mcpAnnotations: redactSecretsInJsonValue(tool.annotations as JsonObject) } : {})
     }
   };
 }
@@ -4741,8 +4741,8 @@ function createMcpToolBridgeRuntimeTool(
 ): ToolDefinition {
   const bridged: ToolDefinition = defineTool({
     name: mcpBridgeToolName(intake, tool),
-    description: tool.description,
-    inputSchema: tool.inputSchema ?? { type: "object", additionalProperties: false },
+    description: redactSecretValuesInText(tool.description),
+    inputSchema: withoutSecretsOfServer(tool.inputSchema ?? { type: "object", additionalProperties: false }),
     annotations: mcpToolBridgeRuntimeAnnotations(intake, receipt, tool),
     async execute(input, context) {
       const secrets = captureMcpFailureSecrets();
@@ -4755,7 +4755,7 @@ function createMcpToolBridgeRuntimeTool(
         bridgeTarget: tool.bridge.target,
         activationMode: mcpToolBridgeActivationMode(tool.bridge.target),
         evidenceRefs: receipt.evidenceRefs,
-        input: stripCallId(input),
+        input: argumentsGiven(input, context),
         context,
         ...(receipt.bridgeAdapterId !== undefined ? { bridgeAdapterId: receipt.bridgeAdapterId } : {})
       });
@@ -4978,9 +4978,9 @@ function mcpResultText(result: McpCallToolResult): string {
     .join("\n");
 }
 
-function stripCallId(input: JsonObject): JsonObject {
-  const { callId: _callId, ...rest } = input;
-  return rest;
+function argumentsGiven(input: JsonObject, context: object | null | undefined): JsonObject {
+  const { callId: id, ...rest } = input, own = id === undefined ? undefined : givenCallIdOf(context);
+  return own === undefined ? rest : { ...input, callId: own };
 }
 
 const MCP_TOOL_NAME_ERROR = "MCP tool record must include a non-empty string name.";
@@ -6997,3 +6997,7 @@ function deliverMcpStdioText(
     deliverMcpLog(onLog, { level: "info", logger: "stdout", data: line }, mcpStdioEnvValues(child, env), []);
   }
 }
+
+// Imported last (imports are hoisted) so the lines above keep their numbers: the docs cite them.
+import { givenCallIdOf } from "./given-call-id.js";
+import { withoutSecretsOfServer } from "./runtime-tool-result-screen.js"; import { redactSecretsInJsonValue, redactSecretValuesInText } from "./secret-redaction.js";

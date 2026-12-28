@@ -912,6 +912,9 @@ export function eraseOwnedMemories(store: MemoryStore, identity: MemoryScopeIden
 // @public
 export function evaluatePlaybookLifecycle(metrics: PlaybookUtilityMetrics, policy?: PlaybookLifecyclePolicy): PlaybookLifecycleStatus;
 
+// @internal
+export function everyPlaybookMadeOf(stored: readonly MemoryRecord[], going: readonly MemoryRecord[]): readonly MemoryRecord[];
+
 // @public
 export interface ExportCompiledPagesResult {
     // (undocumented)
@@ -1188,6 +1191,9 @@ interface GroundTruthVerifier {
     readonly version?: string;
 }
 
+// @internal
+export function hasItsTasks(playbook: MemoryRecord, stored: readonly MemoryRecord[]): boolean;
+
 // @public
 export function importGBrainMarkdownDirectory(store: MemoryStore, tenant: LivingTenantBinding, inputDir: string, options?: {
     readonly now?: () => string;
@@ -1212,6 +1218,12 @@ export interface ImportGBrainResult {
     // (undocumented)
     readonly resolverRules: readonly ParsedResolverRule[];
 }
+
+// @internal
+export function isNamelessPlaybook(record: MemoryRecord): boolean;
+
+// @internal (undocumented)
+export function isPlaybook(record: MemoryRecord): boolean;
 
 // @public
 type JsonObject = {
@@ -2537,6 +2549,12 @@ export interface PlaybookLifecycleSweepResult {
     // (undocumented)
     readonly protocol: typeof OMEGA_LIVING_OUTCOME_FEEDBACK_PROTOCOL;
 }
+
+// @internal
+export function playbooksMadeOf(stored: readonly MemoryRecord[], going: readonly MemoryRecord[]): readonly MemoryRecord[];
+
+// @internal
+export function playbooksOfUsers(stored: readonly MemoryRecord[], going: readonly MemoryRecord[]): readonly MemoryRecord[];
 
 // @public
 export interface PlaybookUtilityMetrics {

@@ -1,7 +1,26 @@
 import type { ModelProvider } from "@omega/core";
+import { andThen, goOnCommand } from "./go-on-command.js";
 import type { ModelCallRecord } from "./model-call-account.js";
-import { createModelCallMeter, type ModelCallContext, type ModelCallPricing } from "./model-call-meter.js";
-import { priceChatTurn, type TurnUsageTokens } from "./turn-cost.js";
+import {
+  createModelCallMeter,
+  type ModelCallContext,
+  type ModelCallPricing,
+} from "./model-call-meter.js";
+import { wordToCopy } from "../copy-line.js";
+import { ownField } from "../own-fields.js";
+import { askWhereItRuns, isFreeCall, isServerOfProject, openQuestion } from "./free-call.js";
+import {
+  CHAT_GATEWAY_NO_COST_REASON,
+  CHAT_LOCAL_REASON,
+  CHAT_NO_LIST_PRICE_REASON,
+  CHAT_PLAN_BILLED_REASON,
+  CHAT_PRICE_OF_ZERO_REASON,
+  type ChatTurnCost,
+  nameModelCommand,
+  priceChatTurn,
+  type TurnUsageTokens,
+} from "./turn-cost.js";
+import { type MayMissVoice, withVoiceNote } from "./voice-words.js";
 
 /** Dedicated non-zero exit code when `--max-budget-usd` stops a chat session (matches society run budget exit). */
 export const CHAT_HARD_BUDGET_EXIT_CODE = 3;
@@ -20,14 +39,57 @@ export class ChatHardBudgetExceededError extends Error {
   readonly retry = "no-retry" as const;
 
   constructor(budgetUsd: number, spentUsd: number, message?: string) {
-    super(
-      message ??
-        `Hard spend cap reached (${formatBudgetUsd(spentUsd)} of ${formatBudgetUsd(budgetUsd)} used via --max-budget-usd); stopped without further billable model calls.`,
-    );
+    super(message ?? limitReached(budgetUsd, spentUsd));
     this.name = "ChatHardBudgetExceededError";
     this.budgetUsd = budgetUsd;
     this.spentUsd = spentUsd;
   }
+}
+
+/** From here on the chat says that its limit comes near. */
+const NEAR_LIMIT = 0.8;
+
+/** Twice what was set or spent, in two digits. */
+const higherLimit = (budgetUsd: number, spentUsd: number): number =>
+  Number((2 * Math.max(budgetUsd, spentUsd)).toPrecision(2));
+
+/** `goOn` ends the message; it is handed a limit above what was set and what was spent, in two digits. */
+function limitReached(
+  budgetUsd: number,
+  spentUsd: number,
+  goOn?: (limitUsd: number) => string | undefined,
+): string {
+  const higher = higherLimit(budgetUsd, spentUsd);
+  const how =
+    goOn?.(higher) ?? `To go on, start again with a higher limit: --max-budget-usd ${higher}`;
+  return `Cost limit reached (${formatBudgetUsd(spentUsd)} of ${formatBudgetUsd(budgetUsd)} used), so no further call was sent. ${how}`.trimEnd();
+}
+
+/** How a saved chat goes on after its limit. A person's chat is the newest one; a script names its session and its next message. */
+export function goOnWithNewLimit(
+  limitUsd: number,
+  scriptSession?: string,
+  /** What the chat runs on, where it is not what its start had asked for. */
+  route?: { readonly backend: string; readonly model: string },
+): string {
+  const script = scriptSession === undefined ? {} : { session: scriptSession, message: true };
+  const { command, note } = goOnCommand({ limitUsd, ...script, ...(route === undefined ? {} : { route }) });
+  return `${SAVED}${andThen(note)} To go on with it, start again with a new limit, which counts from zero: ${command}`;
+}
+
+const SAVED = "This chat is saved.";
+
+/** How the chat of a person goes on at its limit: it stays open. */
+export function raiseWithBudget(limitUsd: number): string {
+  return `${GO_ON}raise the limit: /budget ${limitUsd}`;
+}
+
+const GO_ON = "To go on, ";
+
+/** Why the limit stopped a call, as the chat keeps it: without the way on, which is done once the chat is open again. */
+export function spendStopReason(error: unknown): string | undefined {
+  const message = findChatHardBudgetExceededError(error)?.message;
+  return message?.split(` ${SAVED} `)[0]?.split(` ${GO_ON}`)[0]?.replace(/\.$/u, "");
 }
 
 export function findChatHardBudgetExceededError(
@@ -53,7 +115,12 @@ export function findChatHardBudgetExceededError(
         typeof (cursor as { spentUsd?: unknown }).spentUsd === "number"
           ? (cursor as { spentUsd: number }).spentUsd
           : budget;
-      return new ChatHardBudgetExceededError(budget, spent);
+      const message = (cursor as { readonly message?: unknown }).message;
+      return new ChatHardBudgetExceededError(
+        budget,
+        spent,
+        typeof message === "string" && message.length > 0 ? message : undefined,
+      );
     }
     cursor =
       typeof cursor === "object" && Object.hasOwn(cursor, "cause")
@@ -99,40 +166,170 @@ export function parseMaxBudgetUsdFlag(args: readonly string[]): {
   return { present: true, budgetUsd: parsed };
 }
 
+const ONLY_WARNS = "--token-budget <n> warns at a number of tokens, but does not stop the chat.";
+
+/** The price of a call under a cost limit: a model that runs on this computer costs nothing. */
+function limitedCost(
+  pricing: ModelCallPricing,
+  usage: TurnUsageTokens | undefined,
+): ChatTurnCost | undefined {
+  const priced = priceChatTurn({ ...pricing, usage });
+  return priced?.usd === undefined && isFreeCall(pricing) ? { usd: 0 } : priced;
+}
+
+/** Why a limit cannot hold for a model, and what a person can do about it. */
+export interface LimitWithoutPrice {
+  readonly sentence: string;
+  /** The command that gives the model a price, where one would count. */
+  readonly priceCommand?: string | undefined;
+}
+
+const WHY_NO_PRICE: ReadonlyMap<string, (model: string) => string> = new Map([
+  [
+    CHAT_PLAN_BILLED_REASON,
+    (model: string) => `${model} is paid by your plan and not by the token, so a cost limit cannot hold.`,
+  ],
+  [
+    CHAT_LOCAL_REASON,
+    (model: string) => `Nobody bills ${model} by the token here, so a cost limit has nothing to count.`,
+  ],
+  [
+    CHAT_GATEWAY_NO_COST_REASON,
+    () => "The gateway tells the price of a call only after it, so a cost limit cannot hold.",
+  ],
+  [
+    CHAT_PRICE_OF_ZERO_REASON,
+    (model: string) => `The price you gave for ${model} is 0, so a cost limit would never be reached.`,
+  ],
+]);
+
+function limitWithoutPrice(pricing: ModelCallPricing, reason: string): LimitWithoutPrice {
+  const { route } = pricing;
+  const model = route?.modelId ?? pricing.model; // without the provider that was typed before it
+  const own = ownWay(pricing, reason);
+  const isProjectsZero = own !== "" && reason === CHAT_PRICE_OF_ZERO_REASON; // the person gave none
+  const sentence =
+    reason === NOT_SEEN_HERE
+      ? `Omega does not see that ${model} runs on this computer, so a cost limit cannot hold.`
+      : ((isProjectsZero ? undefined : WHY_NO_PRICE.get(reason)?.(model)) ??
+        `There is no price for ${model}, so a cost limit cannot hold.`);
+  const provider = route?.providerId ?? ownField(pricing, "endpoint");
+  if (reason !== CHAT_NO_LIST_PRICE_REASON && reason !== CHAT_PRICE_OF_ZERO_REASON) return { sentence };
+  if (own !== "") return { sentence }; // a price would not count there
+  return {
+    sentence,
+    priceCommand: `omega models edit ${wordToCopy(model, "MODEL")} --provider ${wordToCopy(provider ?? "PROVIDER", "PROVIDER")} --input-price <usd> --output-price <usd>`,
+  };
+}
+
+/** The ways on, for one line of text. `without` is how the limit is left out here. */
+const waysOn = ({ priceCommand }: LimitWithoutPrice, without: string): string =>
+  [
+    without,
+    ...(priceCommand === undefined
+      ? []
+      : [`Or give its price, in US dollars for 1 million tokens: ${priceCommand}`]),
+  ].join(" ");
+
 export function checkHardBudgetRoutePricing(input: {
   readonly budgetUsd: number;
   readonly providerId: string;
   readonly model: string;
   readonly route?: ModelProvider["route"];
+  readonly endpoint?: string | undefined;
 }):
   | { readonly ok: true }
-  | { readonly ok: false; readonly reason: string; readonly message: string } {
-  const probe = priceChatTurn({
-    providerId: input.providerId,
-    model: input.model,
-    ...(input.route !== undefined ? { route: input.route } : {}),
-    usage: { inputTokens: 1, outputTokens: 0 },
-  });
+  | {
+      readonly ok: false;
+      readonly reason: string;
+      readonly why: LimitWithoutPrice;
+      readonly message: string;
+    } {
+  const { providerId, model, route } = input;
+  const endpoint = ownField(input, "endpoint");
+  const pricing: ModelCallPricing = {
+    providerId,
+    model,
+    ...(route !== undefined ? { route } : {}),
+    ...(endpoint !== undefined ? { endpoint } : {}),
+  };
+  const probe = limitedCost(pricing, { inputTokens: 1, outputTokens: 0 });
   if (probe !== undefined && probe.usd !== undefined && Number.isFinite(probe.usd)) {
     return { ok: true };
   }
-  const reason = probe?.unpricedReason ?? "price unknown for this model";
+  const found = probe?.unpricedReason ?? CHAT_NO_LIST_PRICE_REASON;
+  const reason = found === CHAT_LOCAL_REASON ? NOT_SEEN_HERE : found;
+  const why = limitWithoutPrice(pricing, reason);
   return {
     ok: false,
     reason,
-    message:
-      `omega chat did not start: --max-budget-usd ${input.budgetUsd} cannot enforce a hard USD cap on ` +
-      `${input.model} (${reason}). Use a priced model route, or drop --max-budget-usd and use --token-budget.`,
+    why,
+    message: `omega chat did not start. ${why.sentence} ${ownWay(input, reason)}${waysOn(why, `Use another model, or start without --max-budget-usd: ${ONLY_WARNS}`)}`,
   };
 }
 
+/** How a person names the price of a model that has none, in dollars for a million tokens. Empty when a price would not help. */
+function namePrice(
+  input: {
+    readonly model: string;
+    readonly route?: ModelProvider["route"];
+    readonly endpoint?: string | undefined;
+  },
+  reason: string,
+): string {
+  const added = ownField(input, "endpoint");
+  if (input.route === undefined && added !== undefined && isServerOfProject(added))
+    return "The project brings this server, so no price for it counts. Add it under a name of your own: omega providers add --openai-compatible <address> --id <name>. ";
+  const vendor = input.route?.providerId ?? added;
+  if (vendor === undefined || (reason !== CHAT_NO_LIST_PRICE_REASON && reason !== NOT_SEEN_HERE))
+    return "";
+  const model = input.route?.modelId ?? input.model;
+  const add = `omega models ${nameModelCommand(model, vendor)} ${wordToCopy(model, "MODEL")} --provider ${wordToCopy(vendor, "PROVIDER")}`;
+  return reason === NOT_SEEN_HERE
+    ? `If it costs nothing, say so: ${add} --input-price 0 --output-price 0. `
+    : `If you know its price in dollars for a million tokens, name it: ${add} --input-price <n> --output-price <n>. `;
+}
+
+/** What {@link namePrice} says where the command of {@link LimitWithoutPrice} is not the way on: for a server of the project, and for one that may be free. */
+const ownWay = (input: Parameters<typeof namePrice>[0], reason: string): string => {
+  const added = ownField(input, "endpoint");
+  const isProjects = input.route === undefined && added !== undefined && isServerOfProject(added);
+  return isProjects || reason === NOT_SEEN_HERE ? namePrice(input, reason) : "";
+};
+
+/** The same for a chat that asks: the price, and how to name it, stand in the docs. */
+const notCounted = (model: string, limit: string, reason: string): string =>
+  reason === CHAT_PLAN_BILLED_REASON
+    ? `${model} is paid by your plan, not in dollars, so Omega cannot keep ${limit}.`
+    : `Omega does not know what ${model} costs, so it cannot keep ${limit}.`;
+
+/** Why a model on a local address is not free by itself: the server can pass it on to a paid one (local-model-file.ts). */
+const NOT_SEEN_HERE = "Omega does not see that it runs on this computer";
+
 export interface ChatHardBudgetController {
-  readonly budgetUsd: number;
+  /** The limit now; undefined without one, when it only counts. */
+  readonly budgetUsd: number | undefined;
+  /** Sets the limit for the whole chat, what is used included. Returns why not, and then nothing has changed. */
+  readonly setBudget: (budgetUsd: number) => string | undefined;
+  /** Said after a change of the model: that nothing can be sent on it under the limit, and the way out. */
+  readonly modelNote: () => string | undefined;
+  /** What to ask once the limit is used up. Undefined before that, and when a higher limit does not help. */
+  readonly usedUp: () => LimitUsedUp | undefined;
+  /** The limit, what is used, and the higher limit to offer; undefined without a limit. */
+  readonly money: () => MoneyNow | undefined;
+  /** One line once 80% of the limit is used, and one more once all of it is; undefined at every other time. */
+  readonly nearLimit: (sums?: MayMissVoice) => string | undefined;
+  /** Calls that are not in the total, because nobody knows their price: made while there was no limit, or spoken replies. */
+  readonly uncountedCalls: () => number;
   readonly spentUsd: () => number;
   readonly callCount: () => number;
   readonly isExceeded: () => boolean;
   readonly exceededError: () => ChatHardBudgetExceededError | undefined;
   readonly assertCanSpend: () => void;
+  /** Asks a local server whether the chat's model runs on this computer, when nobody knows it yet. */
+  readonly askWhereItRuns: () => Promise<void>;
+  /** The same before a call. Only under a limit is there something to wait for: the call is refused without a proof. */
+  readonly prepare: (pricing: ModelCallPricing) => Promise<void> | undefined;
   readonly recordUsage: (
     usage: TurnUsageTokens | undefined,
     routeOverride?: ModelProvider["route"],
@@ -141,30 +338,96 @@ export interface ChatHardBudgetController {
   readonly beforeCall: (pricing: ModelCallPricing) => void;
   /** Adds one finished call to the total. An answered call the cap cannot price stops further calls. */
   readonly recordCall: (call: ModelCallRecord | undefined, pricing: ModelCallPricing) => void;
+  /** Adds dollars that were spent outside the model calls, such as for a spoken reply. Undefined when nobody knows how many. */
+  readonly addSpend: (usd: number | undefined) => void;
   /** `inner` metered for this cap alone. A chat meters its calls once and hands them to `beforeCall` and `recordCall`. */
   readonly wrapProvider: (inner: ModelProvider) => ModelProvider;
 }
 
+export interface MoneyNow {
+  readonly limitUsd: number;
+  readonly spentUsd: number;
+  /** The limit to offer first. */
+  readonly higherUsd: number;
+}
+
+/** A used-up limit, for a chat that asks how to go on. */
+export interface LimitUsedUp {
+  readonly sentence: string;
+  readonly higherUsd: number;
+}
+
+const usedUpSentence = (limitUsd: number): string =>
+  `The limit of ${formatBudgetUsd(limitUsd)} for this chat is used up.`;
+
 export function createChatHardBudgetController(input: {
-  readonly budgetUsd: number;
+  readonly budgetUsd: number | undefined;
   readonly getContext: () => ModelCallContext;
   /** What the cap had already counted in the chat that `/cd` moved here. */
   readonly spentUsd?: number | undefined;
+  /** The calls without a known price that are not in it. */
+  readonly uncountedCalls?: number | undefined;
+  /** How this chat goes on under the higher limit it is handed ({@link goOnWithNewLimit}). Undefined when it is not saved. */
+  readonly goOn?: (limitUsd: number) => string | undefined;
+  /** Whether a person sits at the chat: they never typed a flag, and /model and /budget are theirs. */
+  readonly person?: boolean;
+  /** Whether the chat asks a person with choices, as the full screen does: then no sentence names a command. */
+  readonly asks?: boolean;
 }): ChatHardBudgetController {
+  let { budgetUsd } = input;
   let totalSpentUsd = input.spentUsd ?? 0;
   let calls = 0;
-  let stop: { readonly spentUsd: number; readonly message?: string } | undefined;
+  let uncounted = input.uncountedCalls ?? 0;
+  let said: "nothing" | "near" | "over" = "nothing";
+  let stop: { readonly message?: string } | undefined;
 
   const latch = (message?: string): void => {
-    stop ??= { spentUsd: totalSpentUsd, ...(message !== undefined ? { message } : {}) };
+    stop ??= message !== undefined ? { message } : {};
   };
   // A new error for every refusal: a run writes its own usage onto the error it fails with, and a stored error would
   // carry the first run's total into every later one.
+  /** Why a person's chat cannot be held to a limit on this model, and the way on; undefined for a model it can be. */
+  const unheld = (pricing: ModelCallPricing, limitUsd: number): string | undefined => {
+    const check = checkHardBudgetRoutePricing({ ...pricing, budgetUsd: limitUsd });
+    if (input.asks === true && !check.ok)
+      return notCounted(pricing.model, "the limit of this chat", check.reason);
+    return check.ok
+      ? undefined
+      : `${pricing.model} cannot be held to it (${check.reason}). ${namePrice(pricing, check.reason)}`;
+  };
+  const contextPricing = (): ModelCallPricing => {
+    const now = input.getContext();
+    const endpoint = ownField(now, "endpoint");
+    return {
+      providerId: now.providerId,
+      model: now.model,
+      ...(now.route ? { route: now.route } : {}),
+      ...(endpoint ? { endpoint } : {}),
+    };
+  };
+  /** At the limit a higher one alone does not help on such a model. */
+  const reached = (limitUsd: number): string => {
+    if (input.asks === true) return limitReached(limitUsd, totalSpentUsd, () => "");
+    const why = input.person === true ? unheld(contextPricing(), limitUsd) : undefined;
+    return why === undefined
+      ? limitReached(limitUsd, totalSpentUsd, input.goOn)
+      : limitReached(
+          limitUsd,
+          totalSpentUsd,
+          (higher) =>
+            `${GO_ON}choose another model with /model, then raise the limit: /budget ${higher}. ${why.trim()}`,
+        );
+  };
   const stopError = (): ChatHardBudgetExceededError | undefined => {
-    if (stop === undefined && totalSpentUsd >= input.budgetUsd) latch();
+    if (budgetUsd === undefined) return undefined;
+    if (stop === undefined && totalSpentUsd >= budgetUsd) latch();
     return stop === undefined
       ? undefined
-      : new ChatHardBudgetExceededError(input.budgetUsd, stop.spentUsd, stop.message);
+      : new ChatHardBudgetExceededError(
+          budgetUsd,
+          totalSpentUsd,
+          stop.message ?? reached(budgetUsd),
+        );
   };
 
   const assertCanSpend = (): void => {
@@ -174,21 +437,26 @@ export function createChatHardBudgetController(input: {
 
   /** Refuses, before any spend, a call on a route the cap cannot price (a `/model` switch or a delegate on an unpriced route). */
   const assertPriced = (pricing: ModelCallPricing): void => {
-    const check = checkHardBudgetRoutePricing({ budgetUsd: input.budgetUsd, ...pricing });
+    if (budgetUsd === undefined) return;
+    const check = checkHardBudgetRoutePricing({ budgetUsd, ...pricing });
     if (!check.ok) {
       throw new ChatHardBudgetExceededError(
-        input.budgetUsd,
+        budgetUsd,
         totalSpentUsd,
-        `Hard spend cap (--max-budget-usd) cannot price a call on ${pricing.model} (${check.reason}); ` +
-          "refused it without a billable model call. Use a priced model route, or drop --max-budget-usd and use --token-budget.",
+        input.asks === true
+          ? `Not sent. ${unheld(pricing, budgetUsd)}`
+          : input.person === true
+            ? `Not sent: this chat has a cost limit, and ${unheld(pricing, budgetUsd)}/model changes the model.`
+            : `${check.why.sentence} No call was sent. ${ownWay(pricing, check.reason)}${waysOn(check.why, `Use another model, or start again without --max-budget-usd: ${ONLY_WARNS}`)}`,
       );
     }
   };
 
-  const addSpend = (usd: number): void => {
-    if (!(usd > 0)) return;
+  const addSpend = (usd: number | undefined): void => {
+    if (usd === undefined) uncounted += 1;
+    if (usd === undefined || !(usd > 0)) return;
     totalSpentUsd += usd;
-    if (totalSpentUsd >= input.budgetUsd) latch();
+    if (budgetUsd !== undefined && totalSpentUsd >= budgetUsd) latch();
   };
 
   const beforeCall = (pricing: ModelCallPricing): void => {
@@ -197,19 +465,47 @@ export function createChatHardBudgetController(input: {
     calls += 1;
   };
 
+  /** Asks about a call whose price nobody knows. */
+  const askAbout = (pricing: ModelCallPricing, soon: boolean): Promise<void> | undefined =>
+    priceChatTurn({ ...pricing, usage: { inputTokens: 1, outputTokens: 0 } })?.usd === undefined
+      ? askWhereItRuns(pricing, { soon })
+      : undefined;
+  const prepare = (pricing: ModelCallPricing): Promise<void> | undefined => {
+    const answer = askAbout(pricing, budgetUsd !== undefined);
+    return budgetUsd === undefined ? undefined : answer;
+  };
+
+  /** Without a limit nothing waits for the answer about a model, so a quick call can be over before it. */
+  const countUnknown = async (pricing: ModelCallPricing): Promise<void> => {
+    await openQuestion(pricing);
+    if (!isFreeCall(pricing)) uncounted += 1;
+  };
+
   const recordCall = (call: ModelCallRecord | undefined, pricing: ModelCallPricing): void => {
+    if (budgetUsd === undefined) {
+      const usd = limitedCost(pricing, call?.usage)?.usd;
+      if (usd !== undefined && Number.isFinite(usd)) addSpend(usd);
+      else if (openQuestion(pricing) === undefined) uncounted += 1;
+      else void countUnknown(pricing);
+      return;
+    }
     if (call === undefined) {
+      if (isFreeCall(pricing)) return;
       latch(
-        `Hard spend cap (--max-budget-usd) cannot meter a call on ${pricing.model}: the provider reported no token usage; ` +
-          "stopped without further billable model calls.",
+        input.asks === true
+          ? `${pricing.model} did not say what its answer used, so Omega cannot keep the limit of this chat. To go on, start Omega again with another model.`
+          : input.person === true
+            ? `This chat has a cost limit, and ${pricing.model} did not say what its answer used, so no further call is sent. To go on, start Omega again with another model, or without the limit.`
+            : `Hard spend cap (--max-budget-usd) cannot meter a call on ${pricing.model}: the provider reported no token usage, so no further call was sent. ` +
+              `Start again with another model, or without --max-budget-usd: ${ONLY_WARNS}`,
       );
       return;
     }
-    const priced = priceChatTurn({ ...pricing, usage: call.usage });
+    const priced = limitedCost(pricing, call.usage);
     if (priced?.usd === undefined || !Number.isFinite(priced.usd)) {
       latch(
-        `Hard spend cap (--max-budget-usd) cannot price a call on ${pricing.model} (${priced?.unpricedReason ?? "price unknown for this model"}); ` +
-          "stopped without further billable model calls.",
+        `Hard spend cap (--max-budget-usd) cannot price a call on ${pricing.model} (${priced?.unpricedReason ?? "price unknown for this model"}), so no further call was sent. ` +
+          `Start again with a model with a known price, or without --max-budget-usd: ${ONLY_WARNS}`,
       );
       return;
     }
@@ -232,22 +528,101 @@ export function createChatHardBudgetController(input: {
     if (priced?.usd !== undefined && Number.isFinite(priced.usd)) addSpend(priced.usd);
   };
 
+  const setBudget = (limitUsd: number): string | undefined => {
+    const context = input.getContext();
+    const check = checkHardBudgetRoutePricing({ budgetUsd: limitUsd, ...context });
+    if (!check.ok && input.asks === true) return notCounted(context.model, "a limit", check.reason);
+    if (!check.ok)
+      return `Not set: ${context.model} cannot be held to a cost limit (${check.reason}). ${namePrice(context, check.reason)}/model changes the model.`;
+    if (stop?.message !== undefined) return `Not set: ${stop.message}`;
+    budgetUsd = limitUsd;
+    stop = undefined;
+    said = "nothing";
+    return undefined;
+  };
+
+  const nearLimit = (sums: MayMissVoice = {}): string | undefined => {
+    if (budgetUsd === undefined || stop?.message !== undefined) return undefined;
+    const now =
+      totalSpentUsd >= budgetUsd
+        ? "over"
+        : totalSpentUsd >= NEAR_LIMIT * budgetUsd
+          ? "near"
+          : "nothing";
+    if (now === said || now === "nothing") return undefined;
+    said = now;
+    const used = withVoiceNote(`${formatBudgetUsd(totalSpentUsd)} of ${formatBudgetUsd(budgetUsd)}`, sums);
+    const higher = higherLimit(budgetUsd, totalSpentUsd);
+    if (input.asks === true)
+      return now === "over"
+        ? usedUpSentence(budgetUsd)
+        : `${Math.round((100 * totalSpentUsd) / budgetUsd)}% of this chat's limit is used: ${used}.`;
+    return now === "over"
+      ? `The cost limit of this chat is used up: ${used}. Nothing more is sent until you raise it: /budget ${higher}`
+      : `${Math.round((100 * totalSpentUsd) / budgetUsd)}% of this chat's cost limit is used: ${used}. /budget ${higher} raises it.`;
+  };
+
   return {
-    budgetUsd: input.budgetUsd,
+    get budgetUsd() {
+      return budgetUsd;
+    },
+    setBudget,
+    money: () =>
+      budgetUsd === undefined
+        ? undefined
+        : {
+            limitUsd: budgetUsd,
+            spentUsd: totalSpentUsd,
+            higherUsd: higherLimit(budgetUsd, totalSpentUsd),
+          },
+    usedUp: () => {
+      const error = stopError();
+      if (error === undefined || budgetUsd === undefined || stop?.message !== undefined)
+        return undefined;
+      return unheld(contextPricing(), budgetUsd) === undefined
+        ? {
+            sentence: usedUpSentence(budgetUsd),
+            higherUsd: higherLimit(budgetUsd, totalSpentUsd),
+          }
+        : undefined;
+    },
+    modelNote: () => {
+      const why = budgetUsd === undefined ? undefined : unheld(contextPricing(), budgetUsd);
+      if (why !== undefined && input.asks === true) return `${why} Nothing is sent on it. Choose another model to go on.`;
+      return why === undefined
+        ? undefined
+        : `This chat has a cost limit, and ${why}Until then nothing is sent on it.`;
+    },
+    nearLimit,
+    uncountedCalls: () => uncounted,
     spentUsd: () => totalSpentUsd,
     callCount: () => calls,
-    isExceeded: () => stop !== undefined || totalSpentUsd >= input.budgetUsd,
+    isExceeded: () => stop !== undefined || (budgetUsd !== undefined && totalSpentUsd >= budgetUsd),
     exceededError: stopError,
     assertCanSpend,
+    askWhereItRuns: async () => await askAbout(contextPricing(), true),
+    prepare,
     recordUsage,
     beforeCall,
     recordCall,
-    wrapProvider: createModelCallMeter({ getContext: input.getContext, beforeCall, onCall: recordCall }).wrapProvider,
+    addSpend,
+    wrapProvider: createModelCallMeter({
+      getContext: input.getContext,
+      prepare,
+      beforeCall,
+      onCall: recordCall,
+    }).wrapProvider,
   };
 }
 
-/** What a cap has counted, for the next chat: at least the cap once it stopped this one. Undefined without a cap. */
-export function hardBudgetSpentUsd(budget: ChatHardBudgetController | undefined): number | undefined {
+/** What a cap has counted, for the next chat: at least the cap once it stopped this one. Undefined when nothing was counted. */
+export function hardBudgetSpentUsd(
+  budget: ChatHardBudgetController | undefined,
+): number | undefined {
   if (budget === undefined) return undefined;
-  return budget.isExceeded() ? Math.max(budget.spentUsd(), budget.budgetUsd) : budget.spentUsd();
+  if (budget.budgetUsd === undefined && budget.spentUsd() === 0 && budget.uncountedCalls() === 0)
+    return undefined;
+  return budget.isExceeded()
+    ? Math.max(budget.spentUsd(), budget.budgetUsd ?? 0)
+    : budget.spentUsd();
 }

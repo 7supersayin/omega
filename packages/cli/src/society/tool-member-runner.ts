@@ -10,6 +10,7 @@ import type {
   ToolDefinition,
   ToolResult,
   RuntimeToolCallBudget,
+  RuntimeToolResultHandlerOutput,
   SocietyExecutorAskContext,
 } from "@omega/core";
 import { createSocietyExecutorAskTools, runWithScopedTools, societyCannotAskNote, societyExecutorAskNote } from "@omega/core";
@@ -17,6 +18,7 @@ import type { ElasticMemberRunner, ElasticMemberRunnerInput } from "./elastic-tu
 import { MEMBER_SEARCH_QUERY_GUIDANCE } from "./society-turn.js"; import { countsAsReadOnlyTool, toolScopeHintsCount } from "../chat/approval-tool-source.js";
 import { createMemberToolIdentityTracker, type MemberToolIdentity, type MemberToolPlanContext, type MemberToolResultContext } from "./member-tool-identity.js";
 import { ownField } from "../own-fields.js";
+import { omegaWrote } from "../chat/request-lines.js";
 
 export interface ToolCapableMemberRuntime {
   /**
@@ -34,7 +36,7 @@ export interface ToolCapableMemberRuntime {
         calls: readonly ToolCall[],
         context: MemberToolPlanContext,
       ) => Promise<void> | void;
-      readonly onToolResult?: (result: ToolResult, context?: MemberToolResultContext) => Promise<readonly Message[] | void> | readonly Message[] | void;
+      readonly onToolResult?: (result: ToolResult, context?: MemberToolResultContext) => Promise<RuntimeToolResultHandlerOutput> | RuntimeToolResultHandlerOutput;
       readonly toolCallBudget?: RuntimeToolCallBudget;
       readonly strictToolAllowlist?: boolean;
       readonly suppressEmbodimentEpisodeWrites?: boolean;
@@ -44,7 +46,7 @@ export interface ToolCapableMemberRuntime {
         response: { readonly usage?: RunOutput["usage"] },
         context: { readonly providerId: string; readonly model: string; readonly route?: ModelProvider["route"] }
       ) => Promise<void> | void;
-    }
+    } & MemberStepHooks
   ): Promise<RunOutput>;
 }
 
@@ -193,11 +195,27 @@ function isRuntimeEvidenceArtifactTool(tool: ToolDefinition): boolean {
 /**
  * Society members may inspect read-only surfaces and may use a low-risk idempotent network reader whose only write is a
  * sandbox-confined evidence artifact; either claim counts only from a source whose hints a read-only set takes (lead ruling
- * 183, `approval-tool-source.ts`), never a forged, team-written, composite or no-provenance tool's. Mutation tools stay out.
+ * 183, `approval-tool-source.ts`), never a forged, team-written, composite or no-provenance tool's. Mutation tools stay out,
+ * and so does `tool_search`: it finds tools of the chat that no member can load. Of the two tools that read a web page a
+ * member gets one, as the chat does (tool-surface.ts): `fetch_url` is asked about as a command, page by page.
  */
 export function memberSafeTools(tools: readonly ToolDefinition[]): ToolDefinition[] {
-  return tools.filter((tool) => (isOwnReadOnly(ownField(tool, "annotations")) && countsAsReadOnlyTool(tool)) || (isRuntimeEvidenceArtifactTool(tool) && toolScopeHintsCount(tool)));
+  const safe = tools.filter((tool) => tool.name !== TOOL_SEARCH_TOOL_NAME).filter((tool) => (isOwnReadOnly(ownField(tool, "annotations")) && countsAsReadOnlyTool(tool)) || (isRuntimeEvidenceArtifactTool(tool) && toolScopeHintsCount(tool)));
+  return safe.some((tool) => tool.name === "web_fetch") ? safe.filter((tool) => tool.name !== "fetch_url") : safe;
 }
+
+/** The tools that every helper of a runner holds; one with a copy of the folder gets more (`memberCopies`). */
+const toolsOfHelpers = (options: Pick<CreateToolCapableSocietyMemberRunnerOptions, "tools" | "nesting">): ToolDefinition[] => [
+  ...memberSafeTools(options.tools),
+  ...memberNestingTools(options.nesting),
+];
+
+/** Whether no helper of a runner with these options holds a tool that changes something. A team it may start has the same helpers. */
+export const helpersOnlyRead = (options: Pick<CreateToolCapableSocietyMemberRunnerOptions, "tools" | "nesting" | "memberCopies">): boolean =>
+  options.memberCopies === undefined &&
+  toolsOfHelpers(options).every(
+    (tool) => countsAsReadOnlyTool(tool) || isRuntimeEvidenceArtifactTool(tool) || options.nesting?.tools.includes(tool) === true,
+  );
 
 /**
  * A member's system prompt is its OWN role framing layered ON TOP OF the base agent's full context,
@@ -209,7 +227,7 @@ export function memberSafeTools(tools: readonly ToolDefinition[]): ToolDefinitio
  */
 function composeMemberInstructions(baseInstructions: string, roleFraming: string): string {
   const base = baseInstructions.trim();
-  const role = `${roleFraming} ${MEMBER_INSPECTION_PLAN_GUIDANCE} ${MEMBER_SEARCH_QUERY_GUIDANCE}`;
+  const role = omegaWrote(`${roleFraming} ${MEMBER_INSPECTION_PLAN_GUIDANCE} ${MEMBER_SEARCH_QUERY_GUIDANCE}`);
   return base.length > 0
     ? `${base}\n\n--- Your role on this task ---\n${role}`
     : role;
@@ -237,6 +255,24 @@ function memberBaseAgent(baseAgent: AgentSpec): AgentSpec {
   };
 }
 
+/** What stands in front of the parts of a request to a member. */
+omegaWrote(
+  [
+    "--- Your role on this task ---",
+    "Overall request:",
+    "Shared brain context:",
+    "Assigned independent sub-task:",
+    "Assigned society subtask:",
+    "Subtask contract:",
+    "SUBTASK CONTRACT:",
+    "Dependency evidence:",
+    "Runtime memory recall:",
+    "Shared memory recall:",
+    "SHARED MEMORY RECALL:",
+    "Adopted capabilities:",
+  ].join("\n"),
+);
+
 const ELASTIC_MEMBER_ROLE =
   "You are one tool-capable member of an elastic society working in parallel. " +
   "Complete ONLY your assigned sub-task, using the available inspection and evidence-fetch tools when they help. " +
@@ -249,11 +285,12 @@ const SOCIETY_MEMBER_ROLE =
   "Do not edit user files, delete files, run mutating commands, or make irreversible changes. An evidence fetch may save only its runtime-owned sandbox artifact. " +
   "Return a concise, self-contained artifact with concrete evidence from any tools you used.";
 
-const MEMBER_TERMINAL_CANDIDATE_GUIDANCE =
+const MEMBER_TERMINAL_CANDIDATE_GUIDANCE = omegaWrote(
   "If this assigned subtask yields a concrete terminal candidate for the overall request, end with exactly one " +
   "single-line marker in this form: FINAL ANSWER: <candidate>. Emit that marker exactly once. If this subtask " +
   "yields only supporting evidence, analysis, artifact paths, or an unresolved result, do not emit any " +
-  "FINAL ANSWER: line.";
+  "FINAL ANSWER: line.",
+);
 
 export function buildToolCapableElasticMemberAgent(input: {
   readonly baseAgent: AgentSpec;
@@ -297,6 +334,10 @@ function contentToText(content: RunOutput["content"]): string {
     .join("");
 }
 
+const USE_MEMBER_TOOLS = omegaWrote(
+  "Use member-safe inspection and evidence-fetch tools when useful. Runtime-owned sandbox artifacts saved by an evidence fetch are allowed: cite their exact paths so the finalizer can inspect them. If deterministic computation needs an unavailable executor or any user/workspace mutation, return the validated artifact paths and schema, mark the candidate unresolved, and report the required next step instead of guessing or performing that mutation.",
+);
+
 function memberRuntimePrompt(input: ElasticMemberRunnerInput): string {
   const laneRole = input.laneRole ?? "primary";
   const statefulToolOwner = input.statefulToolOwner ?? true;
@@ -304,13 +345,13 @@ function memberRuntimePrompt(input: ElasticMemberRunnerInput): string {
     `Overall request:\n${input.question}`,
     input.priorKnowledge !== undefined ? `Shared brain context:\n${input.priorKnowledge}` : undefined,
     `Assigned independent sub-task:\n${input.unit.subtask}`,
-    input.ownsPart === true ? "You own this part of the request: do all of it yourself, completely, and return your result for it. Other members own the other parts." : laneRole === "primary"
-      ? "You are the primary end-to-end executor. Own acquisition through deterministic computation and return one evidence-linked candidate. For a finite collection, use a bounded batch-fetch tool when available instead of one model/tool round trip per item."
-      : "You are a bounded corroborator. Verify one distinct ambiguity or source; do not repeat the primary executor's full collection or stateful browser sequence.",
+    input.ownsPart === true ? omegaWrote("You own this part of the request: do all of it yourself, completely, and return your result for it. Other members own the other parts.") : laneRole === "primary"
+      ? omegaWrote("You are the primary end-to-end executor. Own acquisition through deterministic computation and return one evidence-linked candidate. For a finite collection, use a bounded batch-fetch tool when available instead of one model/tool round trip per item.")
+      : omegaWrote("You are a bounded corroborator. Verify one distinct ambiguity or source; do not repeat the primary executor's full collection or stateful browser sequence."),
     statefulToolOwner
-      ? "You are the sole owner of shared stateful interactive tools for this society turn. Keep navigation and every dependent interaction in this lane and in causal order."
-      : "Shared stateful interactive tools are intentionally not mounted in this lane; use stateless evidence tools only.",
-    "Use member-safe inspection and evidence-fetch tools when useful. Runtime-owned sandbox artifacts saved by an evidence fetch are allowed: cite their exact paths so the finalizer can inspect them. If deterministic computation needs an unavailable executor or any user/workspace mutation, return the validated artifact paths and schema, mark the candidate unresolved, and report the required next step instead of guessing or performing that mutation.",
+      ? omegaWrote("You are the sole owner of shared stateful interactive tools for this society turn. Keep navigation and every dependent interaction in this lane and in causal order.")
+      : omegaWrote("Shared stateful interactive tools are intentionally not mounted in this lane; use stateless evidence tools only."),
+    USE_MEMBER_TOOLS,
     MEMBER_TERMINAL_CANDIDATE_GUIDANCE,
     ELASTIC_MEMBER_ASK_NOTE,
   ].filter((block): block is string => block !== undefined && block.trim().length > 0);
@@ -318,7 +359,7 @@ function memberRuntimePrompt(input: ElasticMemberRunnerInput): string {
 }
 
 /** An elastic team's members work their own units and have no ask: they are told so, in one line. */
-export const ELASTIC_MEMBER_ASK_NOTE = societyCannotAskNote("an elastic team's members work on their own sub-tasks and do not ask each other");
+export const ELASTIC_MEMBER_ASK_NOTE = omegaWrote(societyCannotAskNote("an elastic team's members work on their own sub-tasks and do not ask each other"));
 
 function subtaskContractPrompt(input: FixedSocietyMemberRunnerInput): string {
   const subtask = input.context.subtask;
@@ -347,7 +388,7 @@ function fixedSocietyMemberRuntimePrompt(input: FixedSocietyMemberRunnerInput): 
     input.context.adoptedCapabilities.trim().length > 0
       ? `Adopted capabilities:\n${input.context.adoptedCapabilities}`
       : undefined,
-    "Use member-safe inspection and evidence-fetch tools when useful. Runtime-owned sandbox artifacts saved by an evidence fetch are allowed: cite their exact paths so the finalizer can inspect them. If deterministic computation needs an unavailable executor or any user/workspace mutation, return the validated artifact paths and schema, mark the candidate unresolved, and report the required next step instead of guessing or performing that mutation.",
+    USE_MEMBER_TOOLS,
     MEMBER_TERMINAL_CANDIDATE_GUIDANCE,
   ].filter((block): block is string => block !== undefined && block.trim().length > 0);
   return blocks.join("\n\n");
@@ -369,10 +410,10 @@ export function createToolCapableElasticMemberRunner(
       statefulToolOwner,
     });
     const laneToolCallBudget = options.toolCallBudgetForLane?.(input) ?? options.toolCallBudget;
-    const identities = createMemberToolIdentityTracker();
+    const identities = createMemberToolIdentityTracker(), noProgress = createNoProgressWatch(HELPER_STEPS_WITHOUT_NEWS);
     const toolResults: ToolResult[] = [];
     const runInput: RunInput = {
-      input: memberRuntimePrompt(input),
+      input: withTeamNote(memberRuntimePrompt(input), options.nesting),
       sessionId: `${options.sessionId}:elastic:${input.unit.id}`,
       workspaceId: options.workspaceId,
       ...(options.userId !== undefined ? { userId: options.userId } : {}),
@@ -386,7 +427,8 @@ export function createToolCapableElasticMemberRunner(
       } satisfies JsonObject,
       ...(input.signal !== undefined ? { signal: input.signal } : {}),
     };
-    const run = await options.runtime.run(memberAgent, runInput, {
+    const watched = { ...(options.runId !== undefined ? { runId: options.runId } : {}), memberId: input.memberId ?? input.unit.id, task: input.unit.subtask };
+    const run = await asHelper(watched, () => options.runtime.run(memberAgent, runInput, {
       ...(input.signal !== undefined ? { signal: input.signal } : {}),
       ...(laneToolCallBudget !== undefined ? { toolCallBudget: laneToolCallBudget } : {}),
       // A nested member may execute only the read-only schemas explicitly mounted on its agent.
@@ -401,6 +443,7 @@ export function createToolCapableElasticMemberRunner(
         model: context.model,
         ...(context.route !== undefined ? { route: context.route } : {})
       }),
+      ...memberStepHooks(options.watch, watched),
       onToolPlan: async (calls, context) => {
         identities.plan(calls, context);
         for (const call of calls) {
@@ -417,8 +460,11 @@ export function createToolCapableElasticMemberRunner(
         toolResults.push(result);
         const identity = identities.result(result, context);
         await options.onToolResult?.({ unitId: input.unit.id, subtask: input.unit.subtask, result, ...(identity !== undefined ? { identity } : {}) });
+        // Scripts have no budget here: their helpers run as before.
+        const stop = laneToolCallBudget === undefined ? undefined : noProgressStop(noProgress, context?.call, result, undefined, context?.runId); return stop ?? noProgressQuestion(noProgress);
       },
-    });
+    }), input.signal);
+    tellResult(options.watch, watched, contentToText(run.content));
     return {
       text: contentToText(run.content),
       toolResults: run.toolResults.length > 0 ? run.toolResults : toolResults,
@@ -429,27 +475,27 @@ export function createToolCapableElasticMemberRunner(
 export function createToolCapableSocietyMemberRunner(
   options: CreateToolCapableSocietyMemberRunnerOptions
 ): FixedSocietyMemberRunner {
-  const scopedTools = [...memberSafeTools(options.tools), ...memberNestingTools(options.nesting)];
+  const scopedTools = toolsOfHelpers(options);
   const memberAgent = buildToolCapableSocietyMemberAgent({
     baseAgent: options.baseAgent,
     tools: scopedTools,
   });
 
   return async (input) => {
-    const identities = createMemberToolIdentityTracker();
+    const identities = createMemberToolIdentityTracker(), noProgress = createNoProgressWatch(HELPER_STEPS_WITHOUT_NEWS);
     const plannedAt = new WeakMap<ToolCall, number>();
     // ask_member: the society's ask, mounted on the runtime's registry for this member's run only. A member that
     // cannot ask is told why in one line, so no ask tool is ever offered that does nothing.
     const registry = options.runtime.tools, copy = registry !== undefined ? memberCopyScope(options.memberCopies, input.context) : undefined;
     const askTools = registry !== undefined ? createSocietyExecutorAskTools(input.context) : [];
-    const askNote = societyExecutorAskNote(input.context, askTools.length > 0, "this member's runtime has no tool registry to mount the ask_member tool on");
+    const askNote = omegaWrote(societyExecutorAskNote(input.context, askTools.length > 0, "this member's runtime has no tool registry to mount the ask_member tool on"));
     const agent: AgentSpec = {
       ...memberAgent,
-      instructions: `${memberAgent.instructions} ${askNote}${copy !== undefined ? ` ${copy.note}` : ""}`,
+      instructions: `${memberAgent.instructions} ${askNote}${copy !== undefined ? ` ${omegaWrote(copy.note)}` : ""}`,
       ...(askTools.length > 0 || copy !== undefined ? { tools: [...new Set([...(memberAgent.tools ?? []), ...askTools.map((tool) => tool.name), ...(copy?.tools ?? []).map((tool) => tool.name)])] } : {}),
     };
     const runInput: RunInput = {
-      input: fixedSocietyMemberRuntimePrompt(input),
+      input: withTeamNote(fixedSocietyMemberRuntimePrompt(input), options.nesting),
       sessionId: `${options.sessionId}:society:${input.societyId}:${input.subtaskId}:${input.assignee}`,
       workspaceId: options.workspaceId,
       ...(options.userId !== undefined ? { userId: options.userId } : {}),
@@ -464,7 +510,8 @@ export function createToolCapableSocietyMemberRunner(
       } satisfies JsonObject,
       ...(input.signal !== undefined ? { signal: input.signal } : {}),
     };
-    const run = await runWithScopedTools(registry ?? {}, copy !== undefined ? [...askTools, ...copy.tools] : askTools, () => options.runtime.run(agent, runInput, {
+    const watched = { teamId: input.societyId, memberId: input.assignee, partId: input.subtaskId, task: input.objective };
+    const run = await asHelper(watched, () => runWithScopedTools(registry ?? {}, copy !== undefined ? [...askTools, ...copy.tools] : askTools, () => options.runtime.run(agent, runInput, {
       ...(input.signal !== undefined ? { signal: input.signal } : {}),
       ...(options.toolCallBudget !== undefined ? { toolCallBudget: options.toolCallBudget } : {}),
       // A nested member may execute only the read-only schemas explicitly mounted on its agent.
@@ -479,6 +526,7 @@ export function createToolCapableSocietyMemberRunner(
         model: context.model,
         ...(context.route !== undefined ? { route: context.route } : {})
       }),
+      ...memberStepHooks(options.watch, watched),
       onToolPlan: async (calls, context) => {
         identities.plan(calls, context);
         const plannedAtMs = Date.now();
@@ -513,9 +561,11 @@ export function createToolCapableSocietyMemberRunner(
           ...(identity !== undefined ? { identity } : {}),
         });
         // A steer queued for this member reaches its next model call, after this turn's tool results.
-        return input.context.takeSteers?.((context?.turn ?? 0) + 2).map((content): Message => ({ role: "user", content }));
+        const steers = input.context.takeSteers?.((context?.turn ?? 0) + 2).map(saidToMember), stop = options.toolCallBudget === undefined ? undefined : noProgressStop(noProgress, context?.call, result, undefined, context?.runId), question = noProgressQuestion(noProgress);
+        return stop === undefined ? (question.length === 0 ? steers : [...(steers ?? []), ...question]) : { ...stop, messages: [...(steers ?? []), ...stop.messages] };
       },
-    }));
+    })), input.signal, () => options.onAsks?.(input.subtaskId));
+    tellResult(options.watch, watched, contentToText(run.content));
     return contentToText(run.content);
   };
 }
@@ -646,3 +696,28 @@ export interface SocietyMemberCopyTools {
   /** The folder the run's copies are made under (`--copies-dir`). Default `.omega/society-copies` in the workspace. */
   readonly copiesDirectory?: string;
 }
+
+/** A plan can hand a member a part such as "fan out to 1,000 agents": without a tool for it, it looks for one until it is stopped. */
+const NO_TEAM_OF_ITS_OWN = omegaWrote(
+  "You cannot start agents, and no search will find a tool for it. If your part asks for a team or for many agents, do that part yourself and return its result.",
+);
+const withTeamNote = (prompt: string, nesting: MemberNestingOptions | undefined): string =>
+  memberNestingTools(nesting).length > 0 ? prompt : `${prompt}\n\n${NO_TEAM_OF_ITS_OWN}`;
+
+// Imported last so the lines above keep their numbers.
+import { TOOL_SEARCH_TOOL_NAME } from "../chat/tool-surface.js";
+import { createNoProgressWatch, HELPER_STEPS_WITHOUT_NEWS, noProgressQuestion, noProgressStop } from "../chat/no-progress.js";
+import { saidToMember } from "../chat/steer-delivery.js";
+
+/** A watcher of the helpers' steps, merged into the runner options declared above (declared here so the lines above do not move). */
+export interface CreateToolCapableElasticMemberRunnerOptions {
+  readonly watch?: TeamWatch;
+  /** The run id of the team's events: the members of every elastic team have the same ids. */
+  readonly runId?: string;
+}
+export interface CreateToolCapableSocietyMemberRunnerOptions {
+  readonly watch?: TeamWatch;
+  /** Called with a member's part when that member asks its model. */
+  readonly onAsks?: (subtaskId: string) => void;
+}
+import { asHelper, memberStepHooks, tellResult, type MemberStepHooks, type TeamWatch } from "./member-watch.js";

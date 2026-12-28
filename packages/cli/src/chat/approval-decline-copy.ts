@@ -1,3 +1,4 @@
+import type { ToolApprovalDecision } from "@omega/core";
 import type { ChatConfirmDeclineCause } from "./types.js";
 
 /**
@@ -70,10 +71,13 @@ const SCRIPT_FILE_CHANGE =
   "In a script, start `omega chat` with `--dangerously-allow-all-tools`: every tool call then runs without a question, file writes and deletes too. Deny rules still hold.";
 const SCRIPT_TOO_LARGE =
   "In a script, pass the text in a file, or use `--dangerously-allow-all-tools`, which approves every tool call: this command is too large to be checked.";
+/** For a line that asks only because it changes what a program's name starts or which settings it loads. */
+export const SCRIPT_STARTED_NAME =
+  "To run it in a script, put the line in a file of the project and run that (`sh ./build.sh`), or, for a `PATH` line, write the program's path (`./bin/git status`): the line changes which file a program's name starts, or which settings a program loads.";
 /** For a call nobody could be asked about, when a saved answer covers it but the folder is not trusted. */
 export const SAVED_ANSWER_NEEDS_TRUST =
   "Saved answers need a trusted folder: run `omega permissions trust-directory trusted` in it once, at a terminal, then run this again.";
-const SCRIPT_LINES = [SCRIPT_POWERSHELL, SCRIPT_PROTECTED_PATH, SCRIPT_FILE_CHANGE, SCRIPT_TOO_LARGE, SAVED_ANSWER_NEEDS_TRUST];
+const SCRIPT_LINES = [SCRIPT_POWERSHELL, SCRIPT_PROTECTED_PATH, SCRIPT_FILE_CHANGE, SCRIPT_TOO_LARGE, SCRIPT_STARTED_NAME, SAVED_ANSWER_NEEDS_TRUST];
 
 /**
  * A refusal without its lines for a script, and those lines. The model reads them in the tool result, and a person at a
@@ -88,6 +92,16 @@ export function withoutScriptLines(refusal: string): { readonly refusal: string;
 /** The metadata a decision carries so the runtime can label the tool result (`refusedBy`). */
 export function approvalDeclineMetadata(cause: ChatConfirmDeclineCause | undefined): { readonly metadata?: { readonly declineCause: ChatConfirmDeclineCause } } {
   return cause === undefined ? {} : { metadata: { declineCause: cause } };
+}
+
+/**
+ * A no that came with words. They go with the refusal to whoever made the call, also to a helper that never sees the chat, and
+ * the mark tells core to call them an order (`refusalNote`).
+ */
+export function withWordsOfPerson(decision: ToolApprovalDecision, words: string | undefined): ToolApprovalDecision {
+  if (words === undefined || decision.approved) return decision;
+  const reason = decision.reason ?? `Declined: ${APPROVAL_CHOSE_DENY_MARK}.`;
+  return { ...decision, reason: `${reason} In place of a yes they wrote: ${JSON.stringify(words)}`, metadata: { ...decision.metadata, answeredInWords: true } };
 }
 
 /** A sandbox refusal the gate reports BEFORE any prompt, said as exactly that. */
@@ -118,3 +132,8 @@ export function withoutScriptDeniedNextStep(reason: string): string {
 
 /** On the card of a tool call that a trusted folder could remember: why it offers only "once", and the way to more. */
 export const ASKED_FOR_LACK_OF_TRUST = "this folder is not trusted, so Omega asks each time; /trust changes that";
+/** On the card of a command that would run without a question in a trusted folder. */
+export const ASKED_ONLY_FOR_LACK_OF_TRUST = "Omega asks only because this folder is not trusted. Type /trust afterwards to be asked less.";
+/** The gate gives a command this factor when nothing but the missing trust makes it ask. */
+export const whyWithoutTrust = (factor: string | undefined): string =>
+  factor === "reduced_directory" ? ASKED_ONLY_FOR_LACK_OF_TRUST : ASKED_FOR_LACK_OF_TRUST;

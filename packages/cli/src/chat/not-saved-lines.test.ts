@@ -59,18 +59,21 @@ describe("a turn that was not saved in the memory", () => {
     for (const io of [{}, { oneShot: true }]) {
       const { stdout, stderr } = turn({ workspace: error, session: error }, io);
       expect(stdout).not.toContain("not saved");
+      const why = /until the folder is trusted|trust the folder/u.test(error)
+        ? "the memory file is held until you trust the folder"
+        : "the memory file is held";
       expect(stderr).toBe(
-        "  not saved to project memory: the memory file is held\n  not saved to session memory: the memory file is held\n",
+        `  not saved to project memory: ${why}\n  not saved to session memory: ${why}\n`,
       );
     }
   });
 
-  it("a failed write stays on stdout, where 1.9.0 printed it", () => {
+  it("a script gets the line about a failed write on stderr", () => {
     const { stdout, stderr } = turn({ workspace: "ENOSPC", session: "ENOSPC" }, {});
-    expect(stdout).toContain(
+    expect(stdout).not.toContain("not saved");
+    expect(stderr).toBe(
       "  not saved to project memory: write failed\n  not saved to session memory: write failed\n",
     );
-    expect(stderr).toBe("");
   });
 
   it("a terminal shows both", () => {
@@ -94,7 +97,7 @@ describe("the reason why a turn was not saved", () => {
       const file = path.join(scratch, name, "chat-memory.json");
       const { stdout, stderr } = failed(foreignMemoryRefusal(file, { HOME: scratch }));
       expect(stdout).not.toContain("not saved");
-      expect(stderr).toBe("  not saved to project memory: the memory file is held\n");
+      expect(stderr).toMatch(/^  not saved to project memory: the memory file is held/u);
     },
   );
 
@@ -105,7 +108,7 @@ describe("the reason why a turn was not saved", () => {
     ["Timed out after 5000 ms waiting for the memory file lock", "the project is busy"],
     ["Timed out waiting for the memory dispatch lease", "the project is busy"],
   ])("%s: %s", (error, reason) => {
-    expect(failed(error).stdout).toContain(`  not saved to project memory: ${reason}\n`);
+    expect(failed(error).stderr).toBe(`  not saved to project memory: ${reason}\n`);
   });
 });
 

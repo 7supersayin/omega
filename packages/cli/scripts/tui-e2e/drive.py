@@ -574,9 +574,12 @@ def terminal_frames(raw: str, rows: int, columns: int) -> tuple[tuple[str, ...],
     frames: list[tuple[str, ...]] = []
     row = column = 0
     saved = (0, 0)
+    # After a character in the last column the cursor waits there: only the next character moves to a new row.
+    wrap_next = False
 
     def erase_line(mode: int) -> None:
-        start, end = (0, columns) if mode == 2 else ((0, column + 1) if mode == 1 else (column, columns))
+        after = columns if wrap_next else column
+        start, end = (0, columns) if mode == 2 else ((0, column + 1) if mode == 1 else (after, columns))
         screen[row][start:end] = [" "] * (end - start)
 
     def erase_screen(mode: int) -> None:
@@ -595,6 +598,15 @@ def terminal_frames(raw: str, rows: int, columns: int) -> tuple[tuple[str, ...],
 
     def snapshot() -> tuple[str, ...]:
         return tuple("".join(line).rstrip() for line in screen)
+
+    def next_row() -> None:
+        nonlocal row
+        if row < rows - 1:
+            row += 1
+            return
+        # At the bottom the whole screen moves up one row.
+        screen.pop(0)
+        screen.append(blank.copy())
 
     index = 0
     while index < len(raw):
@@ -627,6 +639,8 @@ def terminal_frames(raw: str, rows: int, columns: int) -> tuple[tuple[str, ...],
             values = [int(value) if value else 0 for value in numeric_params.split(";")]
             value = values[0] if values else 0
             count = value or 1
+            if command in "ABCDGHadefu`" or (private and value == 1049):
+                wrap_next = False
             if private and value == 1049 and command == "h":
                 normal = [line.copy() for line in screen]
                 screen = [blank.copy() for _ in range(rows)]
@@ -665,14 +679,23 @@ def terminal_frames(raw: str, rows: int, columns: int) -> tuple[tuple[str, ...],
             continue
         if char == "\r":
             column = 0
+            wrap_next = False
         elif char == "\n":
-            row = min(rows - 1, row + 1)
+            next_row()
+            wrap_next = False
         elif char == "\b":
             column = max(0, column - 1)
+            wrap_next = False
         elif char >= " ":
+            if wrap_next:
+                column = 0
+                next_row()
+                wrap_next = False
             screen[row][column] = char
             if column < columns - 1:
                 column += 1
+            else:
+                wrap_next = True
         index += 1
     if not frames:
         frames.append(tuple("".join(line).rstrip() for line in (last_alternate or screen)))
@@ -1391,7 +1414,7 @@ def journey_results(root: Path, output_dir: Path, skip_build: bool, node: str) -
             managed_narrow,
             20,
             40,
-            "type a task, or /help",
+            "What should we do?",
             "run reduced",
             ("esc decide later",),
             ("managed", "managed cancel confirmed"),
@@ -1401,7 +1424,7 @@ def journey_results(root: Path, output_dir: Path, skip_build: bool, node: str) -
             local_narrow,
             22,
             60,
-            "type a task, or /help",
+            "What should we do?",
             "nothing running right now",
             ("echo ·", "%"),
             ("/help commands", "Echo: local narrow prompt"),

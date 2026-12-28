@@ -37,6 +37,7 @@ import { renderCommandPalette } from "./command-palette.js";
 import { answerSetupWizard, manualChatInput } from "./control-input.test-helper.js";
 import { formatRecentEditDiffs } from "./diff-surface.js";
 import { recordDirectoryTrustDecision } from "./directory-trust.js";
+import { rememberLaunch } from "./go-on-command.js";
 import { createLiveTuiController } from "./tui/live-controller.js";
 import { resolveTuiSlash } from "./tui/slash.js";
 import type { ChatTuiController, TuiEventHandlers, TuiMessage } from "./tui/types.js";
@@ -224,6 +225,9 @@ interface LineModeOptions {
  */
 function normalize(text: string): string {
   return text
+    // /handoff names the OMEGA_ settings of the start, and those are this file's own (go-on-command.test.ts reads the sentence).
+    .replace(/\n *Keep OMEGA_[^\n]* set as now\./g, "")
+    .replace(/,"resumeNote":"Keep OMEGA_[^"]* set as now\."/g, "")
     .replace(/No such file or directory: [^"\s]*/g, "No such file or directory: <path>")
     .split(root).join("<root>")
     .replace(/<root>\/s\d+/g, "<session-dir>")
@@ -371,6 +375,7 @@ async function fullScreenView(line: string): Promise<{ text: string; action: str
     onModelOptions: noop,
     onExit: noop
   };
+  rememberLaunch([], {}); // `omega chat` keeps its options for the command that goes on; the line chats above had other ones.
   const controller = createLiveTuiController({
     io: { provider: new CountingProvider(), memory: new InMemoryMemoryStore(), sessionStore: new InMemoryDurableRunStore(), workspace },
     args: ["--model", "fixture", "--no-society-auto"],
@@ -693,13 +698,18 @@ describe("(a) line mode: without OMEGA_MAINTAINER a view names no maintainer com
     expectPinned(PINNED_WITH_MAINTAINER, `line ${state} ${line}`, listed.text);
   }, 60_000);
 
-  it("the post-turn footer a person reads after a turn names no maintainer command; with the variable it is TUI-B09's", async () => {
+  it("a person reads no footer after a turn; under /verbose it names no maintainer command, and with the variable it is TUI-B09's", async () => {
     const footerOf = (text: string): string | undefined => text.split("\n").map((entry) => entry.trim()).find((entry) => entry.startsWith("Next: /copy"));
+    const verbose: LineModeOptions = { isTty: true, prelude: [...prelude("after-turn"), "/verbose on"] };
     setMaintainer(undefined);
-    const unset = await lineModeView("hello again", "after-turn", { isTty: true });
+    const quiet = await lineModeView("hello again", "after-turn", { isTty: true });
+    expect(quiet.calls, "the turn ran").toBeGreaterThan(0);
+    expect(footerOf(quiet.text)).toBeUndefined();
+    const unset = await lineModeView("hello again", "after-turn", verbose);
     expect(footerOf(unset.text)).toBe("Next: /copy | /last | /now | /diff | /test [command] | /handoff | /actions");
     setMaintainer("1");
-    const listed = await lineModeView("hello again", "after-turn", { isTty: true });
+    expect(footerOf((await lineModeView("hello again", "after-turn", { isTty: true })).text)).toBeUndefined();
+    const listed = await lineModeView("hello again", "after-turn", verbose);
     expect(footerOf(listed.text)).toBe("Next: /copy | /last | /now | /diff | /test [command] | /release checklist | /handoff | /actions");
   }, 60_000);
 });

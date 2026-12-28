@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { chmod, mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { approvalFollowUpsOf } from "./approval-follow-up.js";
 import { createOmega, type OmegaApp, type OmegaAppOptions } from "./framework.js";
 import { withFileLock } from "./file-lock.js";
 import { ownField } from "./own-fields.js";
@@ -85,9 +86,10 @@ export function createSwarm(options: OmegaSwarmOptions): OmegaSwarm {
   });
   const historyFilter = handoffHistory === "last-turn"
     ? (messages: Message[]) => {
+      const followUps = approvalFollowUpsOf(messages);
       let index = messages.length - 1;
       while (index >= 0 && (
-        messages[index]?.role !== "user" || messages[index]?.metadata?.runtimeContinuation !== undefined
+        messages[index]?.role !== "user" || messages[index]?.metadata?.runtimeContinuation !== undefined || followUps.has(messages[index]!)
       )) index -= 1;
       return index < 0 ? [] : messages.slice(index);
     }
@@ -160,13 +162,13 @@ export class FileSwarmActiveAgentStore implements OmegaSwarmActiveAgentStore {
   }
 
   /**
-   * Atomically replaces a mode-0600 record in a mode-0700 directory; write failures reject. With
+   * Atomically replaces a mode-0600 record in a directory made with mode 0700; write failures reject. With
    * `expectedVersion`, throws SwarmActiveAgentConflictError if another writer moved the record.
    */
   async set(sessionId: string, agentId: AgentId, options?: SwarmActiveAgentSetOptions): Promise<void> {
     const expected = checkActiveAgentWrite(agentId, options);
-    await mkdir(this.directory, { recursive: true, mode: 0o700 });
-    await chmod(this.directory, 0o700);
+    const made = await mkdir(this.directory, { recursive: true, mode: 0o700 });
+    if (made !== undefined || isOwnFolder(this.directory)) await chmod(this.directory, 0o700);
     const file = this.path(sessionId);
     await withFileLock(`${file}.lock`, async () => {
       const actual = (await this.lockedVersion(file)) ?? 0;
@@ -241,3 +243,6 @@ function parseActiveAgentRecord(text: string): SwarmActiveAgentRecord | undefine
   const version = Object.hasOwn(record, "version") ? (record as { version: unknown }).version : 1;
   return typeof version === "number" && Number.isSafeInteger(version) && version > 0 ? { agentId: activeAgent, version } : undefined;
 }
+
+// Imports are hoisted; this one sits last so the lines above keep the numbers the docs cite.
+import { isOwnFolder } from "./own-folder.js";

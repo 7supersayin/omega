@@ -389,11 +389,14 @@ export async function memoryProxyCommand(
   const asJson = hasFlag(args, "--json");
   const checkOnly = hasFlag(args, "--check", "--once");
 
+  const { requirePermittedUpstream, underProxyRules } = await import("./memory-proxy-rules.js");
+  requirePermittedUpstream(process.env, upstreamBaseUrl);
   const proxy = createMemoryRouterProxy({
     store,
     upstreamBaseUrl,
     briefMaxTokens,
-    recallLimit
+    recallLimit,
+    fetchImpl: underProxyRules((input, init) => globalThis.fetch(input, init), process.env, upstreamBaseUrl)
   });
 
   const bound = await proxy.listen(port, host);

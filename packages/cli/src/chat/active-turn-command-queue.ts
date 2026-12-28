@@ -1,6 +1,6 @@
 import type { ChatSlashRegistry } from "../chat-slash-registry.js";
-import { resolveActiveTurnInputLine, type ChatActiveTurnInputDecision, type ChatActiveTurnInputDisposition } from "./active-turn-input.js";
-import { commandPaletteRecords, renderUnknownSlashCommand } from "./command-palette.js";
+import { beginsWithFile, resolveActiveTurnInputLine, type ChatActiveTurnInputDecision, type ChatActiveTurnInputDisposition } from "./active-turn-input.js";
+import { commandPaletteRecords, renderUnknownSlashCommand } from "./command-palette.js"; import { keysAsDots } from "./hidden-on-line.js";
 import type { ChatBufferedLineQueueController } from "./input-source.js";
 import { detectCorrection } from "./learning-workflow.js";
 import type { ChatSlashRuntimeContext } from "./slash-command-runtime.js";
@@ -16,6 +16,8 @@ export interface ChatActiveTurnCommandQueueInput<Ctx extends ChatSlashRuntimeCon
   readonly loopCommands?: ReadonlySet<string>;
   readonly onLoopCommand?: (line: string) => void | Promise<void>;
   readonly onImmediateCommand?: (line: string) => void | Promise<void>;
+  /** A person types the lines, so `/budget` does not wait for the end of the message. */
+  readonly budgetAtOnce?: boolean;
   readonly bufferedLineQueue?: ChatBufferedLineQueueController;
   readonly onQueueChanged?: (snapshot: ChatActiveTurnQueueSnapshot) => void;
 }
@@ -131,7 +133,7 @@ export function createChatActiveTurnCommandQueue<Ctx extends ChatSlashRuntimeCon
         const records = commandPaletteRecords(input.slashRegistry.palette(), { includeMaintainer: true });
         const decision = resolveActiveTurnInputLine(submittedLine, records, {
           stopCommands: input.stopCommands,
-          immediateInspectCommands: input.onImmediateCommand !== undefined
+          immediateInspectCommands: input.onImmediateCommand !== undefined, budgetAtOnce: input.budgetAtOnce === true
         });
         let queueChanged = false;
         if (decision.immediateCommand === true && input.onImmediateCommand !== undefined) {
@@ -605,7 +607,7 @@ function queueItemKind(
   if (decision.afterTurnCommand === true) {
     return "command-only-slash";
   }
-  if (!line.startsWith("/")) {
+  if (!line.startsWith("/") || beginsWithFile(line)) {
     return "next-turn-prompt";
   }
   if (decision.turnEffect === "model-turn") {
@@ -691,6 +693,6 @@ function commandFailureMessage(error: unknown): string {
 }
 
 function previewQueueInput(input: string, max = 80): string {
-  const value = input.replace(/\s+/g, (space) => (space.includes("\n") ? " " : space));
+  const value = keysAsDots(input).replace(/\s+/g, (space) => (space.includes("\n") ? " " : space));
   return value.length <= max ? value : `${value.slice(0, Math.max(0, max - 3))}...`;
 }

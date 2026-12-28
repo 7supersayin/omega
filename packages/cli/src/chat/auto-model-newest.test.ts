@@ -15,7 +15,7 @@ import { catalogRatesForVendor } from "../connect/models-dev.js";
 import { RedactedSecret } from "../connect/redacted-secret.js";
 import { type ConnectVendor, OmegaConnectStore } from "../connect/store.js";
 import { VENDOR_PROFILES } from "../connect/vendor-metadata.js";
-import { createAutoModelRefusals, newestOfLine } from "./auto-model-newest.js";
+import { createAutoModelRefusals, newestOfLine, readsTextOnly } from "./auto-model-newest.js";
 import {
   autoModelCanEscalate,
   buildLineModeAutoModelCandidates,
@@ -618,5 +618,57 @@ describe("the newest model that the provider refuses for this account", () => {
     ]);
     expect(refusedNow).toBe(1);
     expect(createAutoModelRefusals(env).all()).toEqual(new Set());
+  });
+});
+
+describe("a picture behind a gateway or a server of one's own", () => {
+  let home = "";
+  beforeEach(() => {
+    home = mkdtempSync(path.join(tmpdir(), "omega-reads-text-only-"));
+    const model = (id: string, input: string[]) => ({
+      [id]: { id, tool_call: true, modalities: { input, output: ["text"] }, limit: { context: 1, output: 1 } },
+    });
+    const api = {
+      openrouter: {
+        id: "openrouter",
+        models: {
+          ...model("deepseek/deepseek-chat", ["text"]),
+          ...model("maker/two-minds", ["text"]),
+          ...model("maker/sees", ["text", "image"]),
+        },
+      },
+      groq: { id: "groq", models: model("two-minds", ["text", "image"]) },
+    };
+    writeFileSync(path.join(home, "models-dev.json"), JSON.stringify({ fetchedAt: 0, api }));
+  });
+  afterEach(() => rmSync(home, { recursive: true, force: true }));
+  const isForNothing = (vendor: string, model: string) =>
+    readsTextOnly({ OMEGA_HOME: home }, vendor, model);
+
+  it.each(["deepseek-chat", "deepseek/deepseek-chat", "DeepSeek-Chat"])(
+    "does not go to %s: the list says that it reads text only",
+    async (model) => {
+      expect(await isForNothing("gateway", model)).toBe(true);
+    },
+  );
+
+  it.each(["sees", "two-minds", "my-own-model", "stand-in", ""])(
+    "goes to '%s', which is listed as one that sees, is told of in two ways, or is not listed",
+    async (model) => {
+      expect(await isForNothing("gateway", model)).toBe(false);
+    },
+  );
+
+  it("is left to what a provider supports that Omega knows, and goes when there is no list", async () => {
+    expect(await isForNothing("openrouter", "deepseek/deepseek-chat")).toBe(false);
+    rmSync(path.join(home, "models-dev.json"));
+    expect(await isForNothing("gateway", "deepseek-chat")).toBe(false);
+  });
+
+  it("asks the list once for each model, because the window stands still meanwhile", async () => {
+    expect(await isForNothing("gateway", "deepseek-chat")).toBe(true);
+    rmSync(path.join(home, "models-dev.json"));
+    expect(await isForNothing("gateway", "deepseek-chat")).toBe(true);
+    expect(await isForNothing("my-server", "DeepSeek-Chat")).toBe(true);
   });
 });

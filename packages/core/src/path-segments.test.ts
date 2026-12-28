@@ -47,6 +47,7 @@ import { createVertexAnthropicProvider } from "./vertex-anthropic-chat.js";
 import { createVertexGeminiProvider } from "./vertex-auth.js";
 import { createVertexEmbedder } from "./vertex-embedder.js";
 import { createVertexGeminiStreamingProvider } from "./vertex-gemini-stream.js";
+import { createVertexGeminiImageProvider } from "./vertex-gemini-image.js";
 import { createVertexImagenProvider } from "./vertex-imagen.js";
 import { createVertexTtsProvider } from "./vertex-tts.js";
 import { createVertexVeoProvider } from "./vertex-veo.js";
@@ -486,6 +487,11 @@ describe("Vertex AI project and location", () => {
       (p) => createVertexMultimodalEmbedder({ ...p, ...token } as never).embedTexts(["x"]),
     ],
     [
+      "Gemini images",
+      `${at}/publishers/google/models/m:generateContent`,
+      (p) => createVertexGeminiImageProvider({ ...p, ...token } as never).generateImages("x"),
+    ],
+    [
       "Imagen",
       `${at}/publishers/google/models/m:predict`,
       (p) => createVertexImagenProvider({ ...p, ...token } as never).generateImages("x"),
@@ -583,6 +589,16 @@ describe("Vertex AI project and location", () => {
           expect(sent).toEqual([]);
           expect(error).toBeInstanceOf(Error);
         }
+    },
+  );
+  it.each(calls)(
+    "%s: accepts only a Google Cloud location",
+    async (_name, _url, call) => {
+      for (const end of ["/", "?", "#", "\\", ":443/", "/\n"]) {
+        const { sent, error } = await sentBy(call, "my-project-1", `example.com${end}`);
+        expect(sent).toEqual([]);
+        expect(error).toBeInstanceOf(Error);
+      }
     },
   );
 });
@@ -957,6 +973,10 @@ describe("request paths in the source", () => {
       "${sessionId}#${encodeURIComponent(workflowId)}/${encodeURIComponent(scope)}",
     ],
     "workflow-node-cache.ts": ["encodeURIComponent(text)"],
+    "workflow-run-owner.ts": [
+      "${id}@${process.pid}/${start}/${encodeURIComponent(hostname())}",
+      "encodeURIComponent(hostname",
+    ],
     "workflow.ts": ['${stepJournal.journal.epochId ?? "runtime"}/workflow/${scope}'],
   };
   /**
@@ -987,6 +1007,9 @@ describe("request paths in the source", () => {
     ],
     "vertex-embedder.ts": [
       "https://${host}/${apiVersion}/${vertexPath(options.project, location)}/publishers/google/models/${model}:predict",
+    ],
+    "vertex-gemini-image.ts": [
+      'https://${host}/${apiVersion}/${vertexPath(project, location)}/publishers/google/models/${pathSegment(model, "model")}:generateContent',
     ],
     "vertex-gemini-stream.ts": [
       "https://${host}/${apiVersion}/${vertexPath(options.project, options.location)}/publishers/google/models/${options.model}",

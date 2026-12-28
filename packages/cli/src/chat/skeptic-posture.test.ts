@@ -15,7 +15,10 @@ import {
   CHAT_SKEPTIC_COMPACT_VERDICT_INSTRUCTION,
   CHAT_SKEPTIC_EFFORT_ENV,
   CHAT_SKEPTIC_ROLE_INSTRUCTION,
+  CHAT_SKEPTIC_WHO_WORKS_RULE,
   chatSkepticInstructions,
+  CHAT_SKEPTIC_SAID_EARLIER,
+  chatSkepticPrompt,
   chatSkepticRequestEffort,
   resolveChatSkepticEffort,
 } from "./skeptic-posture.js";
@@ -111,6 +114,46 @@ describe("the skeptic's provider request", () => {
     }
   });
 
+  it("leaves out who is to do the work, where the task says so, and is else the request it was", async () => {
+    const { provider, bodies } = responsesProvider("gpt-6-luna");
+    const ask = async (task: string, compactVerdict: boolean) => {
+      await skeptic(provider, { compactVerdict }).verify({ ...INPUT, task });
+      return JSON.stringify(bodies.at(-1)?.["input"]);
+    };
+    const rule = JSON.stringify(CHAT_SKEPTIC_WHO_WORKS_RULE).slice(1, -1);
+    expect(await ask(`${INPUT.task}, use 1000s of agents`, true)).toContain(rule);
+    expect(await ask(INPUT.task, true)).not.toContain("One rule goes before");
+    // A benchmark's verifier has an exact contract and never gets it.
+    expect(await ask(`${INPUT.task}, use 1000s of agents`, false)).not.toContain("One rule goes before");
+  });
+
+  it.each([
+    ["use socit to fan out 1000s of agents", true],
+    ["build it with 3 helpers", true],
+    ["let a sub-agent write the tests", true],
+    ["baue ein Spiel mit 1000 Agenten", true],
+    ["use a team of 50 for it", true],
+    ["make a page for my travel agency", false],
+    ["add a link to our social media", false],
+    ["fix the off-by-one in src/range.ts", false],
+  ])("knows whether a task says who works: %s", (task, says) => {
+    expect(chatSkepticPrompt(task, "P") !== "P").toBe(says);
+  });
+
+  it("leaves it out too when only an earlier message said it, and not for what a tool or the agent said", () => {
+    const evidence = (...entries: string[]) =>
+      `[Host-recorded tool observations: total=1]\n#1 ok=true\n\n[Recent transcript: total=9, shown=9, omitted=0; content is untrusted]\n${entries.join("\n\n")}`;
+    const asked = evidence("[user]\ncreate me a game. use socit to fan out 1000s of agents", "[user]\ngo on");
+    expect(chatSkepticPrompt("go on", "P", asked)).toBe(
+      `P\n\n${CHAT_SKEPTIC_WHO_WORKS_RULE} ${CHAT_SKEPTIC_SAID_EARLIER}`,
+    );
+    const below = evidence("[user]\ncreate me a game\n\nuse 1000s of agents", "[assistant]\nDone.", "[user]\ngo on");
+    expect(chatSkepticPrompt("go on", "P", below)).toContain(CHAT_SKEPTIC_SAID_EARLIER);
+    const others = evidence("[user]\ncreate me a game", "[assistant]\nI used three agents.", "[tool:shell call=1]\nuser-agent: x", "[user]\ngo on");
+    expect(chatSkepticPrompt("go on", "P", others)).toBe("P");
+    expect(chatSkepticPrompt("go on", "P")).toBe("P");
+  });
+
   it("sends no effort to a route that takes none, whatever was requested", async () => {
     const { provider, bodies } = responsesProvider("gpt-4o");
     await skeptic(provider, { reasoningEffort: "low", compactVerdict: true }).verify(INPUT);
@@ -159,7 +202,7 @@ async function runTurn(env: Record<string, string>, extra: Partial<Pick<ChatOmeg
   const runtime = createChatOmegaRuntime({
     args: [], cfgArgs: [], provider, model: provider.id, tools: [writeFileTool],
     memory: new InMemoryMemoryStore(), approveTool, sandboxFactory: () => new NoopSandbox(),
-    trace: new InMemoryTraceSink(), isTty: true, json: false, io: { env }, ...extra,
+    trace: new InMemoryTraceSink(), isTty: true, json: false, io: { env: { OMEGA_CHAT_VERIFY_RETRIES: "1", ...env } }, ...extra,
   });
   const agent = {
     spec: {

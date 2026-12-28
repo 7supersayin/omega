@@ -1,5 +1,6 @@
 import type { JsonObject, JsonValue, ToolDefinition, ToolExecutionContext } from "@omega/core";
 import { ownField } from "../own-fields.js";
+import { refusedByCompany } from "./tool-rules-in-force.js";
 
 /** Stable protocol for task providers exposed through the chat task surfaces. */
 export const CHAT_TASK_SOURCE_PROTOCOL = "omega-chat-task-source/v0" as const;
@@ -68,7 +69,13 @@ export function createToolTaskSource(options: {
     id: options.id,
     name: options.name,
     list: async (input) => {
-      const output = await options.tool.execute(options.buildInput(input), {
+      const asked = options.buildInput(input);
+      const refusal =
+        options.tool.name === undefined
+          ? undefined
+          : await refusedByCompany(options.tool.name, asked);
+      if (refusal !== undefined) throw new Error(refusal);
+      const output = await options.tool.execute(asked, {
         ...(input.signal !== undefined ? { signal: input.signal } : {}),
       } as ToolExecutionContext);
       return options.readItems(output as JsonValue);

@@ -9,7 +9,7 @@
 // answers to the Studio server with that server's own token in place of the one presented. The presented token
 // is checked against a digest, so this server works from `sha256:<hex>` alone.
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto"; import { maskKnownCredentialValues } from "@omega/core";
 import { isDispatchPath } from "./dispatch-credential.js";
 import { principalIdempotencyKey } from "./dispatch-principal-key.js";
 import { createServer, request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerOptions, type ServerResponse } from "node:http";
@@ -34,6 +34,7 @@ import { isA2aRestPath } from "./mounts/a2a-rest.js";
 import { receiptActor } from "./mounts/studio.js";
 import { admitServeAuthUser, serveAuthUsers } from "./auth-user.js";
 import { ASK_PRINCIPAL_HEADER, serveAskPrincipal, serveAskPrincipals } from "./ask-principal.js";
+import { admitRunCaller } from "./auth/run-caller.js";
 import { LANGGRAPH_ADMISSIONS, langgraphAdmission, langgraphCredential, langgraphDetail, langgraphSubject } from "./mounts/langgraph/mount.js";
 import { matchLangGraphRoute } from "./mounts/langgraph/translate.js";
 import { ensureLangGraphRequestId } from "./mounts/langgraph/request-id.js";
@@ -309,11 +310,11 @@ export async function startFrontServer(options: FrontServerOptions): Promise<Fro
     }
     void handle(req, res, options, tokenAccepted, platformAccepted, runtimeMetrics, mcpContinuation, threadCreates, overloadGate).catch((error: unknown) => { if (Object.hasOwn(options, "onUnhandledError")) { try { options.onUnhandledError?.(error); } catch { /* ignore */ } }
       // A LangGraph route's failure is the fixed {detail}: never a policy's or handler's exception text.
-      if (!res.headersSent && !res.destroyed) {
+      if (!res.headersSent && !res.destroyed) { const words = wordsForCaller(error);
         if (LANGGRAPH_RESPONSES.has(res)) sendJson(res, 500, langgraphDetail(500));
-        else sendError(res, 500, "server_error", error instanceof Error ? error.message : String(error));
+        else sendError(res, 500, "server_error", words);
       }
-      else res.destroy();
+      else { if (!res.destroyed) wordsForCaller(error); res.destroy(); }
     });
   });
   // headersTimeout and requestTimeout are the createServer options above (slow-body cut-off); never overridden here.
@@ -391,7 +392,7 @@ async function handle(
   const fail = (status: number, code: string, message: string, headers: Record<string, string> = {}, reason?: string) => langgraph
     ? sendJson(res, status, langgraphDetail(status, { code, ...(langgraphRoute === undefined ? {} : langgraphSubject(langgraphRoute.params)), ...(reason === undefined ? {} : { reason }) }), false, headers)
     : sendError(res, status, code, message, headers);
-  const sendAdmissionError = (status: number, code: string, message: string, headers: Record<string, string> = {}, details?: { readonly decision: string }) => {
+  const sendAdmissionError = (status: number, code: string, message: string, headers: Record<string, string> = {}, details?: Readonly<Record<string, string>>) => {
     if (langgraph) return fail(status, code, message, headers);
     if (mount.name !== "a2a" || !isA2aRestPath(pathname) || (status !== 401 && status !== 403 && status !== 405)) {
       return sendError(res, status, code, message, headers, details);
@@ -519,7 +520,7 @@ async function handle(
   if (access === "token" && principal === undefined) {
     req.resume();
     const refusal = serveRefusal401(credentialPresented(req.headers, langgraph), options.authenticate !== undefined);
-    sendAdmissionError(401, refusal.code, refusal.message, { ...cors, "www-authenticate": refusal.challenge });
+    sendAdmissionError(401, refusal.code, refusal.message, { ...cors, "www-authenticate": refusal.challenge }, refusal.details);
     return;
   }
   /** The decision a command's update or goto needs: updateThreadState on `threadId`; a refusal is one fixed 403 (no policy text). */
@@ -1032,7 +1033,10 @@ async function handle(
     if (!scopeIdempotencyKey()) return;
     // Built here, after authentication, authorization and key scoping, from the principal alone: a bridge run's verified user.
     if (access === "token" && mount.name === "studio") admitServeAuthUser(req, principal, options.authUserEmail === true);
-    if (access === "token" && principal !== undefined) serveAskPrincipals.set(req, serveAskPrincipal(principal, dispatch?.scope));
+    if (access === "token" && principal !== undefined) {
+      serveAskPrincipals.set(req, serveAskPrincipal(principal, dispatch?.scope));
+      admitRunCaller(req, res, principal);
+    }
     const status = dispatch?.consume(); // Last front-admission step, before invoking any mount or middleware.
     if (status) { dispatchError(status); return; }
     const admission = Object.hasOwn(options, "admission") ? options.admission : undefined;
@@ -1536,7 +1540,7 @@ function sendJson(res: ServerResponse, status: number, value: unknown, headOnly 
   res.end(headOnly ? undefined : body);
 }
 
-function sendError(res: ServerResponse, status: number, code: string, message: string, headers: Record<string, string> = {}, details?: { readonly decision: string }): void {
+function sendError(res: ServerResponse, status: number, code: string, message: string, headers: Record<string, string> = {}, details?: Readonly<Record<string, string>>): void {
   sendJson(res, status, { error: { code, message, ...(details === undefined ? {} : { details }) } }, false, headers);
 }
 
@@ -1674,4 +1678,16 @@ function restoreA2aPushWatchers(server: Server, options: FrontServerOptions, env
       };
     }
   });
+}
+
+/**
+ * What a caller reads when a request fails inside this server. Words that Omega wrote for callers stay. Any other text can hold a path
+ * or an address of this machine, so it goes to the log, under a reference that the caller gets.
+ */
+function wordsForCaller(error: unknown): string {
+  if (error instanceof StudioProtocolError) return error.message;
+  const reference = randomUUID().slice(0, 8);
+  const reason = maskKnownCredentialValues(error instanceof Error ? error.message : String(error));
+  process.stderr.write(`omega serve: a request failed (${reference}): ${reason.replace(/\p{Cc}+/gu, " ").slice(0, 500)}\n`);
+  return `The request failed on this server. Its log has the reason under ${reference}.`;
 }

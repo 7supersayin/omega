@@ -38,7 +38,7 @@ function mkTemp(prefix: string): string {
 
 afterEach(() => {
   for (const dir of tempDirs.splice(0)) {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -86,7 +86,7 @@ function runBuiltCliInPty(
     };
     const onData = (chunk: Buffer): void => {
       output += Buffer.from(chunk).toString("utf8");
-      if (!exitSent && (options.until !== undefined ? output.includes(options.until) : output.includes("type a task") || output.includes("/help"))) {
+      if (!exitSent && (options.until !== undefined ? output.includes(options.until) : output.includes("What should we do?") || output.includes("/help"))) {
         sendExit();
       }
     };
@@ -125,8 +125,8 @@ describe("cli-fast-dispatch upgrade safety and parity", () => {
       const env: NodeJS.ProcessEnv = { ...process.env, HOME: root, OMEGA_HOME: path.join(root, "home"), OMEGA_NO_UPDATE_CHECK: "1", OMEGA_ALLOW_INTRINSIC_MUTATION: "", NODE_OPTIONS: "" };
       delete env["OMEGA_PROFILE"];
       delete env["CI"]; // with it set, the chat does not ask
-      const { output } = await runBuiltCliInPty(["chat", "--no-onboarding"], { cwd: ws, env, until: "Trust check" });
-      expect(output).toContain("Trust check");
+      const { output } = await runBuiltCliInPty(["chat", "--no-onboarding"], { cwd: ws, env, until: "Do you trust the folder" });
+      expect(output).toContain("Do you trust the folder");
       expect(output).not.toContain("Upgraded local user data");
       expect(committed.map((file) => readFileSync(file, "utf8"))).toEqual(before);
       expect(readdirSync(path.join(ws, ".omega")).filter((name) => name.endsWith(".key"))).toEqual([]);
@@ -471,4 +471,35 @@ describe("cli-fast-dispatch upgrade safety and parity", () => {
       }
     }
   }, 15_000);
+
+  it.each([
+    [["--help"], false],
+    [["-h"], false],
+    [["help"], false],
+    [["whoami", "--help"], false],
+    [["whoami"], true],
+    [["whoami", "help", "x"], true],
+    [["whoami", "--help", "--json"], true],
+    [["whoami", "--", "--help"], true],
+    [["--", "--help"], true],
+  ])("looks at the home before %j: %s", async (args, looks) => {
+    const checkHomeBefore = vi.fn(async () => {
+      throw new Error("looked at"); // nothing after it runs
+    });
+    vi.resetModules();
+    vi.doMock("./chat/home-entries.js", () => ({ checkHomeBefore }));
+    const print = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    const exitCode = process.exitCode;
+    try {
+      const fresh = await import("./cli-fast-dispatch.js");
+      const run = fresh.tryRunFastCommand(args);
+      if (looks) await expect(run).rejects.toThrow("looked at");
+      else await run;
+      expect(checkHomeBefore).toHaveBeenCalledTimes(looks ? 1 : 0);
+    } finally {
+      process.exitCode = exitCode;
+      print.mockRestore();
+      vi.doUnmock("./chat/home-entries.js");
+    }
+  });
 });

@@ -1,3 +1,5 @@
+import { notThePerson } from "./who-speaks-in-lines.js";
+import { partGoals } from "./delegate-parts.js";
 import { createHash } from "node:crypto";
 import { modelStreamStallStatusOf, screenToolResultSecrets, type JsonObject, type JsonValue, type ModelStreamEvent, type RunOutput, type ToolCall, type ToolResult } from "@omega/core";
 import type { SentinelStatus } from "../chat-sentinel.js";
@@ -9,6 +11,7 @@ import type {
   ChatToolCallRecord,
   ChatToolResultRecord
 } from "./types.js";
+import { ALREADY_UNDONE } from "./undo-once.js"; import { changedSinceRead } from "./look-again-words.js";
 import {
   commandLineFromArgs,
   contentToText,
@@ -25,16 +28,22 @@ import {
   formatWorkflowTaskTreeExecutionRoutesSummary,
   workflowTaskTreeExecutionCapabilitiesFromJsonObjects,
 } from "./workflow-task-tree-execution-capabilities.js";
-import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js";
+import { APPROVAL_HIDES_PART, sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js"; import { hidesAPart } from "./card-part-hidden.js";
+import { freeSearchGaveNoAnswer, NO_SEARCH_ANSWER } from "./free-search-notice.js";
 import { forgeToolCardSummary } from "./forge-surface.js"; import { loadSkillTrustRefusal } from "./load-skill-trust-refusal.js"; import { toolAllowlistRefusal } from "./tool-allowlist-refusal.js";
-import { releasedWorktreeContinuation } from "./background-continue-presentation.js"; import { withoutScriptLines } from "./approval-decline-copy.js";
+import { withoutHeldSecrets } from "./tui/error-safety.js"; import { withoutSecretsInText } from "./shown-secrets.js";
+import { isOwnTool, screenCause, screenToolDetail, screenToolName, screenToolOutcome } from "./tui/plain-screen.js";
+import { salientToolDetail } from "./tui/tool-format.js"; import type { StreamLayout } from "./stream-layout.js";
+import { summarizeToolResult } from "./tui/tool-result-summary.js"; import { formatTuiToolNotRun, whyToolDidNotRun } from "./tui/turn-error-copy.js"; import { outsideFolderSentence } from "./own-folder-refusal.js"; import { TOO_MANY_WORDS } from "./line-of-shell.js";
+import { releasedWorktreeContinuation } from "./background-continue-presentation.js"; import { withoutScriptLines } from "./approval-decline-copy.js"; import { pathChangeOf } from "./kept-result.js"; import { type EditRow, editRow } from "./edit-row.js";
 
 export function handleStreamRender(
   event: ModelStreamEvent,
   io: ChatCommandIo,
   onText: (text: string) => void,
   rich = false,
-  liveStream = false
+  liveStream = false,
+  person = false, layout?: StreamLayout
 ): void {
   if (event.kind === "model.stream.delta" && event.content !== undefined) {
     const text = contentToText(event.content);
@@ -44,18 +53,32 @@ export function handleStreamRender(
       if (echo) {
         // QA #13: model-originated deltas are sanitized at the WRITE (not in `onText`, which feeds
         // the transcript accumulator) so raw escape sequences never reach the terminal in line mode.
-        const safe = sanitizeExternalTerminalText(text);
-        writeOut(io, rich ? safe.replace(/\n/g, "\n  ") : safe);
+        const safe = notThePerson(io, sanitizeExternalTerminalText(text));
+        if (layout !== undefined) layout.push(safe); else writeOut(io, rich ? safe.replace(/\n/g, "\n  ") : safe);
       }
     }
     return;
   }
   if (event.kind === "model.stream.tool_call" && event.toolCall) {
-    writeOut(io, renderToolCallCard(event.toolCall));
+    layout?.flush(); writeOut(io, notThePerson(io, renderToolCallCard(event.toolCall, person)));
   }
   // A stalled model stream sent once more (the stream-idle guard): show its status line.
   const stallStatus = modelStreamStallStatusOf(event);
-  if (stallStatus !== undefined) writeOut(io, `\n  ${sanitizeExternalTerminalText(stallStatus)}\n  `);
+  if (stallStatus !== undefined) layout?.flush(); if (stallStatus !== undefined) writeOut(io, `\n  ${notThePerson(io, sanitizeExternalTerminalText(stallStatus))}\n  `);
+}
+
+/** `text` with the secrets in it masked: what the model may not read, and then what the other outputs mask besides. */
+function withoutSecrets(text: string): string {
+  return withoutSecretsInText(String(screenToolResultSecrets(text).value));
+}
+
+/** A variable or a placeholder where an address has its password (`://$USER:$PASS@`): no secret, but core's screen takes it for one. */
+const VARIABLE_PASSWORD = /(:(?=[$<])(?<=:\/\/[^\s/@:"']*:)(?:\$(?:\{\w+\}|[A-Z_][A-Z0-9_]*|[A-Za-z_]+)|<[^<>\d\s]+>)@)/u;
+
+/** `text` for a row at the terminal, with the secrets in it masked as `--json` masks them. Before any cut: half a key is one too. */
+function withoutKeys(text: string, isCommand = false): string {
+  const screened = withoutHeldSecrets(text).split(VARIABLE_PASSWORD).map((part, at) => at % 2 === 1 ? part : String(screenToolResultSecrets(part).value)).join("");
+  return withoutSecretsInText(screened, isCommand);
 }
 
 const TOOL_CARD_MAX_WIDTH = 100;
@@ -64,9 +87,16 @@ const TOOL_CARD_ERROR_LINES = 4;
 
 export interface ToolResultRenderOptions {
   readonly verbose?: boolean;
+  /** A person reads this row at a terminal (`speaksToPerson`): it names what Omega's own tools do instead of their receipt. */
+  readonly person?: boolean;
+  /** The person has just said yes to this edit, with its lines before them. */
+  readonly wasAsked?: boolean | undefined;
 }
 
-function renderToolCallCard(call: ToolCall): string {
+function renderToolCallCard(call: ToolCall, person: boolean): string {
+  if (person && isOwnTool(call.name)) {
+    return renderBulletLine([screenToolName(call.name), screenToolDetail(call.name, detailWithoutKeys(call.arguments))].filter((part) => part !== undefined).join(" · "));
+  }
   const target = toolCallTarget(call);
   if (call.name === "file_read" || call.name === "file_list") {
     return renderBulletLine(`${call.name === "file_list" ? "list" : "read"} ${target}`.trim());
@@ -81,7 +111,7 @@ function renderToolCallCard(call: ToolCall): string {
   }
   if (isDelegateName(call.name)) {
     const task = stringArg(call.arguments, "task") ?? stringArg(call.arguments, "objective") ?? stringArg(call.arguments, "prompt");
-    return renderBoxHeader(call.name === "delegate_to_society" ? "society" : "delegate", "medium", task ?? "delegated task");
+    return renderBoxHeader(call.name === "delegate_to_society" ? "society" : "delegate", "medium", task ?? (partGoals(call.arguments).join("; ") || "delegated task"));
   }
   if (call.name === "file_write") {
     return renderBoxHeader("edit", "high", target);
@@ -93,7 +123,9 @@ function renderToolCallCard(call: ToolCall): string {
     return renderBoxHeader("edit", "high", target);
   }
   if (isShellCommandName(call.name)) {
-    return renderBoxHeader("run", "high", `$ ${commandTextFromArgs(call)}`);
+    const command = sanitizeExternalTerminalText(commandTextFromArgs(call));
+    const isPartHidden = hidesAPart(command, withoutKeys(command, true));
+    return `${renderBoxHeader("run", "high", `$ ${command}`, true)}${isPartHidden ? `  │ ${APPROVAL_HIDES_PART}\n` : ""}`;
   }
   if (call.name === "find_files") {
     const name = stringArg(call.arguments, "name");
@@ -106,6 +138,12 @@ function renderToolCallCard(call: ToolCall): string {
   return renderBulletLine(`${call.name}${target ? ` ${target}` : ""}`);
 }
 
+/** `salientToolDetail`, masked before it cuts the text. */
+function detailWithoutKeys(args: JsonObject): string {
+  const whole = salientToolDetail(args, Number.MAX_SAFE_INTEGER), safe = withoutKeys(whole);
+  return salientToolDetail(safe === whole ? args : safe);
+}
+
 export function renderToolResultCard(result: ToolResult, options: ToolResultRenderOptions = {}): string {
   if (!result.ok) {
     const scriptRefusal = orchestrationScriptGateRefusal(result.name, result.content);
@@ -115,15 +153,34 @@ export function renderToolResultCard(result: ToolResult, options: ToolResultRend
         ...wrapCardText("  │ ", scriptRefusal.message)
       ].join("\n") + "\n";
     }
+    // The sentence says why nobody was asked and what helps, so all of it stands there. For a person at the chat the card below has it.
+    const outside = options.person !== true && (result.error === TOO_MANY_WORDS || wordsOfNotRead(result.error ?? "") !== undefined || /^(?:file_(?:write|delete|move)|edit_file)$/u.test(result.name)) ? outsideFolderSentence(result.error ?? "") : undefined;
+    if (outside !== undefined) return [renderBoundedLine("\n  ↳ ", `${result.name} was not run`), ...wrapCardText("  │ ", outside)].join("\n") + "\n";
     // Directory trust withheld a project skill: a refusal with its code, cause and next step, not a failure.
     const trust = loadSkillTrustRefusal(result.name, result.error, "line"); if (trust !== undefined) return [renderBoundedLine("\n  ↳ ", `${result.name} did not load that skill [${trust.code}]`), renderBoundedLine("  │ ", trust.cause), renderBoundedLine("  │ ", `Next: ${trust.next}`)].join("\n") + "\n";
     const notInSession = toolAllowlistRefusal(result.name, result.error); if (notInSession !== undefined) return [renderBoundedLine("\n  ↳ ", `${result.name} was not run [${notInSession.code}]`), renderBoundedLine("  │ ", notInSession.cause), renderBoundedLine("  │ ", `Next: ${notInSession.next}`)].join("\n") + "\n";
-    return renderFailedToolResult(result.name, result.error ?? "denied by sandbox", options);
+    if (options.person !== true) return renderFailedToolResult(result.name, result.error ?? "denied by sandbox", options);
+    // The full screen's own card decides, so both chats say the same of a call that did not run and that the person can do.
+    const card = formatTuiToolNotRun(result.name, result.error ?? "", result.content), sentence = outsideFolderSentence(card ?? "");
+    if (card !== undefined && sentence !== undefined)
+      return [renderBoundedLine("\n  ↳ ", `Not run (${whyToolDidNotRun(card)})`), ...wrapCardText("  │ ", sentence)].join("\n") + "\n";
+    return renderFailedToolResult(screenToolName(result.name), screenCause(result.error ?? "denied by sandbox"), options);
+  }
+  if (options.person === true && isOwnTool(result.name)) {
+    const summary = summarizeToolResult(result.name, screenToolResultSecrets(result.content).value);
+    const outcome = screenToolOutcome(result.name, summary === undefined ? undefined : withoutKeys(summary));
+    return outcome === undefined ? "" : ` → ${outcome}\n`;
+  }
+  if (options.person === true && (isElasticMemberToolResultName(result.name) || isSocietyMemberToolResultName(result.name))) {
+    return renderBulletLine(screenToolName(result.name));
   }
   const content = isJsonObject(result.content) ? result.content : {};
   const continuationRefusal = releasedWorktreeContinuation(result.name, content);
   if (continuationRefusal !== undefined) return `${renderBoundedLine("\n  ↳ ", continuationRefusal)}\n`;
+  if (freeSearchGaveNoAnswer(result.name, content)) return `${renderBoundedLine("\n  ↳ ", `${options.person === true ? screenToolName(result.name) : result.name} · ${NO_SEARCH_ANSWER}`)}\n`;
   const forgeCard = forgeToolCardSummary(result.name, content); if (forgeCard !== undefined) return `${renderBoundedLine("\n  ↳ ", `${result.name} ${forgeCard}`)}\n`; // forge-surface.ts: "not adopted: <reason>", never "ok"
+  const edit = options.person === true ? editRow(result, options.wasAsked === true) : undefined;
+  if (edit !== undefined) return renderEditRow(edit);
   if (result.name === "file_write") {
     if (content.ok === false) return renderBoxedResult(`refused, nothing written: ${(stringField(content, "error") ?? "no reason given").replace(/^Not written: /u, "")}`); const bytes = numberField(content, "bytes");
     return renderBoxedResult(`applied${bytes !== undefined ? ` · ${bytes} bytes` : ""}`);
@@ -184,7 +241,7 @@ export function renderToolResultCard(result: ToolResult, options: ToolResultRend
   if (isDelegateName(result.name)) {
     const summary = stringField(content, "summary") ?? (content.ok === false ? stringField(content, "message") : undefined);
     const merged = stringField(content, "mergedArtifact");
-    const detail = summary ?? (merged !== undefined ? truncateText(oneLine(merged), 180) : "society completed");
+    const detail = summary ?? (merged !== undefined ? truncateText(oneLine(withoutKeys(merged)), 180) : "society completed");
     return renderBoxedResult(detail);
   }
   if (result.name === "continue_task_tree") {
@@ -257,12 +314,18 @@ export function renderToolResultCard(result: ToolResult, options: ToolResultRend
   if (isElasticMemberToolResultName(result.name)) {
     const tool = stringField(content, "tool") ?? result.name.slice("elastic:".length);
     const subtask = stringField(content, "subtask");
-    return renderBoxedResult(`elastic ${tool}${subtask !== undefined ? ` · ${truncateText(oneLine(subtask), 120)}` : ""}`);
+    return renderBoxedResult(`elastic ${tool}${subtask !== undefined ? ` · ${truncateText(oneLine(withoutKeys(subtask)), 120)}` : ""}`);
   }
   if (isSocietyMemberToolResultName(result.name)) {
     const tool = stringField(content, "tool") ?? result.name.slice("society:".length);
     const objective = stringField(content, "objective") ?? stringField(content, "subtaskId");
-    return renderBoxedResult(`society ${tool}${objective !== undefined ? ` · ${truncateText(oneLine(objective), 120)}` : ""}`);
+    return renderBoxedResult(`society ${tool}${objective !== undefined ? ` · ${truncateText(oneLine(withoutKeys(objective)), 120)}` : ""}`);
+  }
+  // A tool can end well and return that it did not work, such as web_fetch for an address that it refuses.
+  const failed = content.ok === false ? stringField(content, "error") : undefined;
+  if (failed !== undefined) {
+    const named = `${result.name} failed: `; // the line below says the name itself
+    return renderFailedToolResult(result.name, failed.startsWith(named) ? failed.slice(named.length) : failed, options);
   }
   return `${renderBoundedLine("\n  ↳ ", `${result.name} ok`)}\n`;
 }
@@ -281,7 +344,7 @@ export function toolResultForStdout(io: ChatCommandIo, result: ToolResult, json:
   for (const line of script) {
     if (told.has(line)) continue;
     told.add(line);
-    (io.stderr ?? process.stderr).write(`${line}\n`);
+    (io.stderr ?? process.stderr).write(`${withoutKeys(line)}\n`);
   }
   return { ...result, error: refusal };
 }
@@ -294,15 +357,16 @@ export interface ToolCallRecordOptions {
   readonly recordArguments?: boolean;
 }
 
-function boundStrings(value: JsonValue): JsonValue {
+function boundStrings(raw: JsonValue, isCommand: boolean): JsonValue {
+  const value = typeof raw === "string" ? withoutSecretsInText(raw, isCommand) : raw;
   if (typeof value === "string") {
     return value.length <= RECORDED_ARGUMENT_MAX_CHARS
       ? value
       : `${value.slice(0, RECORDED_ARGUMENT_MAX_CHARS)}… [${value.length - RECORDED_ARGUMENT_MAX_CHARS} more characters]`;
   }
-  if (Array.isArray(value)) return value.map(boundStrings);
+  if (Array.isArray(value)) return value.map((item) => boundStrings(item, isCommand));
   if (value !== null && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, boundStrings(item as JsonValue)]));
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, boundStrings(item as JsonValue, isCommand)]));
   }
   return value;
 }
@@ -315,7 +379,7 @@ export function toToolCallRecord(call: ToolCall, options: ToolCallRecordOptions 
     argumentKeys: Object.keys(call.arguments),
     argumentDigest,
     // The same masking the model-bound tool results get, so an audit sees what ran without the secrets in it.
-    ...(options.recordArguments === false ? {} : { arguments: boundStrings(screenToolResultSecrets(call.arguments).value) as JsonObject })
+    ...(options.recordArguments === false ? {} : { arguments: boundStrings(screenToolResultSecrets(call.arguments).value, isShellCommandName(call.name)) as JsonObject })
   };
 }
 
@@ -343,14 +407,14 @@ export function toolCallRecordsFromModelStreamEvent(
 function reportedFailure(result: ToolResult): string | undefined {
   if (!result.ok || !isJsonObject(result.content)) return undefined;
   const content = result.content;
-  return content["ok"] === false && typeof content["error"] === "string" ? content["error"] : undefined;
+  return content["ok"] === false && typeof content["error"] === "string" ? content["error"] : pathChangeOf(content);
 }
 
 /** Maximum length of an emitted tool error string (matches MCP error cap). */
 const RECORDED_TOOL_ERROR_MAX_CHARS = 512;
 
 function screenAndBoundToolError(text: string): string {
-  const screened = String(screenToolResultSecrets(text).value);
+  const screened = withoutSecrets(text);
   return screened.length > RECORDED_TOOL_ERROR_MAX_CHARS
     ? `${screened.slice(0, RECORDED_TOOL_ERROR_MAX_CHARS)}...`
     : screened;
@@ -364,7 +428,7 @@ export function toToolResultRecord(result: ToolResult): ChatToolResultRecord {
     error !== undefined && result.error !== undefined ? { ...result, error } : result,
     error
   );
-  const summary = String(screenToolResultSecrets(rawSummary).value);
+  const summary = withoutSecrets(rawSummary);
   return {
     id: result.id,
     name: result.name,
@@ -496,12 +560,12 @@ function toolResultSummary(result: ToolResult, screenedError?: string): string {
   if (isElasticMemberToolResultName(result.name)) {
     const tool = stringField(content, "tool") ?? result.name.slice("elastic:".length);
     const subtask = stringField(content, "subtask");
-    return `elastic ${tool}${subtask !== undefined ? ` · ${truncateText(oneLine(subtask), 120)}` : ""}`;
+    return `elastic ${tool}${subtask !== undefined ? ` · ${truncateText(oneLine(withoutKeys(subtask)), 120)}` : ""}`;
   }
   if (isSocietyMemberToolResultName(result.name)) {
     const tool = stringField(content, "tool") ?? result.name.slice("society:".length);
     const objective = stringField(content, "objective") ?? stringField(content, "subtaskId");
-    return `society ${tool}${objective !== undefined ? ` · ${truncateText(oneLine(objective), 120)}` : ""}`;
+    return `society ${tool}${objective !== undefined ? ` · ${truncateText(oneLine(withoutKeys(objective)), 120)}` : ""}`;
   }
   const statusSummary = statusToolSummary(result.name, content);
   if (statusSummary !== undefined) {
@@ -516,7 +580,7 @@ function toolResultSummary(result: ToolResult, screenedError?: string): string {
       // A structured refusal (a binary file) is NOT a zero-line read. Summarizing it as one made
       // the tool card claim a success the tool never reported.
       if (content.ok === false) {
-        return `refused · ${truncateText(oneLine(stringField(content, "error") ?? "unreadable"), 120)}`;
+        return `refused · ${truncateText(oneLine(withoutKeys(stringField(content, "error") ?? "unreadable")), 120)}`;
       }
       const lines = `read ${linesWord(readLineCount(content, stringField(content, "content") ?? ""))}`;
       const total = numberField(content, "totalLines");
@@ -526,7 +590,7 @@ function toolResultSummary(result: ToolResult, screenedError?: string): string {
     }
     case "file_move":
       return content.ok === false
-        ? `refused · ${truncateText(oneLine(stringField(content, "error") ?? "not moved"), 120)}`
+        ? `refused · ${truncateText(oneLine(withoutKeys(stringField(content, "error") ?? "not moved")), 120)}`
         : `${content.copied === true ? "copied" : "moved"} ${stringField(content, "from") ?? "?"} → ${stringField(content, "to") ?? "?"}`;
     case "file_list":
       return `${Array.isArray(content.entries) ? content.entries.length : 0} entries`;
@@ -745,8 +809,8 @@ function renderBulletLine(body: string): string {
   return renderBoundedLine("\n  ◦ ", body) + "\n";
 }
 
-function renderBoxHeader(kind: string, risk: string, title: string): string {
-  return renderBoundedLine(`\n  ┌─ ${kind} · ${risk} ── `, title.length > 0 ? title : "(no target)", " ─┐") + "\n";
+function renderBoxHeader(kind: string, risk: string, title: string, isCommand = false): string {
+  return renderBoundedLine(`\n  ┌─ ${kind} · ${risk} ── `, title.length > 0 ? title : "(no target)", " ─┐", isCommand) + "\n";
 }
 
 function renderBoxedResult(detail: string): string {
@@ -760,7 +824,20 @@ function renderBoxedResult(detail: string): string {
   ].join("\n") + "\n";
 }
 
+/** The lines keep the space in front of them. */
+function renderEditRow({ head, lines, more }: EditRow): string {
+  const budget = Math.max(1, TOOL_CARD_MAX_WIDTH - visiblePrefixLength("  │ "));
+  return [
+    renderBoundedLine("\n  │ ↳ ", head),
+    ...lines.map((line) => `  │ ${truncateToWidth(withoutKeys(sanitizeExternalTerminalText(line.replaceAll("\t", "  "))), budget)}`),
+    ...(more === 0 ? [] : [renderBoundedLine("  │ ", `${more} more: /diff`)]),
+    "  └─"
+  ].join("\n") + "\n";
+}
+
 function renderFailedToolResult(name: string, message: string, options: ToolResultRenderOptions): string {
+  const changed = changedSinceRead(message);
+  if (message === ALREADY_UNDONE || changed !== undefined) return `${renderBoundedLine("\n  ↳ ", changed === undefined ? "Not run: already undone" : `Not run: ${sanitizeExternalTerminalText(changed)} has changed since Omega read it, so it reads it again`)}\n`;
   const lines = excerptCardLines(message, maxCardLines(TOOL_CARD_ERROR_LINES, options));
   const first = lines[0] ?? "denied by sandbox";
   const rest = lines.slice(1);
@@ -795,7 +872,7 @@ function excerptCardLines(text: string, maxLines: number): string[] {
     return [];
   }
   // QA #13: tool stdout/stderr is external text — strip escape/control sequences before it is boxed.
-  const lines = sanitizeExternalTerminalText(text)
+  const lines = withoutKeys(sanitizeExternalTerminalText(text))
     .replace(/\r\n/g, "\n")
     .split("\n")
     .map((line) => line.trimEnd())
@@ -809,11 +886,11 @@ function excerptCardLines(text: string, maxLines: number): string[] {
   ];
 }
 
-function renderBoundedLine(prefix: string, value: string, suffix = ""): string {
+function renderBoundedLine(prefix: string, value: string, suffix = "", isCommand = false): string {
   const budget = Math.max(1, TOOL_CARD_MAX_WIDTH - visiblePrefixLength(prefix) - suffix.length);
   // Card bodies can carry tool/model-originated text (error messages, summaries); sanitize the VALUE
   // only — the prefix/suffix are Omega's own card chrome (QA #13).
-  return `${prefix}${truncateToWidth(oneLine(sanitizeExternalTerminalText(value)), budget)}${suffix}`;
+  return `${prefix}${truncateToWidth(oneLine(withoutKeys(sanitizeExternalTerminalText(value), isCommand)), budget)}${suffix}`;
 }
 
 /**
@@ -824,7 +901,7 @@ function wrapCardText(prefix: string, value: string): string[] {
   const width = Math.max(1, TOOL_CARD_MAX_WIDTH - visiblePrefixLength(prefix));
   const rows: string[] = [];
   let row = "";
-  for (const word of oneLine(sanitizeExternalTerminalText(value)).split(" ").filter((part) => part.length > 0)) {
+  for (const word of oneLine(withoutKeys(sanitizeExternalTerminalText(value))).split(" ").filter((part) => part.length > 0)) {
     let rest = word;
     while (rest.length > 0) {
       const candidate = row.length === 0 ? rest : `${row} ${rest}`;
@@ -879,3 +956,4 @@ function withTrustRefusal(name: string, error: string | undefined): { readonly r
   const refusal = loadSkillTrustRefusal(name, error, "line");
   return refusal !== undefined ? { refusal: { code: refusal.code, cause: refusal.cause, next: refusal.next } } : {};
 }
+import { wordsOfNotRead } from "./rule-not-read.js";

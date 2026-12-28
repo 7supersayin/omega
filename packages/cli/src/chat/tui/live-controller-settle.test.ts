@@ -55,7 +55,7 @@ describe("settle lane — the post-turn context fold never strands busy", () => 
     const receipt = systemText(c.messages);
     // brief: "rewrite each in user terms or drop it: what was folded (N earlier turns), what stays (last K turns),
     // the size before and after in one plain clause ... No internal names ... event names (context.compacted)".
-    expect(receipt).toMatch(/\/compact: folded \d+ earlier turns? into a summary/);
+    expect(receipt).toMatch(/The first (?:message|\d+ messages) of this chat (?:is|are) summed up now/);
     expect(receipt).toMatch(/The conversation went from about \d+ to about \d+ tokens\./);
     expect(receipt).not.toContain("compact now?");
   }, 90_000);

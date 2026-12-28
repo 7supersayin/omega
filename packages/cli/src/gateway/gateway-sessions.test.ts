@@ -174,7 +174,7 @@ describe("gateway per-user directories are private and outside the working direc
   });
 
   it.skipIf(process.platform === "win32")("creates the directories 0700 and tightens one that is looser", () => {
-    const home = mkdtempSync(join(tmpdir(), "omega-gw-priv-"));
+    const home = join(mkdtempSync(join(tmpdir(), "omega-gw-priv-")), ".omega");
     const dir = policy.gatewaySenderDir!("/w", "telegram", "7", { OMEGA_HOME: home });
     expect(policy.ensureGatewaySenderDir, "ensureGatewaySenderDir must be implemented").toBeTypeOf("function");
     mkdirSync(join(home, "gateway"), { recursive: true, mode: 0o755 });

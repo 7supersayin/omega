@@ -41,9 +41,11 @@ const POLICIES: ReadonlyArray<ToolApprovalPolicy | undefined> = [
   { mode: "on-risk" },
   { mode: "on-risk", reason: "Risky enough to ask." }
 ];
-const RISKS: ReadonlyArray<ToolRiskLevel | undefined> = [undefined, "low", "medium", "high", "critical"];
+/** Two words that are no level, and one in another case: both sides have to read them the same way. */
+const WORDS = ["moderate", "none", "High"] as unknown as readonly ToolRiskLevel[];
+const RISKS: ReadonlyArray<ToolRiskLevel | undefined> = [undefined, "low", "medium", "high", "critical", ...WORDS];
 const DESTRUCTIVE: ReadonlyArray<boolean | undefined> = [undefined, false, true];
-const THRESHOLDS: readonly ToolRiskLevel[] = ["medium", "high"];
+const THRESHOLDS: readonly ToolRiskLevel[] = ["medium", "high", ...WORDS];
 const UNANNOTATED: ReadonlyArray<"allow" | "ask"> = ["allow", "ask"];
 
 function probe(annotations: ToolAnnotations | undefined, executed: { count: number }): ToolDefinition {

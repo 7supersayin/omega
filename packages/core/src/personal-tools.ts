@@ -1,4 +1,5 @@
 import path from "node:path";
+import { sandboxRefusal } from "./sandbox-refusal.js";
 import {
   MemoryIngestError,
   pdfConnector,
@@ -13,7 +14,8 @@ import { createPermissionGuardedTools, type PermissionController, type ToolPermi
 import { COMPOUND_FILE_FORMAT, detectBinaryBytes, findNulCharacter, type BinaryFileVerdict } from "./file-text-shape.js";
 import { detectShellNetworkIsolation } from "./network-isolation.js";
 import { readFileBytesWithCancellation } from "./wsl-mounts.js";
-import { detectScratchWriteRefusal } from "./scratch-write-refusal.js";
+import { detectScratchWriteRefusal, noteTemporaryFiles } from "./scratch-write-refusal.js";
+import { checkWrittenDocument, checkWrittenDocuments } from "./written-document-check.js";
 import { FILE_READ_DEFAULT_LINE_LIMIT, FILE_READ_HARD_CHAR_CAP } from "./file-read-window.js";
 import { readFileWindow } from "./file-read-outline.js";
 import { documentSourceMaxBytes, isDocumentTextSource } from "./document-text.js";
@@ -23,7 +25,7 @@ import { appendRefusal, previousContentEvidence, readBeforeWrite, replacedFields
 import { forgetFileContent, hasSeenFile, rememberFileContent, unseenChangeFields } from "./file-last-seen.js";
 import { COMMAND_OUTPUT_DEFAULT_CHARS, COMMAND_OUTPUT_SANDBOX_KEEP_BYTES, COMMAND_STDERR_DEFAULT_CHARS, spillCommandOutput } from "./command-output-spill.js";
 import { decodeBase64FileContent, resolveBinaryWriteMaxBytes } from "./file-write-binary.js";
-import { planTerminalExecCommand, terminalExecShellLineRefusal, terminalExecSpawnArgv } from "./terminal-exec-command.js";
+import { planTerminalExecCommand, terminalExecArgumentsNeedShell, terminalExecShellLineRefusal, terminalExecSpawnArgv } from "./terminal-exec-command.js"; import { type CannotRun, lookBeforeAsking } from "./call-cannot-run.js";
 import { describedShellName } from "./shell-line-wrappers.js"; import { resolveShellForTarget, shellExecutableForSandbox, shellResolutionTarget, type ResolvedShell } from "./shell-resolution.js";
 import {
   extractXlsxSpreadsheet,
@@ -469,6 +471,12 @@ export function createCorePersonalTools(options: CorePersonalToolOptions = {}): 
   const configuredShell = options.shell; const shellName = describedShellName(configuredShell?.executable ?? process.env.OMEGA_SHELL);
   const resolveConfiguredShell = (target: "local" | "sandbox"): ResolvedShell => configuredShell ?? resolveShellForTarget({}, target);
   const terminalExecShellLines = options.terminalExecShellLines ?? "refuse";
+  /** Why terminal_exec does not run a line with these arguments. It is said before anybody is asked, and again when the tool runs. */
+  const refusedLine = (input: JsonObject): CannotRun | undefined => {
+    if (terminalExecShellLines === "shell" || !terminalExecArgumentsNeedShell(input)) return undefined;
+    const plan = planTerminalExecCommand(requiredString(input, "command"), optionalStringArray(input, "args") ?? []);
+    return plan.kind === "shell" ? { error: terminalExecShellLineRefusal(plan.line, plan.construct) } : undefined;
+  };
   const readToolName = options.fileReadToolName ?? "file_read";
   const maxBinaryWriteBytes = resolveBinaryWriteMaxBytes(options.maxBinaryWriteBytes);
   const localPdfConnector = pdfConnector({ maxSourceBytes: EXTRACT_PDF_MAX_BYTES });
@@ -1021,10 +1029,10 @@ export function createCorePersonalTools(options: CorePersonalToolOptions = {}): 
           }
           const detail = error instanceof Error ? error.message : "";
           if (detail.includes("Sandbox anti-leak policy forbids")) {
-            throw new Error(`view_image: ${detail}`);
+            throw sandboxRefusal(`view_image: ${detail}`, error);
           }
           if (detail.includes("Sandbox path escapes root")) {
-            throw new Error(
+            throw sandboxRefusal(
               `view_image: ${detail}. Copy or save the image inside the active workspace or allowed scratch directory and retry.`
             );
           }
@@ -1147,8 +1155,10 @@ export function createCorePersonalTools(options: CorePersonalToolOptions = {}): 
             const refusal = overwrite || before === undefined ? undefined : shrinkRefusal(filePath, before, bytes);
             if (refusal !== undefined) return { path: filePath, ok: false, error: refusal, evidence: { path: filePath } };
             await writeBytes.call(context.sandbox, filePath, bytes);
+            const brokenDocument = checkWrittenDocument(filePath, bytes);
             return {
               path: filePath, bytes: bytes.byteLength, encoding: "base64", ...(await unseenChangeFields(context.sandbox, filePath, before, bytes, "")),
+              ...(brokenDocument !== undefined ? { brokenDocument } : {}),
               evidence: { path: filePath, bytes: bytes.byteLength, encoding: "base64" }
             };
           }, context.signal);
@@ -1180,6 +1190,7 @@ export function createCorePersonalTools(options: CorePersonalToolOptions = {}): 
             ? before.text + content
             : content;
           await context.sandbox.writeFile(filePath, nextContent);
+          const brokenDocument = checkWrittenDocument(filePath, nextContent);
           const diff = before.state === "unreadable"
             ? ""
             : unifiedDiff(filePath, before.state === "read" ? before.text : "", nextContent);
@@ -1189,6 +1200,7 @@ export function createCorePersonalTools(options: CorePersonalToolOptions = {}): 
             ...(mode === "append" ? { mode, totalBytes: Buffer.byteLength(nextContent, "utf8") } : {}),
             // From the bytes read before the write, not the diff, which is "" for a file pair too large to diff.
             ...replacedFields(before, nextContent), ...(mode === "append" ? (await rememberFileContent(context.sandbox, filePath, nextContent, before.state === "read" ? before.text : undefined), {}) : await unseenChangeFields(context.sandbox, filePath, before, nextContent, diff)),
+            ...(brokenDocument !== undefined ? { brokenDocument } : {}),
             evidence: {
               path: filePath,
               contentPreview: truncate(content, 2_000),
@@ -1343,10 +1355,9 @@ export function createCorePersonalTools(options: CorePersonalToolOptions = {}): 
       }),
       async execute(input, context) {
         const requested = requiredString(input, "command");
+        const refusal = refusedLine(input);
+        if (refusal !== undefined) throw new Error(refusal.error);
         const plan = planTerminalExecCommand(requested, optionalStringArray(input, "args") ?? []);
-        if (plan.kind === "shell" && terminalExecShellLines !== "shell") {
-          throw new Error(terminalExecShellLineRefusal(plan.line, plan.construct));
-        }
         // F7: never hand a whole command line to spawn as ONE argv entry — under seatbelt that is
         // `sandbox-exec: execvp() of 'npm test' failed`. Split words run directly; a shell line runs
         // the way the `shell` tool runs it.
@@ -1358,10 +1369,12 @@ export function createCorePersonalTools(options: CorePersonalToolOptions = {}): 
         const command = argv[0] ?? requested;
         const args = argv.slice(1);
         const stdin = optionalString(input, "stdin");
+        const cwd = optionalString(input, "cwd") ?? ".";
+        const startedAtMs = Date.now();
         const result = await context.sandbox.run({
           command,
           args,
-          cwd: optionalString(input, "cwd") ?? ".",
+          cwd,
           timeoutMs: optionalNumber(input, "timeoutMs") ?? defaultTimeoutMs, maxOutputBytes: COMMAND_OUTPUT_SANDBOX_KEEP_BYTES,
           ...(stdin !== undefined ? { stdin } : {}),
           ...(context.signal !== undefined ? { signal: context.signal } : {})
@@ -1369,7 +1382,10 @@ export function createCorePersonalTools(options: CorePersonalToolOptions = {}): 
         // Environment honesty: when the failure is the sandbox's missing network, the result must
         // SAY so (with the web-tool routing advice) instead of leaving a bare resolver error.
         const networkIsolation = detectShellNetworkIsolation(result);
-        const scratchWriteRefused = detectScratchWriteRefusal(result);
+        const scratchWriteRefused = detectScratchWriteRefusal(result, argv.join(" ")), temporaryFiles = noteTemporaryFiles(context.sandbox, { command: argv.join(" "), startedAtMs });
+        const brokenDocument = result.timedOut || result.cancelled === true
+          ? undefined
+          : await checkWrittenDocuments(context.sandbox, { command: argv.join(" "), output: result.stdout, cwd, startedAtMs });
         // Nothing the command printed is lost: an over-budget stream is saved whole and shown as head + tail.
         const spill = {
           tool: "terminal_exec",
@@ -1397,7 +1413,8 @@ export function createCorePersonalTools(options: CorePersonalToolOptions = {}): 
           stdout: stdout.text,
           stderr: stderr.text,
           ...(networkIsolation !== undefined ? { networkIsolation } : {}),
-          ...(scratchWriteRefused !== undefined ? { scratchWriteRefused } : {}),
+          ...(scratchWriteRefused !== undefined ? { scratchWriteRefused } : {}), ...(temporaryFiles !== undefined ? { temporaryFiles } : {}),
+          ...(brokenDocument !== undefined ? { brokenDocument } : {}),
           evidence: {
             commandLine: [command, ...args],
             stdoutPreview: truncate(result.stdout, Math.min(maxStdoutChars, 2_000)),
@@ -1412,6 +1429,8 @@ export function createCorePersonalTools(options: CorePersonalToolOptions = {}): 
       }
     })
   ];
+
+  for (const { name, execute } of tools) if (name === "terminal_exec") lookBeforeAsking(execute, refusedLine);
 
   const enabledTools = options.enableViewImage === true
     ? tools
@@ -2088,11 +2107,13 @@ function truncate(value: string, maxChars: number): string {
   if (value.length <= maxChars) {
     return value;
   }
-  return `${value.slice(0, maxChars)}\n[omega truncated ${value.length - maxChars} chars]`;
+  const end = secretAround(value, maxChars)?.start ?? maxChars;
+  return `${value.slice(0, end)}\n[omega truncated ${value.length - end} chars]`;
 }
 
 // The own-options copy (P-POLL). At the end so that no line above it moves (the docs cite this file by line number).
 import { ownOptions } from "./own-options.js";
+import { secretAround } from "./runtime-tool-result-screen.js";
 
 // The read that never takes a field from Object.prototype (PPOLL-RUNTIME). At the end so that no line above it moves (the docs cite this file by line number).
 import { declaredField } from "./declared-field.js";

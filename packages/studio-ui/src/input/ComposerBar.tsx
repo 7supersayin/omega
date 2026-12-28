@@ -13,6 +13,7 @@ import { interruptedLead, type InterruptionCause } from "../drift/interruption.j
 import { Icon } from "../icons/icons.js";
 import { useCancelKey } from "./useCancelKey.js";
 import { useCallerRefusal } from "../connection/caller-may.js";
+import { stopHeldKey } from "./held-key.js";
 
 export type ComposerPhase =
   | { readonly kind: "idle" }
@@ -24,8 +25,12 @@ export type ComposerPhase =
       /** A bridged LangGraph static breakpoint: its Continue decides the pause, which a caller refused running cannot. */
       readonly bridged?: true }
   | { readonly kind: "interrupted"; readonly during: string | undefined; readonly cause: InterruptionCause | undefined;
+      /** The changed files that began the reload which stopped it. */
+      readonly files?: readonly string[] | undefined;
       /** Cut off while a bridged agent waited on its own question: Continue would not answer it, so only Stop is offered. */
-      readonly answerPending?: boolean }
+      readonly answerPending?: boolean;
+      /** Which step Continue starts again, and what that can do a second time (run/continue-words.ts). */
+      readonly startsAgain?: string | undefined }
   | { readonly kind: "elsewhere"; readonly note: string };
 
 export interface ComposerBarProps {
@@ -51,7 +56,7 @@ export function ComposerBar({ agent, phase, onCancel, onContinue, onEditStateAnd
   // ⌘. is the pause bar's Stop, wherever the cursor is.
   useCancelKey(phase.kind === "paused" && pauseRefused === null, onCancel);
   return (
-    <div className="composer composer-bar" data-testid="composer-bar" data-phase={phase.kind}>
+    <div className="composer composer-bar" data-testid="composer-bar" data-phase={phase.kind} onKeyDown={stopHeldKey}>
       {phase.kind === "waiting" && (
         <>
           <p className="composer-bar-line"><Icon name="hand" size={16} className="tone-warning" /><span>{agent} is waiting for {refused === null ? "your decision" : "an answer"} above.</span></p>
@@ -82,7 +87,7 @@ export function ComposerBar({ agent, phase, onCancel, onContinue, onEditStateAnd
           <p className="composer-bar-line">
             <Icon name="broken" size={16} className="tone-warning" />
             <span data-testid="interrupted-line" data-cause={phase.cause ?? ""}>
-              {interruptedLead(phase.cause)} during {phase.during === undefined ? "this turn" : <strong>{phase.during}</strong>}. Every finished step is kept.
+              {interruptedLead(phase.cause, phase.files)} during {phase.during === undefined ? "this turn" : <strong>{phase.during}</strong>}. Every finished step is kept.
             </span>
           </p>
           {phase.answerPending === true ? (
@@ -95,9 +100,12 @@ export function ComposerBar({ agent, phase, onCancel, onContinue, onEditStateAnd
               </div>
             </>
           ) : (
-            <div className="composer-foot">
-              <button type="button" className="button" data-variant={variant} onClick={onContinue} data-testid="run-action" aria-busy={busy} disabled={busy} title="Continue (⌘↵)">Continue</button>
-            </div>
+            <>
+              {phase.startsAgain !== undefined && <p className="composer-bar-line quiet" data-testid="interrupted-starts-again">{phase.startsAgain}</p>}
+              <div className="composer-foot">
+                <button type="button" className="button" data-variant={variant} onClick={onContinue} data-testid="run-action" aria-busy={busy} disabled={busy} title="Continue (⌘↵)">Continue</button>
+              </div>
+            </>
           )}
         </>
       )}

@@ -91,7 +91,7 @@ export interface AuthActionResult {
  *   - Claude Code: its existing login can be reused read-only through `/login`.
  *   - GitHub Copilot: its editor login can be reused from the local apps.json file.
  *   - Gemini CLI: its Google login is not imported. Omega's Gemini chat reads `GEMINI_API_KEY` (Connect's
- *     `google` profile), or a Google key stored with `/login` → "Use an API key"; the line says which
+ *     `google` profile), or a Google key stored with `/login` → "Paste an API key"; the line says which
  *     applies. It names variables only, never a value.
  */
 export function foundLoginHint(agentId: string, env: Readonly<Record<string, string | undefined>> = {}): string {
@@ -105,7 +105,7 @@ export function foundLoginHint(agentId: string, env: Readonly<Record<string, str
     if ((env.GEMINI_API_KEY ?? "").trim() !== "") {
       return "GEMINI_API_KEY is set: Omega's Gemini chat (omega chat --backend google) reads it as it is; nothing to import";
     }
-    const setIt = "set GEMINI_API_KEY, or add a Google key with /login → Use an API key";
+    const setIt = "set GEMINI_API_KEY, or add a Google key with /login → Paste an API key";
     return (env.GOOGLE_API_KEY ?? "").trim() !== ""
       ? "GOOGLE_API_KEY is set: Omega's Gemini chat (omega chat --backend google) uses it while GEMINI_API_KEY is not set and no Google key is saved"
       : `its Google login is not imported: ${setIt}`;
@@ -231,23 +231,9 @@ export function importedProviderKeysNote(tool: string, imported: readonly string
   return [head, ...notices].join(". ");
 }
 
-/** Key prefixes that belong to one vendor. A bare `sk-` is left out: OpenAI, DeepSeek, Moonshot and others share it. */
-const API_KEY_PREFIXES: readonly (readonly [prefix: RegExp, vendor: ConnectVendor])[] = [
-  [/^sk-ant-/u, "anthropic"],
-  [/^sk-or-/u, "openrouter"],
-  [/^sk-(?:proj|svcacct|admin)-/u, "openai"],
-  [/^AIza/u, "google"],
-  [/^gsk_/u, "groq"],
-  [/^xai-/u, "xai"],
-  [/^nvapi-/u, "nvidia"],
-  [/^hf_/u, "huggingface"],
-  [/^pplx-/u, "perplexity"],
-  [/^csk-/u, "cerebras"]
-];
-
-/** The vendor whose key prefix `key` starts with, or `undefined` when the prefix does not say. */
+/** The vendor whose key prefix `key` starts with (secret-key-starts.ts), or `undefined` when the prefix does not say. */
 export function vendorOfApiKey(key: string): ConnectVendor | undefined {
-  return API_KEY_PREFIXES.find(([prefix]) => prefix.test(key))?.[1];
+  return vendorOfKey(key) as ConnectVendor | undefined;
 }
 
 /** Why `key` can not be a whole key of `vendor`, with what to do; `undefined` when nothing speaks against it. */
@@ -260,18 +246,22 @@ export function incompleteApiKeyNotice(vendor: string, key: string): string | un
 /**
  * Asks the vendor whether it accepts `key` before the chat saves it, with the same request as `omega login`. Returns
  * the line to show when the vendor refuses the key; `undefined` when it accepts it or the check could not decide
- * (no network, no address to check at), in which case the key is saved as `omega login` saves it.
+ * (no network, no address to check at, a key that the managed settings do not permit), in which case the key is saved as
+ * `omega login` saves it. The chat refuses a forbidden key before it asks here.
  */
 export async function apiKeyRefusalNotice(
   vendor: string,
   key: string,
-  options: { readonly env?: NodeJS.ProcessEnv; readonly fetch?: typeof fetch } = {}
+  options: NonNullable<Parameters<typeof verifyVendorApiKey>[2]> & { /** The company gave no answer, so nobody knows whether the key works. */ readonly onNoAnswer?: () => void } = {}
 ): Promise<string | undefined> {
   const v = vendor.trim().toLowerCase();
   if (!isApiKeyVendor(v) || key.trim().length === 0) return undefined;
+  if (companyKeyRefusal(options.env ?? process.env, v) !== undefined) return undefined;
   const checked = await verifyVendorApiKey(v, key, options).catch(() => undefined);
+  if (checked?.status === "offline" && checked.isUnreachable === true) options.onNoAnswer?.();
   if (checked?.status !== "rejected") return undefined;
-  const why = checked.reason === undefined ? `HTTP ${checked.httpStatus}` : `HTTP ${checked.httpStatus}: ${checked.reason}`;
+  if (checked.sentence !== undefined) return checked.sentence;
+  const why = checked.reason ?? `HTTP ${checked.httpStatus}`;
   return `${VENDOR_PROFILES[v].label} did not accept this key (${why}). Nothing was saved. Copy the whole key and paste it again.`;
 }
 
@@ -293,8 +283,26 @@ export async function savedKeyNotInUseLine(vendor: string, key: string, env: Nod
 }
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { vendorOfKey } from "../secret-key-starts.js";
 import path from "node:path";
 import { providerKeyFileNames, readProviderKeyFile } from "../connect/key-file.js";
 import { verifyVendorApiKey } from "../providers/live-key-check.js";
+import { companyKeyRefusal } from "../model-policy.js";
 import { incompleteApiKeyReason } from "../auth/pasted-api-key.js";
 import { asNewSignIn } from "../connect/shared-renewal.js";
+
+/** The models that the company names for this key, or undefined when it does not tell them in time. A key that was just saved is asked for once. */
+export async function modelsOfKey(vendor: string, key: string, env: NodeJS.ProcessEnv, fetchImpl: typeof fetch = fetch): Promise<readonly string[] | undefined> {
+  const v = vendor.trim().toLowerCase();
+  // Under a test runner only a service that the test itself brings is asked.
+  if (!isApiKeyVendor(v) || (fetchImpl === fetch && env.VITEST !== undefined)) return undefined;
+  const { modelsForKey } = await import("../connect/model-list-refresh.js");
+  const listed = await modelsForKey({ vendor: v, baseUrl: VENDOR_PROFILES[v].baseUrl ?? "", key }, env, fetchImpl).catch(() => undefined);
+  return listed !== undefined && listed.length > 0 ? listed : undefined;
+}
+
+/** The same for an account that somebody just signed in to: only GitHub Copilot tells such a sign-in its models. */
+export async function modelsOfSignIn(credential: ConnectCredential | undefined, env: NodeJS.ProcessEnv, fetchImpl: typeof fetch = fetch): Promise<readonly string[] | undefined> {
+  if (credential?.vendor !== "github-copilot" || (fetchImpl === fetch && env.VITEST !== undefined)) return undefined;
+  return await (await import("../connect/copilot-models.js")).copilotModels(credential, env, fetchImpl);
+}

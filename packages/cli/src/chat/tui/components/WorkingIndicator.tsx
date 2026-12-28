@@ -45,7 +45,7 @@ interface Clock {
  *   ⠼ thinking · Planning the migration  8s · esc to interrupt
  *   ⠦ waiting for provider — no data for 18s  18s · esc to interrupt
  *   ↻ retrying in 4s · rate limited · attempt 1 of 2  21s · esc to cancel
- *   ! writing — no data for 34s  1m 02s · esc to stop · ↑ to resend
+ *   ! writing — no data for 34s  1m 02s · esc to stop, then ↑ to resend
  *
  * The glyph animates at {@link ACTIVITY_SPINNER_MS} (10 fps) through motion.ts; a retry wait shows a
  * still `↻` (it is waiting on a clock, not working), a stall a still `!` (a spinner over a dead stream
@@ -80,9 +80,9 @@ export const WorkingIndicator = memo(function WorkingIndicator({ theme, label = 
   const segments = fitLiveActivity(view, columns);
   const glyph = view.tone === "stalled"
     ? "!"
-    : view.tone === "retry" && /^(?:retrying|reconnecting)/u.test(view.phase)
+    : view.tone === "retry" && /^(?:retrying|reconnecting|trying again)/u.test(view.phase)
       ? "↻"
-      : motion === "off"
+      : motion === "off" || view.rests === true
         ? STILL_ACTIVITY_GLYPH
         : cels[clock.frame % cels.length] ?? "";
   return (
@@ -91,7 +91,7 @@ export const WorkingIndicator = memo(function WorkingIndicator({ theme, label = 
         <Text color={glyphColor(view.tone, theme)} bold={view.tone === "stalled"}>{glyph}</Text>
         <Text>{" "}</Text>
         {segments.map((segment, index) => (
-          <Text key={index} color={segmentColor(segment, view.tone, theme)} {...(segment.role === "meta" || segment.role === "hint" ? { dimColor: true } : {})}>
+          <Text key={index} color={segmentColor(segment, view.tone, theme)}>
             {segment.text}
           </Text>
         ))}

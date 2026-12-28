@@ -18,6 +18,8 @@ export type ChatEmptyStateControl = "undo" | "redo" | "side" | "stop";
 export interface ChatEmptyStateReceipt {
   /** Why the control cannot act. Kept verbatim from the pre-existing receipts so nothing regresses. */
   readonly why: string;
+  /** What a person reads in the full-screen chat: the same in one or two sentences, with the way on. */
+  readonly forPerson: string;
   /** Ordered steps that take the user from this empty state to a state where the control does something. */
   readonly next: readonly string[];
 }
@@ -29,7 +31,8 @@ export const CHAT_EMPTY_STATE_RECEIPTS: Readonly<Record<ChatEmptyStateControl, C
   // and the chain covers both: /diff shows whether anything changed, /redo puts back an edit that was
   // already undone, and asking for a change is the route when there is genuinely nothing there.
   undo: {
-    why: "nothing to undo",
+    why: "nothing to undo: no change of Omega's file tools is left. What a shell command changed, /rewind --files or git can bring back",
+    forPerson: "Nothing to undo. No file change by Omega is left; what /undo took back, /redo makes again. What a command changed, /rewind --files or git can bring back.",
     next: ["/diff", "/redo", "Ask: make a file change", "/undo"]
   },
   // Mirror image: the redo stack is filled ONLY by a successful /undo and is emptied by a successful
@@ -37,17 +40,20 @@ export const CHAT_EMPTY_STATE_RECEIPTS: Readonly<Record<ChatEmptyStateControl, C
   // back runs through /undo either way.
   redo: {
     why: "nothing to redo",
+    forPerson: "Nothing to redo. /undo takes the last change back, and /redo then makes it again.",
     next: ["/diff", "/undo", "/redo"]
   },
   // Bare /side lists notes; /side <note> adds one; /side clear empties the list (operator-state.ts).
   side: {
     why: "No side-channel notes are active.",
+    forPerson: "No side notes yet. /side <note> adds one.",
     next: ["/side <note>", "/side", "/side clear"]
   },
   // /stop only stops the foreground turn. Background lanes keep running — /tasks is what shows them —
   // and /continue is what resumes a turn that was already cancelled.
   stop: {
     why: "no active turn to stop.",
+    forPerson: "Nothing to stop. Omega is not working on a message. /tasks shows what runs in the background.",
     next: ["/tasks", "/continue", "Ask: send a task, then /stop"]
   }
 } as const;
@@ -61,3 +67,6 @@ export function formatChatEmptyStateReceipt(control: ChatEmptyStateControl, inde
   const receipt = CHAT_EMPTY_STATE_RECEIPTS[control];
   return `${indent}${receipt.why}\n${indent}next: ${receipt.next.join(" -> ")}`;
 }
+
+/** The same for the full-screen chat, where only a person reads it. */
+export const emptyStateForPerson = (control: ChatEmptyStateControl): string => CHAT_EMPTY_STATE_RECEIPTS[control].forPerson;

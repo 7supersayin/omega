@@ -57,7 +57,7 @@ The live run gives the model up to three tool turns (`maxTurns: 3`) and stops at
 
 <details><summary>Source</summary>
 
-Three calls cover a tool turn, the answer turn with tools off, and the one extra no-tool turn the runtime allows when a model still asks for a tool on the answer turn (`packages/core/src/runtime.ts:5696-5708`).
+Three calls cover a tool turn, the answer turn with tools off, and the one extra no-tool turn the runtime allows when a model still asks for a tool on the answer turn (`packages/core/src/runtime.ts:5744-5756`).
 
 </details>
 
@@ -142,7 +142,7 @@ An ordinary OpenAPI 3 document: five operations and one API-key security scheme.
 
 <details><summary>Source</summary>
 
-Only local references resolve: `packages/core/src/openapi.ts:1135`.
+Only local references resolve: `packages/core/src/openapi.ts:1136`.
 
 </details>
 
@@ -190,7 +190,7 @@ The key goes into the HTTP request only, not the tool's schema or its result, so
 
 <details><summary>Source</summary>
 
-`apiTools` is `importOpenApiTools`: `packages/core/src/framework.ts:3467-3469`, `packages/core/src/openapi.ts:306`. Annotations from the method and `x-omega-risk`: `packages/core/src/openapi.ts:2065-2089`. Credential bindings: `packages/core/src/openapi.ts:113`; how each scheme is applied: `packages/core/src/openapi.ts:926`.
+`apiTools` is `importOpenApiTools`: `packages/core/src/framework.ts:3467-3469`, `packages/core/src/openapi.ts:306`. Annotations from the method and `x-omega-risk`: `packages/core/src/openapi.ts:2066-2090`. Credential bindings: `packages/core/src/openapi.ts:113`; how each scheme is applied: `packages/core/src/openapi.ts:927`.
 
 </details>
 
@@ -263,7 +263,7 @@ That object, or that error, is what the model is shown.
 
 <details><summary>Source</summary>
 
-The result object and header redaction: `packages/core/src/openapi.ts:589-616`. How the body is read and cut: `packages/core/src/openapi.ts:1251-1276`. The response-size and timeout defaults: `packages/core/src/openapi.ts:319-321`.
+The result object and header redaction: `packages/core/src/openapi.ts:590-617`. How the body is read and cut: `packages/core/src/openapi.ts:1252-1277`. The response-size and timeout defaults: `packages/core/src/openapi.ts:319-321`.
 
 </details>
 
@@ -290,7 +290,7 @@ The result object and header redaction: `packages/core/src/openapi.ts:589-616`. 
 
 <details><summary>Source</summary>
 
-The timeout default: `packages/core/src/openapi.ts:319-321`. Retry defaults, one attempt and the retried methods: `packages/core/src/openapi.ts:2003`. Reserved header names: `packages/core/src/openapi.ts:1889`. A per-run key can also come from run metadata (`packages/core/src/openapi.ts:988-996`), and the model request's metadata drops it (`packages/core/src/runtime.ts:448-466`).
+The timeout default: `packages/core/src/openapi.ts:319-321`. Retry defaults, one attempt and the retried methods: `packages/core/src/openapi.ts:2004`. Reserved header names: `packages/core/src/openapi.ts:1890`. A per-run key can also come from run metadata (`packages/core/src/openapi.ts:989-997`), and the model request's metadata drops it (`packages/core/src/runtime.ts:448-466`).
 
 </details>
 

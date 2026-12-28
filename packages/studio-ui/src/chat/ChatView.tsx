@@ -20,14 +20,14 @@
 // the reasoning effort.
 
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
-import type { StudioChatAgentMessage, StudioReasoningEffort } from "@omega/studio-protocol/client";
+import { STUDIO_CHAT_MESSAGE_LIMIT, type StudioChatAgentMessage, type StudioReasoningEffort } from "@omega/studio-protocol/client";
 import { useModelGateContext } from "../add-model/useModelGate.js";
 import type { EntryViewProps } from "../app/EntryView.js";
 import { useMediaQuery } from "../app/hooks.js";
 import { RunDrawerHost, useRunDrawer, useRunDrawerEscape } from "../app/run-drawer.js";
 import { SUBAGENTS_DRAWER, useSubagentDeepLink } from "../app/subagent-link.js";
 import { CONVERSATION_SUBAGENTS_DRAWER, ConversationSubagentsDrawer } from "../subagents/subagents-menu.js";
-import { useWaiting } from "../changes/ProjectProvider.js";
+import { useWaiting } from "../changes/ProjectProvider.js"; import { WaitLine } from "../drift/ReloadLine.js";
 import { useCallerRefusal } from "../connection/caller-may.js";
 import { useConnection } from "../connection/ConnectionProvider.js";
 import { RefusedNote } from "../connection/RefusedNote.js";
@@ -52,15 +52,16 @@ import { Transcript } from "./Transcript.js";
 import { useChat } from "./useChat.js";
 import { useGraphRuns } from "./useGraphRuns.js";
 import { isDecidedRequestOf, useDecidedRequests } from "./decided-requests.js";
-import { assistantModel } from "../presets/assistant-words.js";
+import { assistantConfig, assistantModel } from "../presets/assistant-words.js";
 import { RunSettingsBar } from "../presets/RunSettingsBar.js";
 import { runBlocked } from "../presets/required-context.js";
 import { ReasoningEffortPicker } from "../run-options/ReasoningEffortPicker.js";
-import { sendsReasoningEffort } from "../run-options/run-options.js";
+import { runningModels, sendsReasoningEffort } from "../run-options/run-options.js";
 import { useChatProject } from "../projects/project-choice-store.js";
 import { LazyRunProjectLink } from "../projects/ProjectScreens.js";
 import { RanWith } from "../presets/RanWith.js";
-import { useModelChoice } from "../presets/useModelChoice.js";
+import { useModelChoice } from "../presets/useModelChoice.js"; import { CHECKING, NOT_SENT_YET, nextRunOf, useFirstRead } from "../presets/next-run.js";
+import { InsteadLine } from "../presets/NextRunLine.js";
 import { usePresets } from "../presets/usePresets.js";
 
 export interface ChatViewProps extends EntryViewProps {
@@ -88,10 +89,8 @@ export function ChatView({ route, entryId, navigate, onThreadChange, title, runn
   const open = useCallback((thread: string, runId: string) => navigate({ kind: "thread", threadId: thread, runId, xray: 0 }), [navigate]);
   const presets = usePresets(entryId);
   const model = useModelChoice(entryId);
-  // The reasoning effort, as Graph's Run settings offer it: only where the run's model sends one (an `openai:` model).
-  const reasoning = sendsReasoningEffort(model.chosen,
-    presets.catalog?.options.agents.filter((option) => !option.inline).map((option) => option.model) ?? [],
-    presets.catalog?.options.agents.filter((option) => option.inline).map((option) => option.model) ?? []);
+  // The reasoning effort, as Graph's Run settings offer it: only where every model the run's agents run on takes one.
+  const reasoning = sendsReasoningEffort(undefined, runningModels(presets.catalog?.options.agents, assistantConfig(presets.chosen, presets.version), model.chosen));
   const [effort, setEffort] = useState<StudioReasoningEffort | undefined>();
   // Opening a conversation shows the project its latest run went to (the reply it opens at); a new one starts with the kept choice.
   const [openedAt, setOpenedAt] = useState<string>();
@@ -133,7 +132,7 @@ export function ChatView({ route, entryId, navigate, onThreadChange, title, runn
   } : undefined;
   // A conversation picked from the list that lies over the chat closes it; keyboard focus goes to the conversation opened.
   const railOverlays = useMediaQuery(RAIL_OVERLAY_QUERY);
-  const main = useRef<HTMLDivElement>(null);
+  const main = useRef<HTMLElement>(null);
   // Another conversation shows "Opening the conversation…" first, so this view mounts again: focus waits for the route.
   const pick = useCallback<typeof navigate>((...args) => {
     const [to] = args;
@@ -170,7 +169,7 @@ export function ChatView({ route, entryId, navigate, onThreadChange, title, runn
   // Only once the reply the URL names is the one on screen: while its read is in flight (or failed) the transcript still
   // shows another, so there is no card then, neither the URL run's ask nor the shown one's.
   const aligned = shownLeaf !== undefined && (route.runId === undefined || route.runId === shownLeaf);
-  const ask = appendOnly || !aligned ? undefined : pendingAsk(waiting.decisions, waiting.known, threadId, route.runId, shownLeaf);
+  const ask = appendOnly || !aligned ? undefined : pendingAsk(waiting.decisions, waiting.known, threadId, route.runId, shownLeaf, route.ask);
   // A spawn's ask a person rejected keeps its decided card on the reply shown once the change stream has it as decided.
   const rejectedSpawn = appendOnly || !aligned || ask !== undefined ? undefined : decidedSpawnAsk(waiting.known ?? {}, threadId, route.runId ?? shownLeaf);
   // A tool call approved with edited arguments keeps a decided card with the arguments it runs with, and how it goes.
@@ -184,8 +183,30 @@ export function ChatView({ route, entryId, navigate, onThreadChange, title, runn
   // A message first asks whether the agent's model has a key (Add a model, §6.16); a stopped sheet sends nothing and the
   // box keeps the message. A check that could not be made never blocks the message.
   const modelGate = useModelGateContext();
-  const send = (message: string): Promise<boolean> => modelGate.beforeSend === undefined ? chat.send(message)
-    : modelGate.beforeSend({ id: entryId, label: title }).then((go) => (go ? chat.send(message) : false), () => chat.send(message));
+  // Before that, a person whose choice is not their own yet chooses (presets/choose-again.ts): then it goes out with what the page shows after it,
+  // or stays where it was written when another conversation is shown by then.
+  // Nor does it go out before the models are read that a choice made here is one of: when another one runs, that stands above the box first.
+  const nextRun = nextRunOf(presets, model, threadId === undefined ? undefined : waiting.project?.threads[threadId]?.model);
+  const [stopped, setStopped] = useState(false), firstRead = useFirstRead(entryId);
+  useEffect(() => { setStopped(false); }, [entryId, threadId]);
+  const shownNow = useRef({ chat, entryId, threadId, nextRun }); shownNow.current = { chat, entryId, threadId, nextRun };
+  const chosenFirst = (go: (shown: typeof chat) => Promise<boolean>): Promise<boolean> => {
+    if (firstRead.waits()) return Promise.resolve(false);
+    const asked = modelGate.chooseAgain?.({ id: entryId, label: title });
+    setStopped(false);
+    if (asked === undefined && !nextRun.unread) return go(chat);
+    const here = () => shownNow.current.entryId === entryId && shownNow.current.threadId === threadId;
+    const after = async (): Promise<boolean> => {
+      if (here() && shownNow.current.nextRun.unread) {
+        const goes = await firstRead.read(() => shownNow.current.nextRun);
+        if (here() && !goes) { setStopped(true); return false; }
+      }
+      return here() && go(shownNow.current.chat);
+    };
+    return asked === undefined ? after() : asked.then((on) => on && after());
+  };
+  const send = (message: string): Promise<boolean> => chosenFirst((now) => modelGate.beforeSend === undefined ? now.send(message)
+    : modelGate.beforeSend({ id: entryId, label: title }).then((go) => (go ? now.send(message) : false), () => now.send(message)));
   // A stopped ask's Collect sends the collection message through the same gate, in this thread; only where the
   // transcript can be written to, and disabled while a turn is being sent or answered.
   const collect = runnable && !appendOnly && load === undefined && !harnessWaiting
@@ -244,7 +265,7 @@ export function ChatView({ route, entryId, navigate, onThreadChange, title, runn
       <ThreadsRail entryId={entryId} currentThreadId={threadId} currentRunId={route.runId ?? keptGraphRun ?? leaf}
         refresh={`${chat.view?.leaf ?? ""}:${chat.view?.activeRunId ?? ""}`} stateless={false}
         navigate={pick} onChange={onThreadChange} openWhenWide {...(phone || railOverlays ? { narrow: true } : {})} />
-      <div className="chat-main" ref={main}>
+      <main className="chat-main" ref={main} data-asking={ask !== undefined}>
         <div className="run-bar chat-bar" data-testid="chat-bar">
           <div className="run-bar-main">
             <h1 className="run-title" title={title}>{title}</h1>
@@ -268,7 +289,8 @@ export function ChatView({ route, entryId, navigate, onThreadChange, title, runn
         </div>
         <Transcript
           entryId={appendOnly ? undefined : entryId} threadId={threadId} messages={messages} navigation={chat.view?.navigation ?? []} title={title} loading={chat.loading} showTools={showTools}
-          actions={!appendOnly && runnable && !answering && !chat.sending} onChoose={choose} onEdit={chat.edit} onRetry={chat.retry}
+          actions={!appendOnly && runnable && !answering && !chat.sending} onChoose={choose}
+          onEdit={(turn, message) => chosenFirst((now) => now.edit(turn, message).then(() => true))} onRetry={(run) => chosenFirst((now) => now.retry(run))}
           onSubagents={openSubagents} live={chat.live} agentNames={agentNames} onDraftQuestion={draftQuestion}
           onCollect={collect} collectDisabled={collectBusy}
           graphRuns={inGraph.graphRuns} runTimes={inGraph.runTimes} startedInGraph={inGraph.startedInGraph} startedBy={inGraph.startedBy} onOpenGraphRun={openGraphRun} focusRun={graphRun}
@@ -284,6 +306,7 @@ export function ChatView({ route, entryId, navigate, onThreadChange, title, runn
           </p>
         )}
         {inGraph.older === true && <p className="quiet chat-note" data-testid="chat-older-graph-runs">Older runs started in Graph are not shown here.</p>}
+        <div className="chat-reload" role="status" aria-live="polite"><WaitLine /></div>
         {ask !== undefined && <ChatAsk ask={ask} agent={title} />}
         {rejectedSpawn !== undefined && <ChatSpawnDecided key={rejectedSpawn.id} ask={rejectedSpawn} />}
         {editedCall !== undefined && <ChatToolDecided key={editedCall.id} ask={editedCall} captureOff={captureOff}
@@ -304,13 +327,13 @@ export function ChatView({ route, entryId, navigate, onThreadChange, title, runn
               ? <p className="chat-note" data-testid="chat-waiting">This run is waiting for someone who can approve or reject its guarded calls. <RefusedNote reason={`${decisionRefused}.`} /> <button type="button" className="link-button" onClick={onGraph}>See the request</button></p>
               : <p className="chat-note" data-testid="chat-waiting">Waiting for your decision on guarded calls. Approve or reject them to go on: Reject denies them and the agent carries on without them. <button type="button" className="link-button" onClick={onGraph}>Review request</button></p>)
           : runnable
-            ? <Composer ref={composer} title={title} answering={answering} sending={chat.sending} problem={chat.problem} onSend={send} onStop={chat.stop} startsConversation={threadId === undefined} thread={threadId} reading={threadId !== undefined && chat.view === undefined}
-              above={<FreshNote graphRuns={inGraph.graphRuns.length} messages={messages.length} elsewhere={inGraph.graphRuns.filter((run) => run.startedBy !== undefined && !(run.startedBy.kind === "person" && run.startedBy.via === "graph")).length} />} blocked={runBlocked(presets)} />
+            ? <Composer ref={composer} title={title} answering={answering} sending={chat.sending} problem={stopped ? NOT_SENT_YET : chat.problem} onSend={send} onStop={chat.stop} startsConversation={threadId === undefined} thread={threadId} entryId={entryId} reading={threadId !== undefined && chat.view === undefined}
+              above={<>{firstRead.checking && <p className="quiet next-run-line" role="status" data-testid="next-run-checking">{CHECKING}</p>}{nextRun.away && <InsteadLine entryId={entryId} instead={nextRun.instead} />}<FreshNote graphRuns={inGraph.graphRuns.length} messages={messages.length} elsewhere={inGraph.graphRuns.filter((run) => run.startedBy !== undefined && !(run.startedBy.kind === "person" && run.startedBy.via === "graph")).length} /></>} blocked={runBlocked(presets)} limit={STUDIO_CHAT_MESSAGE_LIMIT} />
             : <p className="problem chat-note" role="alert" data-testid="chat-unavailable">
               {appendOnly ? "This Omega Agents entry could not load. Check the project's entry and handle factory."
                 : <>This agent can't chat here: its module exports no <code>app</code> (createOmega) to run it with.</>}
             </p>}
-      </div>
+      </main>
       {drawers.open?.id === CONVERSATION_SUBAGENTS_DRAWER
         ? <ConversationSubagentsDrawer close={drawers.close} entryId={entryId} threadId={threadId} messages={messages} />
         : <RunDrawerHost control={drawers} entryId={entryId} runId={shownRun} threadId={threadId} run={undefined} />}

@@ -4,7 +4,9 @@ import { mkdirSync, realpathSync } from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { discover, forgetThread, jsonValue, LangGraphSelectionError, loadAdapters, selectLangGraph, threadState, UnsafeThreadPath, validateFrame } from './registry.mjs';
+import { graphFailure, loadFailure, readable, runFailure, tellFailure } from './load-failure.mjs';
+import { ownEnvironment } from './project-environment.mjs';
+import { discover, forgetThread, jsonValue, loadAdapters, selectLangGraph, threadState, UnsafeThreadPath, validateFrame } from './registry.mjs';
 
 const protocol = 'omega-bridge/1', port = Number(process.env.OMEGA_BRIDGE_PORT), token = process.env.OMEGA_BRIDGE_TOKEN;
 if (process.env.OMEGA_BRIDGE_PROTOCOL !== protocol || !token || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid bridge controls');
@@ -12,19 +14,19 @@ mkdirSync(process.env.OMEGA_BRIDGE_DATA, { recursive: true, mode: 0o700 });
 const dataRoot = realpathSync(process.env.OMEGA_BRIDGE_DATA), projectRoot = realpathSync(process.cwd());
 const hash = value => createHash('sha256').update(value).digest(), authorization = hash('Bearer ' + token);
 for (const name of Object.keys(process.env)) if (/^(FI_|OMEGA_|PYTHON|NODE_)/i.test(name)) delete process.env[name];
+// The host says what this process may write of a failed run (tellFailure); a command that a person wrote has no such word.
+const errors = /^--errors=(whole|short)$/.exec(process.argv.at(-1) ?? '')?.[1];
+if (errors !== undefined) process.argv.pop();
+const errorOutput = process.stderr.write.bind(process.stderr);
 const target = process.argv[2], langgraph = target === '--langgraph', explicit = target !== undefined && !langgraph;
 const fallback = { id: explicit ? 'agent' : 'discovery-error', label: explicit ? 'Agent' : 'Adapter discovery failed', framework: null, state: 'replay', streams: [], interrupts: false, requiredEnv: [] };
-const typescriptErrors = {
-  typescript_invalid: { code: 'module_failed', message: 'A TypeScript module of the graph does not compile.', hint: 'Fix the syntax error it reports when you run tsc --noEmit, then restart.' },
-  typescript_unavailable: { code: 'module_failed', message: 'This Omega installation cannot compile the TypeScript graph: the esbuild package is missing.', hint: 'Build to .js/.mjs and point langgraph.json at the built file, or reinstall Omega.' }
-};
 let catalog;
 try {
   if (langgraph) {
     const [id, module, exported] = process.argv.slice(3);
     if (typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(id)) throw new Error('Invalid graph id');
     fallback.id = id;
-    fallback.label = 'LangGraph selection';
+    fallback.label = id;
     if (process.argv.length !== 6) throw new Error('Invalid graph selection');
     catalog = await selectLangGraph(projectRoot, id, module, exported);
   } else if (explicit) {
@@ -36,10 +38,9 @@ try {
     catalog = new Map([['agent', { entry: fallback, adapter: null, agent }]]);
   } else catalog = await discover(projectRoot, await loadAdapters());
 } catch (error) {
-  const code = langgraph ? error instanceof LangGraphSelectionError && ['export_not_found', 'kind_mismatch'].includes(error.message) ? error.message : 'module_failed'
-    : explicit ? 'module_failed' : 'discovery_failed';
-  const typescript = langgraph && error instanceof LangGraphSelectionError ? typescriptErrors[error.message] : undefined;
-  fallback.loadError = typescript ?? { code, message: langgraph ? 'LangGraph selection failed' : explicit ? 'Callable import failed' : 'Adapter discovery failed', hint: null };
+  const failed = langgraph ? readable(() => graphFailure(error, projectRoot, process.argv[4], process.argv[5])) : explicit ? undefined : loadFailure(error, projectRoot);
+  if (failed?.name !== undefined) Object.assign(fallback, { requiredEnv: [failed.name], ownEnv: ownEnvironment() });
+  fallback.loadError = failed?.loadError ?? { code: 'module_failed', message: langgraph ? 'LangGraph selection failed' : 'Callable import failed', hint: null };
   catalog = new Map([[fallback.id, { entry: fallback, adapter: null, agent: null }]]);
 }
 const active = new Map(), forgetting = new Set();
@@ -73,6 +74,12 @@ async function execute(body, response, record) {
     const signal = finishing ? closed.signal : AbortSignal.any([closed.signal, control.signal]);
     if (!response.write(`event: ${kind}\ndata: ${JSON.stringify(payload)}\n\n`)) await once(response, 'drain', { signal });
   };
+  /** The end of a run that failed, with its place in the project; the frame is runFailure's. */
+  const told = frame => {
+    const { message, log } = tellFailure(frame, { root: projectRoot, entry: body.entryId, errors, contentLane: body.contentLane });
+    if (log !== undefined) try { errorOutput(log); } catch { /* a closed output changes no run */ }
+    return { kind: 'error', payload: { message, code: frame.code } };
+  };
   let stream, terminal, done = false;
   try {
     if (record.intent) throw control.signal.reason;
@@ -92,7 +99,7 @@ async function execute(body, response, record) {
         if (done) break;
         const frame = validateFrame(step.value);
         if (['final', 'interrupt', 'error'].includes(frame.kind) && (!record.intent || frame.kind === 'error')) {
-          terminal = JSON.parse(JSON.stringify(frame));
+          terminal = JSON.parse(JSON.stringify(frame.kind === 'error' && !record.intent ? told(step.value) : frame));
           break;
         }
         if (record.intent) break;
@@ -102,7 +109,8 @@ async function execute(body, response, record) {
     }
   } catch (error) {
     const reason = control.signal.reason;
-    if (!record.intent || !(error === reason || error?.name === 'AbortError' && error.cause === reason)) terminal = failure();
+    if (!record.intent) terminal = readable(() => told(runFailure(error, explicit ? 'callable_failed' : 'adapter_failed'))) ?? failure();
+    else if (!(error === reason || error?.name === 'AbortError' && error.cause === reason)) terminal = failure();
   }
   finally {
     record.phase = 'closing';

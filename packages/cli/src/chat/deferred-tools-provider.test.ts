@@ -293,6 +293,17 @@ describe("chat tool surface: discovery", () => {
     expect(names(shaped).includes("run_task_tree")).toBe(expected);
   });
 
+  it.each([
+    "can you use subagents?",
+    "start a background researcher on the docs",
+  ])("loads no agent tool from the words of a person: %s", (text) => {
+    const options = { tools: INVENTORY.map((name) => ({ name })), personAtTerminal: true };
+    const messages: Message[] = [{ role: "user", content: text }];
+    expect([...chatToolSurfaceLoad(request(messages), resolveChatToolSurface({ ...options, env: {} })).loaded]).toEqual([]);
+    const optedIn = resolveChatToolSurface({ ...options, env: { OMEGA_CHAT_ORGANISM_AUTO: "1" } });
+    expect([...chatToolSurfaceLoad(request(messages), optedIn).loaded]).toContain("start_background_task");
+  });
+
   it("loads a deferred tool the operator names, but not a file that shares its name", () => {
     const load = chatToolSurfaceLoad(request([{ role: "user", content: "run safety_status first" }]), surface);
     expect([...load.loaded]).toEqual(["safety_status"]);
@@ -458,6 +469,16 @@ describe("chat tool surface: provider wrapper", () => {
     await wrapped.generate(request([{ role: "user", content: "fix it" }]));
     for await (const _event of wrapped.stream!(request([{ role: "user", content: "fix it" }]))) { /* drain */ }
     expect(inner.seen.map(names)).toEqual([[...CORE, ...MCP, "omega_expand"], [...CORE, ...MCP, "omega_expand"]]);
+  });
+
+  it("tells the run which tools go out, through the other wrappers of the chat", async () => {
+    const inner = new Recording();
+    const provider = createChatWorkflowRuntimeProvider(inner, surface);
+    const asked = request([{ role: "user", content: "fix it" }]);
+    await provider.generate(asked);
+    const sent = Reflect.get(provider, Symbol.for("omega.model-provider.sent-request")) as (request: ModelRequest) => ModelRequest;
+    expect(names(sent(asked))).toEqual(names(inner.seen[0]!));
+    expect(names(sent(asked))).toEqual([...CORE, ...MCP, "omega_expand"]);
   });
 
   it("still lets organism entry force run_task_tree, because the filter sits inside it", async () => {

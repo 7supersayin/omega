@@ -1,14 +1,15 @@
-import { writeFile as writeFileToDisk } from "node:fs/promises";
-import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { existsSync, mkdtempSync, utimesSync } from "node:fs";
+import { chmod, lstat, readdir, rm, writeFile as writeFileToDisk } from "node:fs/promises";
+import { execFile } from "../../own-programs.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PICTURE_OF_114, PICTURES_OF_A_CHAT } from "../pasted-picture.js";
 
 /**
  * I6 — Ctrl-V clipboard read for the TUI composer. Text inserts at the cursor; an IMAGE on the
- * clipboard is written to a temp file and inserted as an `@path` mention, which the submit path
- * already attaches as a real file (I4's `resolveFileMentions`) — so a screenshot genuinely reaches
- * the model, not just a label.
+ * clipboard is written to a temp file of this chat ({@link pictureOfThisChat}) and inserted as an
+ * `@path` mention, which the submit path already attaches as a real file (I4's `resolveFileMentions`)
+ * — so a screenshot genuinely reaches the model, not just a label.
  *
  * ASYNCHRONOUS, AND BOUNDED. This runs on the keypress path. It used `spawnSync`, so a pasteboard
  * owner that hung (a stuck app holding the clipboard) blocked the Node event loop outright: no
@@ -81,6 +82,65 @@ const runClipboardCommand: ClipboardCommandRunner = (command, args, timeoutMs) =
     }
   });
 
+/** So long the pictures of a chat stay after it: what was not sent, what waits and what Up brings back still names them. */
+const KEPT_AFTER_A_CHAT_MS = 24 * 60 * 60 * 1000;
+let folderOfThisChat: string | undefined;
+let picturesSoFar = 0;
+
+/** The place of the next picture, in a folder that only its owner can open. A chat after this one removes the folder. */
+function pictureOfThisChat(): string {
+  if (folderOfThisChat === undefined || !existsSync(folderOfThisChat)) {
+    const folder = mkdtempSync(join(tmpdir(), `omega-paste-${process.pid}-`));
+    process.once("exit", () => {
+      try {
+        utimesSync(folder, new Date(), new Date()); // its day begins now
+      } catch {
+        // Then it is counted from the last picture on.
+      }
+    });
+    folderOfThisChat = folder;
+    void removeLeftBehind();
+  }
+  picturesSoFar += 1;
+  return join(folderOfThisChat, `picture-${picturesSoFar}.png`);
+}
+
+/** Nothing was written there, so the next picture gets that number. */
+function wasNoPicture(target: string): void {
+  if (target.endsWith(`picture-${picturesSoFar}.png`) && !existsSync(target)) picturesSoFar -= 1;
+}
+
+/**
+ * Removes the pictures of chats that ended more than a day ago, at the start of each chat. The files of version 1.14, which it
+ * never removed, go in the same way, and until then only their owner may read them.
+ */
+export async function removeLeftBehind(folder = tmpdir(), now = Date.now()): Promise<void> {
+  for (const name of await readdir(folder).catch(() => [])) {
+    const isOf114 = PICTURE_OF_114.test(name);
+    const pid = Number(PICTURES_OF_A_CHAT.exec(name)?.[1] ?? 0);
+    if (!isOf114 && (pid === 0 || isRunning(pid))) continue;
+    const place = join(folder, name);
+    try {
+      const its = await lstat(place);
+      if (process.getuid !== undefined && process.getuid() !== its.uid) continue;
+      if (isOf114 ? !its.isFile() : !its.isDirectory()) continue;
+      if (now - its.mtimeMs > KEPT_AFTER_A_CHAT_MS) await rm(place, { recursive: true, force: true });
+      else if (isOf114 && (its.mode & 0o077) !== 0) await chmod(place, 0o600);
+    } catch {
+      // Somebody else removed it, or it stays until the system empties the folder.
+    }
+  }
+}
+
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
 function outputText(result: ClipboardCommandResult): string {
   return typeof result.stdout === "string" ? result.stdout : result.stdout.toString("utf8");
 }
@@ -98,18 +158,19 @@ function includesPngMimeTypes(output: string): boolean {
 }
 
 async function saveImage(
-  target: string,
+  place: () => string,
   result: ClipboardCommandResult,
   writeFile: (path: string, data: Uint8Array) => Promise<void>,
-): Promise<boolean> {
-  if (!result.ok || typeof result.stdout === "string") return false;
+): Promise<TuiClipboardContent | undefined> {
+  if (!result.ok || typeof result.stdout === "string") return undefined;
   const bytes = outputBytes(result);
-  if (bytes.length === 0) return false;
+  if (bytes.length === 0) return undefined;
   try {
-    await writeFile(target, bytes);
-    return true;
+    const path = place();
+    await writeFile(path, bytes);
+    return { kind: "image", path };
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -163,7 +224,7 @@ function isWsl(env: NodeJS.ProcessEnv): boolean {
 
 async function readLinuxImage(
   run: ClipboardCommandRunner,
-  target: string,
+  place: () => string,
   env: NodeJS.ProcessEnv,
   writeFile: (path: string, data: Uint8Array) => Promise<void>,
 ): Promise<TuiClipboardContent | undefined> {
@@ -171,17 +232,26 @@ async function readLinuxImage(
     const types = await run("wl-paste", ["--list-types"], CLIPBOARD_READ_TIMEOUT_MS);
     if (types.ok && includesPngMimeTypes(outputText(types))) {
       const image = await run("wl-paste", ["--no-newline", "--type", "image/png"], CLIPBOARD_READ_TIMEOUT_MS);
-      if (await saveImage(target, image, writeFile)) return { kind: "image", path: target };
+      const saved = await saveImage(place, image, writeFile);
+      if (saved !== undefined) return saved;
     }
   }
 
   const xclipTypes = await run("xclip", ["-selection", "clipboard", "-t", "TARGETS", "-o"], CLIPBOARD_READ_TIMEOUT_MS);
   if (xclipTypes.ok && includesPngMimeTypes(outputText(xclipTypes))) {
     const image = await run("xclip", ["-selection", "clipboard", "-t", "image/png", "-o"], CLIPBOARD_READ_TIMEOUT_MS);
-    if (await saveImage(target, image, writeFile)) return { kind: "image", path: target };
+    return await saveImage(place, image, writeFile);
   }
 
   return undefined;
+}
+
+function placeOrNone(place: () => string): string | undefined {
+  try {
+    return place();
+  } catch {
+    return undefined;
+  }
 }
 
 export function clipboardEmptyMessage(content: TuiClipboardContent): string {
@@ -200,7 +270,7 @@ export function clipboardEmptyMessage(content: TuiClipboardContent): string {
 
 export async function readSystemClipboard(deps: ReadSystemClipboardDeps = {}): Promise<TuiClipboardContent> {
   const run = deps.run ?? runClipboardCommand;
-  const writeFile = deps.writeFile ?? (async (path, data) => { await writeFileToDisk(path, data); });
+  const writeFile = deps.writeFile ?? (async (path, data) => { await writeFileToDisk(path, data, { mode: 0o600 }); });
   const platform = deps.platform ?? process.platform;
   const env = deps.env ?? process.env;
   // SSH exposes the remote host's clipboard tools, not the person's local clipboard. Do not read it
@@ -208,27 +278,32 @@ export async function readSystemClipboard(deps: ReadSystemClipboardDeps = {}): P
   if ((env.SSH_CONNECTION?.length ?? 0) > 0 || (env.SSH_TTY?.length ?? 0) > 0) {
     return { kind: "empty", reason: "ssh_remote_clipboard" };
   }
-  const target = deps.imageTargetPath ?? join(tmpdir(), `omega-paste-${randomUUID()}.png`);
+  const place = (): string => deps.imageTargetPath ?? pictureOfThisChat();
   let missingImageHelper = false;
   let textHelperAvailable = false;
 
   // Image first: a copied screenshot usually ALSO carries a text placeholder; the image is the intent.
   if (platform === "darwin") {
-    const pngpaste = await run("pngpaste", [target], CLIPBOARD_READ_TIMEOUT_MS);
-    missingImageHelper ||= isMissingCommand(pngpaste);
-    if (pngpaste.ok) return { kind: "image", path: target };
-
-    const [osascript, args] = macOsImageReader(target);
-    const image = await run(osascript, args, CLIPBOARD_READ_TIMEOUT_MS);
-    if (image.ok) return { kind: "image", path: target };
+    // These two write the file themselves. Without a place for it a text can still be pasted.
+    const target = placeOrNone(place);
+    for (const helper of target === undefined ? [] : ["pngpaste", "osascript"] as const) {
+      const [command, args] = helper === "pngpaste" ? [helper, [target!]] as const : macOsImageReader(target!);
+      const image = await run(command, args, CLIPBOARD_READ_TIMEOUT_MS);
+      missingImageHelper ||= helper === "pngpaste" && isMissingCommand(image);
+      if (!image.ok) continue;
+      await chmod(target!, 0o600).catch(() => undefined);
+      return { kind: "image", path: target! };
+    }
+    if (target !== undefined) wasNoPicture(target);
   } else if (platform === "win32" || (platform === "linux" && isWsl(env))) {
     for (const command of ["powershell.exe", "pwsh"] as const) {
       const image = await run(...windowsImageReader(command), CLIPBOARD_READ_TIMEOUT_MS);
-      if (await saveImage(target, image, writeFile)) return { kind: "image", path: target };
+      const saved = await saveImage(place, image, writeFile);
+      if (saved !== undefined) return saved;
       if (!isMissingCommand(image)) break;
     }
   } else if (platform === "linux" || platform === "freebsd" || platform === "openbsd") {
-    const linuxImage = await readLinuxImage(run, target, env, writeFile);
+    const linuxImage = await readLinuxImage(run, place, env, writeFile);
     if (linuxImage !== undefined) return linuxImage;
   }
 

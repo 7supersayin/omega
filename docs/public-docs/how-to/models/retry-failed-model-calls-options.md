@@ -9,6 +9,18 @@ Retry budget, jitter, test and connection-failure rules for `createRetryingModel
 
 The agent retries typed retryable HTTP responses (429 and retryable 5xx/overloaded), honoring `Retry-After`. Before a stream produces output, an ambiguous connection reset still requires proof that the request was not sent. Budgeted waits are at least 1 ms. A wait exceeding the remainder or the per-wait `Retry-After` cap fails immediately without replaying visible stream output.
 
+## Wait for a rate limit to pass
+
+Most rate limits count requests or tokens by the minute, and the three default retries are over in 3.5 seconds. Set `rateLimitBackoff: { totalMs: 90_000 }` to keep a call waiting until the minute is over:
+
+- It holds for a `429`, a `529` and an answer that says the provider is overloaded. A spent quota is not sent again, and a limit for each hour, day or longer gets the usual tries only.
+- When the answer names no time, the waits grow from at most 1 second to at most 30, each with a random part, and add up to between five sixths and all of `totalMs`. That is about nine requests in 90 seconds, on top of `maxRetries`, which stays for every other failure.
+- When it names one with `Retry-After`, that is waited out as before. These waits go on after the last of the `maxRetries` tries, while the call has waited less than `totalMs`. The random part on top of a named time may then pass `maxRetryAfterMs` by a quarter, so that calls refused together are not sent together.
+- `totalMs` can be a function of the refusal. Return `0` to leave one to the usual tries, for example when another provider can take the call.
+- `onRetry` receives `rateLimitPause: true` for each of them. `maxRetries: 0`, `totalRetryBudgetMs` and the request's `signal` end the waiting.
+
+Omega's own commands set it. In `createProviderFromModel`, `createRetryingModelProvider` and `runAgent` it is off unless you pass it, so a server that embeds Omega waits as long as before.
+
 ## When is a connection failure safe to retry?
 
 `ECONNREFUSED`, `ENOTFOUND`, `EAI_AGAIN`, `EHOSTUNREACH`, `ENETUNREACH` and `ENETDOWN` can permit a retry only when Omega proves that **this attempt’s single POST** did not leave the client. A retained error from an earlier call is not proof, even for the same request.

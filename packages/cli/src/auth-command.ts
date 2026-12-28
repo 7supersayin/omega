@@ -1,10 +1,11 @@
+import { goOnAfterStop } from "./after-stop.js";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { resolveOneKeyGateway, type SandboxNetworkNoneHostInput } from "@omega/core";
 import { gatewayCompletionsBaseUrl, loadGatewayAuth, loadGatewayAuthStrict, resolveGatewayAuthPath, type StoredGatewayAuth } from "./gateway-auth-store.js";
 import { logoutGatewaySession } from "./gateway-client.js";
 import { createInterface } from "node:readline";
 import { defaultOpenBrowser, openBrowserWithResult } from "./open-browser.js";
-import { RedactedSecret } from "./connect/redacted-secret.js";
+import { LAST4_DISPLAY_MIN_LENGTH, RedactedSecret } from "./connect/redacted-secret.js";
 import {
   OmegaConnectStore,
   canChatOn,
@@ -37,7 +38,7 @@ import {
   resolveOAuthProviderConfigAsync
 } from "./connect/providers.js";
 import { localServerLine, looksLikePastedCredential, resolveVendorArgument, twoVendorsRefusal, UNKNOWN_VENDOR_EXIT_CODE, unknownVendorMessage, vendorForEverydayName, vendorListText, vendorNameFlag, withVendorIds } from "./connect/vendor-argument.js";
-import { checkLoadedModelPolicy, checkManagedLoginPolicy, loadManagedSettings, type ManagedLoginMethod } from "./chat/managed-settings.js";
+import { checkLoadedModelPolicy, checkManagedLoginPolicy, loadManagedSettings, managedLoginRefusal, type ManagedLoginMethod } from "./chat/managed-settings.js";
 import { getTelemetryClient, type LoginFailureReason } from "./telemetry/index.js"; import { ownField } from "./own-fields.js";
 import {
   OAuthError,
@@ -98,6 +99,8 @@ export interface AuthCommandIo {
   readonly sleep?: (ms: number) => Promise<void>;
   readonly pollIntervalMs?: number;
   readonly onDevicePrompt?: (info: DevicePromptInfo) => void | Promise<void>;
+  /** Ends a sign-in that waits for the browser or a device: nothing is stored, and the command returns 1. */
+  readonly signal?: AbortSignal;
   /** Test seam for the read-only gcloud ADC fallback. */
   readonly execGcloud?: (args: readonly string[]) => Promise<string>;
   /** Project/workspace root for setup flows that need chat config parity. */
@@ -121,6 +124,8 @@ export interface AuthCommandIo {
   readonly readQwen?: typeof readQwenCredential;
   /** False when `prompt` only handles terms cards (TUI) and cannot read a pasted OAuth code. */
   readonly supportsCodePastePrompt?: boolean;
+  /** Takes the address and the code of a sign-in in the place of the lines that say them, and why a paste was no use. */
+  readonly signInCard?: SignInCard | undefined;
   /**
    * Finds the user's Claude Code binary for the Claude subscription route (tests inject a fixed answer).
    * Omega never reads Claude Code's credentials.
@@ -132,6 +137,8 @@ export interface AuthCommandIo {
   readonly runClaudeCodeLogin?: () => Promise<RunClaudeCodeLoginResult>;
   /** Optional stdin reader for `--key-stdin` in tests; defaults to reading piped stdin to EOF. */
   readonly readStdin?: () => Promise<string>;
+  /** Called with what a person can chat with now, when the command asked for it itself (after-sign-in.ts). */
+  readonly onConnected?: ((backend: string | undefined) => void) | undefined;
 }
 
 const VENDORS: readonly ConnectVendor[] = [...CONNECT_VENDORS, "vertex"];
@@ -187,7 +194,7 @@ let sharedMuted = false;
 
 function sharedInterface(): ReturnType<typeof createInterface> {
   if (sharedRl === undefined) {
-    const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
+    const rl = goOnAfterStop(createInterface({ input: process.stdin, output: process.stdout, terminal: true, historySize: 0 })); // Up must not show what was typed hidden
     // Mask typed characters when sharedMuted is set; the callback writes the final newline on Enter.
     (rl as unknown as { _writeToOutput(value: string): void })._writeToOutput = (value: string) => {
       if (sharedMuted) {
@@ -213,18 +220,64 @@ export class PromptInterruptedError extends Error {
 /** How long the terminal must be quiet after Enter at a hidden prompt: the rest of a paste arrives right behind its first line. */
 const PASTE_REST_MS = 150;
 
-/** Real interactive line reader (masked input hides a pasted key). Reuses one shared interface. */
+/** A key was given at an open question that stands behind the hidden one it was meant for. It was not shown, and the hidden one is asked again. */
+export class KeyTypedError extends Error {
+  constructor() {
+    super("A key was typed at a question that shows its answer.");
+    this.name = "KeyTypedError";
+  }
+}
+
+/**
+ * Asks for a key at `question`, and once more after an Enter with nothing: it often comes a moment before the paste, which would then land
+ * in the next question, or in the shell.
+ */
+export async function askForKey(prompt: NonNullable<AuthCommandIo["prompt"]>, question: string): Promise<string> {
+  const key = await prompt(question, { masked: true });
+  if (key !== "" || prompt !== readLine || process.stdin.isTTY !== true) return key;
+  process.stdout.write("There is no key yet. Paste it here, it stays hidden. Enter alone stops.\n");
+  return await prompt(question, { masked: true });
+}
+
+/** What is said before the hidden question comes back. */
+export const KEY_TYPED_NOTE = "That looked like a key. Paste it here, it stays hidden.\n";
+
+let hiddenFieldBefore = 0;
+/** While `questions` asks, a key at an open question ends it with {@link KeyTypedError}, for a caller that asked for the key just before. */
+export async function behindHiddenField<T>(questions: () => Promise<T>): Promise<T> {
+  hiddenFieldBefore += 1;
+  try {
+    return await questions();
+  } finally {
+    hiddenFieldBefore -= 1;
+  }
+}
+
+/**
+ * Real interactive line reader (masked input hides a pasted key). Reuses one shared interface. An open question at a terminal shows no key:
+ * what looks like one is not written, is no answer, and the question, or the hidden one before it, is asked again.
+ */
 export async function readLine(question: string, opts?: { readonly masked?: boolean }): Promise<string> {
+  let afterKey = false;
   for (;;) {
-    const { answer, more } = await readOneLine(question, opts?.masked === true);
+    const { answer, more, isKey } = await readOneLine(question, opts?.masked === true, afterKey);
+    if (isKey) {
+      afterKey = true;
+      if (hiddenFieldBefore > 0) throw new KeyTypedError();
+      process.stdout.write("That looked like a key, so it was not shown and not used.\n");
+      continue;
+    }
     if (!more) return answer;
     // The first line of a longer paste is not the value: nothing of it is kept.
     process.stdout.write("That was more than one line, so none of it was used. Paste or type a single line.\n");
   }
 }
 
-/** `more`: other text came with a hidden answer, as from a paste of several lines. It stays hidden and is dropped. */
-async function readOneLine(question: string, masked: boolean): Promise<{ readonly answer: string; readonly more: boolean }> {
+/**
+ * `more`: other text came with the answer, as from a paste of several lines. It stays hidden and is dropped. `afterKey`: a key was given
+ * at this open question a moment ago, so what may be its last piece is none of the answers either.
+ */
+async function readOneLine(question: string, masked: boolean, afterKey: boolean): Promise<{ readonly answer: string; readonly more: boolean; readonly isKey?: boolean }> {
   const rl = sharedInterface();
   // Pass `question` directly to `rl.question` so readline's initial `\x1b[1G\x1b[0J` refresh redraws
   // the prompt rather than wiping a manually written prompt off the line. `rl.question` renders the
@@ -236,9 +289,20 @@ async function readOneLine(question: string, masked: boolean): Promise<{ readonl
     let answered: string | undefined;
     let more = false;
     const extraLines: string[] = [];
+    let unseen = false; // the answer came in one piece with its Enter, and nothing of it was written
     let quiet: NodeJS.Timeout | undefined;
+    const open = masked || process.stdin.isTTY !== true ? undefined : watchOpenQuestion(rl, () => {
+      if (settled) return;
+      settle();
+      forgetLine(rl);
+      rl.write(null, { name: "return" }); // unseen: readline asks nothing new while a question has no answer
+      sharedMuted = false;
+      process.stdout.write("\n");
+      resolve({ answer: "", more: false, isKey: true });
+    });
     const settle = (): void => {
       settled = true;
+      open?.end();
       clearTimeout(quiet);
       rl.off("SIGINT", onSigint);
       rl.off("close", onClose);
@@ -260,11 +324,13 @@ async function readOneLine(question: string, masked: boolean): Promise<{ readonl
       }
       // An unfinished last line waits in the editor, where the next question would show it.
       if (rl.line.trim() !== "") more = true;
-      if (rl.line !== "") rl.write(null, { ctrl: true, name: "u" });
+      const rest = rl.line;
+      forgetLine(rl);
       settle();
       sharedMuted = false;
-      if (masked) process.stdout.write("\n");
-      resolve({ answer: answered.trim(), more });
+      const isKey = !masked && process.stdin.isTTY === true && [answered, ...extraLines, rest].some((line) => looksLikeTypedKey(line) || ((afterKey || more) && mayBePieceOfKey(line)));
+      if (masked || unseen) process.stdout.write(`${unseen && !isKey ? answered : ""}\n`);
+      resolve({ answer: isKey ? "" : answered.trim(), more: isKey ? false : more, ...(isKey ? { isKey } : {}) });
     };
     const waitForQuiet = (): void => {
       clearTimeout(quiet);
@@ -301,7 +367,12 @@ async function readOneLine(question: string, masked: boolean): Promise<{ readonl
       if (settled) return;
       answered = answer;
       // Piped input has no paste to wait for: its next line answers the next question.
-      if (!masked || process.stdin.isTTY !== true) return finish();
+      if (process.stdin.isTTY !== true) return finish();
+      unseen = open?.held() === true;
+      open?.end();
+      // A person who types an open answer sends nothing behind it. Behind a paste, and behind a key, the rest of it can come.
+      if (!masked && !unseen && !looksLikeTypedKey(answer) && !afterKey) return finish();
+      sharedMuted = true;
       rl.on("line", onExtraLine);
       process.stdin.on("data", onData);
       waitForQuiet();
@@ -311,6 +382,66 @@ async function readOneLine(question: string, masked: boolean): Promise<{ readonl
       sharedMuted = true;
     }
   });
+}
+
+/** Empties the line, and what readline keeps of it for Ctrl+Y: a key must not come back at a question that shows its answer. */
+function forgetLine(rl: ReturnType<typeof createInterface>): void {
+  Object.assign(rl, { line: "", cursor: 0 });
+  for (const name of Object.getOwnPropertySymbols(rl)) {
+    const kept: unknown = Reflect.get(rl, name);
+    if (/^_(?:killRing|undoStack|redoStack)$/u.test(name.description ?? "") && Array.isArray(kept)) kept.length = 0;
+  }
+}
+
+/** Faster than fingers: these signs came from a paste, also where the line hands them over one by one. */
+const BURST_MS = 15;
+
+/**
+ * Keeps an open question from writing a key. What comes faster than a person types waits unseen until the terminal is quiet, so the first
+ * piece of a key does not show before the rest of it says what it is. `onKey`: it is one; the line is empty again.
+ */
+function watchOpenQuestion(rl: ReturnType<typeof createInterface>, onKey: () => void): { readonly end: () => void; readonly held: () => boolean } {
+  let last = 0;
+  let isHeld = false;
+  let quiet: NodeJS.Timeout | undefined;
+  const wipe = (): void => {
+    const { rows } = rl.getCursorPos();
+    process.stdout.write(`${rows > 0 ? `\u001b[${rows}A` : ""}\r\u001b[J`);
+    Object.assign(rl, { prevRows: 0 }); // else readline goes up over what is written next, for a question that is gone
+  };
+  const look = (): void => {
+    quiet = undefined;
+    if (!isHeld) return;
+    if (looksLikeTypedKey(rl.line)) {
+      wipe();
+      onKey();
+      return;
+    }
+    if (mayBePieceOfKey(rl.line)) return; // the rest may be slow: it stays unseen until Enter, and then it is judged
+    isHeld = false;
+    sharedMuted = false;
+    rl.prompt(true); // writes the line that waited
+  };
+  const onRead = (chunk: Buffer | string): void => {
+    const text = chunk.toString().replace(/\u001b\[[0-?]*[ -/]*[@-~]/gu, "");
+    const signs = text.replace(/[\u0000-\u001f\u007f]/gu, "").length;
+    const now = Date.now();
+    const isBurst = signs > 1 || (signs === 1 && now - last < BURST_MS);
+    last = now;
+    if (!isHeld && !isBurst && !looksLikeTypedKey(`${rl.line}${text}`)) return;
+    isHeld = true;
+    sharedMuted = true;
+    clearTimeout(quiet);
+    quiet = setTimeout(look, PASTE_REST_MS);
+  };
+  process.stdin.prependListener("data", onRead); // before readline, which writes what it reads
+  return {
+    held: () => isHeld,
+    end: () => {
+      clearTimeout(quiet);
+      process.stdin.off("data", onRead);
+    },
+  };
 }
 
 /** Close the shared interactive interface (call in a finally so the process can exit). */
@@ -665,7 +796,7 @@ export async function loginCommand(typed: readonly string[], io: AuthCommandIo):
     const env = io.env ?? process.env;
     const store = io.store ?? savedKeyStore(env);
     try {
-      const code = await anthropicConsoleLogin(io, store, env, valueAfter(args, "--key") ?? (await misplacedLoginKey(args, store)), hasFlag(args, "--yes"));
+      const code = await anthropicConsoleLogin(io, store, env, valueAfter(args, "--key") ?? (await misplacedLoginKey(args, store)), hasFlag(args, "--yes"), valueAfter(args, "--org"));
       if (code === 0 && io.store === undefined) noteSavedProfileHome(env, io.stderr ?? process.stderr);
       return code;
     } catch (error) {
@@ -698,7 +829,7 @@ export async function loginCommand(typed: readonly string[], io: AuthCommandIo):
         ...(enterpriseUrl !== undefined ? ["--enterprise-url", enterpriseUrl] : []),
         ...(clientId !== undefined ? ["--client-id", clientId] : []),
         ...(valueAfter(args, "--resource") !== undefined ? ["--resource", valueAfter(args, "--resource")!] : []),
-        ...(account !== undefined ? ["--account", account] : []),
+        ...(account !== undefined ? ["--account", account] : []), ...(valueAfter(args, "--org") !== undefined ? ["--org", valueAfter(args, "--org")!] : []),
         ...(hasFlag(args, "--yes") ? ["--yes"] : []),
         ...(hasFlag(args, "--accept-subscription-terms") ? ["--accept-subscription-terms"] : []),
         ...(hasFlag(args, "--device") ? ["--device"] : []),
@@ -801,6 +932,7 @@ async function runClaudeCodeLoginAndPersist(
     } catch {
       // Best-effort project-override hint; never fail login on a missing/unreadable/non-file project config.
     }
+    io.onConnected?.(CLAUDE_CODE_BACKEND);
   }
   return code;
 }
@@ -815,13 +947,19 @@ async function anthropicConsoleLogin(
   store: OmegaConnectStore,
   env: NodeJS.ProcessEnv,
   key: string | undefined,
-  yes: boolean
+  yes: boolean,
+  org?: string
 ): Promise<number> {
+  const refusal = managedLoginRefusal(env, "api-key", ["anthropic"], org);
+  if (refusal !== undefined) {
+    writeErr(io, `${refusal}\n`);
+    return 2;
+  }
   const pasted = key ?? (await readAnthropicConsoleKey(claudeRouteContext(io, env)));
   if (pasted === undefined) {
     return 1;
   }
-  const again = key === undefined ? async () => await (io.prompt ?? readLine)("Paste the API key (input hidden): ", { masked: true }) : undefined;
+  const again = key === undefined ? async () => await askForKey(io.prompt ?? readLine, "Paste the API key (input hidden): ") : undefined;
   return await storeApiKey(io, store, env, "anthropic", pasted, yes, false, undefined, again);
 }
 
@@ -1914,9 +2052,9 @@ async function authLogin(
       return 1;
     }
     const local = LOCAL_SERVER_VENDORS.includes(vendor);
-    again = async () => await prompt(local
-      ? `${vendor} is a local model server and needs no key. Paste one only if your server asks for it, else press Enter: `
-      : `Paste your ${vendor} API key (input hidden): `, { masked: true });
+    again = async () => local
+      ? await prompt(`${vendor} is a local model server and needs no key. Paste one only if your server asks for it, else press Enter: `, { masked: true })
+      : await askForKey(prompt, `Paste your ${vendor} API key (input hidden): `);
     key = await again();
     if (local && pastedApiKey(key).length === 0) {
       writeOut(io, `Nothing to store. Start with: omega chat --backend ${vendor}\n`);
@@ -1954,11 +2092,12 @@ async function checkedApiKey(
     writeErr(io, `${incomplete} Nothing stored.\n`);
     return undefined;
   }
-  const verification = await verifyVendorApiKey(vendor, key, { env, ...(io.fetch !== undefined ? { fetch: io.fetch } : {}) });
+  const waits = io.isTty ?? Boolean(process.stdin.isTTY); // a script gets its answer at once
+  const verification = await verifyVendorApiKey(vendor, key, { env, ...(io.fetch !== undefined ? { fetch: io.fetch } : {}), ...(waits ? { whileNew: { say: (line: string) => { closeInteractivePrompt(); writeErr(io, `${line}\n`); } } } : {}) });
   if (verification.status === "rejected") {
     onFailureReason?.("refused_by_vendor");
     const detail = verification.reason !== undefined ? `: ${maskEchoedSpan(verification.reason)}` : "";
-    writeErr(io, `Rejected ${vendor} API key (HTTP ${verification.httpStatus}${detail}); nothing stored.\n`);
+    writeErr(io, `Rejected ${vendor} API key (HTTP ${verification.httpStatus}${detail}); nothing stored.\n${verification.sentence === undefined ? "" : `${verification.sentence}\n`}`);
     return undefined;
   }
   return { key, verification };
@@ -2023,6 +2162,13 @@ async function storeApiKey(
   }));
   const replaceQuarantinedAnthropic =
     vendor !== "anthropic" && await hasOnlyQuarantinedAnthropicCredential(store, env);
+  // For a person who pasted the key at the terminal. A script gets the one request that checks the key, as before. The newest model is
+  // remembered in place of Omega's default and not saved as a choice of the person, so that a later default can take its place.
+  let price: string | undefined;
+  if (resolved.ok && atTerminal && again !== undefined && process.stdin.isTTY === true) {
+    const { beginWithNewest, priceOfNewest } = await import("./chat/newest-model-of-key.js");
+    price = priceOfNewest(vendor, await beginWithNewest({ vendor, key, env, fetch: io.fetch }), env);
+  }
   const defaultUpdated = persistDefaultUserChatBackend(
     chatConfigHome(store.dir, env),
     vendor,
@@ -2035,6 +2181,7 @@ async function storeApiKey(
     writeOut(io, `Note: ${vendor} API key saved unverified (${verification.reason}). Run \`omega doctor --online\` to test.\n`);
   } else {
     writeOut(io, resolved.ok ? `Backend ready: ${vendor} (${defaultAtStart(vendor, resolved.model, env)}).\n` : `Note: ${resolved.reason}\n`);
+    if (price !== undefined) writeOut(io, `${price}\n`);
     if (verification.status === "verified") {
       writeOut(io, `API key verified with ${vendor}.\n`);
     } else if (verification.status === "unsupported" && verification.note !== undefined) writeOut(io, `${verification.note}\n`);
@@ -2043,6 +2190,7 @@ async function storeApiKey(
     writeOut(io, `Global default backend unchanged (pass --default to make ${vendor} the default).\n`);
   }
   if (vendor !== "vertex") noteChatElsewhere(io, env, vendor, false); // the chat never uses a Vertex key
+  if (vendor !== "vertex" && again !== undefined) io.onConnected?.(vendor);
   return 0;
 }
 
@@ -2312,7 +2460,7 @@ async function oauthLogin(
         io,
         "Google browser sign-in requires OMEGA_OAUTH_GOOGLE_CLIENT_ID; continuing with Google API key setup instead (https://aistudio.google.com/apikey).\n"
       );
-      const key = await prompt("Paste your google API key (input hidden): ", { masked: true });
+      const key = await askForKey(prompt, "Paste your google API key (input hidden): ");
       return await storeApiKey(io, store, env, vendor, key, options.yesPassed === true, false);
     }
   }
@@ -2362,7 +2510,7 @@ async function oauthLogin(
     }
   }
 
-  const signal = options.signal;
+  const signal = options.signal ?? io.signal;
   const reportFailure = (failure: OAuthLoginFailure): void => {
     try {
       options.onFailure?.(failure);
@@ -2385,7 +2533,8 @@ async function oauthLogin(
         ...(io.now !== undefined ? { now: io.now } : {}),
         ...(io.sleep !== undefined ? { sleep: io.sleep } : {}),
         ...(io.pollIntervalMs !== undefined ? { pollIntervalMs: io.pollIntervalMs } : {}),
-        ...(io.onDevicePrompt !== undefined ? { onDevicePrompt: io.onDevicePrompt } : {})
+        ...(io.onDevicePrompt !== undefined ? { onDevicePrompt: io.onDevicePrompt } : {}),
+        card: io.signInCard
       });
     } else if (flowVariant === "code-paste") {
       if (io.supportsCodePastePrompt === false || (io.prompt === undefined && io.isTty !== true)) {
@@ -2400,6 +2549,8 @@ async function oauthLogin(
         provider,
         prompt: (q, opts) => prompt(q, opts), ...(prompt === readLine ? { closePrompt: closeInteractivePrompt } : {}),
         log: (line) => writeOut(io, line),
+        ...(signal !== undefined ? { signal } : {}),
+        card: io.signInCard,
         ...(io.fetch !== undefined ? { fetch: io.fetch } : {}),
         ...(io.now !== undefined ? { now: io.now } : {})
       });
@@ -2413,6 +2564,7 @@ async function oauthLogin(
         ...(signal !== undefined ? { signal } : {}),
         ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
         log: (line) => writeOut(io, line),
+        card: io.signInCard,
         openBrowser,
         ...(io.fetch !== undefined ? { fetch: io.fetch } : {}),
         ...(io.now !== undefined ? { now: io.now } : {}),
@@ -2501,6 +2653,7 @@ async function oauthLogin(
         ...(replaceQuarantinedAnthropic ? { replaceIfBackend: "anthropic" } : {})
       });
     }
+    await beginAtTerminal(credential, io, env);
     const kindLabel = storedAuthMode === "apiKey" ? "API key (via OAuth PKCE)" : "OAuth token";
     writeOut(io, `Stored ${vendor} ${kindLabel} (${credential.secret.preview()}) in ${store.file}.\n`);
     return 0;
@@ -2529,6 +2682,12 @@ async function oauthLogin(
     writeErr(io, `OAuth login failed: ${maskCaughtErrorText(error, what)}\n${next}${otherSignInLine(vendor)}`);
     return 1;
   }
+}
+
+/** For a person at the terminal: the account begins with the newest model of its own list. In the chat its models are listed instead. */
+async function beginAtTerminal(credential: ConnectCredential, io: AuthCommandIo, env: NodeJS.ProcessEnv): Promise<void> {
+  if (credential.vendor !== "github-copilot" || io.prompt !== undefined || process.stdin.isTTY !== true) return;
+  await (await import("./chat/newest-model-of-key.js")).beginSignInWithNewest(credential, env, io.fetch);
 }
 
 /**
@@ -2603,6 +2762,7 @@ async function reuseForeignCredential(
     onlyIfUnset: true,
     ...(replaceQuarantinedAnthropic ? { replaceIfBackend: "anthropic" } : {})
   });
+  await beginAtTerminal(result.credential, io, env);
   writeOut(
     io,
     `Imported ${vendor} ${result.credential.authMode} credential from ${result.origin ?? "the local CLI"} ` +
@@ -2632,7 +2792,8 @@ function authHelp(): string {
     "                                           --anthropic reads Claude Code's existing OAuth credential file (or macOS Keychain)",
     "                                           into ~/.omega/connect.json; the source is never modified",
     "                                           use the interactive Claude Code choice for `omega chat --backend claude-code`",
-    "  status  [--json]                         show configured backends without printing secrets",
+    "  status  [--json]                         show configured backends; stored credential previews show at most",
+    `                                           the final four characters (values shorter than ${LAST4_DISPLAY_MIN_LENGTH} show no tail)`,
     "  logout  [--<vendor> | <vendor>] [--yes]  remove a stored credential",
     "  logout  --claude-token [--yes]           remove only a stored Anthropic OAuth token; asks first (type y), or --yes",
     "  list | providers | switch | remove | refresh",
@@ -2659,7 +2820,7 @@ function claudeTokenContext(io: AuthCommandIo): Pick<ClaudeRouteContext, "out" |
 /** Best-effort lookup of the user's primary OpenCode Console organization ID after device OAuth login. */
 async function fetchOpenCodeOrgId(accessToken: string, fetchImpl: typeof fetch): Promise<string | undefined> {
   try {
-    const resp = await fetchImpl(OPENCODE_CONSOLE_ORGS_URL, {
+    const resp = await tokenRequestFetch(fetchImpl)(OPENCODE_CONSOLE_ORGS_URL, {
       method: "GET",
       headers: {
         authorization: `Bearer ${accessToken}`,
@@ -2810,6 +2971,11 @@ async function runInteractiveLoginPicker(
     }
     const providerId = await promptChoiceWithoutKeyEcho(io, prompt, "Provider id (press Enter to derive from host): ");
     const apiKey = (await prompt("Paste API key (input hidden, or press Enter for keyless local endpoint): ", { masked: true })).trim();
+    const noKey = spaceInKeyReason(pastedApiKey(apiKey));
+    if (noKey !== undefined) {
+      writeErr(io, `${noKey} Nothing stored.\n`);
+      return 1;
+    }
     const { providersRegistryCommand } = await import("./models-registry-command.js");
     const env = io.env ?? process.env;
     const providerStore = env["OMEGA_PROVIDERS_FILE"]?.trim()
@@ -2853,6 +3019,8 @@ async function runInteractiveLoginPicker(
 import { maskCaughtErrorText, maskEchoedSpan, maskEchoedValue } from "./environment-variable-name.js";
 import { hasUsableOAuthClient, isPlaceholderOAuthClientId, OPENCODE_CONSOLE_ORGS_URL, placeholderOAuthClientIdRefusal } from "./connect/providers.js";
 import { isOAuthLoginCancelled } from "./connect/oauth-flow.js";
+import type { SignInCard } from "./connect/sign-in-card.js";
+import { looksLikeTypedKey, mayBePieceOfKey } from "./chat/credential-value.js";
 
 /** Classify a failed OAuth login from its status (408 timeout, 403 denied) and the flow's own expiry code. */
 function oauthLoginFailureOf(error: unknown, status: number | undefined, words: SignInFailureWords | undefined): OAuthLoginFailure {
@@ -2883,7 +3051,7 @@ function logoutProviderStore(store: OmegaConnectStore, env: NodeJS.ProcessEnv): 
   return fromEnv.file !== defaultFromEnv.file ? fromEnv : new OmegaProviderStore({ env, dir: store.dir });
 }
 import { detectReusableLoginEntries, reusableLoginDetectedNotice, reusableLoginLabel } from "./chat/reusable-login.js";
-import { incompleteApiKeyReason, keyUnlessStored, misplacedApiKey, pastedApiKey, pasteHint } from "./auth/pasted-api-key.js";
+import { incompleteApiKeyReason, keyUnlessStored, misplacedApiKey, pastedApiKey, pasteHint, spaceInKeyReason } from "./auth/pasted-api-key.js";
 import { LOCAL_SERVER_VENDORS, VENDOR_ARGUMENT_VALUE_FLAGS } from "./connect/vendor-argument.js";
 
 /** The key of `omega login openai sk-...`, unless the command signs in another way or the word could replace a stored credential by mistake. */
@@ -2961,11 +3129,11 @@ function otherSignInLine(vendor: ConnectVendor): string {
 /**
  * Omega keeps one credential per vendor. Before a sign-in or a key takes the place of an account, or an account that of a
  * key, one line says so and how to keep both: a profile has its own credential store. A new API key over an old one is the
- * usual way to change a key and says nothing.
+ * usual way to change a key and says nothing, nor does a new sign-in over one that the provider has ended.
  */
 async function noteReplacedCredential(io: AuthCommandIo, store: OmegaConnectStore, vendor: ConnectVendor, incoming: "account sign-in" | "API key"): Promise<void> {
   const stored = (await store.load().catch(() => undefined))?.credentials[vendor];
-  if (stored === undefined || (stored.authMode !== "oauth" && incoming === "API key")) return;
+  if (stored === undefined || stored.ended !== undefined || (stored.authMode !== "oauth" && incoming === "API key")) return;
   const what = stored.authMode === "oauth" ? "an account sign-in" : "an API key";
   writeErr(
     io,
@@ -2999,6 +3167,7 @@ async function afterAccountSignIn(
   }
   if (setDefault) persistDefaultUserChatBackend(chatConfigHome(store.dir, env), vendor, defaultModelForVendor(vendor, stored.authMode));
   noteChatElsewhere(io, env, vendor, true);
+  io.onConnected?.(vendor);
   return code;
 }
 
@@ -3037,3 +3206,4 @@ function noteChatElsewhere(io: AuthCommandIo, env: NodeJS.ProcessEnv, vendor: Co
 }
 import { signInFailureWords, type SignInFailureWords } from "./connect/sign-in-failure-words.js";
 import { asNewSignIn } from "./connect/shared-renewal.js";
+import { tokenRequestFetch } from "./connect/token-request-fetch.js";

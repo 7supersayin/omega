@@ -1,6 +1,7 @@
 // Run several inputs: one background run per pasted line, without a conversation (`POST /studio/v1/runs/batch`).
-// One concern: the text, the one batch it sends and the runs it started. The server parses every item before starting
-// any, so a refused line starts nothing; any other failure may have started some, which is why one idempotency key
+// One concern: the text, the one batch it sends and the runs it started. Every line is held against the agent's declared
+// input before Run is there (batch-inputs.ts), so a wrong line starts nothing. The server parses every item before starting
+// any, so a refused line starts nothing either; any other failure may have started some, which is why one idempotency key
 // is kept per body and reused on a retry (a retry then starts nothing twice).
 
 import { useRef, useState, type ReactElement } from "react";
@@ -13,7 +14,8 @@ import { maxBodyBytes } from "../connection/request-limit.js";
 import { refusedOnAttempt, useCallerRefusal } from "../connection/caller-may.js";
 import { RefusedNote } from "../connection/RefusedNote.js";
 import { composerShape, inputSummary, type InputSchema } from "../input/composer-shape.js";
-import "../presets/presets.css";
+import { fieldsHint, schemaField } from "../input/json-fit.js";
+import "../presets/presets.css"; import { CHECKING, type NextRun } from "../presets/next-run.js";
 import type { Json } from "../state/json-patch.js";
 import { entryRunBody } from "../threads/run-target.js";
 import { batchInputs } from "./batch-inputs.js";
@@ -28,6 +30,8 @@ export interface RunManySheetProps {
   /** The tracing project (name) every run is recorded into; absent records them in none. */
   readonly project?: string | undefined;
   readonly preset: StudioPresetRef | null | undefined;
+  /** What each line goes out with: its model is sent, and the words stand beside the button with the number of lines. */
+  readonly nextRun?: NextRun | undefined;
   readonly close: () => void;
   /** Opens a started run; without it the list is plain text. */
   readonly openRun?: ((runId: string) => void) | undefined;
@@ -49,7 +53,7 @@ export function batchRefusal(error: unknown, info?: StudioInfo): string {
   return `Couldn't start every run: ${message}. Some may have started already; Run again sends the same inputs without starting those twice.`;
 }
 
-export function RunManySheet({ entryId, agent, schema, policy, preset, project, close, openRun }: RunManySheetProps): ReactElement {
+export function RunManySheet({ entryId, agent, schema, policy, preset, project, nextRun, close, openRun }: RunManySheetProps): ReactElement {
   const root = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   useModalFocus(root, close);
@@ -64,17 +68,20 @@ export function RunManySheet({ entryId, agent, schema, policy, preset, project, 
   const busy = useRef(false);
   const kept = useRef<{ body: string; key: string } | undefined>(undefined);
   const shape = composerShape(schema);
-  const parsed = batchInputs(text, shape);
+  const field = shape.kind === "message" ? undefined : schemaField(schema ?? null);
+  const hint = fieldsHint(agent, field);
+  const parsed = batchInputs(text, shape, field);
   const parsedInputs = "inputs" in parsed ? parsed.inputs : undefined;
 
   const change = (value: string) => { setText(value); setProblem(undefined); setStarted(undefined); };
   const send = async () => {
     if (parsedInputs === undefined || busy.current) return;
     busy.current = true;
-    try { await sendBatch(parsedInputs); } finally { busy.current = false; }
+    try { if (await gate.chooseAgain?.({ id: entryId, label: agent }) !== false) await batchNow.current(parsedInputs); } finally { busy.current = false; }
   };
   const sendBatch = async (inputs: readonly Json[]) => {
-    const runs = inputs.map((input) => entryRunBody(entryId, input, { kind: "stateless" }, { policy, preset, project }));
+    if (nextRun?.unread === true) return;
+    const runs = inputs.map((input) => entryRunBody(entryId, input, { kind: "stateless" }, { policy, preset, project, ...nextRun?.body }));
     setProblem(undefined);
     if (gate.beforeSend !== undefined) {
       const go = await gate.beforeSend({ id: entryId, label: agent }).catch(() => true);
@@ -98,6 +105,9 @@ export function RunManySheet({ entryId, agent, schema, policy, preset, project, 
     } finally { setSending(false); }
   };
 
+  // As the page stands after the person has chosen (chooseAgain), not as it stood when the button was pressed.
+  const batchNow = useRef(sendBatch); batchNow.current = sendBatch;
+
   const message = shape.kind === "message";
   const shownProblem = problem ?? (text.trim() !== "" && "problem" in parsed ? parsed.problem : undefined);
   const count = parsedInputs?.length ?? 0;
@@ -110,12 +120,19 @@ export function RunManySheet({ entryId, agent, schema, policy, preset, project, 
         {schema === undefined ? <p className="muted">Reading {agent}&apos;s input…</p> : (
           <>
             <label className="field-label" htmlFor="run-many-inputs">{message ? "One input per line" : "One JSON input per line"}</label>
-            <textarea id="run-many-inputs" className="run-many-inputs" data-testid="run-many-inputs" rows={8} value={text} onChange={(e) => change(e.target.value)} />
-            {shownProblem !== undefined && <p className="form-problem" role="alert" data-testid="run-many-problem">{shownProblem}</p>}
+            <textarea id="run-many-inputs" className="run-many-inputs" data-testid="run-many-inputs" rows={8} value={text} onChange={(e) => change(e.target.value)}
+              aria-invalid={shownProblem !== undefined || undefined} aria-describedby={shownProblem !== undefined ? "run-many-problem" : hint !== undefined ? "run-many-takes" : undefined} />
+            {hint !== undefined && <p id="run-many-takes" className="muted" data-testid="run-many-takes">{hint}</p>}
+            {shownProblem !== undefined && <p id="run-many-problem" className="form-problem" role="alert" data-testid="run-many-problem">{shownProblem}</p>}
             {sending ? <span className="muted" role="status">Starting runs…</span>
               : parsedInputs !== undefined && started === undefined && (
                 <>
-                  <button type="button" className="button" data-testid="run-many-start" disabled={refused !== null} title={refused ?? undefined} onClick={() => { void send(); }}>
+                  <p className="muted run-many-with" role="status" data-testid="run-many-with">
+                    {nextRun?.unread === true ? CHECKING
+                      : nextRun?.words !== undefined && `${count === 1 ? "1 input" : `${count} inputs`} with ${nextRun.words}.`}
+                    {nextRun?.instead !== undefined && <> {nextRun.instead}</>}
+                  </p>
+                  <button type="button" className="button" data-testid="run-many-start" disabled={refused !== null || nextRun?.unread === true} title={refused ?? undefined} onClick={() => { void send(); }}>
                     {count === 1 ? "Run 1 input" : `Run ${count} inputs`}
                   </button>
                   <RefusedNote reason={refused} />

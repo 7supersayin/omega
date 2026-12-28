@@ -123,10 +123,12 @@ const RETIRED_COMMAND_MESSAGES_ES: Readonly<Record<string, string>> = {
   "/yolo": "/mode full-access permite que Omega actúe sin preguntar; o inicia omega chat --yolo",
   "/fewer-permission-prompts":
     "/approve <command> evita el aviso para ese comando; /mode auto-edit lo evita para ediciones",
-  "/tui": "el diseño de pantalla completa se activa al iniciar: omega chat --fullscreen",
+  "/tui":
+    "/message-box, en el chat: el cuadro de mensaje se queda abajo, o se desplaza tu terminal",
   "/focus":
     "no existe una vista de enfoque; /verbose cambia cuánto detalle muestran las respuestas",
-  "/scroll-speed": "la velocidad de desplazamiento es un ajuste de tu terminal, no de Omega",
+  "/scroll-speed":
+    'en el chat a pantalla completa, "scrollSpeed" en ~/.omega/tui-preferences.json: de 1 a 10 filas por paso de la rueda, desde el próximo inicio; sin pantalla completa decide tu terminal',
   "/experimental":
     "no hay indicadores de funciones para cambiar en el chat; /config muestra los ajustes",
   "/enable": "no hay indicadores de funciones para cambiar en el chat; /config muestra los ajustes",
@@ -230,7 +232,7 @@ const COPY: Readonly<Record<OmegaLocale, LocaleCopy>> = {
     commandError: "hit an error.",
     recovery: {
       model: "Fix: type /model to pick one, or run `omega models` to see the catalog.",
-      sandbox: "Fix: type /sandbox to see what's allowed, or /mode to change permission posture.",
+      sandbox: "Fix: type /sandbox to see what's allowed, or /mode to change what Omega may do.",
       auth: "Fix: type /login to sign in again or choose an API key.",
       network: "Fix: check your internet connection and retry.",
       usage: "Try /help {token} for usage.",

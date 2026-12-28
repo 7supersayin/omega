@@ -137,6 +137,24 @@ describe("a new revision reads the recorded secrets that are set in the environm
       `  omega deploy rollback 1 --local-docker --project ${dir} --name sample --secret API_KEY --secret DB_PASSWORD --yes`]);
     neverAValue(`${result.out}\n${result.err}`);
   });
+  it("MASKED-VALUE: a line of the project's .env that holds a control plane's mask stops only a command that would use it", async () => {
+    const both = `API_KEY=${API_VALUE}\nDB_PASSWORD=${DB_VALUE}\n`;
+    const commands = [["rollback", "1"], ["scale", "--memory", "768m"], ["env", "unset", "A"]];
+    await writeFile(path.join(dir, "langgraph.json"), JSON.stringify({ graphs: {}, env: ".env" }));
+    await writeFile(path.join(dir, ".env"), `${both}TONE="[redacted]"\n`);
+    for (const args of commands) expect((await run([...args, ...FLAGS(), "--yes"])).code, args[0]).toBe(0);
+    for (const seam of [local.rollback, local.scale, local.change]) expect(seam.mock.calls.at(-1)![0].secrets).toEqual(EXPORTED);
+    await writeFile(path.join(dir, ".env"), `API_KEY=${API_VALUE}\nDB_PASSWORD='[redacted]'\n`);
+    for (const args of commands) {
+      const { code, err } = await run([...args, ...FLAGS(), "--yes"]);
+      expect(code, args[0]).toBe(1);
+      expect(err).toContain("Nothing was sent: DB_PASSWORD would get the text [redacted]");
+    }
+    for (const seam of [local.rollback, local.scale, local.change]) for (const [options] of seam.mock.calls) expect(Object.values(options.secrets ?? {})).not.toContain("[redacted]");
+    const typed = await run(["env", "set", "A=[redacted]", ...FLAGS(), "--yes"], EXPORTED);
+    expect(typed.err).toContain("Nothing was sent: A would get the text [redacted]");
+    expect(local.change.mock.calls.some(([options]) => options.set?.A === "[redacted]")).toBe(false);
+  });
   it("EMPTY-IS-NOT-SET: a name exported as the empty string is missing", async () => {
     const result = await run(["scale", ...FLAGS(), "--memory", "768m", "--yes"], { API_KEY: API_VALUE, DB_PASSWORD: "" });
     expect(result.code).toBe(2);

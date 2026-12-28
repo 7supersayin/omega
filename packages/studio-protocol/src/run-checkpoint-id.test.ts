@@ -16,3 +16,24 @@ describe("checkpointId on a thread run request", () => {
     expect(() => parseStudioEntryRunRequest({ input: "next", checkpointId })).toThrow("checkpointId must be 1 to 200 characters");
   });
 });
+
+describe("a key a run request does not take", () => {
+  const refusal = (body: object, options = {}): string => {
+    try {
+      parseStudioEntryRunRequest({ input: "hi", ...body }, options);
+    } catch (error) {
+      return (error as Error).message;
+    }
+    return "taken";
+  };
+
+  it("is named, and for entryId the answer also names entry", () => {
+    expect(refusal({ entryId: "greet" })).toBe("run request has no field entryId; did you mean entry?");
+    expect(refusal({ entry: "greet" })).toBe("taken");
+  });
+
+  it("gets the words it always got when it is another one", () => {
+    for (const key of ["bogus", "entryID", "streamMode"]) expect(refusal({ [key]: "x" })).toBe(`run request has no field ${key}`);
+    expect(refusal({ streamMode: ["values"] }, { streamFields: "stream" })).toMatch(/^run request has no field streamMode: a run stream reads its modes from its query /u);
+  });
+});

@@ -15,6 +15,7 @@
  * model-proposed command on an approval card, a plan preview, answer text) is never dropped.
  */
 
+import { sharesTerminal } from "./activity-indicator.js";
 import type { ChatCommandIo, ChatOutputStream } from "./types.js";
 
 const ANSI_SGR = /\x1b\[[0-9;]*m/gu;
@@ -112,6 +113,7 @@ export function withDebugReceiptFilter<Io extends ChatCommandIo>(
       return (stdout.write as (...args: unknown[]) => boolean)(kept, ...rest);
     }) as ChatOutputStream["write"],
   } as ChatOutputStream;
+  sharesTerminal(filtered, stdout);
   return { ...io, stdout: filtered };
 }
 
@@ -126,6 +128,16 @@ export function formatVerificationFailureSentence(receipt: {
   const failed = receipt.checksTotal - receipt.checksPassed;
   return `Couldn't verify this answer: ${failed} of ${receipt.checksTotal} checks failed (/verify status shows the checks).`;
 }
+
+/** Whether a failed test is all that is wrong: where "The last test run failed: npm test" stands, nothing more is said. */
+export const onlyATestFailed = (
+  receipt:
+    | { readonly checks: readonly { readonly id: string; readonly passed: boolean }[] }
+    | undefined,
+): boolean => {
+  const failed = receipt?.checks.filter(({ passed }) => !passed) ?? [];
+  return failed.length > 0 && failed.every(({ id }) => id === "fast:test-signal");
+};
 
 /** Line mode: the verify-tree one-liner under /verbose or OMEGA_DEBUG; otherwise only a failure, as one sentence. */
 export function verifyTreeReceiptLineForChat(

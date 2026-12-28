@@ -26,17 +26,17 @@ import {
   type ModelToolSchema,
   type ModelUsage
 } from "./types.js";
-import { projectModelRequestForProviderToolResultMedia } from "./model-provider-media.js";
-import { isRefusedModelRequest, modelRequestDispatchState } from "./model-provider-http-error.js";
-import { hasRoomLimit, ranIntoLimit, ROOM_LIMIT_MARK, roomWaitEnd, thinkingRoomOf, thinkingShare } from "./model-thinking-room.js";
-import { DEFAULT_OUTPUT_RESERVE_TOKENS, deriveOutputReserveTokens } from "./model-output-reserve.js";
-import { DEFAULT_MODEL_OUTPUT_ALLOWANCE } from "./default-output-allowance.js";
+import { projectModelRequestForProviderToolResultMedia } from "./model-provider-media.js"; import { learnImageCosts, withoutMessageImages } from "./request-image-tokens.js";
+import { isRefusedModelRequest, modelRequestDispatchState } from "./model-provider-http-error.js"; import { limitReached } from "./spend-limit-words.js";
+import { hasRoomLimit, ranIntoLimit, ROOM_LIMIT_MARK, roomWaitEnd, thinkingRoomOf, thinkingShare, type ModelThinkingRoom } from "./model-thinking-room.js";
+import { DEFAULT_OUTPUT_RESERVE_TOKENS, MAX_DERIVED_OUTPUT_RESERVE_TOKENS } from "./model-output-reserve.js"; import { outputReserveTokens } from "./output-reserve-window.js";
+import { DEFAULT_MODEL_OUTPUT_ALLOWANCE, askedAgainOutsideMark, hasNoChosenOutputCap, isAskedAgainOutside, shippedOutputCapMark } from "./default-output-allowance.js";
 import { modelProviderDeclaration } from "./model-provider-declaration.js";
 import { carryPhysicalRouteUncertainty, physicalProviderMap } from "./model-provider-physical-map.js";
 import { carryAppliedDefaultsReader, modelServerEndpoints } from "./trace-context/embedding-telemetry-fields.js";
 import { withModelRequestOptionScope } from "./model-request-option-snapshot.js";
 import { createId } from "./id.js"; import { modelListPrice, OMEGA_MODEL_LIST_PRICES, VERTEX_REGION_PLACEHOLDER } from "./model-list-prices.js";
-import { normalizeUsageForSettlement, outputAgainstCap, reportedBilledOutput, tokenCount } from "./spend-usage.js";
+import { cachedInputUsage, normalizeUsageForSettlement, outputAgainstCap, reportedBilledOutput, tokenCount } from "./spend-usage.js";
 
 export const OMEGA_SPEND_BUDGET_PROTOCOL = "omega-spend-budget/v0" as const;
 export const OMEGA_SPEND_BUDGET_LEDGER_PROTOCOL = "omega-spend-budget/v1" as const;
@@ -160,7 +160,7 @@ export interface OmegaSpendBudgetPolicy {
   readonly maxRunUsd?: number;
   /**
    * Per-call generated-token reserve and, in hard mode, provider-side cap (including reasoning).
-   * Unset in hard mode: derive 1,024–8,192 from a declared output limit; an undeclared reasoning route
+   * Unset in hard mode: derive 1,024–8,192 from the model's output limit, at most a quarter of its window; an undeclared reasoning route
    * gets 8,192, other undeclared routes 1,024. A Claude model that thinks by default or has `thinkingEffort` set gets
    * up to 32,000 but at most a quarter of what is left, or up to 8,192 while a next small call fits, and at most
    * 4,096 once a call was charged all it held because its real use is not known; with too little left for that it gets the 1,024, and the run ends if a
@@ -211,18 +211,18 @@ function contentText(content: string | ContentPart[]): string {
   if (typeof content === "string") {
     return content;
   }
-  // Serialize structured parts so text + tool args + image refs all contribute to the estimate.
+  // Serialize structured parts so text + tool args + image refs all contribute to the estimate. An image counts by its size in pixels.
   return content.map((part) => (typeof part === "string" ? part : JSON.stringify(part))).join(" ");
 }
 
 /** Estimate the token cost of a message list (input) plus a reserved output allowance. */
-export function estimateRequestTokens(
+export function estimateRequestTokens(messages: readonly Message[], reserveOutputTokens?: number, tools?: readonly ModelToolSchema[]): OmegaSpendEstimate; export function estimateRequestTokens(
   messages: readonly Message[],
   reserveOutputTokens: number = DEFAULT_RESERVE_OUTPUT_TOKENS,
-  tools: readonly ModelToolSchema[] = []
+  tools: readonly ModelToolSchema[] = [], model?: string
 ): OmegaSpendEstimate {
-  let chars = 0;
-  for (const message of messages) {
+  let chars = 0; const images = withoutMessageImages(messages, model);
+  for (const message of images.messages) {
     chars += contentText(message.content).length;
     if (message.toolCalls) {
       chars += JSON.stringify(message.toolCalls).length;
@@ -239,7 +239,7 @@ export function estimateRequestTokens(
       ...(tool.metadata !== undefined ? { metadata: tool.metadata } : {})
     }).length;
   }
-  const inputTokens = Math.ceil(chars / CHARS_PER_TOKEN);
+  const inputTokens = Math.ceil(chars / CHARS_PER_TOKEN) + images.tokens;
   const reserved = Math.max(0, Math.floor(reserveOutputTokens));
   return { inputTokens, reservedOutputTokens: reserved, totalTokens: inputTokens + reserved };
 }
@@ -248,18 +248,18 @@ export function estimateRequestTokens(
  * Local upper bound used to derive a hard provider output cap without a tokenizer network call.
  * UTF-8 byte length bounds byte-fallback tokenization, while explicit per-request/message/function
  * overhead covers provider framing that is absent from authored text. This intentionally overcounts
- * ordinary prompts; advisory mode continues to use the smaller chars/4 estimate above.
- */
+ * ordinary prompts; advisory mode continues to use the smaller chars/4 estimate above. Images count as they do there.
+ */ export function estimateHardRequestInputTokens(messages: readonly Message[], tools?: readonly ModelToolSchema[]): number;
 export function estimateHardRequestInputTokens(
   messages: readonly Message[],
-  tools: readonly ModelToolSchema[] = []
+  tools: readonly ModelToolSchema[] = [], model?: string
 ): number {
   // Count the complete authored structure, including JSON keys, delimiters, escaped control
   // characters, message metadata, tool calls, and function declarations. One token per UTF-8 byte
   // is a conservative byte-fallback bound; the additive framing allowance covers provider-owned
   // request/message/function wrappers that are not represented in the authored objects.
-  const authoredStructure = JSON.stringify({ messages, tools });
-  return utf8Bytes(authoredStructure) +
+  const images = withoutMessageImages(messages, model), authoredStructure = JSON.stringify({ messages: images.messages, tools });
+  return utf8Bytes(authoredStructure) + images.tokens +
     HARD_REQUEST_OVERHEAD_TOKENS +
     messages.length * HARD_MESSAGE_OVERHEAD_TOKENS +
     tools.length * HARD_TOOL_OVERHEAD_TOKENS;
@@ -385,13 +385,13 @@ export function evaluateSpendBudget(input: {
   if (policy.maxRunTokens !== undefined) {
     const projected = spent.totalTokens + estimate.totalTokens;
     if (projected > policy.maxRunTokens) {
-      return {
+      return limitIsReached({
         status: mode,
         dimension: "tokens",
         limit: policy.maxRunTokens,
         projected,
         reason: `Projected run tokens ${projected} would exceed budget ${policy.maxRunTokens} (spent ${spent.totalTokens} + estimated ${estimate.totalTokens}).`
-      };
+      });
     }
   }
 
@@ -408,13 +408,13 @@ export function evaluateSpendBudget(input: {
   if (policy.maxRunUsd !== undefined && estimate.usd !== undefined) {
     const projected = spent.usd + estimate.usd;
     if (projected > policy.maxRunUsd) {
-      return {
+      return limitIsReached({
         status: mode,
         dimension: "usd",
         limit: policy.maxRunUsd,
         projected,
         reason: `Projected run cost $${projected.toFixed(4)} would exceed budget $${policy.maxRunUsd.toFixed(4)} (spent $${spent.usd.toFixed(4)} + estimated $${estimate.usd.toFixed(4)}).`
-      };
+      });
     }
   }
 
@@ -443,11 +443,11 @@ export function planSpendBudgetCall(input: {
   readonly messages: readonly Message[];
   readonly tools?: readonly ModelToolSchema[];
   readonly modelId: string;
-}): OmegaSpendBudgetCallPlan {
-  const { policy, spent, messages, modelId } = input;
+}): OmegaSpendBudgetCallPlan { // The runtime adds the model's name on the wire, by which images are counted, when `modelId` is a name of its own.
+  const { policy, spent, messages, modelId, requestModel = modelId } = input as typeof input & { readonly requestModel?: string };
   const tools = input.tools ?? [];
   const mode = policy.mode ?? "block";
-  const hardInputTokens = estimateHardRequestInputTokens(messages, tools);
+  const hardInputTokens = estimateHardRequestInputTokensFor(messages, tools, requestModel);
   const inputOnly: OmegaSpendEstimate = {
     inputTokens: hardInputTokens,
     reservedOutputTokens: 0,
@@ -456,7 +456,7 @@ export function planSpendBudgetCall(input: {
 
   if (mode === "warn") {
     const estimate = priceEstimateUsd(
-      estimateRequestTokens(messages, policy.reserveOutputTokens, tools),
+      estimateRequestTokensFor(messages, policy.reserveOutputTokens, tools, requestModel),
       modelId,
       policy.priceTable
     );
@@ -470,13 +470,13 @@ export function planSpendBudgetCall(input: {
       const projected = spent.totalTokens + inputOnly.inputTokens + 1;
       return {
         estimate: inputOnly,
-        decision: {
+        decision: limitIsReached({
           status: "block",
           dimension: "tokens",
           limit: policy.maxRunTokens,
           projected,
-          reason: `No output token fits the remaining token budget ${policy.maxRunTokens} (spent ${spent.totalTokens} + estimated input ${inputOnly.inputTokens}).`
-        }
+          reason: limitReached(policy, "tokens", spent.totalTokens, 0, modelId)
+        })
       };
     }
     outputBounds.push(affordable);
@@ -495,13 +495,13 @@ export function planSpendBudgetCall(input: {
       const projected = spent.usd + inputUsd + outputPerTokenUsd;
       return {
         estimate: { ...inputOnly, usd: inputUsd },
-        decision: {
+        decision: limitIsReached({
           status: "block",
           dimension: "usd",
           limit: policy.maxRunUsd,
           projected,
-          reason: `No output token fits the remaining USD budget $${policy.maxRunUsd.toFixed(4)} after estimated input cost $${inputUsd.toFixed(4)}.`
-        }
+          reason: limitReached(policy, "usd", spent.usd, 0, modelId)
+        })
       };
     }
     if (outputPerTokenUsd > 0) {
@@ -602,13 +602,13 @@ function evaluateSettledSpendBudget(
     };
   }
   if (policy.maxRunTokens !== undefined && spend.totalTokens > policy.maxRunTokens) {
-    return {
+    return limitIsReached({
       status: mode,
       dimension: "tokens",
       limit: policy.maxRunTokens,
       projected: spend.totalTokens,
-      reason: `Actual/settled run tokens ${spend.totalTokens} exceeded budget ${policy.maxRunTokens}.`
-    };
+      reason: limitReached(policy, "tokens", spend.totalTokens)
+    });
   }
   if (policy.maxRunUsd !== undefined && !priced) {
     return {
@@ -620,13 +620,13 @@ function evaluateSettledSpendBudget(
     };
   }
   if (policy.maxRunUsd !== undefined && spend.usd > policy.maxRunUsd) {
-    return {
+    return limitIsReached({
       status: mode,
       dimension: "usd",
       limit: policy.maxRunUsd,
       projected: spend.usd,
-      reason: `Actual/settled run cost $${spend.usd.toFixed(4)} exceeded budget $${policy.maxRunUsd.toFixed(4)}.`
-    };
+      reason: limitReached(policy, "usd", spend.usd)
+    });
   }
   return { status: "ok" };
 }
@@ -693,14 +693,14 @@ export interface OmegaSpendReservation {
 }
 
 export interface OmegaSpendAttemptSettlement {
-  readonly reservation: OmegaSpendReservation;
-  readonly outcome: OmegaPhysicalAttemptOutcome;
-  readonly chargedUsage: SettledTokenUsage;
-  readonly chargedSpend: OmegaSpend;
+  readonly reservation: OmegaSpendReservation; readonly outcome: OmegaPhysicalAttemptOutcome;
+  readonly chargedUsage: SettledTokenUsage; readonly chargedSpend: OmegaSpend;
   /** Delta from the already-reserved maximum to the final charge; normally zero or negative. */
   readonly reservationAdjustment: OmegaSpend;
   readonly conservative: boolean;
   readonly spend: OmegaSpend; readonly unpriced?: boolean;
+  /** The cached part of `chargedUsage.inputTokens`, when the provider reported one that fits it. `chargedSpend` already prices it. */
+  readonly cachedInput?: Pick<ModelUsage, "cacheReadInputTokens" | "cacheWriteInputTokens" | "cacheWrite1hInputTokens">;
 }
 
 export type OmegaSpendLedgerEvent =
@@ -738,7 +738,7 @@ export class OmegaSpendBudgetLedger {
   private readonly reservations = new Map<string, OmegaSpendReservation>();
   private readonly observers = new Set<(event: OmegaSpendLedgerEvent) => Promise<void> | void>();
   private settlementLock: Promise<void> = Promise.resolve();
-  private sequence = 0;
+  private sequence = 0; private readonly longerHolds = new Map<string, LongerHold>();
 
   /** Validates the policy and the optional starting spend. Prefer `createSpendBudgetLedger`. */
   constructor(private readonly options: OmegaSpendBudgetLedgerOptions) {
@@ -829,10 +829,11 @@ export class OmegaSpendBudgetLedger {
     const price = resolvedPrice ?? FREE_MODEL_PRICE;
     const priced = resolvedPrice !== undefined;
     const unavailable = subtractSpend(addSpend(this.committed, this.reservedSnapshot()), freed);
-    const allowance = requestOutputAllowance(request, this.policy, provider);
+    const allowance = gatewayAllowance(requestOutputAllowance(request, this.policy, provider), request, this.policy, provider, inputTokens);
     const outputBounds: number[] = [allowance];
     // Nobody set a limit and the model thinks before it answers: the call may hold more than the flat allowance.
-    const room = this.policy.reserveOutputTokens === undefined ? thinkingRoomOf(provider.hardBudget, request) : undefined;
+    const room = roomOf(request, this.policy, provider);
+    const longer = takesShippedAllowance(request, this.policy, provider) ? longerHoldsLeft(this.policy, this.longerHolds) : undefined;
     const shares: (number | undefined)[] = [];
     let tight: OmegaSpendBudgetDecision | undefined;
     const share = (affordable: number, inputCost: number, short: Omit<OmegaSpendBudgetDecision, "status" | "reason">, budget: string): void => {
@@ -840,22 +841,22 @@ export class OmegaSpendBudgetLedger {
       const held = thinkingShare(room, affordable, Math.min(allowance, DEFAULT_RESERVE_OUTPUT_TOKENS) + inputCost, chargedInFull.has(this));
       shares.push(held);
       if (held === undefined) {
-        tight = { status: "block", ...short,
-          reason: `What is left of the ${budget} was too little for ${provider.id} to think and answer: its last call gave no answer. Raise the budget to go on.` };
+        tight = limitIsReached({ status: "block", ...short,
+          reason: `What is left of the ${budget} was too little for ${provider.id} to think and answer: its last call gave no answer. Raise the budget to go on.` });
       }
     };
     if (this.policy.maxRunTokens !== undefined) {
       const affordable = Math.floor(this.policy.maxRunTokens - unavailable.totalTokens - inputTokens);
       if (affordable < 1) {
-        return { refused: {
+        return { refused: limitIsReached({
           status: "block",
           dimension: "tokens",
           limit: this.policy.maxRunTokens,
           projected: unavailable.totalTokens + inputTokens + 1,
-          reason: `No output token fits the remaining token budget ${this.policy.maxRunTokens} before physical attempt on ${provider.id}.`
-        } };
+          reason: limitReached(this.policy, "tokens", this.committed.totalTokens, unavailable.totalTokens - this.committed.totalTokens, provider.id)
+        }) };
       }
-      outputBounds.push(affordable);
+      outputBounds.push(affordable, longer === undefined ? affordable : DEFAULT_RESERVE_OUTPUT_TOKENS + Math.floor(longer.tokens));
       share(affordable, inputTokens, { dimension: "tokens", limit: this.policy.maxRunTokens, projected: unavailable.totalTokens + inputTokens + (room?.least ?? 0) },
         `token budget ${this.policy.maxRunTokens}`);
     }
@@ -865,15 +866,15 @@ export class OmegaSpendBudgetLedger {
       const outputPerTokenUsd = price.outputPerMillionUsd / 1_000_000;
       const affordable = outputPerTokenUsd === 0 ? Number.MAX_SAFE_INTEGER : Math.floor(remainingUsd / outputPerTokenUsd);
       if (remainingUsd < 0 || affordable < 1) {
-        return { refused: {
+        return { refused: limitIsReached({
           status: "block",
           dimension: "usd",
           limit: this.policy.maxRunUsd,
           projected: unavailable.usd + inputUsd + outputPerTokenUsd,
-          reason: `No output token fits the remaining USD budget $${this.policy.maxRunUsd.toFixed(6)} before physical attempt on ${provider.id}.`
-        } };
+          reason: limitReached(this.policy, "usd", this.committed.usd, unavailable.usd - this.committed.usd, provider.id)
+        }) };
       }
-      outputBounds.push(affordable);
+      outputBounds.push(affordable, longer === undefined || outputPerTokenUsd === 0 ? affordable : DEFAULT_RESERVE_OUTPUT_TOKENS + Math.floor(longer.usd / outputPerTokenUsd));
       share(affordable, outputPerTokenUsd === 0 ? 0 : inputUsd / outputPerTokenUsd,
         { dimension: "usd", limit: this.policy.maxRunUsd, projected: unavailable.usd + inputUsd + (room?.least ?? 0) * outputPerTokenUsd }, `USD budget $${this.policy.maxRunUsd.toFixed(6)}`);
     }
@@ -947,7 +948,7 @@ export class OmegaSpendBudgetLedger {
     };
 
     // Install before awaiting durable I/O: sibling society calls immediately see this maximum as used.
-    this.reservations.set(reservation.id, reservation);
+    this.reservations.set(reservation.id, reservation); estimatedCalls.set(reservation, { hardBudget: provider.hardBudget, request }); if (maxOutputTokens > DEFAULT_RESERVE_OUTPUT_TOKENS && takesShippedAllowance(request, this.policy, provider)) this.longerHolds.set(reservation.id, longerHold(maxOutputTokens, price));
     if (room) {
       const beyond = Math.max(0, maxOutputTokens - flat);
       roomCalls.set(reservation, {
@@ -961,7 +962,7 @@ export class OmegaSpendBudgetLedger {
     } catch (error) {
       // A rejecting durable sink did not create this reservation. Remove the in-memory hold so a
       // lock-time budget refusal cannot appear as committed spend in the terminal result.
-      this.reservations.delete(reservation.id);
+      this.reservations.delete(reservation.id); this.longerHolds.delete(reservation.id);
       wakeWaiters(this);
       throw error;
     }
@@ -1006,11 +1007,11 @@ export class OmegaSpendBudgetLedger {
         usd: chargedUsd, ...(isUnpriced && outcome !== "not_dispatched" ? { unpricedCalls: 1 } : {})
       };
       const nextSpend = addSpend(this.committed, chargedSpend);
-      const adjustment = subtractSpend(chargedSpend, reservation.reservedSpend);
+      const adjustment = subtractSpend(chargedSpend, reservation.reservedSpend); const cachedInput = outcome === "completed" ? cachedInputUsage(usage, normalized.usage.inputTokens) : undefined;
       const settlement: OmegaSpendAttemptSettlement = {
         reservation,
         outcome,
-        chargedUsage: normalized.usage,
+        chargedUsage: normalized.usage, ...(cachedInput !== undefined ? { cachedInput } : {}),
         chargedSpend,
         reservationAdjustment: adjustment,
         conservative: outcome === "failed" || normalized.usedEstimate,
@@ -1018,8 +1019,8 @@ export class OmegaSpendBudgetLedger {
       };
 
       await this.options.onSettle?.(settlement);
-      this.reservations.delete(reservation.id);
-      this.committed = nextSpend;
+      this.reservations.delete(reservation.id); if (askedAgainCalls.has(reservation)) this.longerHolds.set(reservation.id, { tokens: reservation.estimate.totalTokens, usd: reservation.reservedSpend.usd }); else if (chargedWhatItWrote(outcome, usage)) this.longerHolds.delete(reservation.id);
+      this.committed = nextSpend; if (outcome === "completed") learnFromAnswer(active, usage?.inputTokens);
       if (outcome !== "not_dispatched" && settlement.conservative && chargedSpend.outputTokens >= reservation.maxOutputTokens) chargedInFull.add(this);
       wakeWaiters(this);
       await this.emit({ kind: "settled", settlement });
@@ -1214,7 +1215,7 @@ export function createSpendBudgetedModelProvider(
     }
   };
   if (provider.stream !== undefined) {
-    wrapped.stream = (request) => runBudgetedStream(provider, ledger, request, options.signal);
+    wrapped.stream = (request) => runBudgetedStream(provider, ledger, request, options.signal, wrapped);
   }
   spendFailureBoundaries.set(wrapped, wrapped.generate);
   modelServerEndpoints.set(wrapped, modelServerEndpoints.get(provider));
@@ -1261,7 +1262,7 @@ export function createRunCappedModelProvider(
     }
   };
   if (provider.stream !== undefined) {
-    wrapped.stream = (request) => runBudgetedStream(provider, runLedger, request, options.signal);
+    wrapped.stream = (request) => runBudgetedStream(provider, runLedger, request, options.signal, wrapped);
   }
   spendFailureBoundaries.set(wrapped, wrapped.generate);
   modelServerEndpoints.set(wrapped, modelServerEndpoints.get(provider));
@@ -1366,7 +1367,7 @@ async function runBudgetedGenerate(
   const scope = spendFailureScope.getStore();
   if (scope !== undefined) return runSelectorBudgetedGenerate(provider, ledger, request, taskSignal, boundary, scope);
   // Exact Route B unscoped body: the optional selector does not change ordinary-call settlement.
-  request = maskModelRequestForProvider(request); const signal = combineAbortSignals(request.signal, taskSignal);
+  request = withinKnownRoom(maskModelRequestForProvider(request), ledger, provider, boundary); const signal = combineAbortSignals(request.signal, taskSignal);
   throwIfAborted(signal);
   const requested = withModelRequestOptionScope(signal === request.signal ? request : carryProviderRequestMask(request, { ...request, ...(signal !== undefined ? { signal } : {}) }));
   const reservation = await ledger.reserve(provider, requested);
@@ -1374,17 +1375,18 @@ async function runBudgetedGenerate(
     await ledger.settle(reservation, "not_dispatched");
     throwAbortReason(signal);
   }
-  const capped: ModelRequest = carryProviderRequestMask(requested, { ...requested, maxOutputTokens: reservation.maxOutputTokens, ...(roomCalls.has(reservation) ? ROOM_LIMIT_MARK : {}) });
+  const capped: ModelRequest = carryProviderRequestMask(requested, { ...requested, maxOutputTokens: reservation.maxOutputTokens, ...(roomCalls.has(reservation) ? ROOM_LIMIT_MARK : {}), ...(takesShippedAllowance(requested, ledger.policy, provider) ? shippedOutputCapMark(reservation.maxOutputTokens) : {}), ...(mayAskAgain(requested, ledger.policy, provider, reservation.maxOutputTokens) ? askedAgainOutsideMark : {}) });
   try {
     const physicalRequest = projectModelRequestForProviderToolResultMedia(provider, capped);
-    const response = await provider.generate(physicalRequest);
-    const settlement = await ledger.settle(reservation, "completed", response.usage);
+    const response = await provider.generate(physicalRequest); const refusal = errorInAnswer(provider, response); if (refusal !== undefined && whoAsksAgain(refusal, requested, ledger, provider, reservation, boundary) !== undefined) throw refusal;
+    const settlement = await ledger.settle(answered(reservation, response), "completed", response.usage);
     await stopIfUnanswered(ledger, reservation, response);
     return responseWithChargedUsage(response, settlement);
   } catch (error) {
-    if (ledger.hasReservation(reservation.id)) {
-      await ledger.settle(reservation, failedAttemptOutcome(error, false));
-    }
+    const again = whoAsksAgain(error, requested, ledger, provider, reservation, boundary);
+    if (again !== undefined) askedAgainCalls.add(reservation);
+    if (ledger.hasReservation(reservation.id)) await ledger.settle(reservation, again !== undefined ? "not_dispatched" : failedAttemptOutcome(error, false));
+    if (again === "here") { const response = await runBudgetedGenerate(provider, ledger, shorterAnswer(request), taskSignal, boundary); if (errorInAnswer(provider, response) === undefined) rememberLongerAnswerRefused(boundary, request, reservation); return response; }
     throw error;
   }
 }
@@ -1407,7 +1409,7 @@ async function runSelectorBudgetedGenerate(
     const requested = withModelRequestOptionScope(signal === request.signal ? request : carryProviderRequestMask(request, { ...request, ...(signal !== undefined ? { signal } : {}) }));
     reservation = await ledger.reserve(provider, requested);
     throwIfAborted(signal);
-    const capped = carryProviderRequestMask(requested, { ...requested, maxOutputTokens: reservation.maxOutputTokens, ...(roomCalls.has(reservation) ? ROOM_LIMIT_MARK : {}) });
+    const capped = carryProviderRequestMask(requested, { ...requested, maxOutputTokens: reservation.maxOutputTokens, ...(roomCalls.has(reservation) ? ROOM_LIMIT_MARK : {}), ...(takesShippedAllowance(requested, ledger.policy, provider) ? shippedOutputCapMark(reservation.maxOutputTokens) : {}) });
     const physicalRequest = projectModelRequestForProviderToolResultMedia(provider, capped);
     const generate = provider.generate;
     const adjacent = isSpendFailureBoundary(provider, generate);
@@ -1431,7 +1433,7 @@ async function runSelectorBudgetedGenerate(
       };
       response = await (receipt.finalDispatch === undefined ? invoke() : receipt.finalDispatch(invoke));
     }
-    const settlement = await ledger.settle(reservation, "completed", response.usage);
+    const settlement = await ledger.settle(answered(reservation, response), "completed", response.usage);
     return responseWithChargedUsage(response, settlement);
   } catch (error) {
     // Record BEFORE any cleanup await/rethrow, including primitive reserve rejections, cancellation,
@@ -1465,9 +1467,9 @@ async function* runBudgetedStream(
   provider: ModelProvider,
   ledger: OmegaSpendBudgetLedger,
   request: ModelRequest,
-  taskSignal: AbortSignal | undefined
+  taskSignal: AbortSignal | undefined, boundary: ModelProvider
 ): AsyncIterable<ModelStreamEvent> {
-  request = maskModelRequestForProvider(request); const signal = combineAbortSignals(request.signal, taskSignal);
+  request = withinKnownRoom(maskModelRequestForProvider(request), ledger, provider, boundary); const signal = combineAbortSignals(request.signal, taskSignal);
   throwIfAborted(signal);
   const requested = withModelRequestOptionScope(signal === request.signal ? request : carryProviderRequestMask(request, { ...request, ...(signal !== undefined ? { signal } : {}) }));
   const reservation = await ledger.reserve(provider, requested);
@@ -1475,7 +1477,7 @@ async function* runBudgetedStream(
     await ledger.settle(reservation, "not_dispatched");
     throwAbortReason(signal);
   }
-  const capped: ModelRequest = carryProviderRequestMask(requested, { ...requested, maxOutputTokens: reservation.maxOutputTokens, ...(roomCalls.has(reservation) ? ROOM_LIMIT_MARK : {}) });
+  const capped: ModelRequest = carryProviderRequestMask(requested, { ...requested, maxOutputTokens: reservation.maxOutputTokens, ...(roomCalls.has(reservation) ? ROOM_LIMIT_MARK : {}), ...(takesShippedAllowance(requested, ledger.policy, provider) ? shippedOutputCapMark(reservation.maxOutputTokens) : {}), ...(mayAskAgain(requested, ledger.policy, provider, reservation.maxOutputTokens) ? askedAgainOutsideMark : {}) });
   let settled = false;
   let started = false;
   try {
@@ -1486,7 +1488,7 @@ async function* runBudgetedStream(
         started = true;
       }
       if (event.kind === "model.stream.completed" && event.response !== undefined) {
-        const settlement = await ledger.settle(reservation, "completed", event.response.usage);
+        const settlement = await ledger.settle(answered(reservation, event.response), "completed", event.response.usage);
         settled = true;
         await stopIfUnanswered(ledger, reservation, event.response);
         yield { ...event, response: responseWithChargedUsage(event.response, settlement) };
@@ -1500,11 +1502,12 @@ async function* runBudgetedStream(
       throw new Error(`Streaming model provider ${provider.id} ended without a completed usage response.`);
     }
   } catch (error) {
-    if (!settled && ledger.hasReservation(reservation.id)) {
-      await ledger.settle(reservation, failedAttemptOutcome(error, started));
-      settled = true;
-    }
-    throw error;
+    const again = started ? undefined : whoAsksAgain(error, requested, ledger, provider, reservation, boundary);
+    if (again !== undefined) askedAgainCalls.add(reservation);
+    if (!settled && ledger.hasReservation(reservation.id)) await ledger.settle(reservation, again !== undefined ? "not_dispatched" : failedAttemptOutcome(error, started));
+    settled = true;
+    if (again !== "here") throw error;
+    yield* runBudgetedStream(provider, ledger, shorterAnswer(request), taskSignal, boundary); rememberLongerAnswerRefused(boundary, request, reservation);
   } finally {
     if (!settled && ledger.hasReservation(reservation.id)) {
       await ledger.settle(reservation, "failed");
@@ -1596,7 +1599,7 @@ function requestOutputAllowance(
 ): number {
   const defaultAllowance = (request as DefaultAllowanceRequest)[DEFAULT_MODEL_OUTPUT_ALLOWANCE] === true || hasRoomLimit(request);
   const policyAllowance = () => policy.reserveOutputTokens
-    ?? deriveOutputReserveTokens(provider)
+    ?? outputReserveTokens(provider, !hasNoChosenOutputCap(request) && !hasRoomLimit(request), DEFAULT_OUTPUT_RESERVE_TOKENS, MAX_DERIVED_OUTPUT_RESERVE_TOKENS)
     ?? DEFAULT_RESERVE_OUTPUT_TOKENS;
   // An internal default may only tighten the allowance that this ledger would otherwise send.
   // Ordinary explicit caller caps retain their existing precedence, including on main turns.
@@ -1730,7 +1733,7 @@ export class OmegaSpendBudgetExceededError extends Error {
     this.name = "OmegaSpendBudgetExceededError";
     this.dimension = decision.dimension ?? "tokens";
     this.limit = decision.limit ?? 0;
-    this.projected = decision.projected ?? 0;
+    this.projected = decision.projected ?? 0; markLikeDecision(this, decision);
   }
 }
 
@@ -1775,6 +1778,7 @@ import { maskModelRequestForProvider, carryProviderRequestMask } from "./provide
 import { generateViaStream } from "./streaming.js";
 import { keepInternalCallsOnGenerate } from "./provider-generate-layer.js";
 import { linkWrappedProviderForDetection } from "./provider-detection-link.js"; import { hardBudgetCacheWriteChecks } from "./prompt-cache.js";
+import { refusedForLength } from "./request-length-refusal.js"; import { streamErrorChunk } from "./model-stream-integrity.js"; import { ownField } from "./own-fields.js"; import { isOneKeyReplayForbidden } from "./one-key-gateway-evidence.js"; import { errorForbidsModelResend } from "./openai-responses-mcp.js";
 
 /** The price a hard budget uses for a provider that writes cache entries: with no own `cacheWritePerMillionUsd`, cache writes cost 1.25 times the input rate (the Anthropic and Bedrock Claude five-minute premium). */
 function withCacheWriteRate(price: OmegaModelPrice | undefined, cacheWriteTtl: "5m" | "1h" | undefined): OmegaModelPrice | undefined {
@@ -1866,4 +1870,166 @@ function priceForRequest(price: OmegaModelPrice | undefined, provider: ModelProv
 function settlementPrice(reserved: OmegaModelPrice, usage: ModelUsage | undefined): OmegaModelPrice {
   const written = tokenCount(usage?.cacheWriteInputTokens) ?? 0;
   return written > 0 ? fullPrices.get(reserved) ?? reserved : reserved;
+}
+
+/** The two estimates for a named model, a model or provider id, by which their images are counted. Their public types leave it out. */
+const estimateHardRequestInputTokensFor: (messages: readonly Message[], tools: readonly ModelToolSchema[], model: string) => number = estimateHardRequestInputTokens;
+const estimateRequestTokensFor: (
+  messages: readonly Message[], reserveOutputTokens: number | undefined, tools: readonly ModelToolSchema[], model: string
+) => OmegaSpendEstimate = estimateRequestTokens;
+
+/** The provider and the request of a reservation, and the model that its answer names, for {@link learnFromAnswer}. */
+const estimatedCalls = new WeakMap<OmegaSpendReservation, { readonly hardBudget: ModelProvider["hardBudget"]; readonly request: ModelRequest; readonly answeredBy?: string }>();
+
+/** Keeps the name of the model that answered beside the reservation of its call. */
+function answered(reservation: OmegaSpendReservation, response: ModelResponse): OmegaSpendReservation {
+  const call = estimatedCalls.get(reservation), raw = response.raw;
+  const model = typeof raw === "object" && raw !== null && Object.hasOwn(raw, "model") ? (raw as { readonly model?: unknown }).model : undefined;
+  if (call !== undefined && typeof model === "string") estimatedCalls.set(reservation, { ...call, answeredBy: model });
+  return reservation;
+}
+
+/** The input tokens a provider reports for a call teach its next estimate what an image costs. */
+function learnFromAnswer(reservation: OmegaSpendReservation, inputTokens: number | undefined): void {
+  const call = estimatedCalls.get(reservation);
+  if (call !== undefined) learnImageCosts(call.hardBudget, call.request, reservation.estimate.inputTokens, inputTokens, call.answeredBy);
+}
+import { limitIsReached, markLikeDecision } from "./reached-limit.js"; // last, so the lines above keep their numbers
+
+/** What a call holds above DEFAULT_RESERVE_OUTPUT_TOKENS of output. */
+interface LongerHold { readonly tokens: number; readonly usd: number }
+
+/**
+ * The part of a budget that calls to models with a shipped limit may hold, all together, above DEFAULT_RESERVE_OUTPUT_TOKENS
+ * each. That was their whole allowance before Omega shipped limits, and calls that ran side by side under one budget then
+ * must still fit next to each other: the other fifteen sixteenths stay free of longer holds. A call gives its part back
+ * when it settles, unless nothing says how much it wrote: then the hold is what the budget is charged.
+ *
+ * A call that is asked again counts here whole, question and answer, for as long as the ledger lives. The budget is charged
+ * nothing for it. Should its error have come after the model wrote, in words that Omega does not know, then all such calls
+ * together stay at this share and one call more.
+ */
+const LONGER_HOLDS_SHARE = 1 / 16;
+
+/** The calls that are asked again. */
+const askedAgainCalls = new WeakSet<OmegaSpendReservation>();
+
+/**
+ * True when a call's output allowance comes from a limit that ships with Omega, not from the caller, the policy or a declared
+ * limit. A call that carries only a default of Omega's own, such as a confidence check, counts too.
+ */
+function takesShippedAllowance(request: ModelRequest, policy: OmegaSpendBudgetPolicy, provider: ModelProvider): boolean {
+  return hasNoChosenOutputCap(request) && policy.reserveOutputTokens === undefined && provider.limits?.outputTokens?.source === "inferred"
+    && roomOf(request, policy, provider) === undefined; // a model that thinks has a rule of its own for the longer answer
+}
+
+/** What a call to a model that thinks before it answers may hold when nobody set a limit (model-thinking-room.ts). */
+function roomOf(request: ModelRequest, policy: OmegaSpendBudgetPolicy, provider: ModelProvider): ModelThinkingRoom | undefined {
+  return policy.reserveOutputTokens === undefined ? thinkingRoomOf(provider.hardBudget, request) : undefined;
+}
+
+/**
+ * False when a settled call is charged the output it held, because it failed or its provider reported neither an output nor
+ * a total. A total alone is enough: some routes count thinking only there, so prompt and answer add up to less than the total.
+ */
+function chargedWhatItWrote(outcome: OmegaPhysicalAttemptOutcome, usage: ModelUsage | undefined): boolean {
+  if (outcome !== "completed") return outcome === "not_dispatched";
+  return (tokenCount(usage?.outputTokens) ?? tokenCount(usage?.totalTokens)) !== undefined;
+}
+
+function longerHold(maxOutputTokens: number, price: OmegaModelPrice): LongerHold {
+  const tokens = maxOutputTokens - DEFAULT_RESERVE_OUTPUT_TOKENS;
+  return { tokens, usd: tokens * price.outputPerMillionUsd / 1_000_000 };
+}
+
+function longerHoldsLeft(policy: OmegaSpendBudgetPolicy, holds: ReadonlyMap<string, LongerHold>): LongerHold {
+  let tokens = (policy.maxRunTokens ?? 0) * LONGER_HOLDS_SHARE;
+  let usd = (policy.maxRunUsd ?? 0) * LONGER_HOLDS_SHARE;
+  for (const hold of holds.values()) {
+    tokens -= hold.tokens;
+    usd -= hold.usd;
+  }
+  return { tokens: Math.max(0, tokens), usd: Math.max(0, usd) };
+}
+
+/**
+ * True for a call that may be asked again with DEFAULT_RESERVE_OUTPUT_TOKENS when its provider refuses it: its cap comes from
+ * a limit that ships with Omega, whether or not a number was set for the run. Before Omega shipped limits such a call was
+ * sent with DEFAULT_RESERVE_OUTPUT_TOKENS, so it must not fail now.
+ */
+function mayAskAgain(request: ModelRequest, policy: OmegaSpendBudgetPolicy, provider: ModelProvider, cap: number): boolean {
+  return cap > DEFAULT_RESERVE_OUTPUT_TOKENS && policy.reserveOutputTokens === undefined && provider.limits?.outputTokens?.source === "inferred" && roomOf(request, policy, provider) === undefined
+    && (hasNoChosenOutputCap(request) || (request as DefaultAllowanceRequest)[DEFAULT_MODEL_OUTPUT_ALLOWANCE] === true);
+}
+
+/**
+ * Who asks again after this error: this ledger ("here"), a ledger around it ("outside"), or nobody. Only a call that was
+ * refused for its length before the model wrote is asked again, and no ledger charges it. Every other failed call may have
+ * written, so it is charged what it held. The same errors forbid it that forbid the runtime to send a shorter conversation.
+ * A memory selection is never asked again here: it brings a cap of its own, the same one as before.
+ */
+function whoAsksAgain(
+  error: unknown, request: ModelRequest, ledger: OmegaSpendBudgetLedger, provider: ModelProvider, refused: OmegaSpendReservation, boundary: ModelProvider
+): "here" | "outside" | undefined {
+  const outside = isAskedAgainOutside(request);
+  if (!outside && !mayAskAgain(request, ledger.policy, provider, refused.maxOutputTokens)) return undefined;
+  if (!refusedForLength(error)) return undefined;
+  if (isOneKeyReplayForbidden(error, "context-refit") || errorForbidsModelResend(error)) return undefined;
+  return outside ? "outside" : "here";
+}
+
+/**
+ * The error of an answer whose body holds nothing else, as OpenRouter sends with status 200 when a provider refuses a call
+ * that it had already accepted. The caller gets such an answer as an empty one, as before; here it is read only to tell
+ * whether the call was refused for its length. An error that names no status is read like a 400.
+ */
+function errorInAnswer(provider: ModelProvider, response: ModelResponse): Error | undefined {
+  const body = response.raw;
+  if (response.content || typeof body !== "object" || body === null) return undefined;
+  const error = ownField(body, "error");
+  if (typeof error !== "object" || error === null) return undefined;
+  if (ownField(body, "choices") !== undefined || ownField(body, "usage") !== undefined) return undefined;
+  return streamErrorChunk(provider.id, { error: { status: 400, ...error } });
+}
+
+/**
+ * What a call through the Future AGI gateway may write. Its refusal often counts as sent, and then it must not be asked again.
+ * So with a shipped limit it gets no more than the window leaves beside the question for certain, one byte counted as one
+ * token, and never less than DEFAULT_RESERVE_OUTPUT_TOKENS. Every other call keeps its allowance.
+ */
+function gatewayAllowance(allowance: number, request: ModelRequest, policy: OmegaSpendBudgetPolicy, provider: ModelProvider, inputTokens: number): number {
+  const window = provider.limits?.contextTokens?.value;
+  if (provider.billingSource !== "managed" || window === undefined || !mayAskAgain(request, policy, provider, allowance)) return allowance;
+  return Math.min(allowance, Math.max(DEFAULT_RESERVE_OUTPUT_TOKENS, window - inputTokens));
+}
+
+/** The last call that was refused, and answered with the shorter answer, by its budgeted provider, with the opening of its conversation. */
+const longerAnswerRefused = new WeakMap<ModelProvider, { readonly opening: string; readonly estimate: OmegaSpendEstimate }>();
+
+/**
+ * Called once the shorter answer came. When that was refused too, the length was not the reason, and later calls keep theirs.
+ * After a 429 it matters too: asking for the longer answer each time would use up the minute, and every call would be sent twice.
+ */
+function rememberLongerAnswerRefused(boundary: ModelProvider, request: ModelRequest, refused: OmegaSpendReservation): void {
+  longerAnswerRefused.set(boundary, { opening: openingOf(request), estimate: refused.estimate });
+}
+
+/** The first user message: it tells the calls of one run from those of another run on the same budgeted provider. */
+function openingOf(request: ModelRequest): string {
+  return JSON.stringify(request.messages.find((message) => message.role === "user")?.content ?? "");
+}
+
+/** `request` with DEFAULT_RESERVE_OUTPUT_TOKENS of output, whatever was set for the run. */
+function shorterAnswer(request: ModelRequest): ModelRequest {
+  const shorter: DefaultAllowanceRequest = { ...request, maxOutputTokens: DEFAULT_RESERVE_OUTPUT_TOKENS, [DEFAULT_MODEL_OUTPUT_ALLOWANCE]: true };
+  return carryProviderRequestMask(request, shorter);
+}
+
+/** `request`, or its shorter answer at once when a call of the same conversation, no longer than this one, was refused before. */
+function withinKnownRoom(request: ModelRequest, ledger: OmegaSpendBudgetLedger, provider: ModelProvider, boundary: ModelProvider): ModelRequest {
+  const refused = longerAnswerRefused.get(boundary);
+  if (refused === undefined || refused.opening !== openingOf(request)) return request;
+  const next = ledger["evaluate"](provider, request);
+  return !("refused" in next) && next.inputTokens >= refused.estimate.inputTokens && next.maxOutputTokens >= refused.estimate.reservedOutputTokens
+    && mayAskAgain(request, ledger.policy, provider, next.maxOutputTokens) ? shorterAnswer(request) : request;
 }

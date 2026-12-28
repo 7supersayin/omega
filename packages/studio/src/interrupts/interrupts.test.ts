@@ -121,12 +121,16 @@ describe("interrupts, decisions and receipts (scripted, deterministic: no model)
     expect(left.body.pending).toBe(1);
     const currentDiscount = left.body.interrupts[0] as StudioInterrupt;
     expect(currentDiscount.id).not.toBe(discount.id);
-    const stale = await resolve<StudioErrorBody>(server, discount.id, { decision: "approve" });
-    expect(stale.status).toBe(409);
-    expect(stale.headers.get("studio-receipt-id")).toBeNull();
-    const refused = await resolve<StudioErrorBody>(server, currentDiscount.id, { decision: "reject" });
-    expect(refused.status).toBe(422);
-    expect(refused.body.error).toMatchObject({ code: "invalid_decision", details: { field: "reason" } });
+    const late = await resolve<StudioErrorBody>(server, refund.id, { decision: "reject", reason: "Late" });
+    expect(late.status).toBe(409);
+    expect(late.headers.get("studio-receipt-id")).toBeNull();
+    // The id shown first and the one it has now name the same open question.
+    for (const id of [discount.id, currentDiscount.id]) {
+      const refused = await resolve<StudioErrorBody>(server, id, { decision: "reject" });
+      expect(refused.status).toBe(422);
+      expect(refused.body.error).toMatchObject({ code: "invalid_decision", details: { field: "reason" } });
+      expect(refused.headers.get("studio-receipt-id")).toBeNull();
+    }
     const rejected = await resolve(server, currentDiscount.id, { decision: "reject", reason: "Discount is too high" });
     expect(rejected.status).toBe(200);
     expect(rejected.body.run.status).toBe("failed");

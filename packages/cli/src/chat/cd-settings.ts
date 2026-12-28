@@ -35,8 +35,12 @@ export interface ChatSettingsNow {
   readonly verify?: string | undefined;
   /** Whether a turn may go to a team by itself; undefined where the chat has no such setting. */
   readonly teams?: boolean | undefined;
-  /** US dollars the hard spend cap has counted; undefined without a cap. */
+  /** US dollars this chat has counted; undefined when it counted none. */
   readonly spentUsd?: number | undefined;
+  /** Calls that are not in it, because nobody knows their price. */
+  readonly uncountedCalls?: number | undefined;
+  /** The cost limit now (`--max-budget-usd`, `/budget`); undefined without one. */
+  readonly budgetUsd?: number | undefined;
   /** Whether the person allowed commands or added folders for this chat only. */
   readonly grants?: boolean;
 }
@@ -114,6 +118,7 @@ export function settingsForNextChat(
       // Full access is set again by the flag, or by the person's own settings, and by nothing else.
       ...(mode === "full-access" ? {} : { mode }),
       ...(now.spentUsd !== undefined ? { spentUsd: now.spentUsd } : {}),
+      ...(now.uncountedCalls ? { uncountedCalls: now.uncountedCalls } : {}),
     },
     fullAccess: mode === "full-access" && flagged,
     notes,
@@ -189,7 +194,7 @@ export function argsWithSettings(
   args: readonly string[],
   now: Pick<
     ChatSettingsNow,
-    "browser" | "profile" | "companyProfile" | "effort" | "verify" | "teams"
+    "browser" | "profile" | "companyProfile" | "effort" | "verify" | "teams" | "budgetUsd"
   >,
   fullAccess: boolean,
   env: NodeJS.ProcessEnv,
@@ -205,6 +210,7 @@ export function argsWithSettings(
       continue;
     if (
       (flag === "--permission-profile" && now.profile !== undefined) ||
+      (flag === "--max-budget-usd" && now.budgetUsd !== undefined) ||
       ((flag === "--effort" || flag === "--reasoning-effort") && now.effort !== undefined)
     )
       index = last;
@@ -219,6 +225,7 @@ export function argsWithSettings(
       ? ["--permission-profile", now.profile]
       : []),
     ...(now.effort !== undefined ? ["--effort", now.effort] : []),
+    ...(now.budgetUsd !== undefined ? ["--max-budget-usd", String(now.budgetUsd)] : []),
     ...(now.verify !== undefined ? [`${CHAT_VERIFY_TREE_FLAG}=${now.verify}`] : []),
     // The words the flag takes. Any other came from the shell's own environment, which goes along by itself.
     ...(contract === "on" || contract === "off"

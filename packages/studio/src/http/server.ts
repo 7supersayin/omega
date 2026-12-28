@@ -19,6 +19,7 @@ import type { StudioCallsState } from "../calls/routes.js";
 import { StudioReviewerNotesRead, withReviewerNotesRead } from "../content-lane/reviewer-notes.js";
 import { DEFAULT_STUDIO_CONTENT_LANE } from "../content-lane/content-lane.js";
 import { StudioSessionKeys } from "../keys/session-keys.js";
+import { countProjectKeys } from "../keys/project-keys.js";
 import { StudioPriceBook } from "../prices/price-book.js";
 import { StudioOriginPolicy } from "../auth/origins.js";
 import { RUN_SHARE_PRIVATE_OPERATIONS } from "../shares/routes.js";
@@ -65,6 +66,8 @@ import type { StudioSharedMasks } from "../runs/postgres-secret-masks.js";
 import { createStudioReply } from "./reply.js";
 import { captureHostLaunchEnvironment } from "../boundary/host-launch-environment.js";
 import { studioThreadCommandRuns } from "../runs/run-command.js";
+import { projectMemoryNames } from "../names/memory-names.js";
+import { openStudioNames } from "../names/names.js";
 
 const DEFAULT_MAX_BODY_BYTES = STUDIO_DEFAULT_MAX_BODY_BYTES;
 const CLOSE_TIMEOUT_MS = 2_000;
@@ -128,6 +131,11 @@ export interface StudioServerOptions {
   readonly serverVersion?: string;
   /** This start's token (default: a new 256-bit one). It is kept in memory and never written anywhere. */
   readonly token?: string;
+  /**
+   * omega serve with a sign-in only: which names a signed-in caller may give its runs is checked (names/names.ts). `actsForUsers`
+   * is the project's own word on it; `onNotice` is told, at start, what its owner should know.
+   */
+  readonly signIn?: { readonly actsForUsers?: false; readonly onNotice?: (line: string) => void };
   /** Accept ask handle principals exclusively from the authenticated serve front on this private listener. */
   readonly privateAskPrincipal?: boolean;
   /** Browser origins besides this server's own that may call it (`--allow-origin`). */
@@ -337,6 +345,16 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
   const reconstruct = () => options.runtime === undefined || options.revisionDigest === undefined || !revisionOverlapEnabled() ? Promise.resolve([])
     : reconstructRevisionQueue(state, startStudioExecution, options.runtime, options.revisionDigest, serverId, (runId) => contextForRun(state, runId));
   configureStudioScheduler(registry, options.maxConcurrentRuns, options.revisionDigest);
+  // Before anything old is deleted: what the stored runs prove about names is written down once.
+  const signIn = Object.hasOwn(options, "signIn") ? options.signIn : undefined;
+  if (signIn !== undefined) {
+    try {
+      await openStudioNames({
+        devStore, actsForUsers: signIn.actsForUsers, notice: signIn.onNotice, starts: async () => controls.receipts.starts(),
+        memory: (before) => projectMemoryNames(project.entries, before)
+      });
+    } catch (error) { await replica?.release(); unregister(); controls.close(); ownedStore?.close(); throw error; }
+  }
   // On a run store URL retention deletes aged runs in Postgres (a managed owner's pass is its revision gate); a pass that cannot run is reported, never fatal.
   let retention: { readonly first: StudioRetentionReport; stop(): void | Promise<void> };
   if (devStore.runStoreExternal) {
@@ -361,6 +379,7 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
   try { const core = sqliteRunCore(devStore.runStore.index, devStore.runStore.events).index; calls.trace.sweep((runId) => core.get(runId) !== undefined); } catch { /* a trace file is best effort */ }
   // Env values only accumulate: one a save rotated out stays redacted in the runs that echoed it.
   const secrets = new StudioSecretValues(project.secretValues, project.exactSecretValues);
+  countProjectKeys(calls.keys, project);
   const redact: StudioRedactor = secrets.redact;
   const telemetry = createStudioTelemetry({ ...(Object.hasOwn(options, "telemetry") && options.telemetry !== undefined ? options.telemetry : {}), serverMode: options.identity?.mode === "serve" ? "serve" : "dev" }); let startedAtMs: number | undefined; const state = serverState(project, devStore, registry, serverId, options, disabled, maxBodyBytes, outputTruncationBytes, origins.embedders, secrets, controls, calls, replica);
   bindStudioDeploymentStop(state, (runId) => cancelStudioRunWith(state, runId, "interrupt"));
@@ -385,6 +404,7 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
   const stopProject = options.dev?.onProject((next) => {
     Object.assign(state, projectState(next, devStore, registry, serverId, options, secrets, controls, calls, replica));
     secrets.add(next.secretValues, next.exactSecretValues);
+    countProjectKeys(calls.keys, next);
   });
   // A worker names its values before its code runs, even one that then dies while loading.
   const stopSecrets = options.dev?.onSecretValues((values, exactValues) => { secrets.add(values, exactValues); });
@@ -399,7 +419,7 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
   const requestTimeout = options.requestTimeoutMs ?? 20_000;
   const headersTimeout = Math.min(options.headersTimeoutMs ?? 15_000, requestTimeout);
   const connectionsCheckingInterval = Math.min(1_000, Math.max(50, Math.floor(requestTimeout / 2)));
-  const server = createServer({ headersTimeout, requestTimeout, connectionsCheckingInterval }, (req, res) => {
+  const serve = (req: IncomingMessage, res: ServerResponse): void => {
     connections.add(res);
     res.once("close", () => connections.delete(res));
     // Consult the flag at header commit: an async handler (including SSE) can outlive close().
@@ -425,16 +445,16 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
       return writeHead(statusCode, message, outgoing);
     };
     // Already-committed streams finish normally before their sockets are retired.
-    res.once("finish", () => { if (closing) server.closeIdleConnections(); });
+    res.once("finish", () => { if (closing) { server.closeIdleConnections(); door?.closeIdleConnections(); } });
     void handleRequest(req, res, state, bindHost, redact, gate, Object.hasOwn(options, "beforeRoutes") ? options.beforeRoutes : undefined, telemetry);
-  });
+  }; const server = createServer({ headersTimeout, requestTimeout, connectionsCheckingInterval }, serve), door = wantsVisitorDoor(options) ? visitorDoor(serve, { headersTimeout, requestTimeout, connectionsCheckingInterval }) : undefined;
   const shutdown = async (stopSweep?: () => Promise<void>): Promise<void> => {
     closing = true;
     const controlWritesStopped = controls.deploymentStop.fenceWrites();
     const controlTimersStopped = controls.stopBackgroundWork();
     const sweepStopped = stopSweep?.() ?? Promise.resolve();
     const reconciliationStopped = closeStudioStopReconciler(controls.deploymentStop);
-    server.closeIdleConnections();
+    server.closeIdleConnections(); door?.closeIdleConnections();
     state.deploy.close();
     let outcomes: PromiseSettledResult<unknown>[] = [];
     let storageWorkTimedOut = false;
@@ -443,7 +463,7 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
       stopDev();
       state.streams.closeAll();
       registry.abort();
-      const draining = Promise.allSettled([registry.drain(CLOSE_TIMEOUT_MS), closeServer(server, connections), retentionStopped]);
+      const draining = Promise.allSettled([registry.drain(CLOSE_TIMEOUT_MS), closeServer(server, connections), door === undefined ? undefined : closeServer(door, connections), retentionStopped]);
       const storageWork = await Promise.allSettled([
         joinShutdownWork(sweepStopped, "orphan queue sweep"),
         joinShutdownWork(reconciliationStopped, "stop reconciliation"),
@@ -487,7 +507,7 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
           ...(Object.hasOwn(options, "sharedMasks") && options.sharedMasks !== undefined ? { shared: options.sharedMasks } : {}) });
         Object.assign(state, { masks: runMasks });
       }
-      options.beforeListen?.(); await listen(server, bindHost, options.port ?? 0);
+      options.beforeListen?.(); await listen(server, bindHost, options.port ?? 0); if (door !== undefined) await listen(door, bindHost, 0);
       const boundAddress = server.address();
       if (boundAddress === null || typeof boundAddress === "string") throw new Error("Studio server did not receive a TCP address");
       address = boundAddress;
@@ -505,7 +525,7 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
     const stopSweep = scheduleOrphanedQueueSweep(sweepQueue, sweepInterval, true);
     let closePromise: Promise<void> | undefined;
     const handle: Omit<StudioServerHandle, "ownedQueuedRunCount" | "pendingRunCount" | "waitingRunCount" | "trackedRunCount"> = {
-      server, host: bindHost, port, url,
+      server, host: bindHost, port, url, ...(door === undefined ? {} : { [VISITOR_PORT]: (door.address() as AddressInfo).port }),
       deploymentStop: controls.deploymentStop,
       get project() { return state.project; },
       manifest: state.legacy?.manifest, graph: state.legacy?.graph, recoveredRunIds,
@@ -635,7 +655,7 @@ async function handleRequest(
     let url: URL | undefined;
     try { url = new URL(req.url ?? "/", `http://${formatUrlHost(bindHost)}`); } catch { url = undefined; }
     // Host, Origin and token are checked before anything else, an invalid URL included.
-    try { if (gate.check(req, res, url?.pathname ?? "") === "answered") return; }
+    try { if (servingVisitor()) assertOpenToVisitors(req.method ?? "", url, url === undefined ? undefined : matchStudioRoute(COMPILED_ROUTES, req.method ?? "", url.pathname, state.disabled)?.route); if (gate.check(req, res, url?.pathname ?? "") === "answered") return; }
     catch (error) { req.resume(); reply.error(error); return; }
     if (url === undefined) { req.resume(); reply.error(new StudioProtocolError("invalid_request", "request URL is invalid")); return; }
     if (beforeRoutes !== undefined && await beforeRoutes(req, res, url.pathname, (value) => redactStudioValue(JSON.parse(JSON.stringify(value)), redact))) return; if (await telemetry.handleRequest(req, res, url.pathname, reply)) return;
@@ -704,3 +724,11 @@ function closeServer(server: Server, connections: Set<ServerResponse>): Promise<
 }
 
 import { createStudioTelemetry, recordStudioServerStarted, recordStudioServerStopped, type StudioTelemetryController, type StudioTelemetryOptions } from "../telemetry/routes.js";
+import { assertOpenToVisitors, asVisitor, servingVisitor, VISITOR_PORT, wantsVisitorDoor } from "../auth/visitors.js";
+
+/** The listener of the visitors' door: each request as a visitor's, and no connection that could carry more than requests. */
+function visitorDoor(serve: (req: IncomingMessage, res: ServerResponse) => void, limits: { readonly headersTimeout: number; readonly requestTimeout: number; readonly connectionsCheckingInterval: number }): Server {
+  const door = createServer(limits, (req, res) => asVisitor(() => serve(req, res)));
+  for (const event of ["upgrade", "connect"] as const) door.on(event, (_req, socket) => { socket.destroy(); });
+  return door;
+}

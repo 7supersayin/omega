@@ -125,21 +125,35 @@ export function isValidChannel(value: string | undefined): value is string {
   return typeof value === "string" && CHANNEL_PATTERN.test(value.trim());
 }
 
+/** The selected channel and an invalid higher-precedence value, when one was ignored. */
+export interface ResolvedChannel {
+  readonly channel: string;
+  readonly rejectedChannel?: string;
+}
+
 /**
  * Resolve the channel by precedence: env `OMEGA_RELEASE_CHANNEL` > config `releaseChannel` > "stable".
- * Invalid values fall through. Pure.
+ * Invalid values fall through but are returned for the command layer to explain. Pure.
  */
-export function resolveChannel(ctx: ReleaseSourceContext = {}): string {
+export function resolveChannelSelection(ctx: ReleaseSourceContext = {}): ResolvedChannel {
   const env = ctx.env ?? process.env;
   const fromEnv = env[RELEASE_CHANNEL_ENV]?.trim();
   if (isValidChannel(fromEnv)) {
-    return fromEnv;
+    return { channel: fromEnv };
   }
+  const rejectedChannel = fromEnv;
   const fromConfig = ctx.config?.releaseChannel?.trim();
   if (isValidChannel(fromConfig)) {
-    return fromConfig;
+    return { channel: fromConfig, ...(rejectedChannel === undefined ? {} : { rejectedChannel }) };
   }
-  return DEFAULT_RELEASE_CHANNEL;
+  return {
+    channel: DEFAULT_RELEASE_CHANNEL,
+    ...(rejectedChannel !== undefined ? { rejectedChannel } : fromConfig === undefined ? {} : { rejectedChannel: fromConfig })
+  };
+}
+
+export function resolveChannel(ctx: ReleaseSourceContext = {}): string {
+  return resolveChannelSelection(ctx).channel;
 }
 
 /** Build the channel-head manifest URL `{base}/{channel}/latest.json`. Pure. */
@@ -157,7 +171,7 @@ export function pinnedManifestUrl(baseUrl: string, channel: string, version: str
 
 /** Convenience: resolve base + channel from a context, then build the head manifest URL. Pure. */
 export function resolveLatestManifestUrl(ctx: ReleaseSourceContext = {}): string {
-  return latestManifestUrl(resolveReleaseBaseUrl(ctx), resolveChannel(ctx));
+  return latestManifestUrl(resolveReleaseBaseUrl(ctx), resolveChannelSelection(ctx).channel);
 }
 
 /** The result of validating a candidate manifest. */
@@ -372,11 +386,17 @@ export function resolveReleaseSource(env: NodeJS.ProcessEnv = process.env): {
   readonly baseUrl: string;
   readonly channel: string;
   readonly manifestUrl: string;
+  readonly rejectedChannel?: string;
 } {
   const config = readReleaseConfig(env);
   const baseUrl = resolveReleaseBaseUrl({ env, config });
-  const channel = resolveChannel({ env, config });
-  return { baseUrl, channel, manifestUrl: latestManifestUrl(baseUrl, channel) };
+  const selectedChannel = resolveChannelSelection({ env, config });
+  return {
+    baseUrl,
+    channel: selectedChannel.channel,
+    manifestUrl: latestManifestUrl(baseUrl, selectedChannel.channel),
+    ...(selectedChannel.rejectedChannel === undefined ? {} : { rejectedChannel: selectedChannel.rejectedChannel })
+  };
 }
 
 function describe(value: unknown): string {

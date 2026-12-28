@@ -1,4 +1,5 @@
-import { existsSync, writeFileSync, mkdirSync } from "node:fs";
+import { goOnAfterStop } from "./after-stop.js";
+import { existsSync, mkdirSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import path from "node:path";
 import type { McpClient } from "@omega/core";
@@ -965,7 +966,7 @@ function writeServers(file: string, servers: McpServerEntry[], io: McpCommandIo)
   host.mcpServers = next.value;
   if (file === scopeFile("user", io)) recordEarlierMcpServers(io.env ?? process.env);
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  writeFileSync(file, JSON.stringify(raw, null, 2) + "\n", { mode: 0o600 });
+  writeFileOnDiskSync(file, JSON.stringify(raw, null, 2) + "\n", { mode: 0o600 });
 }
 
 function mcpUrlOrigin(url: string | undefined): string | undefined {
@@ -1046,7 +1047,7 @@ function stringArray(value: unknown): readonly string[] | undefined {
 }
 
 /** Accept direct entries and the `{mcpServers: {name: entry}}` maps emitted by other MCP clients. */
-function selectMcpJsonConfig(
+export function selectMcpJsonConfig(
   parsed: McpRecord,
   explicitName: string | undefined
 ): { readonly name: string; readonly config: unknown } | undefined {
@@ -1061,7 +1062,7 @@ function selectMcpJsonConfig(
 }
 
 /** Normalize the common stdio/remote manifest shapes without copying secrets into output receipts. */
-function normalizeMcpJsonEntry(name: string, raw: unknown): McpServerEntry | undefined {
+export function normalizeMcpJsonEntry(name: string, raw: unknown): McpServerEntry | undefined {
   const config = asMcpRecord(raw);
   if (config === undefined || name.trim().length === 0) return undefined;
   const command = typeof config.command === "string" && config.command.length > 0 ? config.command : undefined;
@@ -1323,7 +1324,7 @@ function collectOAuthConfig(args: readonly string[]): McpServerOAuthConfig | und
 
 /** Default paste-mode reader for `omega mcp login --paste`: prompt on the terminal and read one line. */
 export async function defaultReadPaste(prompt: string, input: NodeJS.ReadableStream = process.stdin, output: NodeJS.WritableStream = process.stdout): Promise<string> {
-  const rl = createInterface({ input, output });
+  const rl = goOnAfterStop(createInterface({ input, output }));
   try {
     return await new Promise<string>((resolve, reject) => {
       const fail = (why: string): void => {
@@ -1381,7 +1382,7 @@ import { writeShortMcpCredentialWarnings } from "./mcp-credential-floor.js";
  * token store no longer holds that secret (a logout, a copied config). The entry names it only after the sign-in
  * ({@link nameLoginClient}): the secret is stored with the token, so before that no other login could use the client.
  */
-async function resolveOrDiscoverMcpOAuth(
+export async function resolveOrDiscoverMcpOAuth(
   entry: McpServerEntry, file: string, scope: string, io: McpCommandIo, out: (text: string) => void
 ): Promise<ReturnType<typeof resolveMcpOAuthProvider> & { readonly oauth?: McpServerOAuthConfig }> {
   const entryUrl = ownField(entry, "url");
@@ -1479,7 +1480,7 @@ const SHORT_ADD_FLAGS: Readonly<Record<string, string>> = Object.assign(Object.c
  * `--`) every word belongs to that command, so `npx -y …` and `docker run -e …` stay as typed. A server named by its
  * address has no command, so the flags after the address count too.
  */
-function longAddFlags(args: readonly string[]): string[] {
+export function longAddFlags(args: readonly string[]): string[] {
   const out: string[] = [];
   let words = 0;
   let remote = false;
@@ -1600,3 +1601,4 @@ function shellWord(value: string): string {
   return /^[A-Za-z0-9_@%+=:,./-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`;
 }
 import { wordToCopy } from "./copy-line.js";
+import { writeFileOnDiskSync } from "./replace-file.js";

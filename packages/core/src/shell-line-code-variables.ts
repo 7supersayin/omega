@@ -4,9 +4,16 @@
  * `make`, `./x`) gains nothing by such a variable. A folder of the project in front of `PATH` is different: there `npm` itself
  * can be a file of the project, so every program is judged. `node_modules/.bin` is where a project keeps its installed tools.
  */
-import { regExpTest } from "./own-fields.js";
+import { regExpExec, regExpMatchAll, regExpTest } from "./own-fields.js";
 import { parseShellEvents, type ShellEvent } from "./shell-line-commands.js";
-import type { ShellPart, ShellToken, ShellWord } from "./shell-line-lexer.js";
+import {
+  isSpent,
+  lexShellLine,
+  type ShellPart,
+  type ShellSearch,
+  type ShellToken,
+  type ShellWord,
+} from "./shell-line-lexer.js";
 import { assignmentTargets, collectFunctionNames } from "./shell-line-variables.js";
 import {
   COMMAND_WRAPPERS,
@@ -15,12 +22,16 @@ import {
   scanWrapper,
   shellProgramName,
 } from "./shell-line-wrappers.js";
-import { scriptTokens } from "./worker-command-segments.js";
+import { eventsWrittenOut, scriptTokens } from "./worker-command-segments.js";
 
 /** How `$PATH` and any other expansion stand in the text of a word: neither can be written in a line. */
 const KEPT_PATH = "\0";
 const UNKNOWN = "\u0001";
 const FOLDER_NOW = "\u0002"; // `$PWD`
+/** The output of a command, or a variable that the line writes a value for: not known here, and taken as not empty. */
+const FILLED = "\u0003";
+/** An expansion, by the text between its braces, that is never empty and by itself no folder of the project. */
+const NEVER_EMPTY = /^\w+(?:\[[^\]]*\])?:(?:\?|[-=]["']?(?:[/~]|\$(?:\w+|\{\w+\})\/)[^:]*$)|^PATH[#%/]/;
 
 /** Programs that start nothing by themselves. */
 const PLAIN_PROGRAM =
@@ -98,12 +109,15 @@ const PROJECT_PATHS = new RegExp(
 );
 const IN_PROJECT = new RegExp(`^${PROJECT_FOLDER}$`);
 /** A folder of a `PATH` below the one the line runs in; an empty one is that folder itself. */
-const PROJECT_ENTRY = new RegExp(`^(?:$|[^/~${KEPT_PATH}${UNKNOWN}])`);
+const PROJECT_ENTRY = new RegExp(`^(?:$|[^/~${KEPT_PATH}${UNKNOWN}${FILLED}])`);
 const INSTALLED_TOOLS = new RegExp(
   `^(?:${FOLDER_NOW}/|\\./)?(?:(?!\\.\\.)[\\w@.-]+/)*node_modules/\\.bin/?$`,
 );
-/** Whether a `PATH` looks in a folder of the project before the ones it had. */
-function findsProjectFirst(value: string): boolean {
+/** Whether a `PATH` looks in a folder of the project before the ones it had, in either reading of its value. */
+const findsProjectFirst = (value: string): boolean =>
+  looksInProjectFirst(value) || looksInProjectFirst(value.replaceAll(UNKNOWN, ""));
+
+function looksInProjectFirst(value: string): boolean {
   const entries = value.split(":");
   const kept = entries.indexOf(KEPT_PATH);
   return (kept < 0 ? entries : entries.slice(0, kept)).some(
@@ -134,7 +148,7 @@ function reachOf(name: string, value?: string): Reach {
 
 /** How far a word reaches when it is a setting (`NAME=value`); undefined when it is none. */
 function settingReach(text: string): Reach | undefined {
-  const [, name, plus, value] = SETS.exec(text) ?? [];
+  const [, name, plus, value] = regExpExec(SETS, text) ?? [];
   if (name === undefined) return undefined;
   return reachOf(name, plus === "+" && name === "PATH" ? `${KEPT_PATH}${value}` : value);
 }
@@ -144,20 +158,22 @@ const textOf = (word: ShellWord): string =>
     .map((part) =>
       part.kind === "text"
         ? part.text
-        : part.kind !== "param"
+        : part.kind === "complex-param" && !regExpTest(NEVER_EMPTY, part.text)
           ? UNKNOWN
-          : part.name === "PATH"
-            ? KEPT_PATH
-            : part.name === "PWD"
-              ? FOLDER_NOW
-              : UNKNOWN,
+          : part.kind !== "param"
+            ? FILLED
+            : part.name === "PATH"
+              ? KEPT_PATH
+              : part.name === "PWD"
+                ? FOLDER_NOW
+                : UNKNOWN,
     )
     .join("");
 
 const IN_SYSTEM_FOLDER = new RegExp(`^(?:${SYSTEM_FOLDER}/)?[^/]+$`);
 /** The name of a program the system has; a path of another folder stays as it is, for it names what it starts. */
 const programName = (word: string): string =>
-  IN_SYSTEM_FOLDER.test(word) ? shellProgramName(word) : word;
+  regExpTest(IN_SYSTEM_FOLDER, word) ? shellProgramName(word) : word;
 
 const bodiesOf = (part: ShellPart): readonly (readonly ShellToken[])[] =>
   part.kind === "command-sub" || part.kind === "process-sub"
@@ -167,22 +183,181 @@ const bodiesOf = (part: ShellPart): readonly (readonly ShellToken[])[] =>
       : [];
 
 type ShellCommand = Extract<ShellEvent, { kind: "command" }>;
-const prefixReach = (event: ShellCommand): Reach =>
-  joined(event.assignments.map((word) => settingReach(textOf(word)) ?? 0));
+
+/** What reading the texts of a line may cost: a count of its own, so that they take nothing from the other checks of the line. */
+interface Budget {
+  left: number;
+  readonly search: ShellSearch;
+}
+/** What a line writes for its variables. */
+interface Values {
+  readonly words: ReadonlyMap<string, readonly ShellWord[]>;
+  /** The texts of each variable, worked out once for each depth. */
+  readonly texts: Map<string, readonly string[]>;
+  /** What reading a text as commands gave: a loop or a script gives the same text many times. */
+  readonly lines: Map<string, boolean>;
+  readonly reaches: Map<string, Reach>;
+  /** What may still be read of the texts in the line; undefined where such texts are not followed. */
+  readonly budget?: Budget;
+}
+const MAX_READINGS = 20_000;
+/** What reading a text as commands costs, beside its length. */
+const TEXT_READINGS = 10;
+const LONGEST_TEXT = 1_000_000;
+const newValues = (budget?: Budget): Values => ({
+  words: new Map(),
+  texts: new Map(),
+  lines: new Map(),
+  reaches: new Map(),
+  ...(budget !== undefined ? { budget } : {}),
+});
+/** Takes what a text costs; false when nothing is left for it. */
+function mayRead({ budget }: Values, cost: number): boolean {
+  if (budget === undefined) return true;
+  budget.left -= cost;
+  return budget.left > 0;
+}
+const DECLARES = /^(?:export|declare|typeset|readonly|local)$/;
+/** Texts one word is read as at most, and variables in the values of variables followed. */
+const MAX_TEXTS = 64;
+const MAX_VALUE_DEPTH = 4;
+
+function valuesOf(events: readonly ShellEvent[], outer: Values): Values {
+  const added = new Map<string, ShellWord[]>();
+  const add = (name: string, word: ShellWord): void => {
+    const known = added.get(name);
+    if (known === undefined) added.set(name, [...(outer.words.get(name) ?? []), word]);
+    else known.push(word);
+  };
+  for (const event of outer.budget === undefined ? [] : events) {
+    if (event.kind === "for") for (const word of event.words ?? []) add(event.name, word);
+    if (event.kind !== "command") continue;
+    const declares = event.words.some((word) => regExpTest(DECLARES, textOf(word)));
+    for (const word of [...event.assignments, ...(declares ? event.words : [])]) {
+      const [first, ...rest] = word.parts;
+      const [, name, , value] = first?.kind === "text" ? (regExpExec(SETS, first.text) ?? []) : [];
+      if (name !== undefined && name !== "PATH")
+        add(name, { kind: "word", parts: [{ kind: "text", text: value!, quoted: true }, ...rest] });
+    }
+  }
+  // The functions of a line decide what its settings reach, so that answer is not taken over.
+  if (added.size === 0) return { ...outer, reaches: new Map() };
+  return { ...outer, ...newValues(outer.budget), words: new Map([...outer.words, ...added]) };
+}
+
+/** The texts the line writes for a variable. */
+function textsOfVariable(name: string, values: Values, depth: number): readonly string[] {
+  const words = values.words.get(name);
+  if (words === undefined || depth > MAX_VALUE_DEPTH) return [];
+  const key = `${depth} ${name}`;
+  const known = values.texts.get(key);
+  if (known !== undefined) return known;
+  const each = words.map((word) => textsOf(word, values, depth, name));
+  const texts = new Set<string>();
+  // One text of each value first, so that a value of many texts hides no other.
+  for (let at = 0; at < MAX_TEXTS && texts.size < MAX_TEXTS; at += 1)
+    for (const own of each) if (at < own.length && texts.size < MAX_TEXTS) texts.add(own[at]!);
+  const found = [...texts];
+  values.texts.set(key, found);
+  return found;
+}
+
+/**
+ * The texts a word may have with the values the line writes; the first one leaves its variables unknown. In the value of
+ * the variable `own`, that variable may still be empty.
+ */
+function textsOf(word: ShellWord, values: Values, depth = 0, own?: string): string[] {
+  let readings: ReadonlyMap<string, string>[] = [new Map()];
+  for (const name of new Set(word.parts.map((part) => (part.kind === "param" ? part.name : "")))) {
+    if (readings.length >= MAX_TEXTS) break;
+    // A variable has one value in a word, however often it stands there.
+    const filled = textsOfVariable(name, values, depth + 1).flatMap((text) =>
+      readings.map((reading) => new Map(reading).set(name, text)),
+    );
+    readings = [...readings, ...filled].slice(0, MAX_TEXTS);
+  }
+  const plain = word.parts.map((part) => {
+    const text = textOf({ kind: "word", parts: [part] });
+    const isWritten = part.kind === "param" && part.name !== own && values.words.has(part.name);
+    return isWritten && text === UNKNOWN ? FILLED : text;
+  });
+  return readings.flatMap((reading) => {
+    if (reading.size === 0) return [plain.join("")];
+    const pieces = word.parts.map(
+      (part, index) =>
+        (part.kind === "param" ? reading.get(part.name) : undefined) ?? plain[index]!,
+    );
+    const length = pieces.reduce((sum, piece) => sum + piece.length, 0);
+    const cost = length > LONGEST_TEXT ? MAX_READINGS : length / 1_000;
+    return mayRead(values, cost) ? [pieces.join("")] : [];
+  });
+}
+
+/** How far a word reaches as a setting, also when a variable of the line holds the name, the value or all of it. */
+const wordReach = (word: ShellWord, values: Values): Reach =>
+  joined(textsOf(word, values).map((text) => settingReach(text) ?? 0));
+
+const prefixReach = (event: ShellCommand, values: Values): Reach =>
+  joined(event.assignments.map((word) => wordReach(word, values)));
+
+/** The texts a command is given as its input on the line. */
+const inputsOf = (event: ShellCommand, values: Values): string[] =>
+  (values.budget === undefined ? [] : event.redirects).flatMap(({ op, target, heredoc }) =>
+    heredoc !== undefined
+      ? textsOf({ kind: "word", parts: heredoc }, values)
+      : op === "<<<" && target !== undefined
+        ? textsOf(target, values)
+        : [],
+  );
+const SOURCES = /^(?:source|\.)$/;
+/** A file that is the input of the command itself. */
+const ITS_INPUT = /^(?:-|\/dev\/stdin|(?:\/dev|\/proc\/\w+)\/fd\/\d+)$/;
+
+/** A command's words, and once more for each value of a variable among them. */
+function commandsOf(event: ShellCommand, values: Values): string[][] {
+  const words = event.words.map(textOf);
+  const commands = [words];
+  for (const [index, word] of event.words.entries()) {
+    const isSplit = word.parts.some((part) => part.kind === "param" && !part.quoted);
+    for (const text of textsOf(word, values).slice(1)) {
+      if (commands.length > MAX_TEXTS) return commands;
+      const own = isSplit ? text.split(/\s+/) : [text];
+      commands.push([...words.slice(0, index), ...own, ...words.slice(index + 1)]);
+    }
+  }
+  return commands;
+}
+/** The tokens of a line or a text in it; undefined when they cost too much. */
+function tokensOf(line: string, { budget }: Values): readonly ShellToken[] | undefined {
+  if (budget === undefined) return scriptTokens(line);
+  const { tokens } = lexShellLine(line, false, false, undefined, budget.search);
+  if (!isSpent(budget.search)) return tokens;
+  budget.left = 0;
+  return undefined;
+}
 
 /** How far the settings reach that an event leaves for the commands after it. */
-function lastingReach(event: ShellEvent, functions: ReadonlySet<string>, depth = 0): Reach {
+function lastingReach(
+  event: ShellEvent,
+  functions: ReadonlySet<string>,
+  values: Values,
+  depth = 0,
+): Reach {
   if (event.kind === "for") return reachOf(event.name);
   if (event.kind !== "command") return 0;
   const words = event.words.map(textOf);
   while (words[0] === "command" || words[0] === "builtin") words.shift();
   // A setting before a function's name counts for the commands in the function.
-  if (event.words.length === 0 || functions.has(words[0] ?? "")) return prefixReach(event);
-  if (words[0] === "eval") {
-    const tokens = depth > MAX_DEPTH ? undefined : scriptTokens(words.slice(1).join(" "));
-    return tokens === undefined
-      ? PLAIN | STEERED
-      : joined(parseShellEvents(tokens).map((each) => lastingReach(each, functions, depth + 1)));
+  if (event.words.length === 0 || functions.has(words[0] ?? "")) return prefixReach(event, values);
+  const isSourced = regExpTest(SOURCES, words[0] ?? "");
+  if (words[0] === "eval" || isSourced) {
+    if (depth > MAX_DEPTH) return PLAIN | STEERED;
+    const lines = isSourced
+      ? regExpTest(ITS_INPUT, words[1] ?? "")
+        ? inputsOf(event, values)
+        : []
+      : [words.slice(1).join(" ")];
+    return joined(lines.map((line) => textReach(line, functions, values, depth + 1)));
   }
   const { targets, aliases } = assignmentTargets({ ...event, assignments: [] }, false);
   // Without another variable a program starts as usual; without `PATH` the shell looks in the folder it is in.
@@ -190,22 +365,64 @@ function lastingReach(event: ShellEvent, functions: ReadonlySet<string>, depth =
   return joined([
     ...targets
       .filter(({ name }) => !removes || name === "PATH")
-      .map(({ name, word }) =>
-        word === undefined ? reachOf(name) : (settingReach(textOf(word)) ?? 0),
-      ),
+      .map(({ name, word }) => (word === undefined ? reachOf(name) : wordReach(word, values))),
     ...aliases.map((name) => reachOf(name)),
+    // The names above are only those the line writes there.
+    ...(regExpTest(DECLARES, words[0] ?? "")
+      ? event.words.map((word) => wordReach(word, values))
+      : []),
   ]);
+}
+
+/** How far the settings reach that a text leaves which the shell reads as commands of its own. */
+function textReach(
+  line: string,
+  functions: ReadonlySet<string>,
+  values: Values,
+  depth: number,
+): Reach {
+  const key = `${depth} ${line}`;
+  const known = values.reaches.get(key);
+  if (known !== undefined) return known;
+  if (!mayRead(values, TEXT_READINGS + line.length / 10)) return 0;
+  const tokens = tokensOf(line, values);
+  if (tokens === undefined) return values.budget === undefined ? PLAIN | STEERED : 0;
+  const reach = joined(
+    eventsWrittenOut(parseShellEvents(tokens)).map((each) =>
+      lastingReach(each, functions, values, depth),
+    ),
+  );
+  values.reaches.set(key, reach);
+  return reach;
 }
 
 /** Whether `line` starts a program that looks harmless with a variable that makes it start or load something else. */
 export function hidesStartedCode(line: string): boolean {
-  return readsLine(line, 0, 0);
+  const budget: Budget = { left: MAX_READINGS, search: { signs: 0 } };
+  if (readsLine(line, 0, 0, newValues(budget))) return true;
+  // Too much to follow: the answer without the texts, and a question where the line writes such a name at all.
+  return budget.left <= 0 && (writesReachingName(line) || readsLine(line, 0, 0, newValues()));
 }
 
+/** Whether a line has the name of such a variable, other than to read it (`$HOME`). */
+const writesReachingName = (line: string): boolean =>
+  regExpMatchAll(line, /(?<![\w$]|\$\{)[A-Za-z_]\w*/g).some(([name]) =>
+    CODE_VARIABLES.some(({ names }) => regExpTest(names, name)),
+  );
+
 /** `given`: how far the variables reach that the shell which runs the line has. */
-function readsLine(line: string, given: Reach, depth: number): boolean {
-  const tokens = depth > MAX_DEPTH ? undefined : scriptTokens(line);
-  return tokens === undefined || readsTokens(tokens, given, depth, collectFunctionNames(line));
+function readsLine(line: string, given: Reach, depth: number, values: Values): boolean {
+  if (depth > MAX_DEPTH) return true;
+  const key = `${depth} ${given} ${line}`;
+  const known = values.lines.get(key);
+  if (known !== undefined) return known;
+  // The line itself is read whatever its length.
+  if (depth > 0 && !mayRead(values, TEXT_READINGS + line.length / 10)) return false;
+  const tokens = tokensOf(line, values);
+  if (tokens === undefined) return values.budget === undefined;
+  const hides = readsTokens(tokens, given, depth, collectFunctionNames(line), values);
+  values.lines.set(key, hides);
+  return hides;
 }
 
 function readsTokens(
@@ -213,10 +430,12 @@ function readsTokens(
   given: Reach,
   depth: number,
   functions: ReadonlySet<string>,
+  outer: Values,
 ): boolean {
   if (depth > MAX_DEPTH) return true;
-  const events = parseShellEvents(tokens);
-  const left = events.map((event) => lastingReach(event, functions));
+  const events = eventsWrittenOut(parseShellEvents(tokens));
+  const values = valuesOf(events, outer);
+  const left = events.map((event) => lastingReach(event, functions, values));
   // A loop runs its first command again after its last, and a function when it is called: there, every setting of the line counts.
   const all = joined([given, ...left]);
   let lasting = given;
@@ -236,17 +455,30 @@ function readsTokens(
     }
     // `export NAME=value` cannot fail, so `export NAME=value && npm test` surely comes to `npm test`.
     exported =
-      reached && command[0] === "export" && command.slice(1).every((word) => SETS.test(word));
+      reached &&
+      command[0] === "export" &&
+      command.slice(1).every((word) => regExpTest(SETS, word));
     lasting = joined([lasting, left[index]!]);
     folders |= left[index]! & PROJECT_PATH;
     if ((left[index]! & PROJECT_PATH) !== 0) ran = false;
     // In another folder, a relative `PATH` names other programs.
-    if (/^(?:cd|pushd|popd)$/.test(command[0] ?? "") && !IN_PROJECT.test(command[1] ?? "")) {
+    const moves = regExpTest(
+      /^(?:(?:command|builtin) )?(?:cd|pushd|popd|eval)(?: |$)/,
+      command.join(" "),
+    );
+    if (
+      moves &&
+      !(
+        command.length === 2 &&
+        regExpTest(/^[^-]/, command[1]!) &&
+        regExpTest(IN_PROJECT, command[1]!)
+      )
+    ) {
       ran = false;
       lasting |= folders;
     }
     if (event.kind === "arith")
-      return event.nested.some((body) => readsTokens(body, reach, depth + 1, functions));
+      return event.nested.some((body) => readsTokens(body, reach, depth + 1, functions, values));
     const words = [...(event.words ?? []), ...(event.kind === "command" ? event.assignments : [])];
     const parts = words
       .flatMap((word) => word.parts)
@@ -256,9 +488,10 @@ function readsTokens(
           : [],
       );
     return (
-      parts.flatMap(bodiesOf).some((body) => readsTokens(body, reach, depth + 1, functions)) ||
-      (event.kind === "command" &&
-        startsHiddenCode(command, joined([reach, prefixReach(event)]), depth))
+      parts
+        .flatMap(bodiesOf)
+        .some((body) => readsTokens(body, reach, depth + 1, functions, values)) ||
+      (event.kind === "command" && startsHidden(event, reach, depth, values))
     );
   });
 }
@@ -277,8 +510,24 @@ function runsProject(words: readonly string[]): boolean {
   return regExpTest(PROJECT_RUN, line) && !regExpTest(ONLY_INFORMS, line);
 }
 
+/** Whether a command starts such a program with any of the values the line gives its variables. */
+function startsHidden(event: ShellCommand, given: Reach, depth: number, values: Values): boolean {
+  const reach = joined([given, prefixReach(event, values)]);
+  let texts: string[] | undefined;
+  const inputs = (): string[] => (texts ??= inputsOf(event, values));
+  return commandsOf(event, values).some((words) =>
+    startsHiddenCode(words, reach, depth, values, inputs),
+  );
+}
+
 /** Whether a command starts such a program, itself or through programs that start another (`env`, `timeout 5`, `find -exec`). */
-function startsHiddenCode(words: readonly string[], given: Reach, depth: number): boolean {
+function startsHiddenCode(
+  words: readonly string[],
+  given: Reach,
+  depth: number,
+  values: Values,
+  inputs: () => readonly string[],
+): boolean {
   let reach = given;
   let wrapper = "";
   let starts = true; // the next word that is no option or setting is a program
@@ -287,13 +536,18 @@ function startsHiddenCode(words: readonly string[], given: Reach, depth: number)
       starts = regExpTest(EXEC_ACTION, word);
       continue;
     }
-    const split = wrapper === "env" ? SPLIT_OPTION.exec(word) : null;
+    const split = wrapper === "env" ? regExpExec(SPLIT_OPTION, word) : null;
     if (split !== null)
-      return readsLine(["env", split[1], ...words.slice(index + 1)].join(" "), reach, depth + 1);
-    if (wrapper === "command" && /^-\w*[vV]/.test(word)) return false; // it prints where a program is
+      return readsLine(
+        ["env", split[1], ...words.slice(index + 1)].join(" "),
+        reach,
+        depth + 1,
+        values,
+      );
+    if (wrapper === "command" && regExpTest(/^-\w*[vV]/, word)) return false; // it prints where a program is
     const set = index === 0 ? undefined : settingReach(word);
     if (set !== undefined) reach = joined([reach, set]);
-    if (set !== undefined || (index > 0 && /^(?:-|\d)/.test(word))) continue;
+    if (set !== undefined || (index > 0 && regExpTest(/^(?:-|\d)/, word))) continue;
     const name = programName(word);
     const wraps = Object.hasOwn(COMMAND_WRAPPERS, name);
     if (REACHES.some(([one, programs]) => (reach & one) !== 0 && regExpTest(programs, name)))
@@ -301,11 +555,17 @@ function startsHiddenCode(words: readonly string[], given: Reach, depth: number)
     if ((reach & ANY_NAME) !== 0 && regExpTest(LOOKED_UP, word) && !regExpTest(SHELL_BUILTIN, word))
       return true;
     if (wraps && index === words.length - 1) return (reach & (PLAIN | PROJECT_PATH)) !== 0;
-    if (name === "eval") return readsLine(words.slice(index + 1).join(" "), reach, depth + 1);
+    if (name === "eval")
+      return readsLine(words.slice(index + 1).join(" "), reach, depth + 1, values);
+    if (regExpTest(SOURCES, name) && regExpTest(ITS_INPUT, words[index + 1] ?? ""))
+      return inputs().some((text) => readsLine(text, reach, depth + 1, values));
     if (isShellProgram(name)) {
-      const { inlineCommand, command } = scanShellInvocation(words, index + 1);
+      const { inlineCommand, command, script: file, stdin } = scanShellInvocation(words, index + 1);
       const script = inlineCommand ?? (command === undefined ? undefined : words[command]);
-      return script !== undefined && readsLine(script, reach, depth + 1);
+      const lines = stdin || regExpTest(ITS_INPUT, words[file ?? -1] ?? "") ? inputs() : [];
+      return (script === undefined ? lines : [script]).some((text) =>
+        readsLine(text, reach, depth + 1, values),
+      );
     }
     if (wraps) wrapper = name;
     // What follows an option may be its value (`nice -n 5`, `env -u NAME`): the word after it is looked at too.

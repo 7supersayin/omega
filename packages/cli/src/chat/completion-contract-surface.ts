@@ -1,6 +1,7 @@
 import { statSync } from "node:fs";
 import path from "node:path";
 import type { RunOutput } from "@omega/core";
+import { printableNames } from "../consent-text.js";
 
 export interface ChatCompletionFileCheck {
   readonly protocol: "omega-chat-completion-file-check/v1";
@@ -32,12 +33,12 @@ export function chatCompletionFileCheck(
     .map((file) => absoluteWorkspacePath(root, file))
     .filter(isString);
   const lines = [
-    written.length > 0 ? `Files written and checked: ${written.join(", ")}` : undefined,
+    written.length > 0 ? `Files written and checked: ${printableNames(written)}` : undefined,
     missingAbsolute.length > 0
-      ? `File check failed (missing or empty): ${missingAbsolute.join(", ")}`
+      ? `File check failed (missing or empty): ${printableNames(missingAbsolute)}`
       : undefined,
     uncheckedAbsolute.length > 0
-      ? `File check could not complete: ${uncheckedAbsolute.join(", ")}`
+      ? `File check could not complete: ${printableNames(uncheckedAbsolute)}`
       : undefined,
   ].filter(isString);
   // A turn with nothing written, missing or unchecked keeps its JSON record unchanged.

@@ -1,14 +1,16 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi, type MockInstance } from "vitest";
 import {
   FilePermissionStore,
   PermissionController,
   type PermissionRequestRecord
 } from "@omega/core";
+import { approvalKey } from "./chat/approval-rules.js";
+import { OwnPermissionStore, ownPermissionGrantsPath } from "./own-permission-grants.js";
 import { permissionsCommand } from "./permissions-command.js";
 
 // Requests expire after seven days by default, so fixtures that are not about expiry carry a recent time, not a fixed date.
@@ -196,6 +198,21 @@ describe("permissions CLI command", () => {
       if (server !== undefined) {
         await closeTestServer(server);
       }
+    }
+  });
+
+  it("watches a prompt whose CRLF line end arrives in two reads", async () => {
+    const [head, tail] = ["event: permission.prompt\r", "\ndata: {\"id\":\"event_1\",\"kind\":\"permission.prompt\",\"message\":\"Approval needed\"}\r\n\r\n"];
+    const server = createServer((_request, response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write(head);
+      setTimeout(() => response.end(tail), 100);
+    });
+    try {
+      const watched = await runPermissionsCommandJson(["watch", "--server", await listenTestServer(server), "--once", "--json"]);
+      expect(watched).toMatchObject({ event: { id: "event_1", kind: "permission.prompt", message: "Approval needed" } });
+    } finally {
+      await closeTestServer(server);
     }
   });
 });
@@ -574,10 +591,265 @@ describe("permissions requests that waited past the default expiry", () => {
   });
 });
 
-async function runPermissionsCommandText(args: string[]): Promise<string> {
+describe("grants that omega run does not use", () => {
+  const notSigned = (id: string) => `omega permissions: omega run uses ${id} only in a folder you trust, or with --permission-store: it is not signed for this folder on this computer.\n`;
+  const noRecord = "this Omega home has no record of it. It was used or revoked already, you gave it with another copy of this home, or the record was lost since, for example when this home was restored.";
+  const over = (id: string) => `omega permissions: omega run does not use ${id}: ${noRecord} If the call should run, approve its next request with the OMEGA_HOME that runs the task.\n`;
+  let stderr: MockInstance<typeof process.stderr.write>;
+  const said = () => stderr.mock.calls.map(([text]) => String(text)).join("");
+  beforeEach(() => {
+    stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+  });
+  afterEach(() => stderr.mockRestore());
+
+  it("grants names a grant that was not approved here on stderr, and prints every grant as before", async () => {
+    const tmp = await mkdtemp(path.join(tmpdir(), "omega-permissions-command-"));
+    try {
+      const storePath = path.join(tmp, "tool-permissions.json");
+      const store = new FilePermissionStore(storePath);
+      await store.createRequest(permissionRequestRecord());
+      await runPermissionsCommandJson(["approve", "perm_cli_1", "--permission-store", storePath, "--json"]);
+      const own = await runPermissionsCommandText(["grants", "--permission-store", storePath]);
+      expect(own).toContain("Grants: 1\n- ");
+      expect(own).toMatch(/ request=perm_cli_1\n$/);
+      expect(said()).toBe("");
+
+      const [grant] = await store.listGrants();
+      await store.createGrant({ ...grant!, id: "perm_grant_from_elsewhere" });
+      const both = await runPermissionsCommandText(["grants", "--permission-store", storePath]);
+      const [, , line] = own.split("\n");
+      expect(both).toBe(`${own.replace("Grants: 1", "Grants: 2")}${line!.replace(grant!.id, "perm_grant_from_elsewhere")}\n`);
+      expect(said()).toBe(notSigned("perm_grant_from_elsewhere"));
+      stderr.mockClear();
+      const json = await runPermissionsCommandJson(["grants", "--permission-store", storePath, "--json"]);
+      const [first, second] = json.grants as Array<Record<string, unknown>>;
+      expect([first!.id, second!.id]).toEqual([grant!.id, "perm_grant_from_elsewhere"]);
+      expect({ ...second, id: first!.id }).toEqual(first);
+      expect(said()).toBe("");
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("a revoked grant is not used again when the old store is put back", async () => {
+    const tmp = await mkdtemp(path.join(tmpdir(), "omega-permissions-command-"));
+    try {
+      const storePath = path.join(tmp, "tool-permissions.json");
+      await new FilePermissionStore(storePath).createRequest(permissionRequestRecord());
+      const approved = await runPermissionsCommandJson(["approve", "perm_cli_1", "--permission-store", storePath, "--json"]);
+      const before = await readFile(storePath);
+      await runPermissionsCommandJson(["revoke", approved.grants[0].id, "--permission-store", storePath, "--json"]);
+      await writeFile(storePath, before);
+      await runPermissionsCommandText(["grants", "--permission-store", storePath]);
+      expect(said()).toBe(over(approved.grants[0].id));
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("revoke exits 1 and says so while the Omega home still holds the grant, and 0 once it is gone", async () => {
+    const tmp = await mkdtemp(path.join(tmpdir(), "omega-permissions-command-"));
+    // The file the next record is written to first is taken.
+    const taken = `${ownPermissionGrantsPath()}.tmp-${process.pid.toString(36)}`;
+    try {
+      const storePath = path.join(tmp, "tool-permissions.json");
+      await new FilePermissionStore(storePath).createRequest(permissionRequestRecord());
+      const approved = await runPermissionsCommandJson(["approve", "perm_cli_1", "--permission-store", storePath, "--json"]);
+      const id = approved.grants[0].id;
+      const before = await readFile(storePath);
+      const revoke = ["revoke", id, "--permission-store", storePath];
+      await mkdir(taken);
+      const refused = await runPermissionsCommandText(revoke, 1);
+      expect(refused).toBe(`Grant: ${id}\nStatus: revoked\nTool: terminal_exec\n`);
+      const line = said();
+      expect(said()).toMatch(/^omega permissions: the record of the grant in the Omega home could not be removed\. .*run the same command again\.\n$/);
+      stderr.mockClear();
+      await rm(storePath); // the store is gone: not found, and the record is still there
+      await expect(permissionsCommand(revoke)).rejects.toThrow(`Permission grant not found: ${id}`);
+      expect(said()).toBe(line);
+      await writeFile(storePath, before);
+      stderr.mockClear();
+      await rm(taken, { recursive: true });
+      expect(await runPermissionsCommandText(revoke)).toBe(refused);
+      expect(said()).toBe("");
+      await writeFile(storePath, before);
+      await runPermissionsCommandText(["grants", "--permission-store", storePath]);
+      expect(said()).toBe(over(id));
+      stderr.mockClear();
+      expect(await runPermissionsCommandText(revoke)).toBe(refused);
+      const revokedHere = `omega permissions: the grant did not count here: ${noRecord} It is revoked in this store. If you gave it with another copy of this home, run the same command with that OMEGA_HOME, too: there it can still count.\n`;
+      expect(said()).toBe(revokedHere);
+      stderr.mockClear();
+      expect(await runPermissionsCommandText(revoke)).toBe(refused);
+      expect(said()).toBe(""); // it is revoked in the store by now
+    } finally {
+      await rm(taken, { recursive: true, force: true });
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it.each([["deleted", undefined], ["damaged", '{"version":1,"sto']])("grants names a lost record as a reason when the record was %s", async (_how, text) => {
+    const tmp = await mkdtemp(path.join(tmpdir(), "omega-permissions-command-"));
+    try {
+      const storePath = path.join(tmp, "tool-permissions.json");
+      await new FilePermissionStore(storePath).createRequest(permissionRequestRecord());
+      const approved = await runPermissionsCommandJson(["approve", "perm_cli_1", "--permission-store", storePath, "--json"]);
+      if (text === undefined) await rm(ownPermissionGrantsPath());
+      else await writeFile(ownPermissionGrantsPath(), text);
+      await runPermissionsCommandText(["grants", "--permission-store", storePath]);
+      expect(said()).toBe(over(approved.grants[0].id));
+      expect(said()).toContain("or the record was lost since");
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("revoke with a copy of the Omega home names the home that gave the grant, and with that one the grant is gone for good", async () => {
+    const tmp = await mkdtemp(path.join(tmpdir(), "omega-permissions-command-"));
+    try {
+      const storePath = path.join(tmp, "tool-permissions.json");
+      await new FilePermissionStore(storePath).createRequest(permissionRequestRecord());
+      approvalKey(process.env, "make"); // the home has its key before it is copied
+      await cp(process.env.OMEGA_HOME!, path.join(tmp, "copy"), { recursive: true });
+      const approved = await runPermissionsCommandJson(["approve", "perm_cli_1", "--permission-store", storePath, "--json"]);
+      const revoke = ["revoke", approved.grants[0].id, "--permission-store", storePath];
+      const before = await readFile(storePath);
+      vi.stubEnv("OMEGA_HOME", path.join(tmp, "copy"));
+      expect(await runPermissionsCommandText(revoke)).toContain("Status: revoked");
+      expect(said()).toMatch(/you gave it with another copy of this home.* run the same command with that OMEGA_HOME, too/);
+      vi.stubEnv("OMEGA_HOME", omegaHome);
+      await runPermissionsCommandText(revoke);
+      await writeFile(storePath, before);
+      stderr.mockClear();
+      await runPermissionsCommandText(["grants", "--permission-store", storePath]);
+      expect(said()).toBe(over(approved.grants[0].id));
+    } finally {
+      vi.stubEnv("OMEGA_HOME", omegaHome);
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("revoke in a store that cannot be read fails with its reason, and the grant is not used when the old store is back", async () => {
+    const tmp = await mkdtemp(path.join(tmpdir(), "omega-permissions-command-"));
+    try {
+      const storePath = path.join(tmp, "tool-permissions.json");
+      await new FilePermissionStore(storePath).createRequest(permissionRequestRecord());
+      const approved = await runPermissionsCommandJson(["approve", "perm_cli_1", "--permission-store", storePath, "--json"]);
+      const before = await readFile(storePath);
+      await writeFile(storePath, "{");
+      const reason = await new FilePermissionStore(storePath).listGrants().catch((error: Error) => error.message);
+      await expect(permissionsCommand(["revoke", approved.grants[0].id, "--permission-store", storePath])).rejects.toThrow(String(reason));
+      await writeFile(storePath, before);
+      await runPermissionsCommandText(["grants", "--permission-store", storePath]);
+      expect(said()).toBe(over(approved.grants[0].id));
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("revoke says that Omega has no record of a grant that came into the store only while it ran", async () => {
+    const tmp = await mkdtemp(path.join(tmpdir(), "omega-permissions-command-"));
+    const { updateGrant } = FilePermissionStore.prototype;
+    const change = vi.spyOn(FilePermissionStore.prototype, "updateGrant");
+    try {
+      const storePath = path.join(tmp, "tool-permissions.json");
+      const store = new FilePermissionStore(storePath);
+      await store.createRequest(permissionRequestRecord());
+      const empty = await readFile(storePath);
+      const { grants } = await new PermissionController(store).approve("perm_cli_1");
+      const full = await readFile(storePath);
+      await writeFile(storePath, empty);
+      change.mockImplementationOnce(async function (this: FilePermissionStore, ...args) {
+        await writeFile(storePath, full);
+        return updateGrant.apply(this, args);
+      });
+      expect(await runPermissionsCommandText(["revoke", grants[0]!.id, "--permission-store", storePath])).toContain("Status: revoked");
+      expect(said()).toMatch(/^omega permissions: this Omega home has no record of the grant: /);
+    } finally {
+      change.mockRestore();
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("revoke of a grant that Omega has no record of exits 0, also without an Omega home", async () => {
+    const tmp = await mkdtemp(path.join(tmpdir(), "omega-permissions-command-"));
+    try {
+      const storePath = path.join(tmp, "tool-permissions.json");
+      const store = new FilePermissionStore(storePath);
+      await store.createRequest(permissionRequestRecord());
+      const { grants } = await new PermissionController(store).approve("perm_cli_1");
+      await writeFile(path.join(tmp, "home"), "a file, not a directory");
+      vi.stubEnv("OMEGA_HOME", path.join(tmp, "home"));
+      expect(await runPermissionsCommandText(["revoke", grants[0]!.id, "--permission-store", storePath])).toContain("Status: revoked");
+      expect(said()).toMatch(/^omega permissions: this Omega home has no record of the grant: an earlier release such as 1\.9\.0 or your own code made it, or you approved it with another OMEGA_HOME\. It is revoked in this store\. .*revoke it again then/);
+      stderr.mockClear();
+      await runPermissionsCommandText(["revoke", grants[0]!.id, "--permission-store", storePath]);
+      expect(said()).toBe(""); // it was revoked already
+    } finally {
+      vi.stubEnv("OMEGA_HOME", omegaHome);
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("approve refuses a request that changed after omega run queued it, and reject takes it", async () => {
+    const tmp = await mkdtemp(path.join(tmpdir(), "omega-permissions-command-"));
+    try {
+      const storePath = path.join(tmp, "tool-permissions.json");
+      const file = new FilePermissionStore(storePath);
+      for (const command of ["approve", "reject"]) {
+        await new OwnPermissionStore(storePath).createRequest(permissionRequestRecord());
+        await file.createRequest({ ...permissionRequestRecord(), arguments: { command: "other" } });
+        const args = [command, "perm_cli_1", "--permission-store", storePath, "--json"];
+        if (command === "approve") await expect(permissionsCommand(args)).rejects.toThrow(/perm_cli_1 was not approved: the store no longer holds it as your Omega noted it/);
+        else expect((await runPermissionsCommandJson(args)).grants).toEqual([]);
+        expect(await file.getRequest("perm_cli_1")).toMatchObject({ status: "rejected" });
+      }
+      expect(await file.listGrants()).toEqual([]);
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("approve does not sign a grant that the Omega home could not note, so it does not read as used", async () => {
+    const tmp = await mkdtemp(path.join(tmpdir(), "omega-permissions-command-"));
+    // The file the next record is written to first is taken; the key can be read and made.
+    const taken = `${ownPermissionGrantsPath()}.tmp-${process.pid.toString(36)}`;
+    try {
+      const storePath = path.join(tmp, "tool-permissions.json");
+      await new FilePermissionStore(storePath).createRequest(permissionRequestRecord());
+      await mkdir(taken, { recursive: true });
+      const approved = await runPermissionsCommandJson(["approve", "perm_cli_1", "--permission-store", storePath, "--json"]);
+      expect(said()).toMatch(/^omega permissions: the approval is saved, but it could not be signed /);
+      stderr.mockClear();
+      await runPermissionsCommandText(["grants", "--permission-store", storePath]);
+      expect(said()).toBe(notSigned(approved.grants[0].id));
+    } finally {
+      await rm(taken, { recursive: true, force: true });
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("approve says when the Omega home could not note the grant, and still exits 0", async () => {
+    const tmp = await mkdtemp(path.join(tmpdir(), "omega-permissions-command-"));
+    try {
+      const storePath = path.join(tmp, "tool-permissions.json");
+      await new FilePermissionStore(storePath).createRequest(permissionRequestRecord());
+      await writeFile(path.join(tmp, "home"), "a file, not a directory");
+      vi.stubEnv("OMEGA_HOME", path.join(tmp, "home"));
+      const approved = await runPermissionsCommandJson(["approve", "perm_cli_1", "--permission-store", storePath, "--json"]);
+      expect(approved.grants).toHaveLength(1);
+      expect(said()).toMatch(/^omega permissions: the approval is saved, but it could not be signed .* in a folder you trust, or with --permission-store\.\n$/);
+    } finally {
+      vi.stubEnv("OMEGA_HOME", omegaHome);
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+async function runPermissionsCommandText(args: string[], code = 0): Promise<string> {
   const { output, restore } = captureStdout();
   try {
-    await expect(permissionsCommand(args)).resolves.toBe(0);
+    await expect(permissionsCommand(args)).resolves.toBe(code);
     return output();
   } finally {
     restore();

@@ -787,6 +787,9 @@ interface ManagedModelSpendReservation {
 
 // @public
 interface ManagedModelSpendSettlement {
+    readonly cacheReadInputTokens?: number;
+    readonly cacheWrite1hInputTokens?: number;
+    readonly cacheWriteInputTokens?: number;
     // (undocumented)
     readonly conservative: boolean;
     // (undocumented)
@@ -807,6 +810,9 @@ interface ManagedModelSpendSettlement {
 // @public
 interface ManagedModelUsageRecord {
     readonly accountingStatus: "reported" | "missing" | "invalid";
+    readonly cacheReadInputTokens?: number;
+    readonly cacheWrite1hInputTokens?: number;
+    readonly cacheWriteInputTokens?: number;
     readonly costUsd?: number;
     // (undocumented)
     readonly inputTokens?: number;
@@ -1047,6 +1053,7 @@ interface ManagedTaskResult {
     readonly executionCompositionAttestation?: OmegaExecutionCompositionAttestation;
     // (undocumented)
     readonly failureCode?: string;
+    readonly failureLimit?: OmegaRunFailureLimit;
     // (undocumented)
     readonly failureReason?: string;
     readonly finalMessage?: AgentNarration;
@@ -1866,6 +1873,12 @@ type OmegaReliabilityDisposition = "forgiving" | "fail_fast";
 interface OmegaReliabilityPolicy {
     readonly default?: OmegaReliabilityDisposition;
     readonly perTool?: Readonly<Record<string, OmegaReliabilityDisposition>>;
+}
+
+// @public
+interface OmegaRunFailureLimit {
+    readonly dimension: "tokens" | "usd" | "time" | "model_calls" | "tool_calls" | "turns" | "output_limit_repeated";
+    readonly limit: number;
 }
 
 // @public

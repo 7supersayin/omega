@@ -80,6 +80,8 @@ const EMPTY_ALLOCATION: SocietyAllocation = { assignments: [] };
 
 export interface TeamSlashCommandInput {
   readonly io: ChatCommandIo;
+  /** A person reads the answer and did not ask for details: one plain line, no ids and receipts. */
+  readonly person?: () => boolean;
   readonly json: boolean;
   readonly workspaceRoot: string;
   readonly mainAgentId: string;
@@ -148,6 +150,10 @@ export function createTeamSlashCommands<Ctx>(
         writeOut(input.io, formatTeamStatusArgumentError(line, "/agents", parsed.args, parsed.json));
         return;
       }
+      if (!parsed.json && input.person?.() === true) {
+        writeOut(input.io, plainAgentsStatus(input.getBackgroundTasks(), roster));
+        return;
+      }
       writeOut(input.io, formatAgentsStatus({
         json: parsed.json,
         mainAgentId: input.mainAgentId,
@@ -208,6 +214,24 @@ export function createTeamSlashCommands<Ctx>(
   return { roster: [agents, society], delegate };
 }
 
+/** `/agents` for a person: who works now, how to start one, and the agents this project adds. `/verbose` has the full roster. */
+function plainAgentsStatus(
+  tasks: readonly ChatStatusBackgroundTask[],
+  roster: readonly ChatSubAgentDescriptor[],
+): string {
+  const running = tasks.filter((task) => task.status === "running").length;
+  const own = roster.filter((agent) => !CHAT_SUBAGENTS.some((builtIn) => builtIn.id === agent.id));
+  return [
+    "",
+    running === 0
+      ? "  No helpers are running."
+      : `  ${running} helper${running === 1 ? " is" : "s are"} running: /tasks`,
+    "  To start one, ask for it in your own words, or: /background <task>",
+    ...own.map((agent) => `  ${agent.name}: /delegate ${agent.id} <task>`),
+    "",
+  ].join("\n");
+}
+
 async function runDelegateCommand(input: TeamSlashCommandInput, line: string): Promise<void> {
   const parsed = parseDelegateArgs(input, line);
   const subagents = input.subagents ?? CHAT_SUBAGENTS;
@@ -249,15 +273,16 @@ async function runDelegateCommand(input: TeamSlashCommandInput, line: string): P
     writeOut(input.io, `\n  \u2192 delegating to ${descriptor.name}; carrying ${carried.length} turn(s) of context\u2026\n`);
   }
   const delegated = await input.runSubAgent(sub.spec, parsed.task, carried);
-  const resultText = contentToText(delegated.content);
+  const resultText = answerOf(delegated);
   const history = input.getHistory();
   (input.appendHistory ?? ((...messages: Message[]) => history.push(...messages)))(
     withChatTurnAuthor({ role: "user", content: `[delegated to ${descriptor.id}] ${parsed.task}` }, input.userId),
     { role: "assistant", content: resultText }
   );
   await input.persistTranscript(history);
+  const success = delegateSuccessReceipt(descriptor, parsed.task, carried.length, input.getModel(), resultText);
   writeOut(input.io, parsed.json
-    ? formatDelegateReceipt(delegateSuccessReceipt(descriptor, parsed.task, carried.length, input.getModel(), resultText))
+    ? formatDelegateReceipt(delegated.noProgress === undefined ? success : { ...success, ok: false, status: "stopped", result: contentToText(delegated.content), reason: delegated.noProgress.message })
     : formatDelegationCard(descriptor, parsed.task, carried.length, input.getModel(), resultText));
 }
 
@@ -1617,4 +1642,5 @@ function formatDelegateMissingArgumentError(
 }
 
 // ---- (creation-time turn author): appended so no line above moves ----
+import { answerOf } from "./last-answer.js";
 import { withChatTurnAuthor } from "./session-controls.js";

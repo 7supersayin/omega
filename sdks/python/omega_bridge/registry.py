@@ -24,15 +24,23 @@ from tempfile import mkdtemp
 from types import ModuleType
 from typing import NamedTuple
 
+from omega_bridge import persistence
+from omega_bridge._load_errors import LoadRefused, SourceFolder, install_hint, project_file
+from omega_bridge.project_environment import own_environment
+
 
 class Found(NamedTuple):
     agent: object
     entry: dict[str, object]
 
 
+class ContractError(ValueError):
+    """Something breaks a rule of the bridge. The whole catalog is refused for it, and the text names no part of the project."""
+
+
 def require(condition):
     if not condition:
-        raise ValueError("Invalid adapter contract")
+        raise ContractError("Invalid adapter contract")
 
 
 def json_value(value):
@@ -304,7 +312,14 @@ def candidates(root, roots):
         if not parts or not all(part.isidentifier() for part in parts):
             continue
         imports = set()
-        for node in ast.walk(ast.parse(file.read_bytes())):
+        source = file.read_bytes()
+        try:
+            tree = ast.parse(source)
+        except (SyntaxError, ValueError):
+            # Its import then fails with the same reason: only a file that names a framework is worth telling.
+            tree = ast.Module(body=[], type_ignores=[])
+            imports.update(name for name in roots if re.search(rb"(?m)^\s*(?:from|import)\s+" + name.encode() + rb"\b", source))
+        for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 imports.update(alias.name.split(".")[0] for alias in node.names)
             elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
@@ -328,29 +343,66 @@ def _selected_graph(target):
     return target["path"], target.get("description")
 
 
-def _selected_target(root, target, dotted=False):
+def _import_folder(name, file):
+    """The folder that has to be on sys.path for `name` to be `file`."""
+    return file.parents[name.count(".") + (file.name == "__init__.py")]
+
+
+def _module_file(root, parts, folders):
+    """A dotted module's file: in the project, in its src folder (where `langgraph new` and packaged projects keep their code),
+    then in each local dependency and its src folder. None when there is none."""
+    for folder in dict.fromkeys(place for base in (root, *folders) for place in (base, base / "src")):
+        stem = folder.joinpath(*parts)
+        for file in (stem / "__init__.py", stem.with_suffix(".py")):
+            if file.exists() or file.is_symlink():
+                return file
+    return None
+
+
+def _path_part(part):
+    """A folder or a file of a graph's path: any plain name, never a step out of the project."""
+    return 0 < len(part) <= 255 and part not in (".", "..") and re.search(r"[\\/:\x00-\x1f\x7f]", part) is None
+
+
+class _PathModule(str):
+    """The name under which a file is loaded that no import can name. It is the same in every start: a saved state names a graph's classes by it."""
+
+    def __new__(cls, path):
+        plain = re.sub(r"[^A-Za-z0-9]+", "_", path[2:-3])[:80]
+        return super().__new__(cls, f"omega_graph_{plain}_{hashlib.sha256(path.encode()).hexdigest()[:8]}")
+
+
+def _selected_target(root, target, dotted=False, folders=()):
     require(isinstance(target, str) and target.count(":") == 1)
     path, export = target.split(":")
     require(export.isidentifier() and not export.startswith("_") and not keyword.iskeyword(export))
+    if dotted and path.endswith(".py") and not path.startswith(("./", "/")):
+        path = "./" + path  # "agent/graph.py": LangGraph reads it from the project folder too.
     if path.startswith("./"):
         require(path.endswith(".py"))
         parts = path[2:-3].split("/")
     else:
         # Graph selectors only (dotted=True): a dotted module ref ("pkg.graph"; langgraph-cli treats a ref without
-        # "/" as a module), resolved only under this root, a package's __init__.py first as Python's own finder does.
+        # "/" as a module), resolved only under this root (_module_file), a package's __init__.py first as Python's own finder does.
         # Embed selectors stay path-only ("./file.py:fn"); a provider string is not a selector (_embed_provider).
         require(dotted)
         parts = path.split(".")
-        if all(part.isidentifier() for part in parts):
-            package = root.joinpath(*parts, "__init__.py")
-            parts += ["__init__"] if package.exists() or package.is_symlink() else []
-    require(all(part.isidentifier() and not keyword.iskeyword(part) for part in parts))
-    file = root.joinpath(*parts).with_suffix(".py")
+    spelled = all(part.isidentifier() and not keyword.iskeyword(part) for part in parts)
+    # The path of a graph may hold what no import statement can spell ("./my-agents/tutor.py"): its file is then loaded by its path.
+    require(spelled or (dotted and path.startswith("./") and all(_path_part(part) for part in parts)))
+    file = root / path[2:] if path.startswith("./") else _module_file(root, parts, folders)
+    if dotted and (file is None or not (file.exists() or file.is_symlink())):
+        # Only this graph is refused: a file that is not there says nothing about the others.
+        raise (LoadRefused(f"{path} is not in this project", "Correct the path of this graph in langgraph.json and save.") if path.startswith("./") else
+               LoadRefused(f"The module {path} is not in this project (looked in the project folder and in ./src)",
+                           "Correct the module of this graph in langgraph.json and save."))
     require(file.is_file() and not file.is_symlink() and file.resolve().is_relative_to(root))
     for directory in file.parents:
         if directory == root:
             break
         require(not directory.is_symlink() and not (directory / "__init__.py").is_symlink())
+    if not spelled:
+        return _PathModule(path), export, file
     modules = parts[:-1] if parts[-1] == "__init__" else parts
     require(bool(modules))
     return ".".join(modules), export, file
@@ -413,6 +465,7 @@ class _SelectedImports:
 
     def __init__(self):
         self.expected = {}  # Qualified name -> source file, or namespace directory.
+        self.by_path = set()  # Those of them that no finder can find: this object gives the file itself.
         self.active = False  # Only during guard(): a copied-out guard is inert afterwards.
 
     def _check(self, spec, name, expected):
@@ -464,6 +517,12 @@ class _SelectedImports:
         return attrs
 
     def add(self, name, file):
+        if isinstance(name, _PathModule):
+            require(self.expected.setdefault(name, file) == file)
+            self.by_path.add(name)
+            if name in sys.modules:
+                self._cached(name)
+            return
         parts = name.split(".")
         location = file.parent if file.name == "__init__.py" else file.with_suffix("")
         path = None
@@ -487,6 +546,9 @@ class _SelectedImports:
         if not self.active or fullname not in self.expected:
             return None
         require(target is None)
+        if fullname in self.by_path:
+            require(path is None)
+            return importlib.util.spec_from_file_location(fullname, self.expected[fullname])
         # Recheck the actual full name and live __path__ *before* any loader runs,
         # including when a parent initializer imports its child before we get to it.
         spec = self._resolve(fullname, path, preflight=False)
@@ -846,7 +908,7 @@ def selected_catalog(root, config, adapters):
             ttl = validate_store_ttl({"ttl": store["ttl"]})
     graphs = document.get("graphs")
     require(isinstance(graphs, dict) and 0 < len(graphs) <= 64)
-    selectors = []
+    selectors, failed = [], {}
     # http.app is served by the agent server's own ASGI process; this child validates it and never imports it.
     # The other listed http keys and top-level webhooks are the agent server's to enforce (or refuse by name);
     # this child accepts their names and reads none of their values. Any other http key is refused.
@@ -860,7 +922,10 @@ def selected_catalog(root, config, adapters):
     for entry_id, value in graphs.items():
         require(entry_name(entry_id))
         target, description = _selected_graph(value)
-        selectors.append((entry_id, *_selected_target(root, target, dotted=True), description))
+        try:
+            selectors.append((entry_id, *_selected_target(root, target, dotted=True, folders=dependency_dirs), description))
+        except LoadRefused as error:
+            failed[entry_id] = failed_entry(entry_id, error)
     index = provider_embed = None
     if "index" in store:
         settings = store["index"]
@@ -891,8 +956,21 @@ def selected_catalog(root, config, adapters):
     if index is not None and provider_embed is None:
         imports.add(embed_name, embed_file)
     for _, name, _, file, _ in selectors:
-        imports.add(name, file)
-    catalog = {}
+        folder = root if isinstance(name, _PathModule) else _import_folder(name, file)
+        if folder != root:
+            # Right after the project: this source goes before a copy of it that is installed, as in an editable install.
+            sys.path.insert(1, str(folder))
+    source = root / "src"
+    if any(file.is_relative_to(source) for _, _, _, file, _ in selectors) and not (source / "__init__.py").exists():
+        # "./src/agent/graph.py" imports its own package as `agent`, also when nobody installed it.
+        SourceFolder.serve(source)
+    for _, name, _, file, _ in selectors:
+        try:
+            imports.add(name, file)
+        except ContractError:
+            raise LoadRefused(f"{project_file(root, file)} is hidden by another Python module with the name {name}",
+                              "Rename the file or its folder, and correct langgraph.json.") from None
+    catalog = failed
     with imports.guard():
         if provider_embed is not None:
             # A str index["embed"] is what the SDK's own Stores accept: they build the embedder when they open.
@@ -901,13 +979,22 @@ def selected_catalog(root, config, adapters):
             embed = vars(imports.load(embed_name)).get(embed_export)
             require(callable(embed))
             index["embed"] = embed
-        for entry_id, name, export, _, description in selectors:
-            module = imports.load(name)
+        for entry_id, name, export, file, description in selectors:
+            subject = f"`{export}` in {project_file(root, file)}"
             try:
+                module = imports.load(name)
+                if export not in vars(module):
+                    # Its own load error, never an autodiscovered fallback.
+                    raise LoadRefused(f"{subject} does not exist", "Write the name of a compiled graph of that file in langgraph.json and save.")
+                _require_compiled(vars(module)[export], subject)
                 item = langgraph.select(module, export, factory=True)
-            except (KeyError, AttributeError, TypeError):
-                # A missing or mistyped attribute: a load error naming the graph, never an autodiscovered fallback.
-                raise ValueError(f"graph {entry_id}: {name}:{export} is not a graph or graph factory") from None
+                _require_saver(root)
+            except ContractError:
+                raise
+            except (Exception, SystemExit) as error:
+                # One graph that does not load says why under its own name; the others stay.
+                failed[entry_id] = failed_entry(entry_id, error, subject)
+                continue
             require(isinstance(item, Found))
             # A factory entry runs the graph its factory builds; its selected graph is its own.
             factory = langgraph._FACTORIES.get(item.agent, (None,))[0]
@@ -922,25 +1009,56 @@ def selected_catalog(root, config, adapters):
             langgraph._set_store_index(item.agent, index)
             langgraph.own_checkpointer_notice(entry_id, item.agent)
             catalog[entry_id] = (entry, langgraph, item.agent)
+    if any(adapter is langgraph for _, adapter, _ in catalog.values()):
+        langgraph.untested_versions_notice()
     return dict(sorted(catalog.items()))
+
+
+def _require_compiled(value, subject):
+    from langgraph.graph import StateGraph
+
+    if isinstance(value, StateGraph):
+        raise LoadRefused(f"{subject} is a StateGraph that is not compiled", "Name the result of its compile() in langgraph.json and save.")
+
+
+def _require_saver(root):
+    """The package that keeps a graph's threads is there before the graph is called ready: without it every run fails."""
+    if persistence.active_target() is None and importlib.util.find_spec("langgraph.checkpoint.sqlite") is None:
+        raise LoadRefused("The package langgraph-checkpoint-sqlite is missing: Omega keeps the threads of a graph with it",
+                          install_hint(root, "langgraph-checkpoint-sqlite"))
+
+
+def failed_entry(entry_id, error, subject=None):
+    """The entry of a graph that did not load. bootstrap.py puts the words of `loadError` in place of the exception."""
+    return {"id": entry_id, "label": entry_id, "framework": None, "state": "replay", "streams": [], "interrupts": False,
+            "requiredEnv": [], "loadError": (error, subject)}, None, None
 
 
 def discover(root, adapters):
     config = root / "langgraph.json"
     if config.exists() or config.is_symlink():
-        return selected_catalog(root, config, adapters)
+        return with_own_environment(selected_catalog(root, config, adapters))
     catalog = {}
     seen = set()
     roots = {root for adapter in adapters for root in adapter.IMPORT_ROOTS}
     for name, imports, file in candidates(root, roots):
         require(name not in seen)
         seen.add(name)
-        module = importlib.import_module(name)
-        require(module.__name__ == name and Path(module.__file__).resolve() == file)
-        for adapter in adapters:
-            if not imports.intersection(adapter.IMPORT_ROOTS):
-                continue
-            found = adapter.find(module)
+        try:
+            module = importlib.import_module(name)
+            if module.__name__ != name or Path(module.__file__ or "").resolve() != file:
+                raise LoadRefused(f"{project_file(root, file)} is hidden by another Python module with the name {name}", "Rename the file.")
+            results = [(adapter, adapter.find(module)) for adapter in adapters if imports.intersection(adapter.IMPORT_ROOTS)]
+            for adapter, found in results:
+                if found and getattr(adapter, "ADAPTER_ID", None) == "langgraph":
+                    _require_saver(root)
+        except (Exception, SystemExit) as error:
+            # A file that does not load says why under its own name; the agents of the other files stay.
+            entry_id = name if entry_name(name) else f"file-{len(seen)}"
+            require(entry_id not in catalog and len(catalog) < 64)
+            catalog[entry_id] = failed_entry(entry_id, error)
+            continue
+        for adapter, found in results:
             require(isinstance(found, tuple))
             for item in found:
                 require(isinstance(item, Found))
@@ -952,7 +1070,19 @@ def discover(root, adapters):
                 if getattr(adapter, "ADAPTER_ID", None) == "langgraph":
                     adapter.own_checkpointer_notice(item.entry["id"], item.agent)
                 catalog[item.entry["id"]] = (item.entry, adapter, item.agent)
-    return dict(sorted(catalog.items()))
+    langgraph = next((adapter for _, adapter, _ in catalog.values() if getattr(adapter, "ADAPTER_ID", None) == "langgraph"), None)
+    if langgraph is not None:
+        langgraph.untested_versions_notice()
+    return with_own_environment(dict(sorted(catalog.items())))
+
+
+def with_own_environment(catalog):
+    """Says of every entry which keys and addresses the project set itself: the host hands on none that belongs to another place."""
+    own = own_environment()
+    for entry, adapter, _ in catalog.values():
+        entry.update({"ownEnv": own} if own else {})
+        entry.update({"anyProvider": True} if getattr(adapter, "ANY_PROVIDER", False) else {})
+    return catalog
 
 
 def state_parts(body):
@@ -1483,9 +1613,14 @@ def validate_frame(frame):
     elif kind == "final":
         require("output" in frame)
     elif kind == "checkpoint":
-        # One root SDK checkpoint the run persisted: its ID and next nodes, nothing else (row 23 durable identity).
+        # One root SDK checkpoint the run persisted: its ID, its next nodes and where its messages end, nothing else (row 23 durable identity).
         identity, nodes = frame["checkpointId"], frame["next"]
-        require(set(frame) == {"kind", "checkpointId", "next"} and isinstance(identity, str)
+        if "messages" in frame:
+            messages = frame["messages"]
+            require(isinstance(messages, dict) and set(messages) - {"edit"} == {"count", "newest"} and messages.get("edit", False) is False
+                    and type(messages["count"]) is int and messages["count"] > 0
+                    and isinstance(messages["newest"], str) and 0 < len(messages["newest"]) <= 200 and messages["newest"].isprintable())
+        require(set(frame) - {"messages"} == {"kind", "checkpointId", "next"} and isinstance(identity, str)
                 and re.fullmatch(r"[A-Za-z0-9._:-]{1,200}", identity) and isinstance(nodes, list)
                 and all(isinstance(node, str) and 0 < len(node) <= 200 and node.isprintable() for node in nodes))
     elif kind == "task":

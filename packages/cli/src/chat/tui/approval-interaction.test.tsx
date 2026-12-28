@@ -1,7 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
-import { render } from "ink-testing-library";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createTrackedInkRenderer } from "./ink-test-renderer.test-helper.js";
 import { ChatApp, IDLE_CTRL_C_EXIT_WINDOW_MS } from "./App.js";
-import { promptTakesEnter } from "./prompt-ready.test-helper.js";
+import { WRITING_OVER_MS } from "./consent-gesture.js";
+import { markYes, NO_MARKED, promptTakesEnter } from "./prompt-ready.test-helper.js";
+import { KEY_ALONE_MS } from "./typing-pause.js";
 import type {
   ChatTuiController,
   TuiApprovalDecision,
@@ -9,6 +11,10 @@ import type {
   TuiEventHandlers,
   TuiStatus
 } from "./types.js";
+
+// A chat left mounted keeps its card on the screen, and the program has only one screen.
+const { render, cleanup } = createTrackedInkRenderer();
+afterEach(cleanup);
 
 const STATUS: TuiStatus = {
   model: "workspace",
@@ -38,6 +44,8 @@ const ESC = "\u001b";
 const settleInkInput = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 /** A real timer tick — Ink needs one to parse a multi-byte arrow sequence and commit the new highlight. */
 const settleKey = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 50));
+/** A key of the card counts once nothing has followed it. */
+const alone = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, KEY_ALONE_MS + 100));
 
 describe("ChatApp approval interaction", () => {
   it("keeps the request visible until acknowledgement and blocks a double submit", async () => {
@@ -46,18 +54,13 @@ describe("ChatApp approval interaction", () => {
     const { lastFrame, stdin } = render(
       <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} />
     );
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     harness.emit(REMOTE_REQUEST);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
-    await settleInkInput();
+    await promptTakesEnter();
 
-    // T4 — the decision gesture is a navigation gesture plus Enter; a bare `o` no longer decides,
-    // because an approval that lands mid-sentence must not be answered by the user's prose, and the
-    // overlay OPENS on `deny` so that an unread Enter cannot approve. Walk to "once" first. T4b — the
-    // menu now runs least-permissive first (`deny · once`) and every key clamps, so that walk is ↓,
-    // not ↑. The property under test is unchanged: a DOUBLE gesture still submits exactly once.
-    stdin.write(`${ESC}[B`); // ↓ — deny → once
-    await settleKey();
+    // A double Enter still submits exactly once.
+    await markYes(stdin, lastFrame);
     await promptTakesEnter();
     stdin.write("\r");
     stdin.write("\r");
@@ -82,18 +85,18 @@ describe("ChatApp approval interaction", () => {
     const { lastFrame, stdin } = render(
       <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} />
     );
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     harness.emit(REMOTE_REQUEST);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
-    await settleInkInput();
+    await promptTakesEnter();
 
-    stdin.write("\r"); // T4 — Enter confirms the highlighted option; bare letters no longer decide
+    stdin.write(ESC);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Submission failed: HTTP 503 temporarily unavailable"));
     expect(lastFrame() ?? "").toContain("Choose again to retry.");
     expect(lastFrame() ?? "").toContain("rm -rf tmp");
     await settleInkInput();
 
-    stdin.write("\r");
+    stdin.write(ESC);
     await vi.waitFor(() => expect(harness.resolveApproval).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("rm -rf tmp"));
   });
@@ -103,19 +106,22 @@ describe("ChatApp approval interaction", () => {
     const { lastFrame } = render(
       <ChatApp controller={harness.controller} initialStatus={STATUS} columns={48} rows={20} />
     );
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     harness.emit(REMOTE_REQUEST);
     harness.emit({ ...REMOTE_REQUEST, id: "ap-2", command: "pnpm publish" });
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("1 of 2"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
+    await settleKey();
     const queued = lastFrame() ?? "";
     expect(queued).toContain("rm -rf tmp");
-    expect(queued).toContain("next waits");
+    const oneWaits = /1[\s│]+more[\s│]+question[\s│]+waits/u; // wherever the row wraps
+    expect(queued).toMatch(oneWaits);
     expect(queued).not.toContain("pnpm publish");
-    expect(queued).toMatch(/waiting \d+s/);
+    // There is no clock on a question, neither in words nor as the raw stamp.
+    expect(queued).not.toMatch(/waiting \d/);
     expect(queued).not.toContain(REMOTE_REQUEST.requestedAt ?? "no-stamp");
 
     harness.resolveExternally("ap-2");
-    await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("1 of 2"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").not.toMatch(oneWaits));
     expect(lastFrame() ?? "").toContain("rm -rf tmp");
     expect(lastFrame() ?? "").not.toContain("pnpm publish");
 
@@ -123,41 +129,45 @@ describe("ChatApp approval interaction", () => {
     expect(lastFrame() ?? "").toContain("rm -rf tmp");
     harness.resolveExternally("ap-1");
     await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("rm -rf tmp"));
+    expect(lastFrame() ?? "").not.toContain("pnpm publish"); // the one that was taken away does not come after it
     expect(harness.resolveApproval).not.toHaveBeenCalled();
   });
 
-  it("a bare Enter denies the visible card and then reveals the next — never a grant, never two commands", async () => {
+  it("Enter on the marked no is a no at once and reveals the next — never a grant, never two commands", async () => {
     const harness = approvalHarness(() => Promise.resolve());
     const { lastFrame, stdin } = render(
       <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} />
     );
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     harness.emit(REMOTE_REQUEST);
     harness.emit({ ...REMOTE_REQUEST, id: "ap-2", command: "pnpm publish" });
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("1 of 2"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
     expect(lastFrame() ?? "").not.toContain("pnpm publish");
-    await settleInkInput();
+    await promptTakesEnter();
+    expect(lastFrame() ?? "").toMatch(NO_MARKED);
 
-    stdin.write("\r"); // T4 — overlay opens on deny; unread Enter is the recoverable outcome
+    stdin.write("\r");
     await vi.waitFor(() => expect(harness.resolveApproval).toHaveBeenCalledWith("ap-1", "deny"));
-    expect(harness.resolveApproval).not.toHaveBeenCalledWith("ap-1", "once");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("pnpm publish"));
     expect(lastFrame() ?? "").not.toContain("rm -rf tmp");
-    expect(lastFrame() ?? "").not.toContain("1 of 2");
-    expect(harness.resolveApproval).toHaveBeenCalledTimes(1);
+    expect(lastFrame() ?? "").not.toContain("more question");
+    await alone();
+    expect(harness.resolveApproval.mock.calls).toEqual([["ap-1", "deny"]]);
+    expect(lastFrame() ?? "").toContain("pnpm publish");
   });
 
   // ── F5 · WAIT FOR THE PERSON; AUTO-DENY ONLY WHEN THE SESSION SAYS IT IS UNATTENDED ───────────────
-  it("an interactive card has no countdown and is never auto-denied", async () => {
+  it("an interactive card has no clock and no countdown, and is never auto-denied", async () => {
     const harness = approvalHarness(() => Promise.resolve());
     const { lastFrame } = render(
       <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} env={{}} />
     );
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     harness.emit({ ...REMOTE_REQUEST, requestedAt: new Date(Date.now() - 300_000).toISOString() });
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
-    await settleKey();
-    expect(lastFrame() ?? "").toContain("waiting 5m");
+    await promptTakesEnter(); // longer than a clock would need to appear
+    expect(lastFrame() ?? "").toContain("rm -rf tmp");
+    expect(lastFrame() ?? "").not.toMatch(/waiting \d/);
     expect(lastFrame() ?? "").not.toContain("auto-deny");
     expect(harness.resolveApproval).not.toHaveBeenCalled();
   });
@@ -167,7 +177,7 @@ describe("ChatApp approval interaction", () => {
     const { lastFrame } = render(
       <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} env={{ OMEGA_TUI_APPROVAL_TIMEOUT_MS: "60" }} />
     );
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     harness.emit({ ...REMOTE_REQUEST, requestedAt: new Date().toISOString() });
     await vi.waitFor(() => expect(harness.resolveApproval).toHaveBeenCalledWith("ap-1", "deny", "timed_out"), { timeout: 2000 });
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("auto-denied after timeout"));
@@ -181,20 +191,19 @@ describe("ChatApp approval interaction", () => {
     const { lastFrame, stdin } = render(
       <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} />
     );
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     harness.emit(REMOTE_REQUEST);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
     await promptTakesEnter();
 
-    stdin.write(`${ESC}[B`); // deny → once
-    await settleKey();
+    await markYes(stdin, lastFrame);
     stdin.write("\r");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Submitting once..."));
     await settleKey();
 
     stdin.write(ESC); // stop waiting
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("you stopped waiting"));
-    expect(lastFrame() ?? "").toMatch(/Choose[\s║]+again/u); // wherever the row wraps
+    expect(lastFrame() ?? "").toMatch(/Choose[\s║│]+again/u); // wherever the row wraps
     expect(lastFrame() ?? "").toContain("rm -rf tmp");
     await settleKey();
 
@@ -212,15 +221,15 @@ describe("ChatApp approval interaction", () => {
     const { lastFrame, stdin } = render(
       <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} approvalSubmitTimeoutMs={80} />
     );
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     harness.emit(REMOTE_REQUEST);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
-    await settleInkInput();
+    await promptTakesEnter();
 
-    stdin.write("\r"); // deny (the card opens on deny) — the controller never answers
+    stdin.write(ESC); // the controller never answers
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("was not acknowledged within"), { timeout: 2000 });
     await settleKey();
-    stdin.write("\r"); // retry
+    stdin.write(ESC); // retry
     await vi.waitFor(() => expect(harness.resolveApproval).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("rm -rf tmp"));
   });
@@ -230,13 +239,13 @@ describe("ChatApp approval interaction", () => {
     const { lastFrame, stdin } = render(
       <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} />
     );
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     harness.setBusy(true);
     harness.emit(REMOTE_REQUEST);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
-    await settleInkInput();
+    await promptTakesEnter();
 
-    stdin.write("\r");
+    stdin.write(ESC);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Submitting deny..."));
     await settleKey();
     stdin.write("\u0003"); // Ctrl-C
@@ -250,11 +259,11 @@ describe("ChatApp approval interaction", () => {
     const { lastFrame, stdin } = render(
       <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} />
     );
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     harness.setBusy(true);
     harness.emit(REMOTE_REQUEST);
     harness.emit({ ...REMOTE_REQUEST, id: "ap-2", command: "pnpm publish" });
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("1 of 2"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
     await settleInkInput();
 
     stdin.write("\u0003");
@@ -277,10 +286,10 @@ describe("ChatApp approval interaction", () => {
     const { lastFrame, stdin } = render(
       <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} />
     );
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     harness.emit(REMOTE_REQUEST);
     harness.emit({ ...REMOTE_REQUEST, id: "ap-2", command: "pnpm publish" });
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("1 of 2"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
     await settleInkInput();
 
     stdin.write("\u0003");
@@ -300,7 +309,7 @@ describe("ChatApp approval interaction", () => {
     const { lastFrame, stdin } = render(
       <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} />
     );
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     harness.emit({ ...REMOTE_REQUEST, allowedDecisions: ["once"] });
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
     await settleKey();
@@ -333,45 +342,152 @@ describe("ChatApp approval one-key answers (F24/F20)", () => {
     const { lastFrame, stdin } = render(
       <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} />
     );
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     harness.emit(REMOTE_REQUEST);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
-    // esc deny is active immediately; digit shortcut hints (`1 once`) appear only once the arming window has elapsed
-    expect(lastFrame() ?? "").toContain("esc deny");
+    // The choices stand there from the first frame, in words and without their keys; the digit works all the same.
+    expect(lastFrame() ?? "").toMatch(/^ *(?:You +)?Yes *$/mu);
+    expect(lastFrame() ?? "").toMatch(NO_MARKED);
     await promptTakesEnter();
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("1 once"));
+    expect(lastFrame() ?? "").not.toMatch(/1 once|esc deny/u);
 
     stdin.write("1");
     await vi.waitFor(() => expect(harness.resolveApproval).toHaveBeenCalledWith("ap-1", "once"));
     expect(harness.resolveApproval).toHaveBeenCalledTimes(1);
     await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("rm -rf tmp"));
     // the digit was a decision, not typing: the draft is still empty (its placeholder is showing)
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
   });
 
-  it("a digit that lands right as the card appears is the user's text, not a decision", async () => {
+  it("a digit that lands right as the card appears is not used and says so; the next one answers", async () => {
     const harness = approvalHarness(() => Promise.resolve());
     const { lastFrame, stdin } = render(
       <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} />
     );
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     harness.emit(REMOTE_REQUEST);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
-    await settleKey();
 
-    stdin.write("1"); // inside the arming window: the tail of "run step 1", say
-    await settleKey();
+    stdin.write("1");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("press 1 again"));
+    await promptTakesEnter();
     expect(harness.resolveApproval).not.toHaveBeenCalled();
-    // …and once stray text has arrived the digits are off for this card, even after the window
+    stdin.write("1");
+    await vi.waitFor(() => expect(harness.resolveApproval.mock.calls).toEqual([["ap-1", "once"]]));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
+  });
+
+  it("the end of a message that is being typed when the card comes stays in the message, with its digit and its Enter", async () => {
+    const harness = approvalHarness(() => Promise.resolve());
+    const { lastFrame, stdin } = render(
+      <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} />
+    );
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
+    const typing = async (text: string): Promise<void> => {
+      for (const ch of text) {
+        stdin.write(ch);
+        await new Promise((resolve) => setTimeout(resolve, 90));
+      }
+    };
+    await typing("then run");
+    harness.emit(REMOTE_REQUEST);
+    await typing(" step 1");
+    await typing("\r1");
+    expect(harness.resolveApproval).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ then run step 11  · back in the box after this"));
+    // After a pause the card has the keys, but a digit alone can still belong to the message.
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    stdin.write("1");
+    await alone();
+    expect(harness.resolveApproval).not.toHaveBeenCalled();
+    expect(lastFrame() ?? "").toContain("You were typing, so nothing was chosen. Up or Down, then Enter.");
+    // Three seconds after that it answers.
+    await new Promise((resolve) => setTimeout(resolve, WRITING_OVER_MS));
+    stdin.write("1");
+    await vi.waitFor(() => expect(harness.resolveApproval.mock.calls).toEqual([["ap-1", "once"]]));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("then run step 11"));
+  }, 15_000);
+
+  it("who types when the card comes reads how it is answered, by an Enter and by an arrow, and the words come back", async () => {
+    const harness = approvalHarness(() => Promise.resolve());
+    const { lastFrame, stdin } = render(
+      <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} />
+    );
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
+    const typing = async (text: string): Promise<void> => {
+      for (const ch of text) {
+        stdin.write(ch);
+        await new Promise((resolve) => setTimeout(resolve, 90));
+      }
+    };
+    const HOW = "You were typing, so nothing was chosen. Up or Down, then Enter.";
+    await typing("and then");
+    harness.emit(REMOTE_REQUEST);
+    await typing(" the docs");
+    await typing("\r");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain(HOW));
+    expect(lastFrame() ?? "").toContain("❯ and then the docs  · back in the box after this");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    stdin.write(`${ESC}[A`);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(lastFrame() ?? "").toContain(HOW);
+    expect(lastFrame() ?? "").not.toMatch(/your message is kept/u);
+    expect(harness.resolveApproval).not.toHaveBeenCalled();
+    await new Promise((resolve) => setTimeout(resolve, 1_300));
+    stdin.write(`${ESC}[A`);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(harness.resolveApproval.mock.calls).toEqual([["ap-1", "once"]]));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/❯ and then the docs/u));
+  }, 15_000);
+
+  it("a held 1 answers one card: it is no text for the message and no answer to the next card", async () => {
+    const harness = approvalHarness(() => Promise.resolve());
+    const { lastFrame, stdin } = render(
+      <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} />
+    );
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
+    harness.emit(REMOTE_REQUEST);
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
     await promptTakesEnter();
     stdin.write("1");
-    await settleKey();
-    expect(harness.resolveApproval).not.toHaveBeenCalled();
-
+    await vi.waitFor(() => expect(harness.resolveApproval.mock.calls).toEqual([["ap-1", "once"]]));
+    for (let held = 0; held < 10; held += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 33));
+      stdin.write("1");
+    }
+    harness.emit({ ...REMOTE_REQUEST, id: "ap-2", command: "pnpm publish" });
+    for (let held = 0; held < 40; held += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 33));
+      stdin.write("1");
+    }
+    await alone();
+    expect(harness.resolveApproval).toHaveBeenCalledTimes(1);
+    expect(lastFrame() ?? "").toContain("1 is held down");
+    expect(lastFrame() ?? "").not.toContain("back in the box after this");
     stdin.write(ESC);
-    await vi.waitFor(() => expect(harness.resolveApproval).toHaveBeenCalledWith("ap-1", "deny"));
-    await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("rm -rf tmp"));
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("11"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
+  }, 15_000);
+
+  it("a sentence at a card says no and goes to Omega at once", async () => {
+    const harness = approvalHarness(() => Promise.resolve());
+    const { lastFrame, stdin } = render(
+      <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} />
+    );
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
+    harness.emit(REMOTE_REQUEST);
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
+    await promptTakesEnter();
+    for (const ch of "ok do this instead") {
+      stdin.write(ch);
+      await settleInkInput();
+    }
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Enter: no, and Omega reads this"));
+    stdin.write("\r");
+    await vi.waitFor(() =>
+      expect(harness.resolveApproval.mock.calls).toEqual([["ap-1", "deny", undefined, "ok do this instead"]]));
+    expect(harness.submit.mock.calls).toEqual([["ok do this instead"]]);
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("ok do this instead"));
   });
 
   // F24 review (major) — a bracketed PASTE of a lone digit is not a keystroke. The app turns bracketed
@@ -383,7 +499,7 @@ describe("ChatApp approval one-key answers (F24/F20)", () => {
     const { lastFrame, stdin } = render(
       <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} />
     );
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     harness.emit(REMOTE_REQUEST);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
     await promptTakesEnter();
@@ -393,7 +509,8 @@ describe("ChatApp approval one-key answers (F24/F20)", () => {
     stdin.write("1");
     await settleInkInput();
     stdin.write(`${ESC}[201~`);
-    await settleKey();
+    stdin.write("\r");
+    await alone();
     expect(harness.resolveApproval).not.toHaveBeenCalled();
     expect(lastFrame() ?? "").toContain("rm -rf tmp");
 
@@ -402,7 +519,7 @@ describe("ChatApp approval one-key answers (F24/F20)", () => {
     expect(harness.resolveApproval).toHaveBeenCalledTimes(1);
     await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("rm -rf tmp"));
     // the pasted text is in the draft, so the empty-draft placeholder is not showing
-    expect(lastFrame() ?? "").not.toContain("type a task");
+    expect(lastFrame() ?? "").not.toContain("What should we do?");
   });
 
   // F20 — Esc after stray typing closes the card on the FIRST press; the typing stays in the draft.
@@ -411,10 +528,10 @@ describe("ChatApp approval one-key answers (F24/F20)", () => {
     const { lastFrame, stdin } = render(
       <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} />
     );
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     harness.emit(REMOTE_REQUEST);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
-    await settleKey();
+    await promptTakesEnter();
     for (const ch of "wait no") {
       stdin.write(ch);
       await settleInkInput();
@@ -436,11 +553,11 @@ describe("ChatApp approval one-key answers (F24/F20)", () => {
     const { lastFrame, stdin } = render(
       <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} />
     );
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     harness.emit(REMOTE_REQUEST);
     harness.emit({ ...REMOTE_REQUEST, id: "ap-2", command: "pnpm publish" });
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
-    await settleKey();
+    await promptTakesEnter();
 
     stdin.write(`${ESC}d`);
     await vi.waitFor(() => expect(harness.resolveApproval).toHaveBeenCalledWith("ap-1", "deny"));
@@ -450,26 +567,23 @@ describe("ChatApp approval one-key answers (F24/F20)", () => {
     expect(lastFrame() ?? "").toContain("pnpm publish");
   });
 
-  // The held key of that split must never decide a card. An overlay was open when a high-risk card
-  // arrived, so the card took the keys behind an arrival barrier. ESC + `1` in one read: the Esc is
-  // spent handing the card the keys, and the held `1` then reached the armed card and granted "once".
-  // A consent surface now reads the held key as the Alt+1 it arrived as: stray text, never consent.
-  it("Esc merged with `1` over an arrival barrier hands the card the keys and grants nothing", async () => {
+  // ESC + `1` in one read is Option and 1 on a terminal that sends Option as Esc: no yes and no no.
+  it("Esc merged with `1` is Option+1: it answers nothing and says so, also over another window", async () => {
     const harness = approvalHarness(() => Promise.resolve());
     const { lastFrame, stdin } = render(
       <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} />
     );
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     stdin.write("\u0010"); // Ctrl-P opens an overlay
     await new Promise((resolve) => setTimeout(resolve, 300));
     harness.emit(REMOTE_REQUEST);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
-    await new Promise((resolve) => setTimeout(resolve, 900));
+    await new Promise((resolve) => setTimeout(resolve, 1_300));
 
     stdin.write(`${ESC}1`);
     await new Promise((resolve) => setTimeout(resolve, 600));
-    expect(harness.resolveApproval).not.toHaveBeenCalledWith("ap-1", "once");
     expect(harness.resolveApproval).not.toHaveBeenCalled();
+    expect(lastFrame() ?? "").toContain("Alt+1 is no answer");
     expect(lastFrame() ?? "").toContain("rm -rf tmp");
 
     stdin.write(ESC); // the card is still answerable, and Esc still denies it
@@ -477,14 +591,12 @@ describe("ChatApp approval one-key answers (F24/F20)", () => {
     expect(harness.resolveApproval).toHaveBeenCalledTimes(1);
   });
 
-  // The same hole through a stuck submit: the card's deny was never acknowledged, the Esc of ESC + `1`
-  // stops waiting and hands the card back armed, and the held `1` must not turn that deny into a grant.
-  it("Esc merged with `1` while a deny is stuck submitting hands the card back and grants nothing", async () => {
+  it("Esc merged with `1` while a deny is stuck submitting grants nothing", async () => {
     const harness = approvalHarness(() => new Promise<void>(() => {})); // never settles
     const { lastFrame, stdin } = render(
       <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} />
     );
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     harness.emit(REMOTE_REQUEST);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
     await promptTakesEnter();
@@ -497,7 +609,6 @@ describe("ChatApp approval one-key answers (F24/F20)", () => {
     await new Promise((resolve) => setTimeout(resolve, 600));
     expect(harness.resolveApproval).not.toHaveBeenCalledWith("ap-1", "once");
     expect(harness.resolveApproval).toHaveBeenCalledTimes(1);
-    expect(lastFrame() ?? "").toContain("you stopped waiting"); // the Esc acted: the card is answerable again
     expect(lastFrame() ?? "").toContain("rm -rf tmp");
   });
 });
@@ -508,6 +619,7 @@ function approvalHarness(
   readonly controller: ChatTuiController;
   readonly resolveApproval: ReturnType<typeof vi.fn>;
   readonly interrupt: ReturnType<typeof vi.fn>;
+  readonly submit: ReturnType<typeof vi.fn>;
   emit(request: TuiApprovalRequest): void;
   resolveExternally(id: string): void;
   setBusy(busy: boolean): void;
@@ -515,12 +627,13 @@ function approvalHarness(
   let handlers: TuiEventHandlers | undefined;
   const resolveApproval = vi.fn((id: string, decision: TuiApprovalDecision) => resolve(id, decision));
   const interrupt = vi.fn();
+  const submit = vi.fn();
   const controller: ChatTuiController = {
     start(nextHandlers) {
       handlers = nextHandlers;
       handlers.onStatus({ busy: false, statusLabel: "ready" });
     },
-    submit() {},
+    submit,
     interrupt,
     resolveApproval,
     stop() {
@@ -531,6 +644,7 @@ function approvalHarness(
     controller,
     resolveApproval,
     interrupt,
+    submit,
     emit(request) {
       handlers?.onApproval(request);
     },
@@ -576,7 +690,7 @@ describe("ChatApp tiered approval default", () => {
     const { lastFrame, stdin } = render(
       <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} />
     );
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     harness.emit(EDIT_REQUEST);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("dedupe.js"));
     await promptTakesEnter();
@@ -590,14 +704,15 @@ describe("ChatApp tiered approval default", () => {
     const { lastFrame, stdin } = render(
       <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} />
     );
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     const { fromLocalGate: _local, ...relayed } = EDIT_REQUEST;
     harness.emit({ ...relayed, id: "ap-remote-edit" });
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("dedupe.js"));
     await promptTakesEnter();
     stdin.write("\r");
     await vi.waitFor(() => expect(harness.resolveApproval).toHaveBeenCalledWith("ap-remote-edit", "deny"));
-    expect(harness.resolveApproval).not.toHaveBeenCalledWith("ap-remote-edit", "once");
+    await alone();
+    expect(harness.resolveApproval.mock.calls).toEqual([["ap-remote-edit", "deny"]]);
   });
 
   it("Enter on an armed high-risk command card denies it", async () => {
@@ -605,13 +720,14 @@ describe("ChatApp tiered approval default", () => {
     const { lastFrame, stdin } = render(
       <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} />
     );
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     harness.emit(REMOTE_REQUEST);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
     await promptTakesEnter();
     stdin.write("\r");
     await vi.waitFor(() => expect(harness.resolveApproval).toHaveBeenCalledWith("ap-1", "deny"));
-    expect(harness.resolveApproval).not.toHaveBeenCalledWith("ap-1", "once");
+    await alone();
+    expect(harness.resolveApproval.mock.calls).toEqual([["ap-1", "deny"]]);
   });
 
   // Esc and Enter that arrive together.
@@ -621,7 +737,7 @@ describe("ChatApp tiered approval default", () => {
       const { lastFrame, stdin } = render(
         <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} />
       );
-      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
       harness.emit(EDIT_REQUEST);
       harness.emit({ ...EDIT_REQUEST, id: "ap-next", command: "edit second.js" });
       await vi.waitFor(() => expect(lastFrame() ?? "").toContain("dedupe.js"));
@@ -640,7 +756,7 @@ describe("ChatApp tiered approval default", () => {
       const { lastFrame, stdin } = render(
         <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} />
       );
-      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
       for (const ch of "draft") stdin.write(ch);
       await vi.waitFor(() => expect(lastFrame() ?? "").toContain("draft"));
       stdin.write(esc);
@@ -653,12 +769,12 @@ describe("ChatApp tiered approval default", () => {
     });
   }
 
-  it("typing at an edit card, then Enter, still decides nothing — the sentence goes back to the draft", async () => {
+  it("yes and Enter at an edit card is yes, and nothing of it is left in the message", async () => {
     const harness = approvalHarness(() => Promise.resolve());
     const { lastFrame, stdin } = render(
       <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} />
     );
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     harness.emit(EDIT_REQUEST);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("dedupe.js"));
     await promptTakesEnter();
@@ -666,12 +782,10 @@ describe("ChatApp tiered approval default", () => {
       stdin.write(ch);
       await settleKey();
     }
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Enter: yes, this one time"));
     stdin.write("\r");
-    await settleKey();
-    expect(harness.resolveApproval).not.toHaveBeenCalled();
-    stdin.write(ESC);
-    await vi.waitFor(() => expect(harness.resolveApproval).toHaveBeenCalledWith("ap-edit", "deny"));
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("yes"));
+    await vi.waitFor(() => expect(harness.resolveApproval.mock.calls).toEqual([["ap-edit", "once"]]));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
   });
 });
 
@@ -691,11 +805,11 @@ describe("ChatApp approval, and which keys answer it", () => {
   const open = async () => {
     const harness = approvalHarness(() => Promise.resolve());
     const view = render(<ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} />);
-    await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("What should we do?"));
     return { harness, ...view };
   };
   const shown = (lastFrame: () => string | undefined) =>
-    vi.waitFor(() => expect(lastFrame() ?? "").toContain("edit notes.md"));
+    vi.waitFor(() => expect(lastFrame() ?? "").toContain("Omega wants to change notes.md"));
 
   it("an Enter held down since before the card grants nothing until it is let go", async () => {
     const { harness, stdin, lastFrame, unmount } = await open();
@@ -709,11 +823,34 @@ describe("ChatApp approval, and which keys answer it", () => {
     } finally {
       clearInterval(held);
     }
-    await promptTakesEnter();
+    expect(lastFrame() ?? "").toContain("Enter is held down or came too fast: let go");
+    await new Promise((resolve) => setTimeout(resolve, 1_300));
+    expect(harness.resolveApproval).not.toHaveBeenCalled();
     stdin.write("\r");
     await vi.waitFor(() => expect(harness.resolveApproval).toHaveBeenCalledWith("ap-1", "once"));
     unmount();
-  });
+  }, 15_000);
+
+  it("an Enter behind the one that sent the message takes no yes while the card is new, and the next one does", async () => {
+    const { harness, stdin, lastFrame, unmount } = await open();
+    for (const ch of "fix it") {
+      stdin.write(ch);
+      await settleKey();
+    }
+    stdin.write("\r");
+    await vi.waitFor(() => expect(harness.submit.mock.calls.flat()).toContain("fix it"));
+    await new Promise((resolve) => setTimeout(resolve, 700)); // one that comes sooner counts as held down
+    harness.emit(EDIT_REQUEST);
+    await shown(lastFrame);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    stdin.write("\r");
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect(harness.resolveApproval).not.toHaveBeenCalled();
+    expect(lastFrame()).not.toMatch(/came|again/u);
+    stdin.write("\r");
+    await vi.waitFor(() => expect(harness.resolveApproval.mock.calls).toEqual([["ap-1", "once"]]));
+    unmount();
+  }, 15_000);
 
   it("an Enter in the same read as an Esc is the Esc: the card is denied", async () => {
     const { harness, stdin, lastFrame, unmount } = await open();
@@ -726,15 +863,32 @@ describe("ChatApp approval, and which keys answer it", () => {
     unmount();
   });
 
-  it("keys that waited while the app was busy grant nothing", async () => {
+  it("a key pressed while the program stood still counts: the person saw the card all the while", async () => {
     const { harness, stdin, lastFrame, unmount } = await open();
     harness.emit(EDIT_REQUEST);
     await shown(lastFrame);
+    await settleKey();
     const until = Date.now() + 900;
     while (Date.now() < until); // the card is on screen and no key is read
-    stdin.write("\r");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("this card just opened"));
+    stdin.write("1");
+    await vi.waitFor(() => expect(harness.resolveApproval.mock.calls).toEqual([["ap-1", "once"]]));
+    unmount();
+  });
+
+  it("but not when a message was being typed as the card came", async () => {
+    const { harness, stdin, lastFrame, unmount } = await open();
+    for (const ch of "then run step") {
+      stdin.write(ch);
+      await settleKey();
+    }
+    harness.emit(EDIT_REQUEST);
+    await shown(lastFrame);
+    const until = Date.now() + 900;
+    while (Date.now() < until);
+    stdin.write(" 1\r");
+    await alone();
     expect(harness.resolveApproval).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("then run step 1"));
     unmount();
   });
 });

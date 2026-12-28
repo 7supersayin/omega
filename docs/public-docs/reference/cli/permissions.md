@@ -19,11 +19,11 @@ omega permissions trust-directory <trusted|reduced> [--json]
 omega permissions trust-directory status [<dir>] [--json]
 ```
 
-`--permission-store` defaults to `.omega/tool-permissions.json` in the working directory. It is the file the run wrote: the one its `FilePermissionStore` (or your approval handler's store) was given. The store is encrypted at rest, so every process that opens it needs the same key: export one `OMEGA_STORE_KEY` before both the run and the CLI, or leave it unset and keep one `HOME` ([One key for every reader](../../deploy/encrypted-stores.md#one-key-for-every-reader)). A different key exits 1 with a message that names `OMEGA_STORE_KEY` and how to fix it, and the store is left as it was. `omega run --review` uses an approval only in the folder it was given in, so a moved project asks again; one from another computer needs a trusted folder or `--permission-store`.
+`--permission-store` defaults to `.omega/tool-permissions.json` in the working directory. It is the file the run wrote: the one its `FilePermissionStore` (or your approval handler's store) was given. The store is encrypted at rest, so every process that opens it needs the same key: export one `OMEGA_STORE_KEY` before both the run and the CLI, or leave it unset and keep one `HOME` ([One key for every reader](../../deploy/encrypted-stores.md#one-key-for-every-reader)). A different key exits 1 with a message that names `OMEGA_STORE_KEY` and how to fix it, and the store is left as it was. `omega run --review` uses an approval only in the folder it was given in, so a moved project asks again; one from another computer needs a trusted folder or `--permission-store` ([which grants `omega run` uses](#which-grants-omega-run-uses)).
 
 <details><summary>Source</summary>
 
-Dispatch and the default store path: `packages/cli/src/permissions-command.ts:32-64`. The store key rules: `packages/core/src/store-encryption.ts:25-28`, `packages/core/src/store-encryption.ts:256-266`.
+Dispatch and the default store path: `packages/cli/src/permissions-command.ts:33-65`. The store key rules: `packages/core/src/store-encryption.ts:25-28`, `packages/core/src/store-encryption.ts:256-266`.
 
 </details>
 
@@ -41,6 +41,8 @@ Prints the queue, oldest request first, with its status, tool, run and session, 
 
 Prints the grants that are `active`. A revoked or expired grant is not listed.
 
+For a grant that `omega run` does not use, or not everywhere, a line on stderr says so and why ([which grants `omega run` uses](#which-grants-omega-run-uses)); with `--json` nothing is added.
+
 ### approve and reject
 
 `approve` records the decision, with the reviewer, the reason and an optional `--expires-at` (an ISO 8601 timestamp; the grant stops covering calls after it), and creates the grant. `reject` records the decision and creates none. Without `--reason`, the recorded reason is `Approved from omega permissions approve.` or `Rejected from omega permissions reject.`.
@@ -56,9 +58,38 @@ These three apply to `approve` only. On `reject`, or with a value that is not va
 
 A request that is not pending cannot be decided again: a second `approve` or `reject` exits 1 with `Permission request is already resolved: <id>`. A request older than the request window (seven days, or `--request-ttl-ms`) is marked `expired` by the decision attempt and refused with the same line plus the reason. An id that is not in the store exits 1 with `Permission request not found: <id>`.
 
+`approve` covers a request that `omega run` or a form question in chat queued only as it was queued. When the store holds another tool, other arguments, permissions or callers under that id by then, `approve` creates no grant, marks the request `rejected` and exits 1 with `Permission request <id> was not approved: the store no longer holds it as your Omega noted it when it was queued`. Run the task again and approve the new request. The same holds when the request was decided or had expired and the store calls it waiting again.
+
+`approve` compares the request with a digest that Omega saved in the Omega home when it queued the request. It keeps the digest while the request waits and for at least 30 days after the decision. A request without one is approved as it stands in the file: one that your own code queued with a `FilePermissionStore`, one decided so long ago that the digest is gone, and one queued while the Omega home could not be written.
+
+### Which grants omega run uses
+
+`omega run --review` queues each tool call that needs approval in this store, and runs a call that a grant covers. A project can ship its own `.omega/tool-permissions.json`, so it matters who gave the grant:
+
+| The grant was given | `omega run` uses it |
+| --- | --- |
+| with `omega permissions approve` and this Omega home, for this folder | yes; a grant for more than one call only in a folder you trust |
+| with this Omega home, for another folder, or for this one before it was moved | only when you name the file with `--permission-store` |
+| by your own code, with another Omega home (another computer, another `OMEGA_HOME`) or with Omega 1.11 or older, so this home did not sign it | in a folder you trust, or when you name the file with `--permission-store` |
+| with another copy of this Omega home, or after the backup was made that you restored this home from | no, in no folder: approve the call with the `OMEGA_HOME` that runs the task |
+
+A grant given with this Omega home counts until you use or revoke it. `approve` keeps a digest of each one in `~/.omega/directory-trust/tool-permission-grants.json`, outside the project, and using or revoking the grant removes the digest. An older copy of the store therefore does not bring it back, also with `--permission-store`. That holds for all profiles (`OMEGA_PROFILE`) of the home. To withdraw a grant, revoke it: when you only delete the project's store, the grant counts again as soon as an older copy of the file comes back. All this holds for a grant with a digest. One that you gave with Omega 1.12 or older, or that this home did not sign, has none and keeps the rules of the release that made it: `omega permissions grants` lists the active ones, and `omega permissions revoke <grantId>` ends one. Approve the next request, and that grant has a digest.
+
+A copy of an Omega home has the same key, `approval-rules.key`, but not the digests of the grants you give after you copied it. `omega run` cannot tell such a grant from one that was used or revoked, so it does not count. The same is true after `tool-permission-grants.json` was deleted or damaged. When a server, a container or a CI job works with a copy of your Omega home, approve there, with the `OMEGA_HOME` that runs the task. When each step starts with a fresh copy, no copy has the record: give all steps one `OMEGA_HOME`, or leave `approval-rules.key` out of the copies. Then the third row applies. Do that only for copies that run tasks, not for chat: approval rules saved in chat with `always` do not apply in such a copy, and a new one saved there moves the rules file of the project aside. A copy also does not learn that a grant from before it was made was used or revoked with the other one: there, an older copy of the store does bring that grant back.
+
+When a grant is there and does not count, the call is queued again, and the line with its request id says why. Approve the new request with the command that the line names, in the same folder and with the same `OMEGA_HOME`. A script needs no terminal for it: with `omega run --json` the line on stderr is one JSON object with the `requestId`.
+
+A request that waits in the store and that this computer did not queue is not reused: the run queues its own, so your approval covers what the run asked for and no more.
+
+If the Omega home cannot be written, `approve` still records the decision, exits 0 and says on stderr where `omega run` uses the grant then: in a folder you trust, or with `--permission-store`. If it cannot be written while `omega run` uses a grant for one call, the grant cannot be marked as used, so the call does not run: the line on stderr says so, and the grant counts again once the run can write the Omega home.
+
+A `FilePermissionStore` in your own code reads every grant in its file. It looks at neither signatures nor digests, so give it a file that only you can write. The same is true of `omega run` in 1.11 and older, and 1.12 looks at signatures only: use one release for a folder.
+
 ### revoke
 
 Marks a grant `revoked`, so it stops covering tool calls, and records `--reason`. Revoking a grant that is already revoked prints the same lines and exits 0. An unknown id exits 1 with `Permission grant not found: <id>`.
+
+It also removes the digest of the grant from the Omega home, so an older copy of the store does not bring the grant back. That is so in every folder: when you revoke a grant in a copy of the project, it does not count in the folder where you approved it either. When the digest cannot be removed, for example because the Omega home is read-only, the grant is `revoked` in the store, but the command says so on stderr and exits 1: make the Omega home writable and run it again. When this Omega home has no record of the grant, a line on stderr says so and the exit code stays 0: an earlier release such as 1.9.0 or your own code made it, or you approved it with another `OMEGA_HOME`. The grant is `revoked` in this store, and active again if an older copy of the store comes back: revoke it again then, and with the other `OMEGA_HOME`, too. A line also comes for a grant that this home had signed: it was used or revoked already, which an older copy of the store does not show, or you gave it with another copy of this home. It does not count here again, but revoke it with the other copy, too. An unknown id exits 1 with `Permission grant not found: <id>`. The command prints the same when you approved the grant in this folder but its store has been moved away or replaced since; the digest is removed all the same, also when the store cannot be read and the command exits 1 with that reason. When the digest cannot be removed either, a line on stderr says that, too.
 
 ### watch
 
@@ -68,7 +99,7 @@ Follows the permission prompt stream of a running Omega server or personal proce
 
 Records the directory-trust decision for the current directory, replacing one already recorded: `trusted` or `reduced`. Trusting asks you to confirm at a terminal, and an Omega tool call cannot run it. [Directory trust](../../chat/sandbox-and-safety-trust.md#directory-trust) says what the decision changes.
 
-Before it asks, the question lists what the folder brings, grouped and counted: its instruction files, skills, MCP servers, hooks, approval settings and tools, by name, wrapped at the terminal width. When the folder has a `.omega/models.json`, it lists that first: each provider with the address it connects to and the names of the variables it sends. It shows no file contents and no env values.
+Before it asks, the question lists what the folder brings, grouped and counted: its instruction files, skills, MCP servers, hooks, approval settings and tools, by name, wrapped at the terminal width. When the folder has a `.omega/models.json`, it lists that first: each provider with the address it connects to and the names of the variables it sends. It shows no file contents and no env values. When the folder sets a `permissionMode` in `.omega/chat.config.json` or has a `.omega/permission-profiles.json`, the approval settings come before the instruction files and name them: chat uses both only once you trust the folder, except that a `permissionMode` of `default` or `plan` applies before that, too. The group also names the profile that the folder chooses and every other setting of `.omega/chat.config.json` that counts only once you trust the folder, by its name: `setup.sandboxRoots`, `setup.shellEnvironment`, `setup.commands`, `setup.verification`, `webFetch.allowCidrs` and `worktree`; and what `.omega/worktree.json` does in each worktree that Omega makes there, with its `setup` command. It shows a value that is plainly no key: a path of ordinary words, an address range, true or false, the name of a profile that you have, and of a command a well-known program with a well-known word after it, such as `npm ci`. In the place of all else it says `[set, not shown]`: read the file for that. A file or folder that Omega cannot read, for example a link to itself or a file of another user, is named with the reason: it may set more. If one of them changes while the question is open, nothing is recorded and the command exits 1: run it again to see them.
 
 In a directory already trusted, `trusted` asks again only when a provider in that file is new, connects or signs in differently, or could not be used when you trusted it. Until you confirm it, it is not used ([what a project may set](../configuration.md#what-a-project-may-set)).
 
@@ -89,12 +120,12 @@ The list is read by the discovery code each loader runs, so a file or folder a l
 | skills | each `.omega/skills/<name>/SKILL.md` and `.claude/skills/<name>/SKILL.md`, by folder name; no SKILL.md is opened | `listWithheldProjectSkillFiles`, over the roots `discoverSkillFiles` reads |
 | MCP servers | each server in `.omega/chat.config.json`, by name. Omega starts MCP servers from your user config only, and the line says so | `pickChatConfig`, the config loader's parser |
 | hooks | none: Omega reads no hook settings from a folder | |
-| approval settings | `.omega/approval-rules.json` with its rule count and whether it verifies on this machine, and the `.omega/chat.config.json` keys that ask to loosen a user setting (`preactionDeny: false`, `browser.allowedOrigins`), which your user config floors | `loadApprovalRules`, `pickChatConfig` |
+| approval settings | `.omega/approval-rules.json` with its rule count and whether it verifies on this machine, the `.omega/chat.config.json` keys that ask to loosen a user setting (`preactionDeny: false`, `browser.allowedOrigins`), which your user config floors, its `permissionMode` and its other settings that count only in a trusted folder, the profile it chooses, `.omega/permission-profiles.json` with its profile count, and what `.omega/worktree.json` does | `loadApprovalRules`, `pickChatConfig`, `projectPermissionSettings` |
 | agents, commands and tools | workspace agents under `.omega/agents`, slash commands under `.omega/slash-commands`, saved workflows under `.omega/workflows`, forged tools in `.omega/forged-tools.json` and the scheduled-task store `.omega/scheduled-tasks.json`. In a folder that runs reduced the agent and workflow loaders read nothing, so the line says so instead of naming them | `loadWorkspaceSubagents`, `discoverExtensionCommands`, `loadSavedWorkflows`, `readChatForgedToolNames`, `resolveScheduledTaskStorePath` |
 
 <details><summary>Source</summary>
 
-`list` and its expiry view: `packages/cli/src/permissions-command.ts:66-81` (the window is applied to the printed copy only), the window option: `packages/cli/src/permissions-command.ts:391-402`, the status filter: `packages/cli/src/permissions-command.ts:404-413`. `grants` lists active grants only: `packages/cli/src/permissions-command.ts:83-92`. The decision, its default reasons and the argument options: `packages/cli/src/permissions-command.ts:183-218`, `packages/cli/src/permissions-command.ts:322-387`. The refusal of a decided request: `packages/core/src/permissions.ts:679-685`. The stale-request sweep a decision runs first: `packages/core/src/permissions.ts:723-734`. `revoke`: `packages/cli/src/permissions-command.ts:220-235`. `watch`: `packages/cli/src/permissions-command.ts:94-181`, and `trust-directory`: `packages/cli/src/permissions-command.ts:53-54`.
+`list` and its expiry view: `packages/cli/src/permissions-command.ts:67-82` (the window is applied to the printed copy only), the window option: `packages/cli/src/permissions-command.ts:410-421`, the status filter: `packages/cli/src/permissions-command.ts:423-432`. `grants` lists active grants only: `packages/cli/src/permissions-command.ts:84-93`. The decision, its default reasons and the argument options: `packages/cli/src/permissions-command.ts:194-230`, `packages/cli/src/permissions-command.ts:341-406`. Which grants `omega run` uses: `packages/cli/src/own-permission-grants.ts`, read by `createRunMcpApprovalHandler` in `packages/cli/src/run-mcp.ts`. The refusal of a decided request: `packages/core/src/permissions.ts:679-685`. The stale-request sweep a decision runs first: `packages/core/src/permissions.ts:723-734`. `revoke`: `packages/cli/src/permissions-command.ts:232-247`. `watch`: `packages/cli/src/permissions-command.ts:95-192`, and `trust-directory`: `packages/cli/src/permissions-command.ts:54-55`.
 
 </details>
 
@@ -217,7 +248,7 @@ A request has `id`, `status`, `toolName`, `callId`, `runId`, `traceId`, `agentId
 
 <details><summary>Source</summary>
 
-The JSON writers: `packages/cli/src/permissions-command.ts:237-261`, and `writeJson` at `packages/cli/src/permissions-command.ts:487-489`. The record fields come from `summarizePermissionRequest` and `summarizePermissionGrant`, which the command imports from `@omega/core`.
+The JSON writers: `packages/cli/src/permissions-command.ts:249-273`, and `writeJson` at `packages/cli/src/permissions-command.ts:509-511`. The record fields come from `summarizePermissionRequest` and `summarizePermissionGrant`, which the command imports from `@omega/core`.
 
 </details>
 

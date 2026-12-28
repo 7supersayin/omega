@@ -1,6 +1,8 @@
 {
   "flags": {
     "--classic": "Same as `--no-tui`: use the plain line-mode chat instead of the full-screen UI.",
+    "--fullscreen": "Keep the message box at the bottom while the chat scrolls above it, for this start. Most terminals do this without the flag; `/message-box` sets it for every start.",
+    "--no-fullscreen": "Let the terminal itself scroll the chat, for this start. The chat then stays in the terminal's own history. `/message-box off` sets it for every start.",
     "--learning": {
       "summary": "Turn lifelong learning on or off. `--learning off` is the same as `--no-learning`.",
       "default": "on"

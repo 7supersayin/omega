@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { CHANNEL_APPROVED_FAILED, CHANNEL_DENIED } from "./channel-send.js";
+import { CHANNEL_APPROVED_FAILED, CHANNEL_DENIED, runReply } from "./channel-send.js";
 import { CHANNEL_DISPLAY_FALLBACK, channelApprovalDecidedText, channelApprovalNotAllowed, channelApprovalPrompt, channelApprovalRecord, channelDecisionReason, channelDisplayName } from "./channel-approval-text.js";
 import type { MessageEvent } from "@omega/gateway";
 import { listInterrupts, resolveInterrupt, type StudioClient, type StudioInterrupt, type StudioRunView } from "@omega/studio-protocol/client";
@@ -123,7 +123,7 @@ export function createTelegramApprovals<Item extends TelegramApprovalContext>(
     if ((joined.status === "failed" || joined.status === "refused" || joined.status === "cancelled") && decision !== undefined) { await complete(p.item, decision === "reject"); return; }
     if (await post(client, joined, p.item, p.key)) return;
     if (joined.status !== "succeeded") throw fault();
-    await options.deliver(p.item, joined.output);
+    await options.deliver(p.item, runReply(joined));
   }
 
   async function decide(nonce: string, p: Pending<Item>, queryId: string, userId: string, firstName: string, decision: "approve" | "reject") {

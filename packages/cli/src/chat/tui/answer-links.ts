@@ -1,15 +1,18 @@
-import { spawnSync } from "node:child_process";
+import { spawnSyncForPerson as spawnSync } from "../../own-programs.js";
 import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import { spawnDetached } from "../background-worktree-actions.js";
 import { splitEditorCommand } from "../input-source.js";
+import { placeElsewhere } from "../other-computer.js";
+import { addressesOfFile, type ListedFile } from "./answer-files.js";
+import { editorsEnvironment, WINDOW_EDITORS } from "./editor-links.js";
 import { sanitizeLinkUrl } from "./markdown-format.js";
 
-export interface AnswerLink {
+export interface AnswerLink extends ListedFile {
   label: string;
-  href: string;
+  /** Missing for a file where the terminal is not known to open one. */
+  href?: string;
   /** The local file behind a workspace link, when the reference resolved successfully. */
   filePath?: string;
   line?: number;
@@ -53,6 +56,8 @@ export function answerLinks(
   workspace?: string,
   additionalWorkspaces: readonly string[] = [],
   home: string = homedir(),
+  env: NodeJS.ProcessEnv = process.env,
+  editor?: () => string | undefined,
 ): AnswerLink[] {
   const found = new Map<string, AnswerLink>();
   const roots = uniqueWorkspaces([
@@ -82,9 +87,13 @@ export function answerLinks(
       for (const rootName of roots) {
         const resolved = resolveFile(fileName, rootName);
         if (resolved === undefined) continue;
+        const addresses = addressesOfFile(
+          reference.line === undefined ? resolved : `${resolved}:${reference.line}`,
+          { folders: () => roots, home, env, ...(editor === undefined ? {} : { editor }) },
+        );
         found.set(label, {
           label,
-          href: pathToFileURL(resolved).href,
+          ...addresses,
           filePath: resolved,
           ...(reference.line !== undefined ? { line: reference.line } : {}),
           ...(reference.column !== undefined ? { column: reference.column } : {}),
@@ -133,7 +142,9 @@ function uniqueWorkspaces(workspaces: readonly string[]): readonly string[] {
 
 function resolveFile(fileName: string, root: string): string | undefined {
   try {
-    const file = realpathSync(path.resolve(root, fileName));
+    const named = path.resolve(root, fileName);
+    if (placeElsewhere(named, [root]) !== undefined) return undefined;
+    const file = realpathSync(named);
     const relative = path.relative(root, file);
     if (relative.startsWith("..") || path.isAbsolute(relative) || !statSync(file).isFile())
       return undefined;
@@ -175,6 +186,12 @@ const GUI_EDITORS = new Set([
   "zed",
   "idea",
   "webstorm",
+  "pycharm",
+  "phpstorm",
+  "goland",
+  "clion",
+  "rubymine",
+  "rider",
   "gedit",
   "kate",
   "mate",
@@ -197,7 +214,7 @@ export async function openAnswerLink(
 ): Promise<OpenAnswerLinkResult> {
   if (link.filePath === undefined)
     return { ok: false, reason: "only workspace file references can be opened in an editor" };
-  const env = options.env ?? process.env;
+  const env = editorsEnvironment(options.env ?? process.env);
   const editorCommand = firstNonBlank(
     options.editorCommand,
     env.OMEGA_EDITOR,
@@ -228,7 +245,9 @@ export async function openAnswerLink(
     };
   }
   const args = editorArgs(command, argv, link);
-  const result = options.suspendTerminal(() => (options.spawn ?? defaultSpawn)(command, args));
+  const result = options.suspendTerminal(() =>
+    options.spawn === undefined ? defaultSpawn(command, args, env) : options.spawn(command, args),
+  );
   if (result === undefined) {
     return {
       ok: false,
@@ -264,27 +283,40 @@ function editorArgs(
 ): string[] {
   const args = [...configuredArgs];
   const executable = editorExecutable(command);
-  if (executable === "code" || executable === "code-insiders") {
+  const inWindow = WINDOW_EDITORS.find(({ commands }) => commands.includes(executable));
+  if (MADE_FROM_VS_CODE.has(executable)) {
     if (!args.includes("-g") && !args.includes("--goto")) args.push("-g");
     args.push(locationFor(link));
-  } else if (
-    (executable === "vi" || executable === "vim" || executable === "nvim") &&
-    link.line !== undefined
-  ) {
+  } else if (link.line === undefined) {
+    args.push(link.filePath!);
+  } else if (inWindow !== undefined) {
+    args.push(...inWindow.takes(link.filePath!, String(link.line)));
+  } else if (EMACS.has(executable)) {
     args.push(`+${link.line}`, link.filePath!);
+  } else if (OF_JETBRAINS.has(executable)) {
+    args.push("--line", String(link.line), link.filePath!);
+  } else if (OPENS_ONLY.has(executable)) {
+    args.push(link.filePath!);
   } else {
-    args.push(link.line === undefined ? link.filePath! : locationFor(link));
+    args.push(locationFor(link));
   }
   return args;
 }
+
+/** What each program takes for a line. Given in another way, some open a new, empty file with the line in its name. */
+const programs = (names: string): ReadonlySet<string> => new Set(names.split(" "));
+const MADE_FROM_VS_CODE = programs("code code-insiders codium vscodium cursor windsurf");
+const EMACS = programs("emacs emacsclient gedit");
+const OF_JETBRAINS = programs("idea webstorm pycharm phpstorm goland clion rubymine rider");
+const OPENS_ONLY = programs("open xdg-open");
 
 function locationFor(link: AnswerLink): string {
   if (link.line === undefined) return link.filePath!;
   return `${link.filePath!}:${link.line}${link.column === undefined ? "" : `:${link.column}`}`;
 }
 
-function defaultSpawn(command: string, args: readonly string[]): EditorRun {
-  const result = spawnSync(command, [...args], { stdio: "inherit", shell: false });
+function defaultSpawn(command: string, args: readonly string[], env: NodeJS.ProcessEnv): EditorRun {
+  const result = spawnSync(command, [...args], { stdio: "inherit", shell: false, env });
   return {
     ...(result.error !== undefined ? { error: result.error } : {}),
     status: result.status,

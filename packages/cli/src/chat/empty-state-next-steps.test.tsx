@@ -68,7 +68,7 @@ async function submitSlashLine(
   stdin.write(String.fromCharCode(27)); // Esc dismisses the slash menu
   await vi.waitFor(() => {
     const frame = lastFrame() ?? "";
-    expect(frame).toMatch(/\bsend\b/i);
+    expect(frame).not.toMatch(/esc dismiss|Enter chooses/iu);
     expect(frame).not.toMatch(/run command/i);
   });
   await new Promise((resolve) => setImmediate(resolve));
@@ -89,12 +89,13 @@ describe("GATE-RW-205 — empty-state control receipts give a next step", () => 
       await controller.start(c.handlers);
       controller.undoEdits?.();
       controller.redoEdits?.();
-      const undo = c.messages.find((m) => m.text.includes("nothing to undo"));
-      const redo = c.messages.find((m) => m.text.includes("nothing to redo"));
+      const undo = c.messages.find((m) => m.text.startsWith("Nothing to undo."));
+      const redo = c.messages.find((m) => m.text.startsWith("Nothing to redo."));
       expect(undo?.text, "/undo receipt").toBeDefined();
       expect(redo?.text, "/redo receipt").toBeDefined();
-      expect.soft(undo?.text, "/undo must give a next step").toContain("next:");
-      expect.soft(redo?.text, "/redo must give a next step").toContain("next:");
+      expect.soft(undo?.text, "/undo must give a next step").toContain("/redo makes again");
+      expect.soft(undo?.text, "/undo must give a next step").toContain("/rewind --files");
+      expect.soft(redo?.text, "/redo must give a next step").toContain("/undo takes the last change back");
     } finally {
       await controller.shutdown?.();
       rmSync(workspaceRoot, { recursive: true, force: true });
@@ -135,8 +136,8 @@ describe("GATE-RW-205 — empty-state control receipts give a next step", () => 
     };
     const app = render(<ChatApp controller={controller} initialStatus={IDLE_STATUS} columns={120} />);
     await submitSlashLine(app.stdin, app.lastFrame, "/stop");
-    await vi.waitFor(() => expect(app.lastFrame() ?? "").toContain("no active turn to stop."));
-    expect(app.lastFrame() ?? "", "/stop must give a next step").toContain("next:");
+    await vi.waitFor(() => expect(app.lastFrame() ?? "").toContain("Nothing to stop."));
+    expect(app.lastFrame() ?? "", "/stop must give a next step").toContain("/tasks shows what runs in the background");
   }, 30_000);
 });
 

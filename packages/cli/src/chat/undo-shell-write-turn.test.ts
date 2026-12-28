@@ -132,6 +132,28 @@ class TwoTurnProvider implements ModelProvider {
   }
 }
 
+/** Turn 1 writes a.txt, turn 2 writes five files with a file tool and b.txt with the shell. */
+class MixedTurnProvider extends TwoTurnProvider {
+  override async generate(request: ModelRequest): Promise<ModelResponse> {
+    const response = await super.generate(request);
+    if (response.toolCalls?.[0]?.id !== "shell-b") return response;
+    const writes = [1, 2, 3, 4, 5].map((n) => ({
+      id: `write-c${n}`,
+      name: "file_write" as ToolCall["name"],
+      arguments: { path: `c${n}.txt`, content: `c${n}\n` },
+    }));
+    return { ...response, toolCalls: [...writes, ...response.toolCalls] };
+  }
+  override async *stream(request: ModelRequest): AsyncIterable<ModelStreamEvent> {
+    const response = await this.generate(request);
+    for (const toolCall of response.toolCalls ?? [])
+      yield { kind: "model.stream.tool_call", toolCall };
+    if (response.content.length > 0)
+      yield { kind: "model.stream.delta", content: response.content };
+    yield { kind: "model.stream.completed", response };
+  }
+}
+
 /** Turn 1 writes a.txt, turn 2 reads a file that is not there. Both calls have the same id, as some servers send. */
 class SameIdProvider extends TwoTurnProvider {
   override async generate(request: ModelRequest): Promise<ModelResponse> {
@@ -263,9 +285,8 @@ describe("/undo after a turn that wrote files through the shell", () => {
       const before = messages.length;
       controller.undoEdits!();
       const reply = messages.slice(before).join("\n");
-      expect(reply).toContain("couldn't undo the last turn");
-      expect(reply).toContain("b.txt");
-      expect(reply).toContain("Nothing was reverted");
+      expect(reply).toContain("Nothing was taken back: your last message changed b.txt with a command");
+      expect(reply).toContain("/rewind --files");
       expect(reply).not.toMatch(/from the last turn ·|↩ (restored|removed|undid)/u);
       // Turn 1's file_write is untouched, and the shell-written file is still there.
       expect(readFileSync(a, "utf8")).toBe("one\n");
@@ -282,6 +303,29 @@ describe("/undo after a turn that wrote files through the shell", () => {
     }, 90_000);
   }
 
+  it("takes back a whole reply beside what its commands wrote, and goes on to the reply before", async () => {
+    const { controller, workspace, messages } = await twoTurns(false, undefined, new MixedTurnProvider());
+    const made = ["c1.txt", "c2.txt", "c3.txt", "c4.txt", "c5.txt"];
+    const there = (): string[] =>
+      ["a.txt", "b.txt", ...made].filter((file) => existsSync(path.join(workspace, file)));
+    expect(there()).toEqual(["a.txt", "b.txt", ...made]);
+    const undone =
+      "↩ undid 5 file changes: removed c5.txt, c4.txt, c3.txt and 2 more · /redo to reapply · not taken back: b.txt, changed by a command (/rewind --files shows them and asks)";
+    controller.undoEdits!();
+    expect(messages.at(-1)).toBe(undone);
+    expect(there()).toEqual(["a.txt", "b.txt"]);
+    controller.redoEdits!();
+    expect(messages.at(-1)).toBe(
+      "↪ redid 5 file changes: reapplied c1.txt, c2.txt, c3.txt and 2 more",
+    );
+    expect(there()).toEqual(["a.txt", "b.txt", ...made]);
+    controller.undoEdits!();
+    expect(messages.at(-1)).toBe(undone);
+    controller.undoEdits!();
+    expect(messages.at(-1)).toBe("↩ undid 1 file change: removed a.txt · /redo to reapply");
+    expect(there()).toEqual(["b.txt"]);
+  }, 90_000);
+
   it("puts back with /redo what /rewind removed, once", async () => {
     const { controller, workspace, messages } = await twoTurns(false);
     const a = path.join(workspace, "a.txt");
@@ -296,7 +340,7 @@ describe("/undo after a turn that wrote files through the shell", () => {
     });
     expect(readFileSync(a, "utf8")).toBe("one\n");
     controller.redoEdits!();
-    await vi.waitFor(() => expect(messages.at(-1)).toContain("nothing to redo"));
+    await vi.waitFor(() => expect(messages.at(-1)).toContain("Nothing to redo"));
   }, 90_000);
 
   it("keeps a good edit when a later call with the same id fails", async () => {
@@ -361,7 +405,7 @@ describe("/undo after a turn that wrote files through the shell", () => {
     writeFileSync(file, "one\nmine\n");
     controller.undoEdits!(); // steps past the shell turn
     controller.undoEdits!();
-    expect(messages.at(-1)).toContain("couldn't undo a.txt: the file is not as Omega left it, so nothing was changed");
+    expect(messages.at(-1)).toContain("couldn't undo a.txt: the file is not as Omega left it. Nothing was changed. /undo --force");
     expect(readFileSync(file, "utf8")).toBe("one\nmine\n");
     controller.undoEdits!(true);
     const copy = /\.omega\/undo-copies\/\S+-a\.txt/u.exec(messages.at(-1) ?? "")?.[0];
@@ -375,7 +419,7 @@ describe("/undo after a turn that wrote files through the shell", () => {
     expect(readFileSync(file, "utf8")).toBe("one\n");
   }, 90_000);
 
-  it("leaves an empty file empty when only a diff holds the change", async () => {
+  it("leaves an empty file empty with full access too", async () => {
     const { controller, workspace } = await twoTurns(true, Buffer.from(""), undefined, "a.txt", ["--dangerously-allow-all-tools"]);
     const file = path.join(workspace, "a.txt");
     expect(readFileSync(file, "utf8")).toBe("one\n");
@@ -386,14 +430,14 @@ describe("/undo after a turn that wrote files through the shell", () => {
     expect(readFileSync(file, "utf8")).toBe("one\n");
   }, 90_000);
 
-  it("changes nothing when only a diff holds the old text and that was not UTF-8", async () => {
+  it("gives back the bytes of a Latin-1 file with full access too", async () => {
     const { controller, workspace, messages } = await twoTurns(true, latin1, undefined, "a.txt", ["--dangerously-allow-all-tools"]);
     const file = path.join(workspace, "a.txt");
     expect(readFileSync(file, "utf8")).toBe("one\n");
     controller.undoEdits!();
     controller.undoEdits!();
-    expect(messages.at(-1)).toContain("couldn't undo a.txt: its old content cannot be rebuilt exactly");
-    expect(readFileSync(file, "utf8")).toBe("one\n");
+    expect(messages.at(-1)).toContain("restored a.txt");
+    expect(readFileSync(file).equals(latin1)).toBe(true);
   }, 90_000);
 });
 
@@ -476,7 +520,7 @@ class ExactDraftProvider implements ModelProvider {
   }
 }
 
-async function oneTurn(provider: ModelProvider, task: string, session: string) {
+async function oneTurn(provider: ModelProvider, task: string, session: string, env: Record<string, string> = {}) {
   hermeticOmegaHome();
   const workspace = tempWorkspace(true);
   recordDirectoryTrustDecision({
@@ -488,7 +532,7 @@ async function oneTurn(provider: ModelProvider, task: string, session: string) {
   const log: Array<{ readonly role: string; readonly text: string }> = [];
   let settled = 0;
   const controller = createLiveTuiController({
-    io: { provider, memory: new InMemoryMemoryStore(), workspace, env: process.env },
+    io: { provider, memory: new InMemoryMemoryStore(), workspace, env: { ...process.env, ...env } },
     args: ["--model", "fixture", "--session", session, "--max-retries", "0", "--no-society-auto"],
     workspaceRoot: workspace,
   });
@@ -518,12 +562,27 @@ async function oneTurn(provider: ModelProvider, task: string, session: string) {
 }
 
 describe('item 3: a coding turn\'s interim "Fixed" is labelled as progress', () => {
-  it("settles the interim answer as its own block, labels it, and the audit's answer follows as the result", async () => {
+  it("a repair that the second model accepted has one answer: no second pass, no label", async () => {
+    const provider = new FixThenAuditProvider();
+    const log = await oneTurn(
+      provider,
+      "Fix the bug in parser.js: parse should split on commas.",
+      "one-answer",
+    );
+    expect(provider.auditCalls).toBe(0);
+    expect(log.some((entry) => entry.text === AUTOMATIC_CONTINUATION_PROGRESS_LABEL)).toBe(false);
+    expect(log.filter((entry) => entry.role === "assistant").map((entry) => entry.text)).toEqual([
+      "Fixed parser.js. All tests now pass.",
+    ]);
+  }, 90_000);
+
+  it("where a second pass runs, the interim answer is its own block, labelled, and the pass's answer follows as the result", async () => {
     const provider = new FixThenAuditProvider();
     const log = await oneTurn(
       provider,
       "Fix the bug in parser.js: parse should split on commas.",
       "progress-label",
+      { OMEGA_CHAT_COMPLETION_AUDIT: "always" },
     );
     expect(provider.auditCalls).toBe(1);
     const labelAt = log.findIndex(
@@ -553,6 +612,7 @@ describe('item 3: a coding turn\'s interim "Fixed" is labelled as progress', () 
       provider,
       "How many papers met the recommendation?",
       "progress-label-exact",
+      { OMEGA_CHAT_ANSWER_CHECKS: "on" },
     );
     expect(provider.calls).toBeGreaterThanOrEqual(2);
     expect(log.some((entry) => entry.text === AUTOMATIC_CONTINUATION_PROGRESS_LABEL)).toBe(false);

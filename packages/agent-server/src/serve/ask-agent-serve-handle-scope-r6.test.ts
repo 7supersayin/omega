@@ -42,6 +42,9 @@ async function server() {
   return { ...fixture, scopes, outcomes };
 }
 
+/** The callers send the labels of other users, which the project lets them. */
+const forUsers = { allow: true, actsForUsers: true } as const;
+
 async function front(s: Awaited<ReturnType<typeof server>>) {
   const token = "scripted-ask-scope-front";
   const instance = await startFrontServer({
@@ -49,6 +52,7 @@ async function front(s: Awaited<ReturnType<typeof server>>) {
     origins: new ServeOriginPolicy([]), studioPage: false, draining: () => false,
     health: () => ({ status: 200, body: { status: "ok", worker: "ready", deployment: null } }),
     authenticate: ({ headers }) => typeof headers["x-fixture-user"] === "string" ? { kind: "user", id: headers["x-fixture-user"] } : null,
+    auth: { "*": () => forUsers },
     threadExists: (id) => s.devStore.threads.get(id) !== undefined, mounts: [studioMount], env: {}
   });
   cleanups.push(() => instance.close(100));

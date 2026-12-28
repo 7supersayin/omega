@@ -13,11 +13,15 @@
  * error message — which also keeps this independent of git's localized output.
  */
 
+import { gitInFolder, onlyInProject } from "../own-programs.js";
 import type { GitRunner, ReviewDiffResult } from "./git-diff.js";
+import { GitExecError } from "./git-exec.js";
 
 export type ReviewDiffFailureCause =
   | "not-a-repository"
   | "git-unavailable"
+  | "git-left-alone"
+  | "git-not-yet"
   | "unresolved-base"
   | "missing-ref"
   | "no-scope"
@@ -27,9 +31,10 @@ export type ReviewDiffFailureCause =
  * Which of the three run-time causes applies. Probes in order of specificity: git present at all,
  * then whether the workspace is inside a work tree.
  */
-export async function classifyGitRunFailure(workspaceRoot: string, run: GitRunner): Promise<ReviewDiffFailureCause> {
+export async function classifyGitRunFailure(workspaceRoot: string, run: GitRunner, gitIs = gitInFolder(workspaceRoot)): Promise<ReviewDiffFailureCause> {
+  if (gitIs !== "open") return gitIs === "closed" ? "git-left-alone" : "git-not-yet";
   try {
-    await run(["--version"], workspaceRoot);
+    await run(["version"], workspaceRoot);
   } catch {
     return "git-unavailable";
   }
@@ -44,6 +49,14 @@ export async function classifyGitRunFailure(workspaceRoot: string, run: GitRunne
   return "git-failed";
 }
 
+/** Why git failed, for the person: that it took too long, or its own words. Undefined when neither is known. */
+export function whyGitFailed(error: unknown): string | undefined {
+  if (!(error instanceof GitExecError)) return undefined;
+  if (error.timedOut) return "It took too long, so Omega stopped it.";
+  const words = error.stderr.trim().split("\n")[0];
+  return words === undefined || words === "" ? undefined : `git said: ${words}`;
+}
+
 /**
  * The transcript message for a failed `/diff`. `workspaceRoot` is named only for the not-a-repository
  * case, where seeing which directory was checked is the whole point.
@@ -52,15 +65,30 @@ export function formatReviewDiffFailure(result: ReviewDiffResult, workspaceRoot:
   switch (result.cause) {
     case "not-a-repository":
       return [
-        "/diff needs a git repository — this folder is not one.",
+        "This folder has no git history that Omega can read, so /diff has nothing to compare with.",
         `  Checked: ${workspaceRoot}`,
-        "  Start one here with `git init`, or run chat inside a repo (`omega chat --workspace <path>`).",
-        "  /undo reverts edits Omega made with its file tools this session; files written by shell commands need /rewind --files."
+        '  Down, then "Files of this chat", shows what Omega changed here.',
+        "  /undo takes back what Omega's file tools changed; /rewind --files also brings back files that a command changed."
       ].join("\n");
     case "git-unavailable":
+      if (onlyInProject.get("git")?.because === "not trusted")
+        return [
+          "/diff needs git, and the only one here is in this project. Omega uses that one once you trust this folder.",
+          "  /trust changes that. /undo and /rewind work without git."
+        ].join("\n");
       return [
         "/diff needs git, which is not available on this machine.",
         "  Install git. /undo reverts edits Omega made with its file tools this session; files written by shell commands need /rewind --files."
+      ].join("\n");
+    case "git-left-alone":
+      return [
+        "/diff needs git, and Omega does not use git in this folder until you trust it: from here git can go to another computer.",
+        "  /trust changes that. /undo and /rewind work without git."
+      ].join("\n");
+    case "git-not-yet":
+      return [
+        "/diff has to wait: Omega still looks through this folder before it uses git here.",
+        "  Try again in a moment."
       ].join("\n");
     case "unresolved-base":
       return [
@@ -81,8 +109,8 @@ export function formatReviewDiffFailure(result: ReviewDiffResult, workspaceRoot:
     default:
       return [
         `/diff could not run${result.command !== undefined ? ` \`${result.command}\`` : ""}.`,
-        ...(result.reason !== undefined ? [`  git said: ${result.reason}`] : []),
-        "  Check the ref exists, then retry."
+        ...(result.why !== undefined ? [`  ${result.why}`] : []),
+        ...(result.ref !== undefined ? [`  Check that ${result.ref} exists, then try again.`] : [])
       ].join("\n");
   }
 }

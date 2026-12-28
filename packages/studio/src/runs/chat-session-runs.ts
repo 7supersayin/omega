@@ -10,16 +10,17 @@
 // a trace, feedback, project or schedule filter, a thread's run list, or a caller with an authorization scope (the front's
 // thread or project scope header) lists no session because a session has none of those.
 
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { StudioProtocolError, STUDIO_RUN_LIST_INCLUDE_CHAT, type StudioChatSessionRunListItem, type StudioRunListItem, type StudioRunListPage } from "@omega/studio-protocol";
+import { quotedToCopy } from "../copy-line.js";
 import { decodePathSegment } from "../http/body.js";
 import { currentReplyRedactor, type StudioReply } from "../http/reply.js";
 import type { StudioRoute, StudioRouteContext } from "../routes/route.js";
 import { studioRunProjectScope, studioThreadScope } from "../threads/thread-stamp.js";
+import { CHAT_SESSION_RECORDS, chatSessionRecordNames } from "./chat-session-files.js";
 
-/** The folder `omega chat` keeps its session records in, under the project. */
-export const CHAT_SESSION_RECORDS = path.join(".omega", "chat-sessions.v2", "records");
+export { CHAT_SESSION_RECORDS } from "./chat-session-files.js";
 /** The newest session records read for one list: a bound on the files one request opens. */
 export const CHAT_SESSION_RUNS_MAX = 1000;
 /** A record file larger than this is not read for the list (a session is a few kilobytes to a few megabytes). */
@@ -42,16 +43,14 @@ export function chatSessionRun(record: unknown): StudioChatSessionRunListItem | 
   const turns = Array.isArray(transcript) ? transcript.filter((entry) => field(entry, "role") === "user").length : 0;
   return {
     id, workflowId: "omega-chat", traceId: "", status: "succeeded", createdAt, updatedAt, lastCheckpointId: null, threadId: null, entryId: null, project: null,
-    chatSession: { kind: "chat", source: "cli", turns, command: `omega chat --session ${id}` }
+    chatSession: { kind: "chat", source: "cli", turns, command: `omega chat --session ${quotedToCopy(id) ?? "SESSION"}` }
   };
 }
 
 /** The project's saved chat sessions as run list items, newest start first; none when the folder holds none. */
 export async function readChatSessionRuns(projectRoot: string): Promise<StudioChatSessionRunListItem[]> {
   const records = path.join(projectRoot, CHAT_SESSION_RECORDS);
-  let names: string[];
-  try { names = (await readdir(records)).filter((name) => name.endsWith(".json")); }
-  catch { return []; }
+  const names = await chatSessionRecordNames(projectRoot);
   const dated: Array<{ readonly name: string; readonly modified: number }> = [];
   for (const name of names) {
     try {
@@ -177,6 +176,25 @@ function transcriptText(content: unknown): string {
   return parts.join("\n");
 }
 
+// The first lines and the heading are those of packages/cli/src/chat/turn-work-done.ts: the row of a turn without an answer
+// lists its steps for the model. A person reads how many there were.
+const TURN_ENDS: ReadonlyMap<string, string> = new Map([
+  ["[the user stopped this turn before it was finished]", "Stopped by the user"],
+  ["[the chat ended before this turn did]", "The chat ended before the answer"],
+  ["[this turn ended at a limit, before its work was done]", "Stopped at a limit"]
+]);
+const TURN_STEPS = /(?:^|\n)(?:(\[[^\n]+\])\n)?Tools that ran in this turn before it ended \([^\n]*\):((?:\n- [^\n]*)+)/u;
+
+function withoutTurnSteps(text: string): string {
+  const found = TURN_STEPS.exec(text);
+  if (found === null) return text;
+  const end = TURN_ENDS.get(found[1] ?? "");
+  const steps = found[2]!.split("\n- ").slice(1).reduce((sum, line) => sum + Number(/^(\d+) earlier calls? not listed here$/u.exec(line)?.[1] ?? 1), 0);
+  const line = `${end ?? "The turn ended without an answer"}, after ${steps} step${steps === 1 ? "" : "s"}.`;
+  const before = text.slice(0, found.index) + (end === undefined && found[1] !== undefined ? `\n${found[1]}` : "");
+  return [before.trim(), line, text.slice(found.index + found[0].length).trim()].filter((part) => part !== "").join("\n\n");
+}
+
 function transcriptToolCalls(entry: unknown): readonly string[] | undefined {
   const calls = field(entry, "toolCalls");
   if (!Array.isArray(calls)) return undefined;
@@ -206,7 +224,7 @@ export function chatSessionTranscriptMessages(transcript: unknown, redact?: (tex
   const messages: import("@omega/studio-protocol").StudioChatSessionTranscriptMessage[] = [];
   for (const { role, entry } of kept.slice(omitted)) {
     const content = field(entry, "content");
-    const plain = transcriptText(content);
+    const plain = role === "assistant" ? withoutTurnSteps(transcriptText(content)) : transcriptText(content);
     const raw = redact === undefined ? plain : redact(plain);
     // As the CLI's isCompactionSummaryMessage: only a string content is a compaction summary.
     const summary = role === "user" && typeof content === "string" && content.trimStart().startsWith(CHAT_COMPACT_SUMMARY_HEADER);
@@ -234,9 +252,7 @@ export async function readChatSessionTranscript(
     throw new StudioProtocolError("invalid_request", "sessionId is not a chat session id", 400, { field: "sessionId" });
   }
   const records = path.join(projectRoot, CHAT_SESSION_RECORDS);
-  let names: string[];
-  try { names = (await readdir(records)).filter((name) => name.endsWith(".json")); }
-  catch { throw new StudioProtocolError("not_found", "chat session not found", 404); }
+  const names = await chatSessionRecordNames(projectRoot);
   const dated: Array<{ readonly name: string; readonly modified: number }> = [];
   for (const name of names) {
     try {

@@ -34,6 +34,7 @@ import { getProviderCredential, saveProviderCredential } from "../../auth/keyrin
 import { clearGatewayAuth, loadGatewayAuth, saveGatewayAuth } from "../../gateway-auth-store.js";
 import { OmegaProviderStore } from "../../providers/provider-store.js";
 import { ChatApp } from "./App.js";
+import { keyAlone, promptTakesEnter } from "./prompt-ready.test-helper.js";
 import { createLiveTuiController } from "./live-controller.js";
 import { resolveTuiProviderRebind } from "./provider-rebind.js";
 import {
@@ -118,10 +119,6 @@ function createStubController(
       handlers?.onExit();
     },
   };
-}
-
-async function flushAsync(ms = 60): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 describe("live session credential invalidation, redaction, and logout hardening", () => {
@@ -345,7 +342,7 @@ describe("live session credential invalidation, redaction, and logout hardening"
 
     await vi.waitFor(
       () => {
-        expect(inst.lastFrame()).toContain("Confirm sign-out");
+        expect(inst.lastFrame()).toContain("Remove the key?");
       },
       { timeout: 5_000 },
     );
@@ -354,10 +351,11 @@ describe("live session credential invalidation, redaction, and logout hardening"
     expect(invalidate).not.toHaveBeenCalled();
 
     // Bare Enter cancels instead of deleting the key.
+    await promptTakesEnter();
     inst.stdin.write("\r");
     await vi.waitFor(
       () => {
-        expect(inst.lastFrame()).toContain("Sign-out cancelled");
+        expect(inst.lastFrame()).toContain("The key stays. Nothing was changed.");
       },
       { timeout: 5_000 },
     );
@@ -366,7 +364,7 @@ describe("live session credential invalidation, redaction, and logout hardening"
     inst.unmount();
   });
 
-  it("ignores y on a pending sign-out confirmation while an approval card covers the screen", async () => {
+  it("ignores a yes to a pending sign-out question while an approval card covers the screen", async () => {
     const omegaHome = makeTempDir("omega-pr-c-appr-cover-");
     const workspace = makeTempDir("omega-pr-c-appr-cover-ws-");
     const env: NodeJS.ProcessEnv = { OMEGA_HOME: omegaHome };
@@ -394,7 +392,7 @@ describe("live session credential invalidation, redaction, and logout hardening"
 
     await vi.waitFor(
       () => {
-        expect(inst.lastFrame()).toContain("Confirm sign-out");
+        expect(inst.lastFrame()).toContain("Remove the key?");
       },
       { timeout: 5_000 },
     );
@@ -412,8 +410,9 @@ describe("live session credential invalidation, redaction, and logout hardening"
       { timeout: 5_000 },
     );
 
+    await promptTakesEnter();
     inst.stdin.write("y");
-    await flushAsync(80);
+    await keyAlone();
     expect((await connectStore.load()).credentials.openai).toBeDefined();
     expect(invalidate).not.toHaveBeenCalled();
     inst.unmount();
@@ -450,11 +449,13 @@ describe("live session credential invalidation, redaction, and logout hardening"
 
     await vi.waitFor(
       () => {
-        expect(inst.lastFrame()).toContain("openai credential");
+        expect(inst.lastFrame()).toContain("the OpenAI key");
       },
       { timeout: 5_000 },
     );
+    await promptTakesEnter();
     inst.stdin.write("y");
+    inst.stdin.write("\r");
     await vi.waitFor(
       async () => {
         expect((await connectStore.load()).credentials.openai).toBeUndefined();
@@ -506,7 +507,7 @@ describe("live session credential invalidation, redaction, and logout hardening"
       },
       { timeout: 5_000 },
     );
-    expect(inst.lastFrame()).not.toContain("Not logged in to any stored provider");
+    expect(inst.lastFrame()).not.toContain("No sign-in is saved here");
     inst.unmount();
   });
 
@@ -1069,7 +1070,7 @@ describe("live session credential invalidation, redaction, and logout hardening"
     );
     await vi.waitFor(
       () => {
-        expect(inst1.lastFrame()).toContain("Signed out");
+        expect(inst1.lastFrame()).toMatch(/✓ (?:Signed out\. )?Deleted from this computer/u);
       },
       { timeout: 5_000 },
     );
@@ -1140,7 +1141,7 @@ describe("live session credential invalidation, redaction, and logout hardening"
     );
     await vi.waitFor(
       () => {
-        expect(inst2.lastFrame()).toContain("Signed out");
+        expect(inst2.lastFrame()).toMatch(/✓ (?:Signed out\. )?Deleted from this computer/u);
       },
       { timeout: 5_000 },
     );
@@ -1184,7 +1185,7 @@ describe("live session credential invalidation, redaction, and logout hardening"
     );
     await vi.waitFor(
       () => {
-        const frame = inst1.lastFrame() ?? "";
+        const frame = (inst1.lastFrame() ?? "").replace(/\s+/gu, " ");
         expect(frame).toContain("Partial sign-out");
         expect(frame).toContain("auth.json");
         expect(frame).toContain("not valid JSON");
@@ -1192,7 +1193,7 @@ describe("live session credential invalidation, redaction, and logout hardening"
       { timeout: 5_000 },
     );
     const frame1 = inst1.lastFrame() ?? "";
-    expect(frame1).not.toContain("✓ Signed out");
+    expect(frame1).not.toMatch(/✓ (?:Signed out|Deleted)/u);
     expect(frame1).not.toContain(leakedToken);
     expect((await connectStore1.load()).credentials.openai).toBeUndefined();
     inst1.unmount();
@@ -1230,13 +1231,13 @@ describe("live session credential invalidation, redaction, and logout hardening"
     );
     await vi.waitFor(
       () => {
-        const frame = inst2.lastFrame() ?? "";
+        const frame = (inst2.lastFrame() ?? "").replace(/\s+/gu, " ");
         expect(frame).toContain("Partial sign-out");
         expect(frame).toContain("providers.json");
       },
       { timeout: 5_000 },
     );
-    expect(inst2.lastFrame() ?? "").not.toContain("✓ Signed out");
+    expect(inst2.lastFrame() ?? "").not.toMatch(/✓ (?:Signed out|Deleted)/u);
     expect((await connectStore2.load()).credentials.groq).toBeUndefined();
     inst2.unmount();
 
@@ -1252,7 +1253,7 @@ describe("live session credential invalidation, redaction, and logout hardening"
     );
     await vi.waitFor(
       () => {
-        const frame = inst3.lastFrame() ?? "";
+        const frame = (inst3.lastFrame() ?? "").replace(/\s+/gu, " ");
         expect(frame).toContain("providers.json");
         expect(frame).toContain("Sign-out could not complete");
       },
@@ -1671,8 +1672,11 @@ describe("live session credential invalidation, redaction, and logout hardening"
       { timeout: 5_000 },
     );
 
-    inst.stdin.write("y");
-    await new Promise((r) => setTimeout(r, 150));
+    await promptTakesEnter();
+    for (const key of ["1", "y", "\r"]) {
+      inst.stdin.write(key);
+      await keyAlone();
+    }
 
     expect((await store.load()).credentials.openai).toBeDefined();
     expect(invalidate).not.toHaveBeenCalled();

@@ -3,19 +3,19 @@
 .fork-stage { display: flex; flex-direction: column; gap: 8px; }
 .fork-editor .cm-editor { min-height: 120px; }
 .fork-textarea { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
-.fork-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.fork-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 15px; }
 .fork-line code { font-size: 13px; }
-.fork-check { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.fork-check { display: flex; align-items: center; gap: 8px; font-size: 15px; }
 .fork-reason { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
-.fork-reason input { font: inherit; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); }
+.fork-reason input { font: inherit; padding: 6px 8px; border: 1px solid var(--border); border-radius: 0; background: var(--surface-2); color: var(--text); }
 /* A row of actions, and "Step to edit" with its select (the row that holds the switch between the form and JSON too,
    above the fields where the sticky bar cannot cover it). */
 .fork-actions, .state-form-step { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.fork-refusal { margin: 0; font-size: 14px; }
+.fork-refusal { margin: 0; font-size: 15px; }
 /* A refusal with its way on (step 7: the takeover's Can't fork here, History's Finished point): a notice box set
    apart from the body text, its link inside it, wrapping at 390. */
-.fork-notice { margin: 0; padding: 10px 12px; border: 1px solid var(--warning-line, var(--warning)); border-radius: var(--radius); background: var(--warning-soft); color: var(--text); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
-.run-tree-relation { color: var(--muted); font-size: 12px; margin-right: 4px; }
+.fork-notice { margin: 0; padding: 10px 12px; border: 1px solid var(--warning-line, var(--warning)); border-radius: var(--radius); background: var(--warning-soft); color: var(--text); font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
+.run-tree-relation { color: var(--muted); font-size: 13px; margin-right: 4px; }
 .lineage-note { font-size: 13px; color: var(--muted); white-space: normal; }
 .lineage-state { margin: 2px 0 0; color: var(--text); overflow-wrap: anywhere; }
 .fork-entry { margin: 8px 0 0; font-size: 13px; }

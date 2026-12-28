@@ -1,3 +1,4 @@
+import { stoppedSteps, STOPPED_LINE } from "../../../fixtures/agent-step-record.js";
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -221,6 +222,12 @@ describe("Telegram approval decisions", () => {
     expect(String(edits(f)[0]?.body.chat_id)).toBe("-1001"); expect(noKeyboard(edits(f)[0]!.body)).toBe(true);
     expect(f.calls("sendMessage").filter(item => item.body.text === "Approved reply")).toHaveLength(1);
     expect(f.runs).toHaveLength(1);
+  });
+
+  it("the reply after an approval says that the agent was stopped", async () => {
+    const f = await serve(); await f.start(); Object.assign(f.runs[0]!, { steps: stoppedSteps("Approved reply") });
+    await f.click(approve(f)); await f.settle();
+    await vi.waitFor(() => expect(f.calls("sendMessage").at(-1)?.body.text).toBe(`Approved reply\n\n${STOPPED_LINE}`));
   });
 
   it("Reject resolves with the uniform reason and edits the card to Denied by the clicker", async () => {

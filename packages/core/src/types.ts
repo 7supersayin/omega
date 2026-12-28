@@ -1625,9 +1625,9 @@ export interface RunOutput {
   readonly verificationVerdict?: RunVerificationVerdict;
   /**
    * What ended the run early: maxTurns forced finalization, maxModelCalls used "finish", middleware returned `{ jumpTo: "end" }`,
-   * or the run's `deadline` passed (`"deadline"`; the answer is the last one the model gave, unverified).
-   */
+   * or the run's `deadline` passed (`"deadline"`; the answer is the last one the model gave, unverified). */
   readonly stopReason?: "turn_limit" | "model_call_limit" | "middleware_end" | "deadline";
+  /** Present when the run was stopped because it made no progress: by the context manager, or by an `onToolResult` handler that returned `{ action: "finalize", reason: "no_progress" }`. `content` is then no result. After the context manager it is empty, or what the model said beside its last tool call; after a handler, as in `omega chat`, it is a last answer that says what is done and what is missing, or empty when the model gave none. See {@link RunNoProgress}. */ readonly noProgress?: RunNoProgress;
   /** The run's selected registry model id; does not change the agent's registered default. */
   readonly modelSelection?: {
     readonly requested?: string;
@@ -2149,7 +2149,7 @@ export interface ToolDefinition<TInput extends JsonObject = JsonObject, TOutput 
   readonly isAvailable?: (context: ToolAvailabilityContext) => boolean | Promise<boolean>;
   /**
    * Runs the tool with the call's arguments and the execution context. A thrown error becomes a failed
-   * tool result (`ok: false`) that the model sees; it does not crash the run.
+   * tool result (`ok: false`) that the model sees; it does not crash the run. A tool that returns nothing gives `null`, and a value JSON cannot write (a BigInt, an object that contains itself) a failed result that says the tool ran.
    */
   execute(input: TInput, context: ToolExecutionContext): Promise<TOutput> | TOutput;
 }
@@ -2186,11 +2186,11 @@ export interface ToolApprovalRequest {
 
 /** The answer an `approveTool` handler returns for one tool call. */
 export interface ToolApprovalDecision extends ToolApprovalEdit {
-  /** `true` runs the tool call; `false` refuses it unless a validated reviewer `response` or `result` is supplied. */
+  /** `true` runs the tool call; `false` refuses it unless a validated reviewer `response` or `result` is supplied. Text from a form counts as what it says (`"yes"`, `"on"`, `"false"`, `"no"`); any other value refuses the call. */
   readonly approved: boolean;
   /**
    * Answer this call as the human reviewer and continue without executing the tool. Valid only with
-   * `approved: false` and no `arguments`; non-blank text, at most 16 KiB UTF-8. Never included in default traces.
+   * `approved: false` and no `arguments`; non-blank text, at most 16 KiB UTF-8. The model reads it as a message from the reviewer, behind the turn's tool results. Never included in default traces.
    */
   readonly response?: string;
   /** Answer this call as the reviewer with a structured value shaped like the tool's output, and continue without running the tool. Valid only with `approved: false`, no `arguments` and no `response`. It must be a JSON value whose serialized size is at most 16 KiB UTF-8, and it must match the tool's `outputSchema` annotation when the tool has one. Never included in default traces. */
@@ -3012,4 +3012,19 @@ export interface ToolDefinition<TInput extends JsonObject = JsonObject, TOutput 
    * as the tool's own property. It is not sent to the model, and a tool from MCP or another remote source has none.
    */
   readonly isConcurrencySafe?: (input: JsonObject) => boolean;
+}
+
+/** Why the context manager ended a run that went in circles, after the fresh starts it is allowed. */
+export interface RunNoProgress {
+  /** One sentence for a person or another agent. */
+  readonly message: string;
+  /** The call the model made again and again, when that is why. Absent when its last rounds just brought nothing new. */
+  readonly repeatedCall?: {
+    /** The tool, or the tools of one round joined with "and". */
+    readonly toolName: string;
+    /** How often in a row the run made it, over all its fresh starts. */
+    readonly times: number;
+    /** True when its answers kept changing, so that this many calls were allowed. */
+    readonly answersChanged?: true;
+  };
 }

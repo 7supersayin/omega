@@ -128,7 +128,7 @@ describe("live TUI browser login: visible, cancellable, and honest about a timeo
       ok: false,
       cancelled: true,
       reason:
-        "OpenRouter browser login cancelled — closed the sign-in listener; nothing was stored.",
+        "Stopped. Nothing was changed.",
     });
     await vi.waitFor(async () => expect(await listening(port)).toBe(false));
     // The flow's own "Login cancelled" / "OAuth login failed" lines are not relayed: the TUI says it once.
@@ -164,7 +164,7 @@ describe("live TUI browser login: visible, cancellable, and honest about a timeo
     const result = await controller.loginOAuth!("openrouter", { confirmTerms: async () => true });
     expect(result).toMatchObject({ ok: false, timedOut: true });
     expect(result.reason).toMatch(
-      /^OpenRouter browser login timed out after 5:00 — the browser never called back; nothing was stored\.$/,
+      /^Nobody signed in within 5 minutes\. Nothing was changed\.$/,
     );
     expect(messages.map((m) => m.text).join("\n")).not.toContain("OAuth login failed");
     expect(controller.cancelOAuthLogin!()).toEqual({ cancelled: false });

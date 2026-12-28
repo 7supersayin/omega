@@ -27,8 +27,8 @@ const CHAT = [
   "--trust-directory",
   "trusted",
 ];
-const NOTICE =
-  "Another chat is open in this folder. Both can change the same files. To give a chat its own copy, start it with omega chat --worktree <name>.";
+const NOTICE = "Another chat is open in this folder. Both can change the same files.";
+const HOW_TO_PART = "To give a chat its own copy, start it with omega chat --worktree <name>.";
 
 const roots: string[] = [];
 afterAll(() => {
@@ -145,14 +145,15 @@ async function script(
 describe("omega chat beside another chat in the same project", () => {
   it("the full-screen and the line chat say it once, and --shared hides it", async () => {
     for (const [flags, ready] of [
-      [[], "type a task, or /help"],
-      [["--no-tui"], "What do you want to build?"],
+      [[], "What should we do?"],
+      [["--no-tui"], "Write what you want done, for example:"],
     ] as const) {
       const [said, hidden] = await Promise.all([
         open(flags, ready),
         open([...flags, "--shared"], ready),
       ]);
       expect(said.split(NOTICE), flags.join(" ")).toHaveLength(2);
+      expect(said.includes(`${NOTICE} ${HOW_TO_PART}`), flags.join(" ")).toBe(flags.length > 0); // the full screen says it in one line
       expect(hidden, flags.join(" ")).not.toContain("Another chat");
     }
   }, 600_000);

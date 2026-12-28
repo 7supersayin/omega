@@ -7,7 +7,7 @@ import { functionModel } from "@omega/core/testing";
 import { createTeamsAdapter, createTelegramAdapter, teamsFileRefusal } from "@omega/gateway";
 import { StudioDevStore } from "@omega/studio";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { agentStepRecord } from "../../../fixtures/agent-step-record.js";
+import { agentStepRecord, stopped, STOPPED_LINE as line } from "../../../fixtures/agent-step-record.js";
 import { ChannelInbox, replyCarryKey, replyProgressKey } from "./channel-inbox.js";
 import { sendReplyChunks } from "./channel-send.js";
 
@@ -172,6 +172,22 @@ describe("channel reply files", () => {
     // With no answer the channel's own no-answer line goes out, and a marker core does not write is not a cut.
     expect(reply("empty", agentStepRecord("", "pricing", model))).toBe("");
     expect(reply("other", { ...agentStepRecord("Plan A."), outputTruncation: { reason: "output_limit" } })).toBe("Plan A.");
+  });
+
+  it("the reply of a stopped agent says that it is no answer, and never holds its record", () => {
+    const inbox = new ChannelInbox();
+    const reply = (id: string, output: unknown) => inbox.recordOutput(admitted(inbox, "telegram", id), output);
+    expect(reply("text", agentStepRecord("Let me look.", "pricing", stopped))).toBe(`Let me look.\n\n${line}`);
+    expect(reply("parts", agentStepRecord([{ type: "text", text: "Run:\n```sh\nls" }], "pricing", stopped))).toBe("Run:\n```sh\nls\n\n```\n\n" + line);
+    // An answer that is whole stays as the agent wrote it, also with a code block it left open.
+    expect(reply("whole", agentStepRecord("Run:\n```sh\nls", "pricing"))).toBe("Run:\n```sh\nls");
+    for (const [index, content] of ["", " \n", []].entries()) expect(reply(`silent-${index}`, agentStepRecord(content, "pricing", stopped))).toBe(line);
+    expect(reply("joined", { inputs: [agentStepRecord("", "pricing", stopped), agentStepRecord("It is legal.", "legal")] })).toBe(`**pricing**\n\n${line}\n\n**legal**\n\nIt is legal.`);
+    // Every field that core writes only sometimes, all at once.
+    const full = agentStepRecord("Let me", "pricing", { ...stopped, outputTruncation: { reason: "output_limit", providerStopReason: "max_tokens" },
+      guardrails: [{ guardrailId: "tone", stage: "output", severity: "warn", action: "redacted", reason: "tone" }] });
+    expect(reply("full", full)).toBe(`Let me\n\nCut at the model's output limit.\n\n${line}`);
+    expect(reply("other", { ...agentStepRecord("Plan A."), noProgress: null })).toBe("Plan A.");
   });
 
   it("a generated parallel team replies under its members' names, without the team run's id", async () => {

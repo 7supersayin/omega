@@ -118,10 +118,10 @@ describe("a ChatGPT sign-in that fails", () => {
     const line = (vendor: string, label: string): string =>
       formatLoginTimedOutLine({ vendor, label, flow: "browser" }, 300_000);
     expect(line("openai-chatgpt", "ChatGPT subscription (token sharing)")).toBe(
-      `ChatGPT subscription (token sharing) browser login timed out after 5:00 — the browser never called back; nothing was stored. ${OTHER}`,
+      `Nobody signed in within 5 minutes. Nothing was changed. ${OTHER}`,
     );
     expect(line("openai", "ChatGPT (OpenAI)")).toBe(
-      "ChatGPT (OpenAI) browser login timed out after 5:00 — the browser never called back; nothing was stored.",
+      "Nobody signed in within 5 minutes. Nothing was changed.",
     );
   });
 });

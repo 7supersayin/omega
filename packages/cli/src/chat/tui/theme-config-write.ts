@@ -3,6 +3,7 @@ import { chmodSync, existsSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { renameSyncWithRetry } from "@omega/core";
 import { readChatConfigFileForWrite } from "../config.js";
+import { replaceFileOnDiskSync } from "../../replace-file.js";
 import { ensurePrivateOmegaDir } from "../omega-dir.js";
 import { readConfigRecord, resolveOmegaConfigPath } from "./themes.js";
 
@@ -29,7 +30,7 @@ export function savePersistedThemeToConfig(
     writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
     chmodSync(tmp, 0o600);
     try {
-      renameSyncWithRetry(tmp, cfgPath);
+      replaceFileOnDiskSync(tmp, cfgPath, renameSyncWithRetry);
     } catch (error) {
       try {
         unlinkSync(tmp);

@@ -203,7 +203,7 @@ function recordLooksLikeError(record: Record<string, unknown>): boolean {
   return false;
 }
 
-function canonicalStringify(value: unknown, depth = 0): string {
+function canonicalStringify(value: unknown, depth = 0, given = false): string {
   if (depth > 8) return '"[depth]"';
   if (value === null) return "null";
   if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return JSON.stringify(value);
@@ -213,7 +213,7 @@ function canonicalStringify(value: unknown, depth = 0): string {
     return `[${value.map((item) => canonicalStringify(item, depth + 1)).join(",")}]`;
   }
   const entries = Object.entries(value as Record<string, unknown>)
-    .filter(([key]) => key !== "callId")
+    .filter(([key]) => given || key !== "callId")
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonicalStringify(item, depth + 1)}`).join(",")}}`;
 }
@@ -300,6 +300,7 @@ export class RuntimeToolGuidanceTracker {
   private _executedToolCalls = 0;
   private _nonReadOnlyActionCalls = 0;
   private _successfulNonReadOnlyActionCalls = 0;
+  private readonly steps = new Set<string>(); // by their hash, see stepsForward
   private _errorToolCalls = 0;
   private _lastTurnHadErrors = false;
   private pendingSignal: ToolGuidanceSignal | undefined;
@@ -318,6 +319,14 @@ export class RuntimeToolGuidanceTracker {
 
   get successfulNonReadOnlyActionCalls(): number {
     return this._successfulNonReadOnlyActionCalls;
+  }
+
+  /**
+   * The calls that got something done. A look counts when this run has not seen its result before; any other call, a shell
+   * command that only prints a file included, when the same call has not had the same result before.
+   */
+  get stepsForward(): number {
+    return this.steps.size;
   }
 
   get errorToolCalls(): number {
@@ -416,9 +425,10 @@ export class RuntimeToolGuidanceTracker {
 
       if (item.repeatSuppressed) continue;
 
-      const argsHash = shortHash(canonicalStringify(item.call.arguments ?? {}));
+      const argsHash = shortHash(canonicalStringify(item.call.arguments ?? {}, 0, true));
       const resultHash = shortHash(`${item.result.ok ? "1" : "0"}:${canonicalStringify(item.result.content)}`);
       const key = `${item.call.name}:${argsHash}`;
+      if (!isError) this.steps.add(isReadOnly ? resultHash : `${key}:${resultHash}`);
       const prior = this.history.get(key);
       if (prior === undefined) {
         this.history.set(key, {

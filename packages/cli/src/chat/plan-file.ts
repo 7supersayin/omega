@@ -6,8 +6,11 @@
  * can be read, edited and run again. `/plan edit` opens it in `$VISUAL`/`$EDITOR`; the
  * edited file is parsed back with the same rules as a drafted plan, and only the edited plan runs once it
  * is approved. A file that no longer parses runs nothing and says why.
+ *
+ * The plan of a chat with `--user <id>` lies in that user's folder (`.omega/plans/users/<id>-<hash>/<session>.md`), so another chat
+ * that names the same session neither reads nor replaces it (plan-user.ts).
  */
-import { spawnSync } from "node:child_process";
+import { spawnSyncForPerson as spawnSync } from "../own-programs.js";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -16,6 +19,7 @@ import { withFileStoreLock, type Message } from "@omega/core";
 import { splitEditorCommand } from "./input-source.js";
 import { ownField } from "../own-fields.js";
 import { createIdentifierSuffix } from "../identifiers.js";
+import { chatUserFileName, isThisChatsEarlierPlan, NO_USER_PLAN_LINE, planFileName, type ChatPlanUser } from "./plan-user.js";
 
 export const CHAT_PLAN_FILE_MARKER = `<!-- ${CHAT_PLAN_KIND}: edit the steps below, keep each "## <n>. <title>" heading, "- risk:" line, and optional "- depends on:" line, save and close. -->`;
 
@@ -34,9 +38,35 @@ export function chatPlanFileDir(workspaceRoot: string): string {
   return path.join(workspaceRoot, ".omega", "plans");
 }
 
-export function chatPlanFilePath(sessionId: string, workspaceRoot: string): string {
-  const safe = sessionId.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-.]+|(?<!-)-+$/g, "").slice(0, 96) || "session";
-  return path.join(chatPlanFileDir(workspaceRoot), `${safe}.md`);
+export function chatPlanFilePath(sessionId: string, workspaceRoot: string, userId?: string): string {
+  const folder = userId === undefined ? [] : ["users", chatUserFileName(userId)];
+  return path.join(chatPlanFileDir(workspaceRoot), ...folder, planFileName(sessionId));
+}
+
+function textOf(file: string): string | undefined {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Where the chat keeps its plan of a session, and where it reads it. A plan of an earlier release lies at the path without a user. When it
+ * can be somebody else's, this chat does not read it, and a chat without `--user` keeps its own beside it.
+ */
+function planPlace(sessionId: string, workspaceRoot: string, who: ChatPlanUser): { readonly keep: string; readonly read: string; readonly others?: string } {
+  const common = chatPlanFilePath(sessionId, workspaceRoot);
+  const earlier = textOf(common);
+  const isMine = earlier === undefined || isThisChatsEarlierPlan(common, earlier, workspaceRoot, who);
+  const userId = ownField(who, "userId");
+  if (userId !== undefined) {
+    const keep = chatPlanFilePath(sessionId, workspaceRoot, userId);
+    return { keep, read: earlier !== undefined && isMine && textOf(keep) === undefined ? common : keep };
+  }
+  if (isMine) return { keep: common, read: common };
+  const keep = common.replace(/\.md$/u, ".no-user.md");
+  return { keep, read: keep, others: common };
 }
 
 /** The Markdown form of a plan. {@link parseChatPlanMarkdown} reads it back. */
@@ -243,14 +273,15 @@ function progressOfUnchangedSteps(
 }
 
 /** Save the plan as the session's current plan file under the shared cross-process file lock. */
-export async function saveChatPlanFile(plan: ChatPlan, sessionId: string, workspaceRoot: string): Promise<string | undefined> {
-  const file = chatPlanFilePath(sessionId, workspaceRoot);
+export async function saveChatPlanFile(plan: ChatPlan, sessionId: string, workspaceRoot: string, who: ChatPlanUser = {}): Promise<string | undefined> {
+  const file = planPlace(sessionId, workspaceRoot, who).keep;
   try {
     return await withFileStoreLock(file, "chat plan", async () => {
       mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
       const temp = `${file}.${process.pid}.${createIdentifierSuffix()}.tmp`;
       try {
-        writeFileSync(temp, renderChatPlanMarkdown(plan), { mode: 0o600 });
+        const text = renderChatPlanMarkdown(plan);
+        writeFileSync(temp, ownField(who, "userId") === undefined ? text.replace(CHAT_PLAN_FILE_MARKER, () => `${CHAT_PLAN_FILE_MARKER}\n${NO_USER_PLAN_LINE}`) : text, { mode: 0o600 });
         renameSync(temp, file);
         return file;
       } finally {
@@ -267,8 +298,7 @@ export async function saveChatPlanFile(plan: ChatPlan, sessionId: string, worksp
  * the runtime history is persisted as user/assistant turns; the metadata keeps it out of turn counts
  * and the TUI transcript repaint.
  */
-export function chatPlanContextMessage(plan: ChatPlan, sessionId: string, workspaceRoot: string): Message {
-  const file = chatPlanFilePath(sessionId, workspaceRoot);
+export function chatPlanContextMessage(plan: ChatPlan, sessionId: string, file: string): Message {
   return {
     role: "user",
     content: [
@@ -293,9 +323,10 @@ export function isChatPlanContextMessage(message: Message): boolean {
 export function ensureChatPlanContext(
   history: Message[],
   sessionId: string,
-  workspaceRoot: string
+  workspaceRoot: string,
+  who: ChatPlanUser = {}
 ): { readonly loaded: boolean; readonly file: string; readonly reason?: string } {
-  const loaded = loadChatPlanFile(sessionId, workspaceRoot);
+  const loaded = loadChatPlanFile(sessionId, workspaceRoot, who);
   const hadContext = history.some(isChatPlanContextMessage);
   if (hadContext) {
     const withoutContext = history.filter((message) => !isChatPlanContextMessage(message));
@@ -304,7 +335,7 @@ export function ensureChatPlanContext(
   if (!loaded.ok) {
     return { loaded: false, file: loaded.file, reason: loaded.reason };
   }
-  history.push(chatPlanContextMessage(loaded.plan, sessionId, workspaceRoot));
+  history.push(chatPlanContextMessage(loaded.plan, sessionId, loaded.file));
   return { loaded: true, file: loaded.file };
 }
 
@@ -334,11 +365,12 @@ export async function saveChatPlanProposal(
   proposal: string,
   goal: string,
   sessionId: string,
-  workspaceRoot: string
+  workspaceRoot: string,
+  who: ChatPlanUser = {}
 ): Promise<string | undefined> {
   const text = proposal.trim();
   if (text.length === 0) return undefined;
-  const existing = loadChatPlanFile(sessionId, workspaceRoot);
+  const existing = loadChatPlanFile(sessionId, workspaceRoot, who);
   if (existing.ok ? !isChatPlanProposal(existing.plan) : !existing.missing) return undefined;
   return saveChatPlanFile({
     kind: CHAT_PLAN_KIND,
@@ -352,21 +384,22 @@ export async function saveChatPlanProposal(
       reversible: true,
       reversibility: PLAN_PROPOSAL_REVERSIBILITY
     }]
-  }, sessionId, workspaceRoot);
+  }, sessionId, workspaceRoot, who);
 }
 
 /** Copy a valid plan from one session id to another, without copying conversation history. */
 export async function adoptChatPlanFile(
   sourceSessionId: string,
   targetSessionId: string,
-  workspaceRoot: string
+  workspaceRoot: string,
+  who: ChatPlanUser = {}
 ): Promise<ChatPlanAdoptionResult> {
-  const source = loadChatPlanFile(sourceSessionId, workspaceRoot);
-  const targetFile = chatPlanFilePath(targetSessionId, workspaceRoot);
+  const source = loadChatPlanFile(sourceSessionId, workspaceRoot, who);
+  const targetFile = planPlace(targetSessionId, workspaceRoot, who).keep;
   if (!source.ok) {
     return { ok: false, sourceSessionId, targetSessionId, file: targetFile, reason: source.reason };
   }
-  const file = await saveChatPlanFile(source.plan, targetSessionId, workspaceRoot);
+  const file = await saveChatPlanFile(source.plan, targetSessionId, workspaceRoot, who);
   return file === undefined
     ? { ok: false, sourceSessionId, targetSessionId, file: targetFile, reason: "could not save the adopted plan" }
     : { ok: true, sourceSessionId, targetSessionId, file };
@@ -375,14 +408,14 @@ export async function adoptChatPlanFile(
 /** Read and parse the session's current plan file. */
 export function loadChatPlanFile(
   sessionId: string,
-  workspaceRoot: string
+  workspaceRoot: string,
+  who: ChatPlanUser = {}
 ): { readonly ok: true; readonly file: string; readonly plan: ChatPlan } | { readonly ok: false; readonly file: string; readonly reason: string; readonly missing: boolean } {
-  const file = chatPlanFilePath(sessionId, workspaceRoot);
-  let text: string;
-  try {
-    text = readFileSync(file, "utf8");
-  } catch {
-    return { ok: false, file, reason: "this session has no saved plan yet: /plan <goal> drafts one", missing: true };
+  const { read: file, others } = planPlace(sessionId, workspaceRoot, who);
+  const text = textOf(file);
+  if (text === undefined) {
+    const theirs = others === undefined ? "" : ` (${others} can be the plan of a chat with --user, so this chat does not use it)`;
+    return { ok: false, file, reason: `this session has no saved plan yet: /plan <goal> drafts one${theirs}`, missing: true };
   }
   try {
     return { ok: true, file, plan: parseChatPlanMarkdown(text) };

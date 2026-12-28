@@ -2449,7 +2449,7 @@ export async function runSocietyTree(
   } = {},
   options: RunSocietyTreeOptions = {}
 ): Promise<SocietyTreeResult> {
-  if (societyRunStartsInsideTurn(options, options.runtimeOptions?.runLimiter)) return runSocietyTree(rootCharter, candidates, policy, inheritedSocietyTreeOptions(options)); const pin = currentManagedMemberTaskPin();
+  if (!insideTurn()) return asTurn(() => runSocietyTree(rootCharter, candidates, policy, options), ({ rootResult }) => rootResult.succeeded && options.signal?.aborted !== true); if (societyRunStartsInsideTurn(options, options.runtimeOptions?.runLimiter)) return runSocietyTree(rootCharter, candidates, policy, inheritedSocietyTreeOptions(options)); const pin = currentManagedMemberTaskPin();
   if (pin === undefined) return runSocietyTreeImpl(rootCharter, candidates, policy, options);
   return pin.runRoot(() => {
     const snapshot = { ...options };
@@ -2534,7 +2534,7 @@ async function runSocietyTreeImpl(
   if (seededChildCount > spanOfControl) {
     throw new RangeError("Society tree initial child phase exceeds spanOfControl; provide a bounded charter hierarchy.");
   }
-  const deadlineAtMs = clock() + maxWallClockMs;
+  const endsAtMs = clock() + maxWallClockMs;
 
   // Run identity is independent from the durable/logical society identity: the same society may run
   // repeatedly, and each invocation needs an isolated event sequence for replay and journaling.
@@ -2662,23 +2662,23 @@ async function runSocietyTreeImpl(
   };
   signal?.addEventListener("abort", onOuterAbort, { once: true });
   if (signal?.aborted) onOuterAbort();
-  const timer = setTimeout(onDeadline, Math.max(0, deadlineAtMs - clock()));
-  treeExecutionBudgets.set(normalizedOptions, { deadlineAtMs, maxWallClockMs, controller: deadlineController,
+  const treeClock = new WorkClock("team", clock); treeClock.after(Math.max(0, endsAtMs - clock()), onDeadline);
+  treeExecutionBudgets.set(normalizedOptions, { get deadlineAtMs() { return endsAtMs + treeClock.stoodMs(); }, maxWallClockMs, controller: deadlineController,
     ...(signal !== undefined ? { outerSignal: signal } : {}) });
   let execution: { node: SocietyNode; result: NodeResult };
   try {
-    execution = await runNodeTree(
+    execution = await treeClock.run(() => runNodeTree(
     rootNode,
     candidates,
     {
       ...(policy.quorum !== undefined ? { quorum: policy.quorum } : {}),
-      ...(policy.tenantId !== undefined ? { tenantId: policy.tenantId } : {}),
+      ...(ownField(policy, "tenantId") !== undefined ? { tenantId: ownField(policy, "tenantId")! } : {}),
     },
     normalizedOptions,
     0
-    );
+    ));
   } finally {
-    clearTimeout(timer);
+    treeClock.stop();
     signal?.removeEventListener("abort", onOuterAbort);
     if (controlState !== undefined) unbindSocietyTreeControl(controlState);
     // The result is final, so nothing the tree started may outlive it. A peer negotiation the dispatch stopped
@@ -2709,7 +2709,7 @@ async function runSocietyTreeImpl(
   const contractedMetrics = { totalNodes: countNodes(finishedRoot), maxDepthReached: maxDepthOf(finishedRoot) };
   // A default budget that ended the tree is named, so the caller knows which setting to raise.
   const terminationDiagnostics: SocietyTerminationDiagnostic[] = wallClockIsDefault && !rootResult.succeeded
-    && (clock() >= deadlineAtMs || deadlineController.signal.aborted)
+    && (clock() >= endsAtMs + treeClock.stoodMs() || deadlineController.signal.aborted)
     ? [societyWallClockDefaultDiagnostic(maxWallClockMs, "RunSocietyTreeOptions.maxWallClockMs")]
     : [];
   return {
@@ -2904,3 +2904,5 @@ import {
   hasOtherShortfall, splitUndoneParts, stoppedPartsCharterNote, stoppedPartsReason, withoutStoppedParts,
   type SocietyStoppedPart, type SocietyStoppedWork,
 } from "./society-tree-stopped-parts.js";
+import { WorkClock } from "./work-clock.js";
+import { asTurn, insideTurn } from "./shell-background-jobs.js";

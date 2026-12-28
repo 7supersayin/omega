@@ -5,10 +5,11 @@
 import { regExpTest } from "./own-fields.js";
 
 /**
- * `text`: only printed, stored or searched for. `asks`: names a command lists, or text that may be a file after all. `loads`: a file
- * of settings a program is given, which the command itself does not show. `writes`: a file the command creates or changes.
+ * `text`: only printed, stored or searched for. `names`: names a command lists or tests, with options that are all known to open none
+ * of them. `asks`: the same with an option that is not known, or text that may be a file after all. `loads`: a file of settings a
+ * program is given, which the command itself does not show. `writes`: a file the command creates or changes.
  */
-export type ShellMention = "text" | "asks" | "loads" | "writes";
+export type ShellMention = "text" | "names" | "asks" | "loads" | "writes";
 
 /** What a program does with its words, where that is known. */
 interface ProgramWords {
@@ -57,9 +58,25 @@ const PROGRAMS: readonly ProgramWords[] = [
 
 /** Whether a program only shows or saves the text it is piped, and opens no file that text names (`sort --files0-from=-` does). */
 export function showsItsInput([name, ...args]: readonly (string | undefined)[]): boolean {
+  // `sort -o FILE` and `uniq IN OUT` write a file themselves.
   if (name === "sort" || name === "wc")
-    return args.every((word) => word !== undefined && !word.startsWith("--"));
-  return /^(?:head|tail|cat|uniq|grep|tee)$/.test(name ?? "");
+    return args.every((word) => word !== undefined && !/^-(?:-|\w*o)/.test(word));
+  if (name === "uniq") return args.filter((word) => word === "-" || word?.startsWith("-") !== true).length < 2;
+  return /^(?:head|tail|cat|uniq|grep|tee|column|cut|nl|tr)$/.test(name ?? "");
+}
+
+/**
+ * Whether a command takes no name of a file out of a file it reads, as `xargs`, a script or `tar -T` does: then a name that the
+ * line writes to a file stays text.
+ */
+export function takesNoNames(words: readonly (string | undefined)[]): boolean {
+  if (/^(?::|\[|echo|false|mkdir|printf|pwd|test|touch|true)$/.test(words[0] ?? "")) return true;
+  if (words.includes(undefined)) return false;
+  const [name = "", ...args] = words as readonly string[];
+  if (/^(?:cat|cd|head|ls|tail|tee)$/.test(name)) return true;
+  if (/^[ef]?grep$/.test(name)) return !args.some((word) => regExpTest(/^(?:-[^-]*f|--file)/, word));
+  if (name === "wc" || name === "sort") return showsItsInput(words);
+  return name === "git" && /^(?:add|commit|diff|log|status)$/.test(args[0] ?? "") && !args.some((word) => regExpTest(/^(?:-[^-]*[FOt]|--(?:file|output|pathspec|template))/, word));
 }
 
 /** Options of a search program: letters without a value, letters with one, and the same for long names. */
@@ -98,14 +115,138 @@ const RIPGREP: SearchOptions = {
     /^--(?:glob|iglob|type|type-not|max-count|after-context|before-context|context|sort|sortr|color|colors|max-depth|max-columns|threads|replace|encoding)$/,
 };
 
+/** The options with which a program lists names, sizes and dates and opens no file: letters without a value, with one, and long ones. */
+interface ListOptions {
+  readonly flags: string;
+  readonly values: string;
+  readonly long: RegExp;
+}
+const LISTS_NAMES: ReadonlyMap<string, ListOptions> = new Map([
+  [
+    "ls",
+    {
+      flags: "1aAbBcCdfFgGhHiklLmnNopqQrRsStuUvxXZ@",
+      values: "ITw",
+      long: /^--(?:all|almost-all|classify|colou?r|directory|full-time|group-directories-first|human-readable|inode|no-group|numeric-uid-gid|recursive|reverse|si|size|(?:colou?r|format|hide|ignore|indicator-style|sort|time|time-style)=.*)$/s,
+    },
+  ],
+  [
+    "stat",
+    { flags: "FLlnqrstx", values: "cf", long: /^--(?:dereference|terse|(?:format|printf)=.*)$/s },
+  ],
+  [
+    "du",
+    {
+      flags: "0abcDhHklLmPsSx",
+      values: "Bdt",
+      long: /^--(?:all|apparent-size|bytes|count-links|human-readable|max-depth|one-file-system|separate-dirs|si|summarize|time|total|(?:block-size|exclude|max-depth|threshold|time)=.*)$/s,
+    },
+  ],
+  [
+    "tree",
+    {
+      flags: "aACdDfFghilnNpqQrsStuUvx",
+      values: "ILP",
+      long: /^--(?:dirsfirst|du|filesfirst|ignore-case|matchdirs|noreport|prune|si|sort=\w+)$/,
+    },
+  ],
+  ["readlink", { flags: "efmnqsvz", values: "", long: /^--canonicalize(?:-existing|-missing)?$/ }],
+  [
+    "realpath",
+    { flags: "eLmPqsz", values: "", long: /^--(?:no-symlinks|relative-(?:base|to)=.*)$/s },
+  ],
+  ["dirname", { flags: "z", values: "", long: /^--zero$/ }],
+  ["basename", { flags: "az", values: "s", long: /^--(?:multiple|suffix=.*|zero)$/s }],
+  [
+    "fd",
+    {
+      flags: "01aFgHiILpsu",
+      values: "cdeEjSt",
+      long: /^--(?:absolute-path|case-sensitive|fixed-strings|follow|full-path|glob|hidden|ignore-case|no-ignore|no-ignore-vcs|(?:colou?r|exclude|extension|max-depth|max-results|min-depth|size|type)=.*)$/s,
+    },
+  ],
+]);
+/** The words of `find` that test a name or say how it is printed. Any other one may open what it finds, or a file of names. */
+const FIND_LISTS =
+  /^-(?:H|L|P|a|amin|and|atime|cmin|ctime|daystart|depth|empty|executable|follow|group|gid|i?l?name|i?path|i?regex|i?wholename|inum|links|ls|maxdepth|mindepth|mmin|mount|mtime|newer\w*|nogroup|noleaf|not|nouser|o|or|perm|print|print0|printf|prune|quit|readable|regextype|samefile|size|true|type|uid|user|writable|xdev|xtype|\d+\w?)$/;
+const GIT_LISTS: ReadonlyMap<string, RegExp> = new Map([
+  [
+    "ls-files",
+    /^(?:-[cdikmostuvz]+|-x|--(?:cached|deduplicate|deleted|directory|error-unmatch|exclude-standard|full-name|ignored|killed|modified|others|stage|unmerged|exclude=.*))$/s,
+  ],
+  ["check-ignore", /^(?:-[nqvz]+|--(?:no-index|non-matching|quiet|verbose))$/],
+  [
+    "status",
+    /^(?:-[bsz]+|-u(?:all|no|normal)?|--(?:ahead-behind|branch|ignored|long|no-ahead-behind|no-renames|porcelain|short|show-stash|untracked-files)(?:=.*)?)$/s,
+  ],
+  [
+    "shortlog",
+    /^(?:-[cen]*s[cens]*|--(?:all|no-merges|summary|(?:after|author|before|since|until)=.*))$/s,
+  ],
+]);
+
+/** Whether a program is only given options from its row: then it lists what it is given and opens none of it. */
+function onlyLists(words: readonly (string | undefined)[], from: number, options: ListOptions): boolean {
+  const value = options.values === "" ? "" : `(?:([${options.values}])(.*))?`;
+  const short = new RegExp(`^-[${options.flags}]*${value}$`, "s");
+  for (let index = from; index < words.length; index += 1) {
+    const word = words[index];
+    if (word === undefined || word === "--") return word === "--";
+    if (!word.startsWith("-") || word === "-" || regExpTest(options.long, word)) continue;
+    const letters = word.startsWith("--") ? null : short.exec(word);
+    if (letters === null) return false;
+    if (letters[1] !== undefined && letters[2] === "") index += 1;
+  }
+  return true;
+}
+
+/** A git command without the options in front of it that leave it as it is: `--no-pager`, and the folder's own `--git-dir=.git`. */
+function withoutGitOptions(words: readonly (string | undefined)[]): readonly (string | undefined)[] {
+  let at = 1;
+  while (regExpTest(/^(?:--no-pager|-P|--git-dir=(?:\.\/)?\.git\/?|--work-tree=\.)$/, words[at] ?? "")) at += 1;
+  return [words[0], ...words.slice(at)];
+}
+
+/** Whether every option before `--` is one that `known` has. */
+const optionsAre = (words: readonly (string | undefined)[], known: RegExp): boolean => {
+  const end = words.indexOf("--");
+  return words
+    .slice(0, end < 0 ? undefined : end)
+    .every((word) => word !== undefined && (!word.startsWith("-") || regExpTest(known, word)));
+};
+
+/**
+ * Whether `find` may print the lines of a file: the program of that name in Windows does, whatever else stands there, once it gets a
+ * word in double quotes. A word is given to it so when it has a blank or a quote sign, or is empty.
+ */
+const mayBeWindowsFind = (words: readonly (string | undefined)[]): boolean =>
+  process.platform === "win32" && words.some((word) => word === undefined || word === "" || regExpTest(/[\s"]/, word));
+
+/** Whether a command that is known to list names has only options that are known to open none of them. */
+function listsNames(name: string, given: readonly (string | undefined)[]): boolean {
+  const options = LISTS_NAMES.get(name === "fdfind" ? "fd" : name);
+  if (options !== undefined) return onlyLists(given, 1, options);
+  if (name === "test" || name === "[") return true;
+  if (name === "find") return optionsAre(given.slice(1), FIND_LISTS);
+  if (name !== "git") return false;
+  const words = withoutGitOptions(given);
+  const known = GIT_LISTS.get(words[1] ?? "");
+  return known === undefined ? showsNoContent(words) : optionsAre(words.slice(2), known);
+}
+
 /**
  * The words of a command that are {@link ShellMention}s, by their place in it; a word is undefined when its value is not known.
  * `shown`: what the command prints does not go to another program. `listed`: nor to a file. `reused`: it may go to a file that the
- * line names again.
+ * line names again. `patterns`: the words that stand for the names a pattern finds.
  */
 export function mentionedWords(
   words: readonly (string | undefined)[],
-  output: { readonly shown: boolean; readonly listed: boolean; readonly reused?: boolean },
+  output: {
+    readonly shown: boolean;
+    readonly listed: boolean;
+    readonly reused?: boolean;
+    readonly patterns?: ReadonlySet<number>;
+  },
 ): ReadonlyMap<number, ShellMention> {
   const first = words[1];
   const every = (mention: ShellMention) =>
@@ -115,6 +256,8 @@ export function mentionedWords(
   if (settings.length > 0) return new Map(settings.map((index) => [index, "loads"] as const));
   const known = knownWords(words, output);
   if (known.size > 0) return known;
+  const given = words.map((word, index) => word ?? (output.patterns?.has(index) ? "*" : undefined));
+  if (output.listed && listsNames(name ?? "", given) && !(name === "find" && mayBeWindowsFind(words))) return every("names");
   switch (name) {
     case "echo":
       return output.shown ? every(output.reused === true ? "asks" : "text") : new Map();
@@ -153,11 +296,26 @@ export function mentionedWords(
     case "rg": {
       const { patterns, files } = searchPatterns(words, 1, RIPGREP);
       if (!files) return patterns;
-      return output.listed && !words.includes(undefined) ? every("asks") : new Map();
+      return output.listed && !words.includes(undefined) ? every("names") : new Map();
+    }
+    case "jq": {
+      const filter = jqFilter(words);
+      return filter === undefined ? new Map() : new Map([[filter, "text"]]);
     }
     default:
       return new Map();
   }
+}
+
+/**
+ * Where the filter of `jq` stands, which names keys and no file: none with an option that is not known, or when it takes in a file. An
+ * option counts behind the filter as well: `jq P -f` reads its program from the file P.
+ */
+function jqFilter(words: readonly (string | undefined)[]): number | undefined {
+  const at = words.findIndex((word, index) => index > 0 && word?.startsWith("-") !== true);
+  const flags = words.slice(1).filter((word) => word === undefined || word.startsWith("-"));
+  const isKnown = flags.every((word) => regExpTest(/^(?:-[aceCjMrsSn]+|--(?:arg-?null|compact-output|exit-status|null-input|raw-output|slurp|sort-keys|tab))$/, word ?? ""));
+  return at > 0 && isKnown && words[at] !== undefined && !regExpTest(/\b(?:import|include|input|debug)/, words[at]!) ? at : undefined;
 }
 
 /**
@@ -552,6 +710,12 @@ export function readWords(
 }
 
 /** Whether a `git` command only reads the repository and the files it is given. */
+/** Whether a command is known to change nothing: git with a command that reads, or a program that shows or lists what it is given. */
+export function onlyReads(words: readonly (string | undefined)[]): boolean {
+  const name = words[startedProgram(words)]?.replace(/^(?:\/usr)?\/bin\//, "");
+  return (name !== "git" && takesNoNames(words)) || readWords(words, { shown: true }).size > 0;
+}
+
 function gitReads(args: readonly string[]): boolean {
   let at = 0;
   for (; args[at]?.startsWith("-") === true; at += 1) {
@@ -570,8 +734,9 @@ function gitReads(args: readonly string[]): boolean {
 const CHANGERS =
   /^(?:chattr|chgrp|chown|dd|ed|ex|install|ln|mkdir|mkfifo|mv|patch|rm|rmdir|setfacl|shred|split|tee|truncate|unlink|unzip)$/;
 /** The same behind `xargs`, for the names a command prints. */
+// Only from the first `xargs` of a part on: what a later one hands on stands behind that one, too.
 export const CHANGES_NAMES =
-  /\bxargs\b[^|;&\n]*\b(?:chgrp|chown|ln|mv|rm|rmdir|sed\s+-\w*i|shred|tee|truncate|unlink)\b/;
+  /\bxargs\b(?<=(?:^|[|;&\n])(?:(?!\bxargs\b)[^|;&\n])*xargs)[^|;&\n]*\b(?:chgrp|chown|ln|mv|rm|rmdir|sed\s+-\w*i|shred|tee|truncate|unlink)\b/;
 const GIT_CHANGES =
   /^(?:add|am|apply|checkout|cherry-pick|clean|commit|fetch|filter-branch|gc|init|merge|mv|prune|pull|push|read-tree|rebase|repack|reset|restore|revert|rm|switch|update-index|update-ref)$/;
 
@@ -633,6 +798,23 @@ function gitChanges(args: readonly string[]): boolean {
   );
 }
 
+/**
+ * The words of a command that count as if they were not there: text that is only shown, names that are only listed, and what a
+ * program is told to leave out. A path that is only left out never makes a command stricter than the same one without it.
+ * `named`: see {@link plainWords}.
+ */
+export function wordsPassedOver(
+  words: readonly (string | undefined)[],
+  mentions: ReadonlyMap<number, ShellMention>,
+  output: { readonly shown: boolean; readonly reused?: boolean },
+  named: (index: number) => boolean,
+): ReadonlySet<number> {
+  const passed = new Set([...plainWords(words, named).leftOut].filter((index) => words[index] !== undefined));
+  if (output.shown && output.reused !== true)
+    for (const [index, mention] of mentions) if (mention === "text" || mention === "names") passed.add(index);
+  return passed;
+}
+
 /** What a command without a shell does with its words, where that is known, by their places in it. */
 export interface PlainWords {
   /** Code for an interpreter, as in `python3 -c CODE` or `awk CODE`: a path quoted inside it counts. */
@@ -659,6 +841,12 @@ const optionsBefore = (flags: string, values: string, longValues: string): Searc
   longValues: new RegExp(`^--(?:exclude|${longValues})$`),
 });
 const TAR = optionsBefore("acdhjJkmoOpPrStuUvwxzZ", "bCfITX", "directory|file");
+const FD: SearchOptions = {
+  flags: "01aFgHiIlLpsu",
+  values: "cdeEjSt",
+  longFlags: /^--(?:absolute-path|follow|full-path|glob|hidden|no-ignore|(?:colou?r|extension|max-depth|type)=.*)$/s,
+  longValues: /^--(?:exclude|extension|max-depth|type)$/,
+};
 /** The programs that are believed when they are told to leave a path out. */
 const LEAVES_OUT: ReadonlyMap<string, SearchOptions> = new Map([
   ["tar", TAR],
@@ -670,11 +858,33 @@ const LEAVES_OUT: ReadonlyMap<string, SearchOptions> = new Map([
   ["rsync", optionsBefore("0aAbcdDEghHiIklLmnoOpPqrRStuvWxXz", "BefT", "include|rsh")],
   ["du", optionsBefore("0abchklmPsSxL", "BdtX", "max-depth")],
   ["diff", optionsBefore("abBcdeEinNpqrstTuwyZ", "CDFILSUWxX", "label")],
+  ["fd", FD],
+  ["fdfind", FD],
+  ["ag", optionsBefore("ilnQsSw", "", "ignore|ignore-dir")],
+  ["ack", optionsBefore("ilnQsSw", "", "ignore-dir")],
 ]);
 /** The same for programs of which only the form in one word is known, `--exclude=P`: it opens nothing. */
-const LEAVES_OUT_IN_ONE_WORD = /^(?:ack|ag|black|eslint|flake8|mypy|pytest|ruff|vitest)$/;
-const EXCLUDE_IN_ONE_WORD = /^--(?:exclude|exclude-dir|ignore|ignore-dir|ignore-pattern)=/;
+const LEAVES_OUT_IN_ONE_WORD = /^(?:ack|ag|black|cloc|eslint|fd|fdfind|flake8|mypy|pytest|ruff|scc|vitest)$/;
+/**
+ * For any other program `--exclude=P` in one word leaves P out when all words of the command are plain: only code takes such a word apart
+ * (`nice awk '{…}' --exclude=P`), and code needs a sign or a blank that is not here. A program that starts another one is not believed either.
+ */
+const PLAIN_WORD = /^[\w@%+=:,./~*?[\]-]*$/;
+const STARTS_ANOTHER =
+  /^(?:busybox|chroot|chrt|doas|env|find|flock|[gmn]?awk|ionice|nice|nohup|nsenter|parallel|runuser|script|setpriv|setsid|ssh|stdbuf|strace|su|sudo|taskset|time|timeout|toybox|unshare|watch|xargs|(?:ba|da|a|k|mk|z|c|tc|fi|po)?sh)$/;
+const EXCLUDE_IN_ONE_WORD = /^--(?:exclude|exclude-dir|ignore|ignore-dir|ignore-pattern)=(?!@)/;
+const EXCLUDE_ALONE = /^--(?:exclude|exclude-dir|ignore|ignore-dir|ignore-pattern)$/;
 const EXCLUDE = /^--exclude(?:-dir)?$/;
+/** The other ways to write that option, for one program each. */
+const EXCLUDES: ReadonlyMap<string, RegExp> = new Map([
+  ["diff", /^-[abBcdeEinNpqrstTuwyZ]*x$/],
+  ["fd", /^-[01aFgHiIlLpsu]*E$/],
+  ["fdfind", /^-[01aFgHiIlLpsu]*E$/],
+  ["ag", /^--ignore(?:-dir)?$/],
+  ["ack", /^--ignore-dir$/],
+]);
+/** A path that a git command leaves out: `:!P`, `:^P`, `:(exclude)P`. */
+const GIT_LEAVES_OUT = /^:(?:[!^]|\([^)]*exclude)/;
 /** What runs a program of a package, which may only have the name of one listed here. */
 const PACKAGE_RUNNER = /^(?:bun|bunx|npm|npx|pnpm|poetry|uv|uvx|yarn)$/;
 /** Programs that are given a task in words. */
@@ -682,8 +892,8 @@ const AGENTS =
   /^(?:aider|amp|claude|claude-code|codex|copilot|crush|cursor-agent|droid|gemini|gemini-cli|goose|omega|opencode|qwen|qwen-code)(?:@[\w.-]+)?(?:\.(?:cmd|exe))?$/;
 
 /**
- * Reads the words of a command that no shell takes apart. Only the programs listed here are believed when a word is to be left
- * out: `awk 1 --exclude P` prints P, `tar -cf --exclude P` puts it into an archive of that name, and some systems read it in
+ * Reads the words of a command that no shell takes apart. Only the programs listed here are believed when a path to leave out is a
+ * word of its own: `awk 1 --exclude P` prints P, `tar -cf --exclude P` puts it into an archive of that name, and some systems read it in
  * `grep x . --exclude P`, since they take no option after a file. `named`: the places {@link exclusionOperands} finds, for `find`
  * and `zip`, which have ways of their own to leave a path out.
  */
@@ -693,11 +903,13 @@ export function plainWords(words: readonly (string | undefined)[], named: (index
   const options = LEAVES_OUT.get(name);
   const leftOut = new Set<number>();
   const detached = new Set<number>();
-  if (options !== undefined || regExpTest(LEAVES_OUT_IN_ONE_WORD, name))
-    words.forEach((word, index) => {
-      if (regExpTest(EXCLUDE_IN_ONE_WORD, word ?? "")) leftOut.add(index);
-      else if (options !== undefined && regExpTest(EXCLUDE, words[index - 1] ?? "")) detached.add(index);
-    });
+  // Code in the command can take such a word apart: `python3 -c CODE --exclude=P`.
+  const code = codeWords(words, program, name);
+  const believed = options !== undefined || regExpTest(LEAVES_OUT_IN_ONE_WORD, name) || (code.size === 0 && areAllPlain(words));
+  words.forEach((word, index) => {
+    if (believed && regExpTest(EXCLUDE_IN_ONE_WORD, word ?? "")) leftOut.add(index);
+    else if (regExpTest(EXCLUDE_ALONE, words[index - 1] ?? "")) detached.add(index);
+  });
   // `env TAR_OPTIONS=-f tar …` puts options before the words that are read here.
   const given = words.slice(0, program).some((word) => word === undefined || word.includes("=") || PACKAGE_RUNNER.test(word));
   if (options !== undefined && !given) excludedByOption(words, program + 1, name, options, leftOut);
@@ -709,12 +921,23 @@ export function plainWords(words: readonly (string | undefined)[], named: (index
     }
   }
   if (name === "zip") excludedByZip(words, program + 1, named, leftOut);
+  if (name === "git") excludedByGit(words, program + 1, leftOut);
   return {
-    code: codeWords(words, program, name),
+    code,
     leftOut,
     detached,
     agent: regExpTest(AGENTS, name.split(/[\\/]/).at(-1)!),
   };
+}
+
+/** Whether no word holds code or starts another program. An interpreter may stand in front, with its script behind it. */
+function areAllPlain(words: readonly (string | undefined)[]): boolean {
+  return words.every((word, index) => {
+    if (word === undefined || !regExpTest(PLAIN_WORD, word)) return false;
+    const name = word.split("/").at(-1)!;
+    if (regExpTest(STARTS_ANOTHER, name)) return false;
+    return !regExpTest(INTERPRETER, name) || (index === 0 && words[1]?.startsWith("-") === false);
+  });
 }
 
 /** `--exclude P` where the program reads options: nothing but options it is known to have stands before it. */
@@ -727,7 +950,7 @@ function excludedByOption(words: readonly (string | undefined)[], from: number, 
     at += 1 + old.replace(new RegExp(`[${options.flags}]`, "g"), "").length;
   while (at < words.length) {
     const word = words[at] ?? "";
-    if (regExpTest(EXCLUDE, word)) out.add(at + 1);
+    if (regExpTest(EXCLUDE, word) || regExpTest(EXCLUDES.get(name) ?? EXCLUDE, word)) out.add(at + 1);
     if (regExpTest(options.longFlags, word)) at += 1;
     else if (regExpTest(options.longValues, word)) at += 2;
     else {
@@ -738,12 +961,25 @@ function excludedByOption(words: readonly (string | undefined)[], from: number, 
   }
 }
 
+/** `:!P` in any git command, and `git clean -n -e P`. */
+function excludedByGit(words: readonly (string | undefined)[], from: number, out: Set<number>): void {
+  for (let at = from; at < words.length; at += 1) if (regExpTest(GIT_LEAVES_OUT, words[at] ?? "")) out.add(at);
+  let verb = from;
+  while (words[verb]?.startsWith("-") === true) verb += regExpTest(TAKES_THE_NEXT, words[verb]!) ? 2 : 1;
+  if (words[verb] !== "clean") return;
+  for (let at = verb + 1; at < words.length; at += 1) {
+    if (regExpTest(/^(?:-[dfinqxX]*e|--exclude)$/, words[at] ?? "")) out.add((at += 1));
+    else if (regExpTest(/^--exclude=/, words[at] ?? "")) out.add(at);
+    else if (!regExpTest(/^(?:-[dfinqxX]+|--(?:dry-run|force|interactive|quiet))$/, words[at] ?? "")) return;
+  }
+}
+
 /** `zip -r A . -x P Q`: the list ends at the next option or at a `@`. */
 function excludedByZip(words: readonly (string | undefined)[], from: number, named: (index: number) => boolean, out: Set<number>): void {
   let at = from;
   while (words[at] !== undefined && /^(?:[^-].*|-[rqjmyvuDX\d]+)$/s.test(words[at]!)) at += 1;
-  if (words[at] !== "-x") return;
-  for (at += 1; words[at] !== undefined && /^[^-@]/.test(words[at]!) && named(at); at += 1) out.add(at);
+  while (words[at] === "-x")
+    for (at += 1; words[at] !== undefined && /^[^-@]/.test(words[at]!) && named(at); at += 1) out.add(at);
 }
 
 function codeWords(words: readonly (string | undefined)[], program: number, name: string): ReadonlySet<number> {
@@ -770,3 +1006,81 @@ export function isLongerText(word: string | undefined): boolean {
   if (word === undefined) return false;
   return /^[[{]/.test(word) || (/\s/.test(word) && !/^[\w-]+=[^,\s]*,/.test(word));
 }
+
+/** The options of the programs that sign in with a key. */
+const SIGNS_IN: ReadonlyMap<string, readonly [flags: string, values: string]> = new Map([
+  ["ssh", ["46AaCfGgKkMNnqsTtVvXxYy", "BbcDEeFIiJLlmOoPpQRSWw"]],
+  ["scp", ["346ABCOpqRrsTv", "cDFiJloPSX"]],
+  ["sftp", ["46AaCfNpqrv", "BbcDFiJloPRSsX"]],
+  ["ssh-add", ["ACcDdKkLlqvXx", "EHhMSt"]],
+]);
+const NO_WORDS: ReadonlySet<number> = new Set();
+/** Where the system, Homebrew and Git for Windows keep their programs. One with the same name somewhere else is not that program. */
+const SYSTEM_PROGRAMS =
+  process.platform === "win32"
+    ? /^[a-z]:[\\/](?:Windows[\\/]System32[\\/]OpenSSH|(?:Program Files(?: \(x86\))?|Users[\\/][^\\/]+[\\/]AppData[\\/]Local[\\/]Programs)[\\/]Git[\\/]usr[\\/]bin)[\\/]/i
+    : /^(?:(?:\/usr)?(?:\/local)?|\/opt\/homebrew)\/bin\//;
+const programName = (word: string | undefined): string => {
+  const name = (word ?? "").replace(SYSTEM_PROGRAMS, "");
+  return process.platform === "win32" ? name.toLowerCase().replace(/\.exe$/, "") : name;
+};
+
+/**
+ * The words that name the key a command signs in with: `ssh -i KEY`, `ssh-add KEY`, `rsync -e "ssh -i KEY"`. These programs use
+ * it and do not show it.
+ */
+export function keyFiles(words: readonly (string | undefined)[]): ReadonlySet<number> {
+  let at = startedProgram(words);
+  const name = programName(words[at]);
+  if (name === "rsync") return new Set(optionValues(words, at + 1, /^(?:-e|--rsh)$/).filter((index) => namesOnlyKeys(words[index]!)));
+  const options = SIGNS_IN.get(name);
+  if (options === undefined || words.slice(0, at).some((word) => regExpTest(/^PATH=/i, word ?? "PATH="))) return NO_WORDS;
+  const short = new RegExp(`^-[${options[0]}]*(?:([${options[1]}])(.*))?$`, "s");
+  const found = new Set<number>();
+  let isHostNamed = name !== "ssh"; // ssh reads options behind the host too; what follows them is for the other computer
+  for (at += 1; at < words.length; at += 1) {
+    const word = words[at];
+    if (word === undefined) return NO_WORDS;
+    if (/^--apple-(?:load|use)-keychain$/.test(word) && name === "ssh-add") continue;
+    if (!word.startsWith("-")) {
+      if (name === "ssh-add") found.add(at);
+      else if (isHostNamed) return found;
+      isHostNamed = true;
+      continue;
+    }
+    const letters = short.exec(word);
+    if (letters === null || word === "-") return name === "ssh-add" ? NO_WORDS : found;
+    if (letters[1] === undefined) continue;
+    if (letters[2] === "") at += 1;
+    const value = letters[2] === "" ? words[at] : letters[2];
+    // A program of the project that is started in place of its own would be given the name of the key.
+    if ((letters[1] === "o" && regExpTest(/^\s*ProxyCommand\s*[=\s]\s*["']?(?:exec\s+)?\.{1,2}[\\/]/i, value ?? "")) || (name !== "ssh" && /[DS]/.test(letters[1]))) return NO_WORDS;
+    if (letters[1] === "i" || (letters[1] === "o" && regExpTest(/^\s*IdentityFile\s*[=\s]/i, value ?? ""))) found.add(at);
+  }
+  return found;
+}
+
+/** Whether each path in the text of a command that signs in is its key. */
+function namesOnlyKeys(text: string): boolean {
+  const words = text.replace(/^--rsh=/, "").replace(/["']/g, "").trim().split(/\s+/);
+  const keys = keyFiles(words);
+  return programName(words[0]) === "ssh" && words.every((word, index) => index === 0 || keys.has(index) || !/[\\/]/.test(word));
+}
+
+const RUNS_A_FILE =
+  /^(?:bash|bun|deno|node|perl|php|py|python[\d.]*|[Rr]script|ruby|sh|ts-node|tsx|zsh)$/;
+/** Options before the file that take no value and no code. */
+const PLAIN_OPTION = /^(?:-[BIOSsu]|--(?:enable-source-maps|experimental-strip-types|no-warnings))$/;
+
+/** Where the file stands that a command starts: `python3 FILE`, `FILE`. Undefined for a program that is started by its name. */
+export function startedFile(words: readonly (string | undefined)[]): number | undefined {
+  let at = startedProgram(words);
+  if (!RUNS_A_FILE.test(programName(words[at])))
+    return regExpTest(/[\\/]/, words[at] ?? "") ? at : undefined;
+  at += 1;
+  while (regExpTest(PLAIN_OPTION, words[at] ?? "")) at += 1;
+  return words[at] === undefined || words[at]!.startsWith("-") ? undefined : at;
+}
+
+// Imported last (imports are hoisted) so the line numbers above stay put.
+import { TAKES_THE_NEXT } from "./git-commands.js";

@@ -173,6 +173,13 @@ describe("CLI & PTY TUI red-team regressions (B-P1-01..06, B-P2-02..03)", () => 
     const emptyFlag = chatLaunchError(["-p", ""]);
     expect(emptyFlag?.exitCode).toBe(2);
     expect(emptyFlag?.message).toMatch(/prompt must not be empty/i);
+    const { isTTY } = process.stderr;
+    process.stderr.isTTY = true; // a person reads it
+    try {
+      expect(chatLaunchError(["-p", ""])?.message).toBe('No message. Try: omega chat -p "your question"\n');
+    } finally {
+      process.stderr.isTTY = isTTY;
+    }
     const emptyPositional = chatLaunchError([""]);
     expect(emptyPositional?.exitCode).toBe(2);
     const emptyJson = chatLaunchError(["--json", "-p", ""]);
@@ -283,19 +290,21 @@ def wait_for(texts, since, missing):
     sys.exit(98)
 
 # The launch trust card: raw mode is active
-wait_for([b"trust this directory", b"run reduced"], 0, "TRUST_QUESTION_NOT_SHOWN")
+wait_for([b"Do you trust the folder"], 0, "TRUST_QUESTION_NOT_SHOWN")
 
 if mode == "ctrlc2":
     # The second press comes when the screen asks for it, so a busy process cannot read both as one key
     asked = len(buf)
     os.write(fd, b"\\x03")
-    wait_for([b"press Ctrl-C again"], asked, "SECOND_PRESS_HINT_NOT_SHOWN")
+    wait_for([b"Ctrl+C again leaves"], asked, "SECOND_PRESS_HINT_NOT_SHOWN")
     os.write(fd, b"\\x03")
 else:
-    # Dismiss launch trust card with Esc, wait for idle composer, then send Ctrl+D
+    # Dismiss launch trust card with Esc, wait for idle composer, then send Ctrl+D. The card takes no key in its first moment. The composer is there while the chat still starts; the level stands under it once it has started.
+    drain(2.5)
     asked = len(buf)
     os.write(fd, b"\\x1b")
-    wait_for([b"type a task"], asked, "IDLE_COMPOSER_NOT_SHOWN")
+    wait_for([b"What should we do?"], asked, "IDLE_COMPOSER_NOT_SHOWN")
+    wait_for([b"asks first"], asked, "START_NOT_FINISHED")
     os.write(fd, b"\\x04")
 
 deadline = time.time() + 6.0

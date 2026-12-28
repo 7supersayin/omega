@@ -76,7 +76,7 @@ From the command line:
 
 <details><summary>Source</summary>
 
-The gates and verdict: `packages/core/src/models.ts:7508-7611`, `packages/core/src/models.ts:7657-7667`. The package command's exit code: `packages/model-provider-adapter/src/cli.ts:78`. The CLI's exit codes: `packages/cli/src/model-command.ts:627-632`, `packages/cli/src/model-command.ts:708-713`.
+The gates and verdict: `packages/core/src/models.ts:7511-7614`, `packages/core/src/models.ts:7660-7670`. The package command's exit code: `packages/model-provider-adapter/src/cli.ts:78`. The CLI's exit codes: `packages/cli/src/model-command.ts:627-632`, `packages/cli/src/model-command.ts:708-713`.
 
 </details>
 
@@ -180,7 +180,7 @@ The scenarios: `packages/core/src/transport-conformance.ts:65-112`. The verdict 
 
 <details><summary>Source</summary>
 
-`packages/core/src/harness-os/realtime/conformance.ts:1-7`, `packages/core/src/harness-os/realtime/vendor-bridge.ts:290-296`, `packages/cli/src/speech-provider-command.ts:29-83`.
+`packages/core/src/harness-os/realtime/conformance.ts:1-7`, `packages/core/src/harness-os/realtime/vendor-bridge.ts:290-296`, `packages/cli/src/speech-provider-command.ts:29-90`.
 
 </details>
 

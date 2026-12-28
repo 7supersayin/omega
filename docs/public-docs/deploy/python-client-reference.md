@@ -49,3 +49,4 @@ The server returns at most 100 items per page, accepts namespaces of up to 8 seg
 
 - [Connect from Python](connect-from-python.md)
 - [Call a deployed agent from code](connect-to-a-deployment.md)
+- [Fleet client reference](fleet-client.md): `FleetClient` for the agents of a Console or Workspace

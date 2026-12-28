@@ -19,12 +19,13 @@
  *   or not a JSON object, Omega sets `failClosed: true` with restrictive lockdown defaults
  *   so an admin policy file cannot silently fail open.
  */
-import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import type { SandboxNetworkPolicy, SandboxShellConfinementMode, CommandsForRules } from "@omega/core";
 import { canonicalizeModelAlias, modelAliasNames } from "../connect/model-aliases.js";
 import { vendorAtAddress, VENDOR_PROFILES } from "../connect/vendor-metadata.js";
-import { ownField } from "../own-fields.js";
+import { ownField, regExpReplace, regExpTest } from "../own-fields.js"; import { lookupSpelling } from "@omega/core"; import { placeElsewhere } from "./other-computer.js";
 import type { ChatMcpServerConfig } from "./config.js";
 import type { ChatPermissionMode } from "./operator-state.js";
 import { chatProviderCatalogEntryForBackend } from "./provider-catalog-data.js";
@@ -46,12 +47,16 @@ export type ManagedLoginMethod =
   "api-key" | "oauth-browser" | "oauth-device" | "gateway" | "custom";
 
 export interface ManagedToolPolicy {
+  /** What a refusal by these rules adds: the values in the file that Omega does not know. */
+  readonly unknownValues?: readonly string[];
   readonly allow?: readonly string[];
   readonly deny?: readonly string[];
   readonly ask?: readonly string[];
 }
 
 export interface ManagedMcpPolicy {
+  /** What a refusal by these rules adds: the values in the file that Omega does not know. */
+  readonly unknownValues?: readonly string[];
   readonly allowlist?: readonly string[];
   readonly denylist?: readonly string[];
   readonly allowedTransports?: readonly ("stdio" | "http" | "sse")[];
@@ -62,6 +67,8 @@ export interface ManagedMcpPolicy {
 }
 
 export interface ManagedAuthPolicy {
+  /** What a refusal by these rules adds: the values in the file that Omega does not know. */
+  readonly unknownValues?: readonly string[];
   readonly forceLoginMethod?: ManagedLoginMethod;
   readonly allowedLoginMethods?: readonly ManagedLoginMethod[];
   readonly forceOrgId?: string;
@@ -70,12 +77,16 @@ export interface ManagedAuthPolicy {
 }
 
 export interface ManagedModelPolicy {
+  /** What a refusal by these rules adds: the values in the file that Omega does not know. */
+  readonly unknownValues?: readonly string[];
   readonly allowlist?: readonly string[];
   readonly denylist?: readonly string[];
   readonly defaultModel?: string;
 }
 
 export interface ManagedModePolicy {
+  /** What a refusal by these rules adds: the values in the file that Omega does not know. */
+  readonly unknownValues?: readonly string[];
   readonly disableBypassMode?: boolean;
   readonly disableFullAccessMode?: boolean;
   readonly disableAutoMode?: boolean;
@@ -121,12 +132,22 @@ export interface ManagedSettings {
   readonly permissionProfiles?: Readonly<Record<string, ManagedPermissionProfileSpec>>;
 }
 
+/** One file of the managed settings, as it was written and as it was read. */
+export interface ManagedSettingsSource {
+  readonly file: string;
+  readonly written: Record<string, unknown>;
+  readonly settings: ManagedSettings;
+  readonly errors: readonly string[];
+}
+
 export interface LoadedManagedSettings {
   readonly active: boolean;
   readonly failClosed?: boolean;
   readonly sourcePath?: string;
   readonly settings: ManagedSettings;
   readonly errors: readonly string[];
+  /** The files that were read, for managed-settings-check.ts. */
+  readonly sources?: readonly ManagedSettingsSource[];
 }
 
 const FAIL_CLOSED_MANAGED_SETTINGS: ManagedSettings = Object.freeze({
@@ -148,6 +169,25 @@ const FAIL_CLOSED_MANAGED_SETTINGS: ManagedSettings = Object.freeze({
     network: "none" as const,
   },
 });
+
+/**
+ * Hooks under the name of their event. A list whose entries name it is brought into that form. Anything else stays in as a name that no event has, so
+ * that whoever reads the hooks says it (lifecycle-hooks.ts): a guard that is not understood must not be missing without a word.
+ */
+function hooksByEventName(raw: unknown): Record<string, unknown> {
+  if (isPlainObject(raw)) return raw;
+  const entries: readonly unknown[] = Array.isArray(raw) ? raw : [raw];
+  const hooks: Record<string, unknown[]> = {};
+  for (const entry of entries) {
+    const event = isPlainObject(entry) ? ownField(entry, "event") : undefined;
+    const isHook = isPlainObject(entry) && typeof event === "string";
+    const name = isHook ? event : (JSON.stringify(entry) ?? "nothing").slice(0, 80);
+    const list = ownField(hooks, name) ?? [];
+    hooks[name] = list;
+    if (isHook) list.push(Object.fromEntries(Object.entries(entry).filter(([key]) => key !== "event")));
+  }
+  return hooks;
+}
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -218,6 +258,16 @@ function normalizeToolPolicy(raw: unknown): ManagedToolPolicy | undefined {
     ...(deny !== undefined ? { deny } : {}),
     ...(ask !== undefined ? { ask } : {}),
   };
+}
+
+/** What is said at the start, and in `omega doctor`, of rules in `where` that cannot be read to their end. */
+function unreadToolRules(tools: ManagedToolPolicy | undefined, where: string): readonly string[] {
+  const names = (tools: readonly string[]): string => tools.join(", ");
+  return [
+    ...unreadRules(tools?.deny, `${where}.deny`, (of) => `Until it is corrected, it refuses all of ${names(of)}.`),
+    ...unreadRules(tools?.ask, `${where}.ask`, (of) => `Until it is corrected, it asks before all of ${names(of)}.`),
+    ...unreadRules(tools?.allow, `${where}.allow`, () => "It allows nothing."),
+  ];
 }
 
 /**
@@ -295,7 +345,8 @@ export function managedSettingsStamp(env: NodeJS.ProcessEnv = process.env): stri
     .flatMap((filePath) =>
       [lstatSync, statSync].map((look) => {
         try {
-          const at = look(filePath, { bigint: true });
+          const at = look(filePath, { bigint: true, throwIfNoEntry: false }); // most computers have no such file, and an error costs more than the look
+          if (at === undefined) return `${filePath}:ENOENT`;
           return [filePath, at.dev, at.ino, at.size, at.mtimeNs, at.ctimeNs, at.uid, at.mode].join(":");
         } catch (error) {
           return `${filePath}:${String((error as { readonly code?: unknown }).code)}`;
@@ -309,21 +360,24 @@ function stripForbiddenKeys(raw: string): unknown {
   return parseJsonText(raw, (key, value) => (FORBIDDEN_KEYS.has(key) ? undefined : value));
 }
 
-export function parseManagedSettingsObject(raw: unknown): {
+export function parseManagedSettingsObject(file: unknown): {
+  /** The file's object with the values that count, see {@link readManagedValues}. */
+  readonly written: Record<string, unknown>;
   readonly settings: ManagedSettings;
   readonly errors: readonly string[];
 } {
-  const errors: string[] = [];
-  if (!isPlainObject(raw)) {
-    return { settings: {}, errors: ["Managed settings root must be a JSON object."] };
+  if (!isPlainObject(file)) {
+    return { written: {}, settings: {}, errors: ["Managed settings root must be a JSON object."] };
   }
+  const { values: raw, findings } = readManagedValues(file), errors = [...findings];
   const allowManagedHooksOnly = readBool(raw, "allowManagedHooksOnly");
   const disableHooks = readBool(raw, "disableHooks");
   const defaultPermissionProfile = readString(raw, "defaultPermissionProfile");
   const rawHooks = ownField(raw, "hooks");
-  const hooks = isPlainObject(rawHooks) ? rawHooks : undefined;
+  const hooks = rawHooks === undefined ? undefined : hooksByEventName(rawHooks);
 
   const tools = normalizeToolPolicy(ownField(raw, "tools"));
+  errors.push(...unreadToolRules(tools, "tools"));
 
   let mcp: ManagedMcpPolicy | undefined;
   const rawMcp = ownField(raw, "mcp");
@@ -418,8 +472,8 @@ export function parseManagedSettingsObject(raw: unknown): {
         ? rawConfine
         : undefined;
     const confineMcp = readBool(rawSandbox, "confineMcp");
-    const network = normalizeSandboxNetworkPolicy(readString(rawSandbox, "network"));
     const egressAllowlist = readStringArray(rawSandbox, "egressAllowlist");
+    const network = normalizeSandboxNetworkPolicy(readString(rawSandbox, "network"));
     sandbox = {
       ...(confineShell !== undefined ? { confineShell } : {}),
       ...(confineMcp !== undefined ? { confineMcp } : {}),
@@ -451,13 +505,14 @@ export function parseManagedSettingsObject(raw: unknown): {
       if (!isPlainObject(entry)) continue;
       const mode = normalizePermissionMode(ownField(entry, "mode"));
       if (mode === undefined) {
-        errors.push(`Managed permission profile "${key}" has invalid mode.`);
+        errors.push(`Managed permission profile "${key}" has invalid mode, so it is NOT in force`);
         continue;
       }
       const description = readString(entry, "description");
-      const sandboxNetwork = normalizeSandboxNetworkPolicy(readString(entry, "sandboxNetwork"));
       const egressAllowlist = readStringArray(entry, "egressAllowlist");
+      const sandboxNetwork = normalizeSandboxNetworkPolicy(readString(entry, "sandboxNetwork"));
       const profileTools = normalizeToolPolicy(ownField(entry, "tools"));
+      errors.push(...unreadToolRules(profileTools, `permissionProfiles.${key}.tools`));
       map[key] = {
         ...(description !== undefined ? { description } : {}),
         mode,
@@ -487,6 +542,7 @@ export function parseManagedSettingsObject(raw: unknown): {
       ...(permissionProfiles !== undefined ? { permissionProfiles } : {}),
     },
     errors,
+    written: raw,
   };
 }
 
@@ -712,6 +768,7 @@ function loadManagedSettingsFile(
   | { readonly kind: "fail_closed"; readonly error: string }
   | {
       readonly kind: "loaded";
+      readonly written: Record<string, unknown>;
       readonly settings: ManagedSettings;
       readonly errors: readonly string[];
     } {
@@ -748,8 +805,8 @@ function loadManagedSettingsFile(
         error: `Managed settings file "${filePath}" root must be a JSON object.`,
       };
     }
-    const { settings, errors } = parseManagedSettingsObject(parsed);
-    return { kind: "loaded", settings, errors };
+    const { written, settings, errors } = parseManagedSettingsObject(parsed);
+    return { kind: "loaded", written, settings, errors };
   } catch (error) {
     const code = (error as NodeJS.ErrnoException | undefined)?.code;
     if (code === "ENOENT" || code === "ENOTDIR") {
@@ -788,6 +845,7 @@ export function loadManagedSettings(
   let sourcePath: string | undefined = sysResult.kind === "loaded" ? sysPath : undefined;
   let merged: ManagedSettings = sysResult.kind === "loaded" ? sysResult.settings : {};
   const errors: string[] = sysResult.kind === "loaded" ? [...sysResult.errors] : [];
+  const sources: ManagedSettingsSource[] = sysResult.kind === "loaded" ? [{ file: sysPath, ...sysResult }] : [];
 
   // Optional additive admin overlays (only honored when root-owned & non-group/world-writable on POSIX).
   const extraPaths: string[] = [];
@@ -814,6 +872,7 @@ export function loadManagedSettings(
       active = true;
       sourcePath ??= extraPath;
       errors.push(...extraResult.errors);
+      sources.push({ file: extraPath, ...extraResult });
     } else if (extraResult.kind === "fail_closed") {
       return {
         active: true,
@@ -828,9 +887,84 @@ export function loadManagedSettings(
   return {
     active,
     ...(sourcePath !== undefined ? { sourcePath } : {}),
-    settings: merged,
+    settings: withUnknownValues(merged, sources),
     errors,
+    ...(sources.length > 0 ? { sources } : {}),
   };
+}
+
+/** The values that Omega does not know in this section, after a reason; nothing when there are none. */
+function causeIn(section: { readonly unknownValues?: readonly string[] } | undefined): string {
+  return (section?.unknownValues ?? []).map((text) => ` ${text}`).join("");
+}
+
+function withCause(result: ManagedCheckResult, section: Parameters<typeof causeIn>[0]): ManagedCheckResult {
+  const cause = causeIn(section);
+  return result.allowed || cause === "" ? result : { ...result, reason: `${result.reason}${cause}` };
+}
+
+export function checkManagedLoginPolicy(...args: Parameters<typeof loginPolicy>): ManagedCheckResult {
+  return withCause(loginPolicy(...args), args[0].auth);
+}
+
+/** A refusal for a command that takes no `--org`: only the variable names the organization there. */
+export const withoutOrgFlag = (refusal: string): string =>
+  regExpReplace(refusal, /pass --org (?:\S+ )?or set OMEGA_ORG_ID/u, "set OMEGA_ORG_ID");
+
+/** The rule that a refusal of a sign-in goes back to. */
+const SIGN_IN_RULES: readonly (readonly [RegExp, keyof ManagedAuthPolicy])[] = [
+  [/^Provider /u, "allowedProviders"],
+  [/requires login method/u, "forceLoginMethod"],
+  [/login method/iu, "allowedLoginMethods"],
+  [/requires organization|restricts sign-in/u, "forceOrgId"],
+  [/organization/iu, "allowedOrgIds"],
+];
+
+/** Where the rule stands that refuses with `reason`, and what permits the sign-in; nothing when the reason says it. */
+function whereItStands(
+  { sources, sourcePath }: LoadedManagedSettings,
+  reason: string,
+  method: ManagedLoginMethod,
+  provider: string,
+): string {
+  const rule = SIGN_IN_RULES.find(([words]) => regExpTest(words, reason))?.[1];
+  const file =
+    rule === undefined
+      ? undefined
+      : (sources?.find(({ settings }) => settings.auth?.[rule] !== undefined)?.file ?? sourcePath);
+  if (file === undefined || reason.includes(file)) return "";
+  const adds = rule === "allowedProviders" ? provider : rule === "allowedLoginMethods" ? method : "";
+  return ` The rule is auth.${rule} in ${file}.${adds === "" ? "" : ` To permit it, an administrator adds "${adds}" there.`}`;
+}
+
+/**
+ * What a sign-in says when the managed settings forbid it, or undefined when they allow it. `names` are the names a rule may
+ * use for the provider: it is enough that one is permitted. `org` is the organization of `--org`.
+ */
+export function managedLoginRefusal(
+  env: NodeJS.ProcessEnv,
+  method: ManagedLoginMethod,
+  names: readonly string[],
+  org?: string,
+): string | undefined {
+  const managed = loadManagedSettings(env);
+  if (managed.failClosed === true)
+    return `Login blocked by managed settings: managed settings failed closed (${managed.errors.join("; ") || "malformed admin file"}).`;
+  const orgId = (org ?? ownField(env, "OMEGA_ORG_ID"))?.trim();
+  const refused = names.map((provider) =>
+    checkManagedLoginPolicy(managed.settings, { method, provider, ...(orgId ? { orgId } : {}) }),
+  );
+  const [first] = refused;
+  if (first === undefined || first.allowed || refused.some((check) => check.allowed)) return undefined;
+  return `Login blocked by managed settings: ${first.reason}${whereItStands(managed, first.reason, method, names[0]!)}`;
+}
+
+export function checkManagedModePolicy(...args: Parameters<typeof modePolicy>): ManagedCheckResult {
+  return withCause(modePolicy(...args), args[0].modes);
+}
+
+export function checkManagedModelPolicy(...args: Parameters<typeof modelPolicy>): ManagedCheckResult {
+  return withCause(modelPolicy(...args), args[0].models);
 }
 
 /** Infer the login method implied by CLI/slash login flags (returns undefined when unspecified). */
@@ -932,8 +1066,9 @@ export function inferActiveManagedLoginMethod(input: {
 
 export type ManagedPolicyDecision =
   /** `unread`: no rule names a command that was read, but a part of the line was not. */
-  | { readonly decision: "deny"; readonly reason: string; readonly unread?: true }
-  | { readonly decision: "ask"; readonly reason: string; readonly unread?: true }
+  /** `rule`: the one that decided. `unreadRule`: it cannot be read to its end, so it holds for the whole tool (tool-rules.ts). */
+  | { readonly decision: "deny"; readonly reason: string; readonly rule: string; readonly unread?: true; readonly unreadRule?: true }
+  | { readonly decision: "ask"; readonly reason: string; readonly rule: string; readonly unread?: true; readonly unreadRule?: true }
   | { readonly decision: "allow"; readonly reason: string }
   | { readonly decision: "defer" };
 
@@ -942,7 +1077,8 @@ export type ManagedPolicyDecision =
  * names of its programs (`git` for `git.exe`); a rule that denies or asks holds for it too, one that allows does not. The same goes
  * for the two names of the tool that runs a command line, `shell` and `terminal_exec`: a model gets the one or the other.
  * `read`: the commands of the line. A rule that denies or asks holds for each of them, and for a line that was not read to its
- * end when it names a command.
+ * end when it names a command. `addresses`: the pages that the call opens; a rule that denies or asks holds for each of them, whichever of the
+ * tools that read pages it names.
  */
 export function evaluateManagedToolPolicy(
   policy: ManagedToolPolicy | undefined,
@@ -950,6 +1086,8 @@ export function evaluateManagedToolPolicy(
   commandLine?: string,
   plainLine?: string,
   read?: CommandsForRules,
+  addresses: readonly CallAddress[] = [],
+  files: () => readonly CallFile[] = () => [],
 ): ManagedPolicyDecision {
   if (policy === undefined) return { decision: "defer" };
   const targets =
@@ -960,27 +1098,48 @@ export function evaluateManagedToolPolicy(
   const twin = toolName === "shell" ? "terminal_exec" : toolName === "terminal_exec" ? "shell" : undefined;
   const commands = (read?.commands ?? []).flatMap((command) => [`${toolName}:${command}`, command]);
   const named = [...targets, ...plain, ...commands];
-  const strict = twin === undefined ? named : [...named, ...named.filter((one) => one === toolName || one.startsWith(`${toolName}:`)).map((one) => twin + one.slice(toolName.length))];
-  const matchesAny = (
-    patterns: readonly string[] | undefined,
-    among: readonly string[] = strict,
-  ): string | undefined => {
-    if (patterns === undefined || patterns.length === 0) return undefined;
-    for (const pattern of patterns) {
-      if (among.some((target) => matchesPolicyPattern(pattern, target))) {
-        return pattern;
-      }
+  const pageTools = isPageTool(toolName) ? PAGE_TOOLS : [];
+  // `curl https://example.com` and the browser open a page too: a rule with an address holds for them, one for a whole tool does not.
+  const openers = addresses.length > 0 ? PAGE_TOOLS : [];
+  const strict = [
+    ...(twin === undefined ? named : [...named, ...named.filter((one) => one === toolName || one.startsWith(`${toolName}:`)).map((one) => twin + one.slice(toolName.length))]),
+    ...pageTools,
+    ...addresses.flatMap(({ forms }) => forms.flatMap((form) => [form, ...openers.map((tool) => `${tool}:${form}`)])),
+  ];
+  const tools = twin === undefined ? [toolName] : [toolName, twin];
+  let found: readonly CallFile[] | undefined;
+  /** Looked up for a rule about files of this very tool, and for no other: every step comes here. */
+  const filesHere = (): readonly CallFile[] => (found ??= files());
+  const namesFile = (rule: string, places: readonly string[] | undefined): boolean =>
+    places !== undefined && matchesPolicyPattern(rule.slice(0, rule.indexOf(":")), toolName) &&
+    // `*test*` means the path below the folder of the chat: that folder itself can have such a name.
+    filesHere().some(({ forms, tops }) => places.some((place) => [...forms, ...(isFromTheTop(place) ? tops : [])].some((form) => matchesPolicyPattern(place, form))));
+  /** The first rule that names this call, read as whoever wrote it meant it. */
+  const naming = (rules: readonly string[] | undefined): { readonly rule: string; readonly unreadRule?: true } | undefined => {
+    for (const rule of rules ?? []) {
+      const meant = readToolRule(rule);
+      if (meant.kind === "unread" && tools.some((tool) => meant.tools.includes(tool))) return { rule, unreadRule: true };
+      // It names no tool that Omega knows. As a pattern it goes on naming what it named.
+      if (meant.kind === "unread" && meant.tools.length === 0 && strict.some((target) => matchesPolicyPattern(rule, target))) return { rule };
+      if (meant.kind === "files" && meant.tools.includes(toolName) && filesHere().some((file) => isOneOf(file, meant))) return { rule };
+      if (meant.kind === "host" && addresses.some((address) => isUnderHost(address, meant.host))) return { rule };
+      if (meant.kind === "patterns" && (meant.patterns.some((pattern) => strict.some((target) => matchesPolicyPattern(pattern, target))) || namesFile(rule, meant.places))) return { rule };
     }
     return undefined;
   };
-  const tools = twin === undefined ? [toolName] : [toolName, twin];
-  const mayName = (patterns: readonly string[] | undefined): string | undefined =>
-    read?.unread === true ? patterns?.find((pattern) => namesACommand(pattern, tools, commandLine ?? "")) : undefined;
-  const denied = matchesAny(policy.deny);
+  const mayName = (rules: readonly string[] | undefined): string | undefined =>
+    read?.unread === true
+      ? rules?.find((rule) => {
+          const meant = readToolRule(rule);
+          return meant.kind === "patterns" && meant.patterns.some((pattern) => namesACommand(pattern, tools, commandLine ?? ""));
+        })
+      : undefined;
+  const denied = naming(policy.deny);
   if (denied !== undefined) {
     return {
       decision: "deny",
-      reason: `Tool "${toolName}" is denied by managed policy rule "${denied}".`,
+      reason: denied.unreadRule === true ? `Tool "${toolName}" is denied: ${unreadRule(denied.rule)}` : `Tool "${toolName}" is denied by managed policy rule "${denied.rule}".${causeIn(policy)}`,
+      ...denied,
     };
   }
   const mayBeDenied = mayName(policy.deny);
@@ -988,14 +1147,16 @@ export function evaluateManagedToolPolicy(
     return {
       decision: "deny",
       reason: `Tool "${toolName}" is denied: ${NOT_READ_TO_ITS_END}, so managed policy rule "${mayBeDenied}" may name a command in it. Split it into shorter commands, which can each be checked.`,
+      rule: mayBeDenied,
       unread: true,
     };
   }
-  const asked = matchesAny(policy.ask);
+  const asked = naming(policy.ask);
   if (asked !== undefined) {
     return {
       decision: "ask",
-      reason: `Tool "${toolName}" requires approval by managed policy rule "${asked}".`,
+      reason: asked.unreadRule === true ? `Tool "${toolName}" requires approval: ${unreadRule(asked.rule)}` : `Tool "${toolName}" requires approval by managed policy rule "${asked.rule}".${causeIn(policy)}`,
+      ...asked,
     };
   }
   const mayBeAsked = mayName(policy.ask);
@@ -1003,10 +1164,12 @@ export function evaluateManagedToolPolicy(
     return {
       decision: "ask",
       reason: `Tool "${toolName}" requires approval: ${NOT_READ_TO_ITS_END}, so managed policy rule "${mayBeAsked}" may name a command in it.`,
+      rule: mayBeAsked,
       unread: true,
     };
   }
-  const allowed = matchesAny(policy.allow, targets);
+  // Only in Omega's own form, and without the addresses: a rule that never let anything through does not begin to.
+  const allowed = policy.allow?.find((pattern) => targets.some((target) => matchesPolicyPattern(pattern, target)));
   if (allowed !== undefined) {
     return {
       decision: "allow",
@@ -1016,13 +1179,18 @@ export function evaluateManagedToolPolicy(
   return { decision: "defer" };
 }
 
-const NOT_READ_TO_ITS_END = "this command line could not be read to its end";
+export const NOT_READ_TO_ITS_END = "this command line could not be read to its end";
+/** Behind "denied: " and "requires approval: ". */
+function unreadRule(rule: string): string {
+  const meant = readToolRule(rule);
+  return `managed policy rule "${rule}" cannot be read to its end, so it holds for the whole tool.${meant.kind === "unread" && meant.instead !== undefined ? ` Omega reads for example "${meant.instead}".` : ""}`;
+}
 
 /**
  * Whether a rule is about a command (`shell:npm publish*`, `npm publish*`) and not about a whole tool. Without a tool in front and
  * without a blank it can be either: it counts where its text stands in the line.
  */
-function namesACommand(rule: string, tools: readonly string[], line: string): boolean {
+export function namesACommand(rule: string, tools: readonly string[], line: string): boolean {
   const inFront = /^[^\s:]+(?=:)/.exec(rule.trim())?.[0];
   if (inFront !== undefined && tools.some((tool) => matchesPolicyPattern(inFront, tool))) return true;
   const text = line.toLowerCase();
@@ -1107,7 +1275,7 @@ export function filterMcpServersByManagedPolicy(
     }
     allowed.push(server);
   }
-  return { allowed, blocked };
+  return { allowed, blocked: blocked.map((server) => ({ ...server, reason: `${server.reason}${causeIn(mcp)}` })) };
 }
 
 export type ManagedCheckResult =
@@ -1118,7 +1286,7 @@ export type ManagedCheckResult =
  * Fails closed when `forceLoginMethod`, `allowedLoginMethods`, `forceOrgId`, or `allowedOrgIds`
  * is configured and the caller omits the required method or organization.
  */
-export function checkManagedLoginPolicy(
+function loginPolicy(
   settings: ManagedSettings,
   attempt: {
     readonly method?: ManagedLoginMethod;
@@ -1149,13 +1317,13 @@ export function checkManagedLoginPolicy(
     if (attempt.method === undefined) {
       return {
         allowed: false,
-        reason: `Managed policy requires an allowed login method (${auth.allowedLoginMethods.join(", ")}); none was specified.`,
+        reason: `Managed policy requires an allowed login method (${auth.allowedLoginMethods.join(", ") || "none"}); none was specified.`,
       };
     }
     if (!auth.allowedLoginMethods.includes(attempt.method)) {
       return {
         allowed: false,
-        reason: `Login method "${attempt.method}" is not allowed by managed policy (allowed: ${auth.allowedLoginMethods.join(", ")}).`,
+        reason: `Login method "${attempt.method}" is not allowed by managed policy (allowed: ${auth.allowedLoginMethods.join(", ") || "none"}).`,
       };
     }
   }
@@ -1166,7 +1334,7 @@ export function checkManagedLoginPolicy(
   ) {
     return {
       allowed: false,
-      reason: `Provider "${attempt.provider}" is not permitted by managed policy (allowed: ${auth.allowedProviders.join(", ")}).`,
+      reason: `Provider "${attempt.provider}" is not permitted by managed policy (allowed: ${auth.allowedProviders.join(", ") || "none"}).`,
     };
   }
   if (auth.forceOrgId !== undefined) {
@@ -1187,13 +1355,13 @@ export function checkManagedLoginPolicy(
     if (attemptOrgId === undefined) {
       return {
         allowed: false,
-        reason: `Managed policy requires an allowed organization (${auth.allowedOrgIds.join(", ")}); pass --org or set OMEGA_ORG_ID.`,
+        reason: `Managed policy requires an allowed organization (${auth.allowedOrgIds.join(", ") || "none"}); pass --org or set OMEGA_ORG_ID.`,
       };
     }
     if (!auth.allowedOrgIds.includes(attemptOrgId)) {
       return {
         allowed: false,
-        reason: `Organization "${attemptOrgId}" is not in managed allowedOrgIds (${auth.allowedOrgIds.join(", ")}).`,
+        reason: `Organization "${attemptOrgId}" is not in managed allowedOrgIds (${auth.allowedOrgIds.join(", ") || "none"}).`,
       };
     }
   }
@@ -1345,7 +1513,7 @@ function claudeFamilies(modelId: string): readonly string[] {
  * `typed` is the name the model was chosen by. A deny rule for either name refuses. An allow rule for either permits when
  * the name typed is one of Omega's own short names for the model; a name from a project or a person's settings is none.
  */
-export function checkManagedModelPolicy(
+function modelPolicy(
   settings: ManagedSettings,
   modelId: string,
   providerId?: string,
@@ -1488,7 +1656,7 @@ export function checkLoadedModelPolicy(
 }
 
 /** Enforce managed permission mode locks (e.g. disableBypassMode / disableAutoMode / allowedModes). */
-export function checkManagedModePolicy(
+function modePolicy(
   settings: ManagedSettings,
   targetMode: ChatPermissionMode,
 ): ManagedCheckResult {
@@ -1643,7 +1811,7 @@ export function checkManagedProviderHasPermittedModel(
 import { LOCAL_SERVER_VENDORS } from "../connect/vendor-argument.js";
 
 // Imported last (hoisted) so the lines above keep their numbers.
-import { parseJsonText, readTextFileSync } from "../json-file.js";
+import { parseJsonText, readTextFileSync } from "../json-file.js"; import { readManagedValues, withUnknownValues, RULE_NOT_READ } from "./managed-setting-values.js";
 import { idUnderOwnName } from "../providers/typed-model-id.js";
 import type { ConnectVendor } from "../connect/store.js";
 
@@ -1694,4 +1862,395 @@ export function permitsShortClaudeName(allowlist: readonly string[], name: strin
 /** Whether a denylist rule can be about one of Anthropic's models: it names them, or no vendor and family at all (`*-5-5`). */
 export function canDenyClaude(rule: string): boolean {
   return /claude|anthropic|opus|sonnet|haiku|fable|^[*\d.\s-]+$/iu.test(rule) || modelAliasNames("anthropic").some((name) => ruleNamesModel(rule, canonicalizeModelAlias("anthropic", name), "anthropic", false));
+}
+
+/** What a person is told at the start about managed settings that could not be read as they were meant. Undefined when there is nothing to say, or when they close everything: the start is refused then, with its reason. */
+export function managedSettingsNotice(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const { failClosed, errors, sourcePath } = loadManagedSettings(env);
+  if (failClosed === true || errors.length === 0) return undefined;
+  return `The managed settings${sourcePath === undefined ? "" : ` (${sourcePath})`} have a value to correct: ${errors.join(" ")} Whoever manages this computer can correct it.`;
+}
+import { maskEchoedSpan } from "../environment-variable-name.js";
+
+// What a rule of `tools.deny` and `tools.ask` names, here and in a permission profile.
+//
+// Omega's own form is a pattern, `web_fetch:*example.com*`. Many files hold rules in the form of another tool as well, `WebFetch(domain:example.com)`,
+// and a rule that does nothing in silence is worse than none: whoever wrote it counts on it. So those are read too, and never for less than they name.
+// One that cannot be read holds for the whole tool.
+
+/** The tools that read a page: a rule for one of them holds for all. */
+export const PAGE_TOOLS: readonly string[] = ["web_fetch", "web_fetch_many", "video_transcript", "fetch_url"];
+const SHELL_TOOLS = ["shell", "terminal_exec"] as const;
+export const EDIT_TOOLS = ["edit_file", "file_write", "file_delete", "file_move", "workspace_edit"] as const;
+/** What shows a file, or the names in a folder. Whoever may not read a file may not put a copy of it somewhere else either. */
+const READ_TOOLS = ["file_read", "edit_file", "extract_pdf", "extract_spreadsheet", "grep", "file_search", "workspace_search", "workspace_glob", "find_files", "file_list", "view_image", "file_move"] as const;
+
+/** Omega's tools under the names that another tool gives them, and under their own without `_`. */
+const OTHER_NAMES: Readonly<Record<string, readonly string[]>> = {
+  webfetch: PAGE_TOOLS,
+  webfetchmany: PAGE_TOOLS,
+  videotranscript: PAGE_TOOLS,
+  fetchurl: PAGE_TOOLS,
+  websearch: ["web_search"],
+  bash: SHELL_TOOLS,
+  shell: SHELL_TOOLS,
+  terminalexec: SHELL_TOOLS,
+  powershell: SHELL_TOOLS,
+  read: READ_TOOLS,
+  fileread: ["file_read"],
+  write: EDIT_TOOLS,
+  edit: EDIT_TOOLS,
+  multiedit: EDIT_TOOLS,
+  notebookedit: EDIT_TOOLS,
+  editfile: EDIT_TOOLS,
+  filewrite: EDIT_TOOLS,
+  glob: ["find_files"],
+  findfiles: ["find_files"],
+  grep: ["grep"],
+  ls: ["file_list"],
+  filelist: ["file_list"],
+};
+
+export type ToolRule =
+  /** One of these patterns has to match. */
+  | { readonly kind: "patterns"; readonly patterns: readonly string[]; /** The path in Omega's own form, `file_read:secrets/*`, in every way to write it. */ readonly places?: readonly string[] }
+  /** Files, for these tools: one of `anywhere` matches the path as the call has it, or one of `fromTheTop` where it lies on this computer. */
+  | { readonly kind: "files"; readonly tools: readonly string[]; readonly anywhere: readonly string[]; readonly fromTheTop: readonly string[] }
+  /** Pages of this host and of every host under it. */
+  | { readonly kind: "host"; readonly host: string }
+  /** It cannot be read to its end. It means these tools; none when nobody can tell which. `instead`: a rule that Omega reads. */
+  | { readonly kind: "unread"; readonly tools: readonly string[]; readonly instead?: string };
+
+/** `Name(what)`, the form of the other tool; `Name` alone means all that the tool does. */
+const OTHER_FORM = /^\s*([\p{L}_-]+)\s*(?:\((.*)\))?\s*$/su;
+
+/** Rules are read at every step, and there are few of them. */
+const readRules = new Map<string, ToolRule>();
+export function readToolRule(rule: string): ToolRule {
+  const known = readRules.get(rule);
+  if (known !== undefined) return known;
+  const read = readRuleText(rule);
+  if (readRules.size >= 500) readRules.clear();
+  readRules.set(rule, read);
+  return read;
+}
+
+/** `mcp__shop__send_it` in the form of another tool: `send_it` of the server `shop`, which is `shop_send_it` here. `mcp__shop` is every tool of it. */
+function toolOfServer(rule: string): ToolRule | undefined {
+  const [, server, tool = ""] = /^\s*mcp__([^:(]+?)(?:__([^(]*))?\s*$/su.exec(rule) ?? [];
+  if (server === undefined) return undefined;
+  if (server.includes("*")) return { kind: "unread", tools: [], instead: "shop_*" }; // a name says of which server it is, and not that it is of one
+  const [, name = "", command = ""] = /^([^:]*)(:.*)?$/su.exec(tool) ?? [];
+  const named = `${server}_${name === "" ? "*" : name}`.replace(/[^\w.*-]/gu, "_"); // core's normalizeMcpToolName
+  return { kind: "patterns", patterns: [rule, `${named}${command}`] };
+}
+
+function readRuleText(rule: string): ToolRule {
+  const ofServer = toolOfServer(rule);
+  if (ofServer !== undefined) return ofServer;
+  const place = /^[^\s:]+:(.+)$/su.exec(rule.trim())?.[1];
+  const asIs: ToolRule = { kind: "patterns", patterns: [rule], ...(place === undefined ? {} : { places: waysToWrite(place) }) };
+  const [, name = "", inner] = OTHER_FORM.exec(rule) ?? [];
+  if (name === "") {
+    // `Bash(git push:*`: the end is missing.
+    const begun = ownField(OTHER_NAMES, (/^\s*([\p{L}_-]+)\s*\(/u.exec(rule)?.[1] ?? "").toLowerCase().replace(/[_-]/gu, ""));
+    return begun === undefined ? (hostInOwnForm(rule) ?? asIs) : { kind: "unread", tools: begun, instead: `${rule.trim()})` };
+  }
+  const tools = ownField(OTHER_NAMES, name.toLowerCase().replace(/[_-]/gu, ""));
+  const what = inner?.trim();
+  if (what === undefined)
+    return tools === undefined || tools.includes(name.toLowerCase())
+      ? asIs
+      : { kind: "patterns", patterns: [rule, ...tools] }; // `ls` is a command and a tool of somebody else too
+  if (tools === undefined) return { kind: "unread", tools: [] };
+  if (what === "" || what === "*") return { kind: "patterns", patterns: tools };
+  if (tools === PAGE_TOOLS) {
+    const host = /^domain:/iu.test(what) ? hostName(what.slice("domain:".length)) : undefined;
+    return host === undefined
+      ? { kind: "unread", tools, instead: "web_fetch:*example.com*" }
+      : { kind: "host", host };
+  }
+  // `Bash(npm publish:*)` is every line that begins so. A pattern for `shell` holds for `terminal_exec` too.
+  if (tools === SHELL_TOOLS)
+    return { kind: "patterns", patterns: [`shell:${what.replace(/:\*$/u, "*")}`] };
+  const files = filesNamed(what);
+  if (files === undefined) return { kind: "unread", tools, instead: `${tools[0]}:*name*` };
+  return files === "all" ? { kind: "patterns", patterns: tools } : { kind: "files", tools, ...files };
+}
+
+/** `web_fetch:domain:example.com`: the two forms mixed. */
+function hostInOwnForm(rule: string): ToolRule | undefined {
+  const [, tool = "", host = ""] = /^\s*(\w+)\s*:\s*domain:(.*)$/isu.exec(rule) ?? [];
+  if (!isPageTool(tool.toLowerCase())) return undefined;
+  const name = hostName(host);
+  return name === undefined
+    ? { kind: "unread", tools: PAGE_TOOLS, instead: "web_fetch:*example.com*" }
+    : { kind: "host", host: name };
+}
+
+/** The host as an address has it: small letters, and no `*.` in front, because what lies under it counts anyway. */
+function hostName(written: string): string | undefined {
+  const bare = written
+    .trim()
+    .replace(/^\*?\./u, "")
+    .replace(/\.$/u, "");
+  if (bare === "" || /[\s/@?#*:]/u.test(bare)) return undefined;
+  try {
+    return new URL(`http://${bare}/`).hostname;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The folders that a rule names can be links as well. */
+function andReal(place: string): readonly string[] {
+  const sure = place.slice(0, place.includes("*") ? place.lastIndexOf("/", place.indexOf("*")) : undefined);
+  return sure === "" ? [place] : [place, `${slashed(realPlace(sure))}${place.slice(sure.length)}`];
+}
+
+const isFromTheTop = (place: string): boolean => /^(?:\/|[a-z]:\/)/iu.test(place);
+
+function waysToWrite(place: string): readonly string[] {
+  const text = slashed(place.trim());
+  const plain = [text, withoutDetours(text)].map((one) => one.replace(/^~(?=\/)/u, slashed(homedir())));
+  return [...new Set([text, ...plain.flatMap((one) => (isFromTheTop(one) ? andReal(one) : [one]))])];
+}
+
+/**
+ * What a path in the form of the other tool names, never less than that: a sign that Omega does not know counts as `*`, and `*` goes over folders too.
+ * "all": every file. Undefined for a rule that takes something out again.
+ */
+function filesNamed(written: string): Pick<ToolRule & { readonly kind: "files" }, "anywhere" | "fromTheTop"> | "all" | undefined {
+  const text = written.trim().replaceAll("\\", "/");
+  if (text.startsWith("!")) return undefined;
+  const parts = withoutDetours(text).split("/").filter((part) => part !== "" && part !== ".");
+  const first = parts.findIndex((part) => !["~", "..", "**"].includes(part));
+  let end = parts.length;
+  while (end > 0 && /^\*+$/u.test(parts[end - 1] ?? "")) end -= 1;
+  if (first === -1 || end <= first) return "all";
+  const named = parts.slice(first, end).join("/").replaceAll("**/", "*").replace(/\[[^\]/]*\]|\{[^{}]*\}|\?/gu, "*").replace(/\*+/gu, "*");
+  // `//c/work` is `C:\\work`.
+  const names = /^\/\/[a-z]\//iu.test(text) ? [named, `${named.slice(0, 1)}:${named.slice(1)}`] : [named];
+  const andUnder = (from: string): readonly string[] => [from, `${from}/*`, `${from}:*`];
+  const top = text.startsWith("~/") ? [homedir(), realPlace(homedir())].map((home) => `${slashed(home)}/${named}`)
+    : isOnShare(text) ? [`//${named}`]
+    : text.startsWith("/") ? names.map((name) => (name.includes(":") ? name : `/${name}`))
+    : /^[a-z]:\//iu.test(text) ? names : [];
+  return { anywhere: names.flatMap((name) => [name, `*/${name}`]).flatMap(andUnder), fromTheTop: [...new Set(top.flatMap(andReal))].flatMap(andUnder) };
+}
+
+export function isPageTool(name: string): boolean {
+  return PAGE_TOOLS.includes(name);
+}
+
+/** What stands behind the tool in a rule about files: `vault/**` of `Read(vault/**)` and of `file_read:vault/**`. */
+const writtenPlace = (rule: string): string => (OTHER_FORM.exec(rule)?.[2] ?? /^[^\s:]+:(.+)$/su.exec(rule.trim())?.[1] ?? "").trim();
+
+/** Whether a rule names files for this tool of Omega's own; the whole tool does not count. */
+export function isAboutFilesOf(tool: string, rule: string): boolean {
+  const meant = readToolRule(rule);
+  if (meant.kind === "files") return meant.tools.includes(tool);
+  return meant.kind === "patterns" && meant.places !== undefined && matchesPolicyPattern(rule.slice(0, rule.indexOf(":")), tool);
+}
+
+/** Whether a rule names addresses, and not a whole tool that reads pages. */
+export function isAboutAddresses(rule: string): boolean {
+  const meant = readToolRule(rule);
+  if (meant.kind === "host") return true;
+  const end = rule.indexOf(":");
+  return meant.kind === "patterns" && end > 0 && PAGE_TOOLS.some((tool) => matchesPolicyPattern(rule.slice(0, end), tool));
+}
+
+/** Whether `rule` names this file for `tool`. */
+export const isFileOfRule = (rule: string, tool: string, file: CallFile): boolean =>
+  evaluateManagedToolPolicy({ deny: [rule] }, tool, undefined, undefined, undefined, [], () => [file]).decision === "deny";
+
+/** A folder or file that a rule names whole: a path, or a name that counts at any depth. */
+export interface NamedPlace {
+  readonly path?: string;
+  readonly name?: string;
+}
+
+/** The places that a rule about files names, as far as they can be said without a pattern: `Read(./vault/**)` is the path `vault`, `Read(.env)` the name `.env`. */
+export function placesNamed(rule: string): readonly NamedPlace[] {
+  const isOther = OTHER_FORM.test(rule);
+  const text = withoutDetours(writtenPlace(rule)).replace(/^~(?=\/)/u, slashed(homedir()));
+  if (text === "" || text.startsWith("!")) return [];
+  const isTop = isFromTheTop(text);
+  const parts = text.split("/").filter((part) => part !== "" && part !== ".");
+  while (/^\*+$/u.test(parts.at(-1) ?? "")) parts.pop();
+  const isAnywhere = /^\*+$/u.test(parts[0] ?? "");
+  while (/^\*+$/u.test(parts[0] ?? "")) parts.shift();
+  const [only] = parts;
+  if (only === undefined) return [];
+  const isFamily = parts.length === 1 && /^[^*?[{]+\.\*$/u.test(only);
+  if (!isFamily && parts.some((part) => /[*?[{]/u.test(part))) return [];
+  // `Read(vault/**)` is every folder of that name, `Read(./vault/**)` and `file_read:vault/*` the one at the top.
+  if (parts.length === 1 && !isTop && (isAnywhere || isFamily || (isOther && !writtenPlace(rule).startsWith("./")))) return [{ name: only }];
+  if (isAnywhere || isFamily) return [];
+  const written = writtenPlace(rule);
+  const drive = /^[\\/]{2}[a-z][\\/]/iu.test(written) ? [{ path: `${parts[0]}:/${parts.slice(1).join("/")}` }] : [];
+  const whole = `${isOnShare(written) ? "//" : text.startsWith("/") ? "/" : ""}${parts.join("/")}`;
+  // `Read(/vault/**)` is written for the top of the disk and for the top of the project.
+  return [...drive, { path: whole }, ...(isOther && /^\/[^/]/u.test(written) ? [{ path: parts.join("/") }] : [])];
+}
+
+/** The name of a place that {@link placesNamed} cannot say because the rule has a pattern: `*.pem` of `Read(**\/*.pem)`. */
+export function patternNamed(rule: string): string | undefined {
+  const written = writtenPlace(rule);
+  if (written.startsWith("!") || placesNamed(rule).length > 0) return undefined;
+  return withoutDetours(written).split("/").filter((part) => part !== "" && part !== "." && !/^\*+$/u.test(part)).at(-1);
+}
+
+/** As core has it (call-cannot-run.ts there). */
+export interface KeptFiles {
+  readonly paths: readonly string[];
+  readonly names: readonly string[];
+  readonly keeps: (file: string) => boolean;
+  /** Whose rule keeps a file out that a message names; undefined where it is read. Without this, the company's. */
+  readonly closedTo?: (file: string) => "company" | "profile" | undefined;
+}
+/** What the company keeps from a sandbox at `root`, for a tool of the chat that reads beside it. */
+export const filesKeptFrom = (root: string | undefined): KeptFiles | undefined =>
+  root === undefined ? undefined : ((globalThis as Record<symbol, unknown>)[Symbol.for("omega.tools.host-rules")] as { readonly keepsFrom?: (root: string) => KeptFiles | undefined } | undefined)?.keepsFrom?.(root);
+
+/** Whether a refusal of the sandbox names a place that the company's rules close, and not one of Omega's own. */
+export function isKeptByCompany(place: string): boolean {
+  const kept = filesKeptFrom(process.cwd());
+  if (kept === undefined) return false;
+  const name = path.basename(place);
+  return kept.names.includes(name) || kept.paths.some((one) => slashed(place) === one || slashed(place).endsWith(`/${one}`));
+}
+
+/** What the company's rules keep from every sandbox at `root`: the files that no tool may read. */
+export function filesKeptBy(deny: readonly string[] | undefined, root: string): KeptFiles | undefined {
+  const rules = (deny ?? []).filter((rule) => isAboutFilesOf("file_read", rule));
+  if (rules.length === 0) return undefined;
+  const places = rules.flatMap(placesNamed);
+  const isAround = (place: string): boolean => !path.relative(path.resolve(root, place), root).startsWith("..") && path.parse(path.resolve(root, place)).root === path.parse(root).root;
+  return {
+    // With the open folder itself in such a place nothing would run here at all; each tool says so by itself then.
+    paths: [...new Set(places.flatMap((one) => (one.path === undefined || isAround(one.path) ? [] : [one.path])))],
+    names: [...new Set(places.flatMap((one) => (one.name === undefined ? [] : [one.name])))],
+    keeps: (file) => rules.some((rule) => isFileOfRule(rule, "file_read", callFile(file, root)))
+  };
+}
+export const filesKeptByCompany = (root: string, env: NodeJS.ProcessEnv): KeptFiles | undefined => filesKeptBy(loadManagedSettings(env).settings.tools?.deny, root);
+
+/** A path of a call: as the call has it, without its detours and links, and where it lies on this computer. */
+export interface CallFile {
+  readonly forms: readonly string[];
+  readonly tops: readonly string[];
+}
+
+/** `root`: the folder that a path of this call starts from. */
+export function callFile(written: string, root: string = process.cwd()): CallFile {
+  const plain = withoutDetours(written);
+  const top = path.resolve(root, plain.replace(/^~(?=\/|$)/u, homedir()));
+  const real = realPlace(top, [root]);
+  const inRoot = path.relative(realPlace(root, [root]), real);
+  const byItsPlace = inRoot.startsWith("..") || path.isAbsolute(inRoot) ? real : inRoot;
+  const forms = [written, plain, slashed(byItsPlace)].filter((form) => form !== "");
+  const tops = [top, real].map(slashed);
+  return { forms: [...new Set(forms.flatMap(asOpened))], tops: [...new Set(tops.flatMap(asOpened))] };
+}
+
+const slashed = (place: string): string => place.replaceAll("\\", "/");
+/** Without `.` and `..`. Windows never leaves the share `//server/share` that way. */
+const isOnShare = (place: string): boolean => process.platform === "win32" && /^[\\/]{2}(?![a-z][\\/])/iu.test(place);
+const withoutDetours = (place: string): string => (isOnShare(place) ? slashed(path.win32.normalize(place)) : path.posix.normalize(slashed(place)));
+
+/** Windows opens `.env` for `.env.` and for `.env::$DATA` too. */
+function asOpened(place: string): readonly string[] {
+  if (process.platform !== "win32") return [place];
+  const drive = /^[a-z]:/iu.exec(place)?.[0] ?? "";
+  const pieces = place.slice(drive.length).split("/").map((piece) => (/^\.+$/u.test(piece) ? piece : piece.replace(/:.*$/su, "").replace(/[. ]+$/u, "")));
+  return [place, `${drive}${pieces.join("/")}`];
+}
+
+/** Where a path leads when each link on it is followed; for what is not there yet, as far as there is something. */
+function realPlace(place: string, opened: readonly string[] = []): string {
+  if (process.platform === "win32") {
+    // Windows signs in to another computer as soon as somebody asks about a path there. Such a place goes by its words. `opened`: whose share is in use.
+    const elsewhere = placeElsewhere(place, opened);
+    if (elsewhere !== undefined) return elsewhere;
+    if (lookupSpelling(place, opened) === undefined) return place; // `\\\\?\\UNC\\server`, without a share
+  }
+  const missing: string[] = [];
+  for (let at = place; ; at = path.dirname(at)) {
+    try {
+      return path.join(realpathSync.native(at), ...missing);
+    } catch {
+      if (path.dirname(at) === at) return place;
+      missing.unshift(path.basename(at));
+    }
+  }
+}
+
+const isOneOf = ({ forms, tops }: CallFile, { anywhere, fromTheTop }: ToolRule & { readonly kind: "files" }): boolean =>
+  anywhere.some((pattern) => forms.some((form) => matchesPolicyPattern(pattern, form))) || fromTheTop.some((pattern) => tops.some((top) => matchesPolicyPattern(pattern, top)));
+
+/** An address of a call, in every form that a rule can have for it. */
+export interface CallAddress {
+  /** As the call has it. */
+  readonly shown: string;
+  /** Undefined when it is no address. */
+  readonly host: string | undefined;
+  readonly forms: readonly string[];
+}
+
+export function callAddress(written: string): CallAddress {
+  const shown = written.trim();
+  let url: URL;
+  try {
+    url = new URL(shown);
+  } catch {
+    return { shown, host: undefined, forms: [shown] };
+  }
+  const host = url.hostname.toLowerCase().replace(/\.$/u, "");
+  const { href } = url;
+  const forms = [
+    shown,
+    href,
+    href.replace(url.hostname, host),
+    decoded(href),
+    host,
+    `${host}${url.port === "" ? "" : `:${url.port}`}${url.pathname}`,
+  ];
+  return {
+    shown,
+    host,
+    forms: [...new Set(forms.flatMap((form) => [form, form.replace(/\/$/u, "")]))].filter(
+      (form) => form !== "",
+    ),
+  };
+}
+
+function decoded(href: string): string {
+  try {
+    return decodeURIComponent(href);
+  } catch {
+    return href;
+  }
+}
+
+/** Whether a rule for `host` names this address. One that nobody can read could lead anywhere, so it does. */
+export function isUnderHost({ host }: CallAddress, rule: string): boolean {
+  return host === undefined || host === rule || host.endsWith(`.${rule}`);
+}
+
+/** One sentence for each rule of `list` that cannot be read to its end; `effect` says what such a rule does until it is corrected. */
+export function unreadRules(
+  rules: readonly string[] | undefined,
+  list: string,
+  effect: (tools: readonly string[]) => string,
+): readonly string[] {
+  return (rules ?? []).flatMap((rule) => {
+    const read = readToolRule(rule);
+    if (read.kind !== "unread") return [];
+    const instead = read.instead === undefined ? "" : ` Omega reads for example "${read.instead}".`;
+    return [
+      `${list} has the rule ${JSON.stringify(rule.slice(0, 120))}, ${RULE_NOT_READ}. ${read.tools.length === 0 ? "It names no tool of Omega and does nothing." : effect(read.tools)}${instead}`,
+    ];
+  });
 }

@@ -28,7 +28,8 @@ import {
 } from "./index.js";
 import { loadGatewayAuth, resolveGatewayAuthPath, saveGatewayAuth } from "../gateway-auth-store.js";
 import { SubscribeCardOverlay } from "../chat/tui/components/SubscribeCardOverlay.js";
-import { AuthProvidersOverlay } from "../chat/tui/components/AuthProvidersOverlay.js";
+import { namesOfSaved, withSavedSignIns } from "../chat/tui/account-rows.js";
+import { AccountsScreen } from "../chat/tui/components/AccountsScreen.js";
 import { GatewayModelPicker } from "../chat/tui/components/GatewayModelPicker.js";
 import { DESIGNER_TUI_THEMES } from "../chat/tui/themes.js";
 import { resolveTuiSlash } from "../chat/tui/slash.js";
@@ -478,10 +479,10 @@ describe("Wave-11 Direct Future AGI Subscription + Multi-Provider OAuth 2.0 Keyr
     expect(subFrame).toContain("Business");
     expect(subFrame).toContain("$150/mo ($1,620/yr)");
     expect(subFrame).toContain("from $30K/yr");
-    expect(subFrame).toContain("0% model markup");
-    expect(subFrame).toContain("Active vCPU-only billing");
-    expect(subFrame).toContain("$0.048/vCPU-h");
-    expect(subFrame).toContain("$0.00 paused/idle");
+    expect(subFrame).toContain("your plan · Shared workspaces");
+    expect(subFrame).toContain("$38.40 credit left");
+    const said = subFrame.replace(/\s+/gu, " ");
+    expect(said).toContain("Omega adds nothing to the price of a model. A cloud computer costs $0.048 for each processor and hour while it works, and nothing while it waits.");
     expect(subFrame).not.toContain("$0.015/GiB-h");
     for (const columns of [20, 16]) {
       const narrow = stripAnsi(
@@ -505,34 +506,37 @@ describe("Wave-11 Direct Future AGI Subscription + Multi-Provider OAuth 2.0 Keyr
       expectRowsWithin(narrow, columns);
     }
 
-    // Verify AuthProvidersOverlay TUI rendering (zero raw secrets)
+    // The list of accounts has the saved sign-ins, and no secret of them
     const summaries = listProviderSummaries(env);
+    const accounts = (columns: number) => ({
+      theme: DESIGNER_TUI_THEMES["future-agi"],
+      options: withSavedSignIns([], summaries),
+      named: namesOfSaved(summaries),
+      isInUse: () => false,
+      env,
+      columns,
+      rows: 40,
+      onAdd: () => undefined,
+      onStep: () => undefined,
+      onKey: () => undefined,
+      onBack: () => undefined
+    });
     const authFrame = stripAnsi(
       render(
-        createElement(AuthProvidersOverlay, {
-          theme: DESIGNER_TUI_THEMES["future-agi"],
-          providers: summaries,
-          activeProvider: "future-agi",
-          columns: 114
-        })
+        createElement(AccountsScreen, accounts(114))
       ).lastFrame() ?? ""
     );
-    expect(authFrame).toContain("Multi-Provider Auth & Subscription Keyring");
-    expect(authFrame).toContain("Future AGI Gateway");
-    expect(authFrame).toContain("OpenAI");
-    expect(authFrame).toContain("Anthropic");
+    expect(authFrame).toContain("Accounts");
+    expect(authFrame).toContain("Future AGI");
+    expect(authFrame).toMatch(/OpenAI|ChatGPT/u);
+    expect(authFrame).toMatch(/Anthropic|Claude/u);
     expect(authFrame).not.toContain("fi_gw_token_99990000");
     expect(authFrame).not.toContain("sk-openai-test-0001");
     expect(authFrame).not.toContain("sk-ant-test-0002");
     for (const columns of [20, 16]) {
       const narrow = stripAnsi(
         render(
-          createElement(AuthProvidersOverlay, {
-            theme: DESIGNER_TUI_THEMES["future-agi"],
-            providers: summaries,
-            activeProvider: "future-agi",
-            columns
-          })
+          createElement(AccountsScreen, accounts(columns))
         ).lastFrame() ?? ""
       );
       expectRowsWithin(narrow, columns);
@@ -575,6 +579,8 @@ describe("Wave-11 Direct Future AGI Subscription + Multi-Provider OAuth 2.0 Keyr
         })
       ).lastFrame() ?? ""
     );
-    expect(pickerFrame).toContain("Future AGI Credits");
+    // Every model of the gateway is paid with its credits, so no line says it.
+    expect(pickerFrame).toMatch(/GPT 5 +\$1\.25 in, \$10 out/u);
+    expect(pickerFrame).not.toContain("Credits");
   });
 });

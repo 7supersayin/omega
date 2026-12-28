@@ -192,6 +192,8 @@ export interface ChatConfig {
   readonly streamIdleTimeoutMs?: number;
   /** Continue a normal turn once when its answer explicitly leaves goal work open. */
   readonly autoContinue?: boolean;
+  /** true checks every answer before it is final, false none; absent, only when the message asks for a computed or checked result (answer-checks.ts). */
+  readonly answerChecks?: boolean;
   readonly plain?: boolean;
   readonly learning?: boolean; /** false keeps the project memory blocks out of each turn (`--no-memory-blocks`). */ readonly memoryBlocks?: boolean; /** "off" turns off the verify gate of a one-shot run (`--verify-gate off`, chat/headless-verify-gate.ts). */ readonly verifyGate?: "on" | "off";
   /** OMEGA-VERIFY-TREE mode ("off" | "fast" | "deep"); defaults to "fast" for file-mutating turns. */
@@ -263,9 +265,9 @@ type MutableChatConfig = {
   -readonly [Key in keyof ChatConfig]: ChatConfig[Key];
 };
 
-export function readJsonFileSafely(file: string): Record<string, unknown> | undefined {
+export function readJsonFileSafely(file: string, most?: number): Record<string, unknown> | undefined {
   try {
-    const parsed = readJsonFileSync(file);
+    const parsed = readPlainJsonSync(file, most);
     return parsed !== null && typeof parsed === "object" ? (parsed as Record<string, unknown>) : undefined;
   } catch {
     return undefined;
@@ -280,7 +282,7 @@ function readJsonFileWithDiagnostics(
     return { raw: undefined, diagnostics: [] };
   }
   try {
-    const parsed = readJsonFileSync(file);
+    const parsed = readPlainJsonSync(file);
     if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
       return { raw: parsed as Record<string, unknown>, diagnostics: [] };
     }
@@ -430,6 +432,7 @@ export function pickChatConfig(raw: Record<string, unknown> | undefined): ChatCo
     if (typeof value === "number" && Number.isFinite(value) && value >= 0) out[key] = Math.floor(value);
   }
   if (typeof chat.autoContinue === "boolean") out.autoContinue = chat.autoContinue;
+  if (typeof chat.answerChecks === "boolean") out.answerChecks = chat.answerChecks;
   if (typeof chat.plain === "boolean") out.plain = chat.plain;
   if (typeof chat.learning === "boolean") out.learning = chat.learning; if (typeof chat.memoryBlocks === "boolean") out.memoryBlocks = chat.memoryBlocks; if (chat.verifyGate === "on" || chat.verifyGate === "off") out.verifyGate = chat.verifyGate; // verifyGate: chat/headless-verify-gate.ts
   if (Object.hasOwn(chat, "verifyMode") && (chat.verifyMode === "off" || chat.verifyMode === "fast" || chat.verifyMode === "deep")) {
@@ -572,19 +575,20 @@ export function userChatConfigPath(env: NodeJS.ProcessEnv = process.env): string
  * Omega's own default model is not saved, so the next version's default applies by itself. Preserves an
  * already-configured model when re-authenticating the same backend, unless it is an old Omega default
  * the provider has ended. Best-effort: never mutates a corrupt config file and never fails credential storage.
+ * `isChosen`: the person chose this very model, so it takes the place of the one before and is saved also when it is the default.
  */
 export function persistDefaultUserChatBackend(
   storeDir: string,
   backend: string,
   defaultModel: string,
-  options: { readonly onlyIfUnset?: boolean; readonly replaceIfBackend?: string } = {}
+  options: { readonly onlyIfUnset?: boolean; readonly replaceIfBackend?: string; readonly isChosen?: boolean } = {}
 ): boolean {
   const file = path.join(storeDir, "config.json");
   try {
     return withChatConfigFileLock(file, () => {
       let raw: Record<string, unknown> = {};
       if (existsSync(file)) {
-        const parsed: unknown = readJsonFileSync(file);
+        const parsed: unknown = readPlainJsonSync(file);
         if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
           return false;
         }
@@ -612,7 +616,8 @@ export function persistDefaultUserChatBackend(
         target.model.trim().length > 0 &&
         oldDefaultModel(backend, target.model)?.ended !== true;
       target.backend = backend;
-      if (!sameBackend || !hasModel) {
+      if (options.isChosen === true) target.model = defaultModel;
+      else if (!sameBackend || !hasModel) {
         setModelUnlessDefault(target, backend, defaultModel);
       }
       writeChatConfigFileAtomicallyWhileLocked(file, raw);
@@ -637,7 +642,7 @@ export function repairDefaultUserChatBackendOnLogout(
   if (!existsSync(file)) return false;
   try {
     return withChatConfigFileLock(file, () => {
-      const parsed: unknown = readJsonFileSync(file);
+      const parsed: unknown = readPlainJsonSync(file);
       if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
         return false;
       }
@@ -679,7 +684,7 @@ export function repairProjectChatBackendOnLogout(
   const file = projectChatConfigPath(workspaceRoot);
   if (!existsSync(file)) return false;
   try {
-    const parsed: unknown = readJsonFileSync(file);
+    const parsed: unknown = readPlainJsonSync(file);
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
       return false;
     }
@@ -796,11 +801,37 @@ export function removeSavedOldDefault(saved: NonNullable<ChatConfig["savedOldDef
       const file = realpathSync(saved.file); // a link to the person's own settings stays a link
       const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
       writeFileSync(tmp, `${JSON.stringify(raw, null, 2)}\n`, { mode: 0o600 });
-      renameSyncWithRetry(tmp, file);
+      replaceFileOnDiskSync(tmp, file, renameSyncWithRetry);
       return true;
     });
   } catch {
     return false; // read-only settings: the ended model is left out of every load, so this chat still works
+  }
+}
+
+/**
+ * Takes `model` out of the person's settings, and out of those of the project unless it is in a repository: then a team may share it, and others
+ * may have a plan with this model. False when the project still names it.
+ */
+export function removeSavedModel(model: string, workspaceRoot: string, env: NodeJS.ProcessEnv): boolean {
+  const [own, project] = [userChatConfigPath(env), projectChatConfigPath(workspaceRoot)];
+  const drop = (file: string): boolean =>
+    existsSync(file) && removeSavedOldDefault({ file, model } as NonNullable<ChatConfig["savedOldDefault"]>);
+  drop(own);
+  const named = existsSync(project) ? readJsonFileSafely(project) : undefined;
+  if (named === undefined || Array.isArray(named) || chatSection(named).model !== model) return true;
+  return !mayBeShared(project, workspaceRoot) && drop(project);
+}
+
+/**
+ * Whether others may get `file` of the project, in doubt yes: a repository is around it, or it stands behind a link and belongs to another
+ * folder. Git itself is not asked: the settings of a folder that nobody trusts can name a program that git starts.
+ */
+function mayBeShared(file: string, workspaceRoot: string): boolean {
+  if (path.relative(realpathSync(workspaceRoot), realpathSync(file)) !== path.relative(workspaceRoot, file)) return true;
+  for (let at = path.resolve(path.dirname(file)); ; at = path.dirname(at)) {
+    if (hasGit(at)) return true;
+    if (path.dirname(at) === at) return false;
   }
 }
 
@@ -827,6 +858,7 @@ export function loadChatConfigWithDiagnostics(
   for (const server of merged.config.mcpServers ?? []) {
     for (const [name, value] of Object.entries(server.env ?? {})) {
       if (isSensitiveSecretFieldName(name, [], { passphrase: false })) {
+        if (typeof value !== "string") throw notText(server.name, name, value, merged.user, workspaceRoot, env);
         try { registerHeldSecretValues([value]); } catch (error) {
           markMcpCredentialAdmissionError(error);
           throw error;
@@ -1096,11 +1128,21 @@ export function mergeChatConfigs(user: ChatConfig, project: ChatConfig): ChatCon
   return { config, diagnostics };
 }
 
+const SETUP_DATE = "setup.completedAt";
+
+/**
+ * The warnings a person has to read. Omega writes the date of the setup into the project file itself when a model is
+ * chosen; in a directory that is not trusted that date is not used, and nothing the person set is lost by it.
+ */
+export function warningsToRead(diagnostics: readonly ChatConfigDiagnostic[]): readonly ChatConfigDiagnostic[] {
+  return diagnostics.filter(({ code, path: at }) => code !== "trust-withheld" || at !== SETUP_DATE);
+}
+
 export function formatChatConfigDiagnostics(
   diagnostics: readonly ChatConfigDiagnostic[],
   options: { readonly json: boolean }
 ): string {
-  if (diagnostics.length === 0) {
+  if ((options.json ? diagnostics : warningsToRead(diagnostics)).length === 0) {
     return "";
   }
   if (options.json) {
@@ -1113,7 +1155,7 @@ export function formatChatConfigDiagnostics(
   }
   return [
     "",
-    ...diagnostics.map((diagnostic) => `  ⚠ config warning: ${diagnostic.message}`),
+    ...warningsToRead(diagnostics).map((diagnostic) => `  ⚠ config warning: ${diagnostic.message}`),
     ""
   ].join("\n");
 }
@@ -1190,7 +1232,7 @@ export function resolveChatProfileEnvironment(
   }
 
   const diagnostics: ChatConfigDiagnostic[] = [];
-  for (const file of [projectChatConfigPath(workspaceRoot), path.join(workspaceRoot, ".omega", "config.json")]) {
+  for (const file of projectProfileFiles(workspaceRoot)) {
     const project = pickChatConfig(readJsonFileSafely(file));
     if (project.profile === undefined) continue;
     if (directoryTrustAllowsRelaxations({ workspaceRoot, env }) && getProfile(env, project.profile) !== undefined) {
@@ -1232,7 +1274,7 @@ export function readChatConfigFileForWrite(file: string, keepCopy = true): Recor
   }
   let reason = "";
   try {
-    const text = readTextFileSync(file);
+    const text = readPlainTextSync(file);
     if (text.trim() === "") return {}; // an empty file (`touch config.json`) holds no setting that could be lost
     const parsed = parseJsonText(text);
     if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
@@ -1284,7 +1326,8 @@ export function writeChatConfigFileAtomicallyWhileLocked(file: string, raw: Reco
   const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
   writeFileSync(tmp, `${JSON.stringify(!isConfig || existsSync(file) ? raw : { [CONFIG_VERSION_KEY]: CURRENT_CONFIG_VERSION, ...raw }, null, 2)}\n`, { mode: 0o600 });
   try {
-    renameSyncWithRetry(tmp, file);
+    if (isConfig) replaceFileOnDiskSync(tmp, file, renameSyncWithRetry);
+    else renameSyncWithRetry(tmp, file); // what Omega only remembers, such as the provider used last, is not worth a wait
   } catch (error) {
     try { unlinkSync(tmp); } catch { /* preserve the rename error */ }
     throw error;
@@ -1444,6 +1487,33 @@ export function projectChatConfigTrustGatedSetupFields(workspaceRoot: string): r
   return setup === undefined ? [] : TRUST_GATED_PROJECT_SETUP_FIELDS.filter((field) => Object.hasOwn(setup, field));
 }
 
+/**
+ * What the project's chat config sets that applies only once the folder is trusted: each path with its value. It is read
+ * from what {@link withholdTrustGatedProjectSetup} takes out, so a setting that waits for trust is in it by itself.
+ */
+export function projectChatSettingsForTrust(workspaceRoot: string, most?: number): readonly { readonly path: string; readonly value: unknown }[] {
+  const file = projectChatConfigPath(workspaceRoot);
+  const project = pickChatConfig(readJsonFileSafely(file, most));
+  const kept = withholdTrustGatedProjectSetup(project, file).project;
+  return Object.entries(project).flatMap(([key, value]) => {
+    if (key !== "setup") return Object.hasOwn(kept, key) ? [] : [{ path: key, value: value as unknown }];
+    return Object.entries(value as object).filter(([field]) => !Object.hasOwn(kept.setup ?? {}, field)).map(([field, set]) => ({ path: `setup.${field}`, value: set as unknown }));
+  });
+}
+
+/** The profile the project's own files choose, read as {@link resolveChatProfileEnvironment} reads them. */
+export function projectChatProfileChoice(workspaceRoot: string, most?: number): { readonly name: string; readonly file: string } | undefined {
+  for (const file of projectProfileFiles(workspaceRoot)) {
+    const name = pickChatConfig(readJsonFileSafely(file, most)).profile;
+    if (name !== undefined) return { name, file };
+  }
+  return undefined;
+}
+
+function projectProfileFiles(workspaceRoot: string): readonly string[] {
+  return [projectChatConfigPath(workspaceRoot), path.join(workspaceRoot, ".omega", "config.json")];
+}
+
 /** The project config with its trust-gated `setup` fields removed, and one diagnostic naming them (no values). */
 function withholdTrustGatedProjectSetup(project: ChatConfig, file: string): { readonly project: ChatConfig; readonly diagnostics: ChatConfigDiagnostic[] } {
   const diagnostics: ChatConfigDiagnostic[] = [];
@@ -1495,7 +1565,7 @@ function withholdTrustGatedProjectSetup(project: ChatConfig, file: string): { re
     code: "trust-withheld",
     source: "project",
     file,
-    path: "setup",
+    path: withheld.join() === SETUP_DATE ? SETUP_DATE : "setup",
     message: `Project chat config ${withheld.join(", ")} not used: this directory is not trusted, so its own setup stays out of the session (trust it with /trust, or omega chat --trust-directory trusted).`
   });
   return { project: Object.keys(kept).length > 0 ? { ...rest, setup: kept as ChatSetupConfig } : rest, diagnostics };
@@ -1831,7 +1901,7 @@ export function persistUserChatTrajectDbConfig(
   }
 }
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
-import { parseJsonText, readJsonFileSync, readTextFileSync } from "../json-file.js";
+import { parseJsonText } from "../json-file.js"; import { readPlainJsonSync, readPlainTextSync } from "../plain-file.js";
 
 /** The folder of the config that a chat reads, for a key saved in `storeDir`: the home of a saved profile holds keys only. */
 export function chatConfigHome(storeDir: string, env: NodeJS.ProcessEnv): string {
@@ -1897,3 +1967,21 @@ export function warningsForChatOutput(
   return diagnostics.filter(({ code }) => code !== "server-left-out");
 }
 import { MODEL_ID_MAX_CHARS, configNameDiagnostics, isPlainConfigName, plainConfigChoice, overlongConfigModel } from "./config-model-choice.js";
+
+/** The permission level that the project's own config asks for, where it asks less than a folder without a trust answer may. */
+export function projectChatConfigPermissionMode(workspaceRoot: string): string | undefined {
+  const mode = pickChatConfig(readJsonFileWithDiagnostics(projectChatConfigPath(workspaceRoot), "project").raw).permissionMode;
+  return mode === "default" || mode === "plan" ? undefined : mode;
+}
+import { hasGit } from "./repository-on-disk.js"; // last, so no line above moves
+
+/** A key of an MCP server that is a number, say: which file, which entry and what to write. Never the value. */
+function notText(server: string, name: string, value: unknown, user: ChatConfig, workspaceRoot: string, env: NodeJS.ProcessEnv): Error {
+  const isOwn = (user.mcpServers ?? []).some((one) => one.name === server && ownField(one.env ?? {}, name) === value);
+  const kind = value === null ? "null" : Array.isArray(value) ? "a list" : typeof value === "object" ? "an object" : typeof value === "boolean" ? "true or false" : `a ${typeof value}`;
+  const file = isOwn ? userChatConfigPath(env) : projectChatConfigPath(workspaceRoot);
+  const error = new TypeError(`${JSON.stringify(name)} of the MCP server ${JSON.stringify(server)} is ${kind} in ${file}. Write it as text, in quotes: ${JSON.stringify(name)}: "..."`);
+  markMcpCredentialAdmissionError(error);
+  return error;
+}
+import { replaceFileOnDiskSync } from "../replace-file.js";

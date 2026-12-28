@@ -12,9 +12,9 @@ test("an explicit priceTable is authoritative; with no table, built-in prices ap
   const log = t.mock.method(console, "log", () => {});
   const { requests } = await withReplay({ exchanges: [...orderReplies("1"), ...orderReplies("2")] }, main);
   assert.deepEqual(log.mock.calls.map((call) => call.arguments[0]), [
-    "listed:     answered; caps 1024, 1024; cost $0.000900",
+    "listed:     answered; caps 1180, 1180; cost $0.000900",
     "not listed: refused before call 1: usd, limit 0.05, projected 0",
-    "no table:   answered; caps 1024, 1024; cost $0.000020",
+    "no table:   answered; caps 7274, 7274; cost $0.000020",
     `built-in:   ${Object.keys(OMEGA_KNOWN_MODEL_PRICES).length} models (including openai:gpt-6-luna, vertex:gemini-3.5-flash)`,
     'regional:   {"inputPerMillionUsd":1.65,"outputPerMillionUsd":9.9,"cacheReadPerMillionUsd":0.165}'
   ]);

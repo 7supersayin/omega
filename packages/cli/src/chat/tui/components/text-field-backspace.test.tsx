@@ -1,6 +1,5 @@
 import { useState, type ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { SocietyBoardModel } from "@omega/studio-protocol";
 import { createTrackedInkRenderer } from "../ink-test-renderer.test-helper.js";
 import { defaultTuiTheme as theme } from "../theme.js";
 import { buildTranscriptEntries } from "../transcript-source.js";
@@ -13,7 +12,9 @@ import { ModelPicker } from "./ModelPicker.js";
 import { ProviderKeyOverlay } from "./ProviderKeyOverlay.js";
 import { ResourceManager } from "./ResourceManager.js";
 import { SessionPicker } from "./SessionPicker.js";
-import { SocietyWatchOverlay } from "./SocietyWatchOverlay.js";
+import { FIRST_VIEW } from "../team-draw.js";
+import { TeamBoardModel } from "../team-rows.js";
+import { TeamBoard } from "./TeamBoard.js";
 import { ToolsExplorerOverlay } from "./ToolsExplorerOverlay.js";
 import { TranscriptPager } from "./TranscriptPager.js";
 
@@ -49,7 +50,7 @@ describe("Backspace inside typed text", () => {
       () => <CommandPalette theme={theme} commands={[]} onSelect={none} onCancel={none} />,
     ],
     [
-      "the provider filter",
+      "the search in the list of models",
       "/",
       () => (
         <ModelPicker
@@ -58,6 +59,7 @@ describe("Backspace inside typed text", () => {
             { vendor: "openai", label: "ABCDE", defaultModel: "gpt-5.5", configured: true },
           ]}
           onSelect={none}
+          onSelectModel={none}
         />
       ),
     ],
@@ -109,9 +111,22 @@ describe("Backspace inside typed text", () => {
       ),
     ],
     [
-      "the board filter",
+      "the search of the team board",
       "/",
-      () => <SocietyWatchOverlay theme={theme} board={new SocietyBoardModel()} onClose={none} />,
+      () => (
+        <TeamBoard
+          theme={theme}
+          board={new TeamBoardModel("a job", Date.now())}
+          view={{ current: FIRST_VIEW }}
+          columns={100}
+          rows={24}
+          others={0}
+          elsewhere={() => 0}
+          part={() => undefined}
+          controls={() => false}
+          onEffect={none}
+        />
+      ),
     ],
   ])("corrects %s", async (_name, opening, field) => {
     const view = render(field());
@@ -128,7 +143,7 @@ describe("Backspace inside typed text", () => {
   });
 
   const hidden = (onSubmit: (value: string) => void): readonly (() => ReactElement)[] => [
-    () => <ApiKeyOverlay theme={theme} onSubmit={(_vendor, key) => onSubmit(key)} />,
+    () => <ApiKeyOverlay theme={theme} vendor="mistral" onSubmit={(_vendor, key) => onSubmit(key)} />,
     () => <ProviderKeyOverlay theme={theme} provider="acme" onSubmit={onSubmit} />,
     () => <McpSecretOverlay theme={theme} envVarName="TOKEN" onSubmit={onSubmit} />,
   ];

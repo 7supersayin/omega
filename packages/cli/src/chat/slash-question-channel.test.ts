@@ -199,8 +199,8 @@ describe("the wizard over the channel", () => {
 
 describe("slashQuestionHint", () => {
   it("names both resolving keys and the write guarantee", () => {
-    expect(slashQuestionHint()).toContain("⏎");
-    expect(slashQuestionHint()).toContain("esc");
+    expect(slashQuestionHint()).toContain("Enter");
+    expect(slashQuestionHint()).toContain("Esc");
     expect(slashQuestionHint()).toContain("nothing is written");
   });
 });

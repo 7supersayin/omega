@@ -35,11 +35,13 @@ import type { ChatCommandIo, ChatConfirmRequest } from "../chat/types.js";
 import { codeWorkerAnswerReader, retainCodeWorkerAnswerReader, type AnswerEnding } from "../code-worker-answer-reader.js";
 import type { CodeWorkerApprovalTerminal } from "../code-worker-forged-tool-approval.js";
 import { createPrefixedIdentifier } from "../identifiers.js";
+import { holdToolCallsToRules, toolRuleRequirement } from "../chat/tool-rules-in-force.js";
 import { holdPasteMarks } from "../terminal-paste-marks.js";
 import type { ElasticMemberRunner } from "./elastic-turn.js";
 import {
   createToolCapableElasticMemberRunner,
   createToolCapableSocietyMemberRunner,
+  type CreateToolCapableElasticMemberRunnerOptions,
   SOCIETY_MEMBER_COPY_TOOL_NAMES,
   type FixedSocietyMemberRunner,
 } from "./tool-member-runner.js";
@@ -51,7 +53,7 @@ export interface SocietyRunMemberCopies {
   readonly confirm: (request: ChatConfirmRequest) => Promise<boolean>;
   /** How many of the members' writes and commands were refused so far, by the user or by policy. */
   readonly refused: () => number;
-  /** How many of the members' file writes failed after they were allowed: the tool threw, or answered `ok: false`. */
+  /** How many of the members' file writes failed: the tool threw or answered `ok: false` after a yes, or the gate saw before that it cannot work. */
   readonly failedWrites: () => number;
   /** Gives the terminal back. Call it once the run has ended. */
   readonly close: () => void;
@@ -73,6 +75,8 @@ const FILE_WRITE_TOOL_NAMES: readonly string[] = ["file_write", "edit_file", "fi
 
 /** The longest timer Node takes. The run's own signal ends a card earlier; this only keeps the process up for the answer. */
 const CARD_OPEN_MS = 2_147_483_647;
+/** How long after a card that closed unanswered the next one comes: at the run's end every member is stopped, but not all in the same moment. */
+const AFTER_CLOSED_CARD_MS = 200;
 
 /** Asks each card at the terminal, one at a time. Only a typed deny is reported as the user's deny. */
 function terminalCards(terminal: CodeWorkerApprovalTerminal, env: NodeJS.ProcessEnv | undefined): {
@@ -88,7 +92,7 @@ function terminalCards(terminal: CodeWorkerApprovalTerminal, env: NodeJS.Process
     releaseMarks();
     releaseReader();
   };
-  const queue = createControlPromptSerializer();
+  const queue = createControlPromptSerializer(AFTER_CLOSED_CARD_MS);
   const ask = async (request: ChatConfirmRequest, workspace: string): Promise<boolean> => {
     // A card canceled while it waits its turn was never answered.
     const got: { line: string; ending: AnswerEnding } = { line: "", ending: "interrupt" };
@@ -144,9 +148,9 @@ interface SocietyRunToolRuntimeInput {
   readonly sessionId?: string;
 }
 
-/** A sandbox rooted at `root` with the chat's policy and the lane environment that folder has in the run `sessionId`. */
-function laneSandbox(sessionId: string, root: string): LocalSandbox {
-  return new LocalSandbox(chatSandboxPolicy(root, { laneEnvironment: createLaneEnvironment({ laneId: `${sessionId}/${root}` }).variables }));
+/** A sandbox rooted at `root` with the chat's policy and the lane environment that folder has in the run `sessionId`; build tools share the caches of `project`. */
+export function laneSandbox(sessionId: string, root: string, project: string): LocalSandbox {
+  return new LocalSandbox(chatSandboxPolicy(root, { cachesOf: project, laneEnvironment: createLaneEnvironment({ laneId: `${sessionId}/${root}` }).variables }));
 }
 
 /** The chat's approval gate as line-mode chat has it: it inspects a command in a session sandbox rooted at `root`. */
@@ -154,7 +158,7 @@ function chatGate(input: SocietyRunToolRuntimeInput, sessionId: string, root: st
   return makeChatApproveTool(
     io,
     input.isTty,
-    laneSandbox(sessionId, root),
+    laneSandbox(sessionId, root, input.workspaceRoot),
     false,
     () => [],
     undefined,
@@ -170,12 +174,14 @@ function societyRunToolRuntime(input: SocietyRunToolRuntimeInput, toolNames: rea
   const { provider, workspaceRoot, io } = input;
   const tools = chatTools(provider).filter((tool) => toolNames.includes(tool.name));
   const approveTool = gate ?? chatGate(input, sessionId, workspaceRoot, io);
+  holdToolCallsToRules(io.env ?? process.env, { hasGate: true });
   const runtimeFor = (model: ModelProvider) => new OmegaRuntime({
     providers: new ProviderRegistry().register(model),
     tools: tools.reduce((registry, tool) => registry.register(tool), new ToolRegistry()),
     // A run's own sandbox, as chat's; a copy member's tools swap in a sandbox rooted at its copy.
-    sandboxFactory: () => laneSandbox(sessionId, workspaceRoot),
+    sandboxFactory: () => laneSandbox(sessionId, workspaceRoot, input.workspaceRoot),
     approveTool,
+    approvalRequired: toolRuleRequirement(io.env ?? process.env, () => undefined, () => workspaceRoot),
   });
   const baseAgent: AgentSpec = { id: "omega-society-run", name: "Omega Society", instructions, model: provider.id, tools: tools.map((tool) => tool.name) };
   return { runtime: runtimeFor(provider), runtimeFor, tools, baseAgent };
@@ -197,7 +203,7 @@ export function createSocietyRunMemberCopies(input: SocietyRunToolRuntimeInput &
     ? terminalCards(input.terminal ?? { stdin: process.stdin, stdout: process.stderr }, input.io.env) : undefined;
   const ioFor = (root: string): ChatCommandIo => cards === undefined ? input.io : { ...input.io, confirm: (request) => cards.ask(request, root) };
   const declinedWrites = new Map<string, string[]>();
-  let refused = 0;
+  let refused = 0, failedWrites = 0;
   /** The chat's gate over one member's copy: it inspects and previews there, and carries that copy's declined writes. */
   const gateFor = (root: string, signal?: AbortSignal): ToolApprovalHandler => {
     const declinedWritePaths = declinedWrites.get(root) ?? [];
@@ -211,7 +217,9 @@ export function createSocietyRunMemberCopies(input: SocietyRunToolRuntimeInput &
     }) : approveTool;
     return async (request, context) => {
       const decision = await gate(request, context);
-      if (!decision.approved) refused += 1;
+      // A write that cannot work gets the tool's error and no card: it has failed, and nobody refused it.
+      if (decision.metadata?.["posture"] === "call-error") failedWrites += 1;
+      else if (!decision.approved) refused += 1;
       return decision;
     };
   };
@@ -219,7 +227,6 @@ export function createSocietyRunMemberCopies(input: SocietyRunToolRuntimeInput &
   const workspaceGate = gateFor(workspaceRoot);
   const { runtime, tools, baseAgent } = societyRunToolRuntime(input, SOCIETY_MEMBER_COPY_TOOL_NAMES, SOCIETY_RUN_MEMBER_INSTRUCTIONS, sessionId,
     (request, context) => (memberGate.getStore() ?? workspaceGate)(request, context));
-  let failedWrites = 0;
   const copyTools = tools.map((tool): ToolDefinition => !FILE_WRITE_TOOL_NAMES.includes(tool.name) ? tool : {
     ...tool,
     execute: async (args, context) => {
@@ -242,7 +249,7 @@ export function createSocietyRunMemberCopies(input: SocietyRunToolRuntimeInput &
     memberCopies: {
       workspaceRoot, ...(input.copiesDirectory !== undefined ? { copiesDirectory: input.copiesDirectory } : {}),
       tools: copyTools,
-      sandboxFor: (root) => laneSandbox(sessionId, root),
+      sandboxFor: (root) => laneSandbox(sessionId, root, input.workspaceRoot),
     },
   });
   const workerExecutor: FixedSocietyMemberRunner = (member) => memberGate.run(
@@ -258,10 +265,16 @@ export function createSocietyRunMemberCopies(input: SocietyRunToolRuntimeInput &
 }
 
 /** Builds the members of an elastic run: omega chat's elastic member runner, reading and searching the workspace. */
-export function createSocietyRunElasticMembers(input: SocietyRunToolRuntimeInput): ElasticMemberRunner {
+export function createSocietyRunElasticMembers(input: SocietyRunToolRuntimeInput & Pick<CreateToolCapableElasticMemberRunnerOptions, "watch" | "runId"> & {
+  /** Runs a check that may ask the person: what else moves on the screen waits until it is over. */
+  readonly whileAsking?: <T>(ask: () => Promise<T>) => Promise<T>;
+}): ElasticMemberRunner {
   const sessionId = createPrefixedIdentifier("society-run");
-  const { runtimeFor, tools, baseAgent } = societyRunToolRuntime(input, SOCIETY_RUN_ELASTIC_TOOL_NAMES, SOCIETY_RUN_ELASTIC_INSTRUCTIONS, sessionId);
-  const runnerFor = (model: ModelProvider) => createToolCapableElasticMemberRunner({ runtime: runtimeFor(model), baseAgent, tools, sessionId, workspaceId: input.workspaceRoot });
+  const { whileAsking } = input, gate = whileAsking === undefined ? undefined : chatGate(input, sessionId, input.workspaceRoot, input.io);
+  const { runtimeFor, tools, baseAgent } = societyRunToolRuntime(input, SOCIETY_RUN_ELASTIC_TOOL_NAMES, SOCIETY_RUN_ELASTIC_INSTRUCTIONS, sessionId,
+    whileAsking === undefined || gate === undefined ? undefined : (request, context) => whileAsking(async () => await gate(request, context)));
+  const runnerFor = (model: ModelProvider) => createToolCapableElasticMemberRunner({ runtime: runtimeFor(model), baseAgent, tools, sessionId, workspaceId: input.workspaceRoot,
+    ...(input.watch !== undefined ? { watch: input.watch } : {}), ...(input.runId !== undefined ? { runId: input.runId } : {}) });
   const fallback = runnerFor(input.provider);
   // A member given its own provider calls the model through it, and the turn's ledger counts every call there, the
   // one a stop abandons included; so the run reports no usage of its own (no onUsage), which would count it twice.

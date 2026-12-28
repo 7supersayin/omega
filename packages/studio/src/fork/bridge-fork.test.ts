@@ -27,7 +27,9 @@ const checkpointFrame = (checkpointId: string, next: string[]): WireFrame => ["c
 async function setup(options: { capable?: boolean; refusal?: "thread_busy" | "checkpoint_replay_unsupported";
   waiting?: boolean; staticBreakpoint?: "before" | "after"; threeCheckpoints?: boolean;
   holdReplay?: boolean; holdReplayAdmission?: boolean; stateEdit?: boolean; stateEditContinue?: boolean; forkProofTimeout?: boolean; endEditedStream?: boolean; metadata?: JsonObject;
-  schemaless?: boolean; taskStatus?: boolean; bridgeGraphNodes?: readonly string[] } = {}) {
+  schemaless?: boolean; taskStatus?: boolean; bridgeGraphNodes?: readonly string[];
+  /** What the graph holds at its first checkpoint (undefined: it cannot be read), in a project with these secret values. */
+  holds?: JsonObject | undefined; secrets?: string[] } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "studio-bridge-fork-"));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   const sent: Array<{ route: string; body: JsonObject }> = [];
@@ -56,6 +58,11 @@ async function setup(options: { capable?: boolean; refusal?: "thread_busy" | "ch
   const transport = new BridgeClient({ port: 1, token: "fixture-only" }, async (url, init) => {
     const route = new URL(url).pathname;
     const body = JSON.parse(String(init.body)) as JsonObject;
+    if (route.endsWith("/history")) {
+      return options.holds === undefined ? Response.json({ error: "checkpoint_history_failed" }, { status: 500 })
+        : Response.json({ entryId: "graph", threadId: decodeURIComponent(route.split("/").at(-2)!), checkpoints: [
+          { checkpoint_id: "native-first", parent_checkpoint_id: null, checkpoint_ns: "", next: ["last"], values: options.holds }] });
+    }
     sent.push({ route, body });
     if (options.taskStatus === true) {
       const attempt = sent.length;
@@ -113,7 +120,7 @@ async function setup(options: { capable?: boolean; refusal?: "thread_busy" | "ch
   ];
   const devStore = await StudioDevStore.open({ location: path.join(root, "studio.sqlite") });
   cleanups.push(() => devStore.close());
-  const server = await startStudioServer({ project: { name: "bridge-fork-fixture", root, source: "manifest", secretValues: [], entries }, devStore });
+  const server = await startStudioServer({ project: { name: "bridge-fork-fixture", root, source: "manifest", secretValues: options.secrets ?? [], entries }, devStore });
   cleanups.push(() => server.close());
   const client = new StudioClient({ baseUrl: server.url, token: server.token });
   const thread = await client.createThread({ entryId: "graph" });
@@ -256,6 +263,23 @@ describe("bridge checkpoint forks over /studio/v1", () => {
     expect(sent).toHaveLength(1);
   });
 
+  it("a state-edited fork gives each entry of a list its own hidden value, or is refused before anything is sent", async () => {
+    const secrets = ["mail-51c0-for-tests", "pay-9e2b-for-tests"], word = "[redacted]";
+    const creds = ["mail", "pay"].map((name, at) => ({ name, key: secrets[at]! })), shown = creds.map(({ name }) => ({ name, key: word }));
+    const { client, sent, parent, checkpoint } = await setup({ stateEditContinue: true, holds: { creds }, secrets });
+    const request = (update: JsonObject[]) => ({ checkpointId: checkpoint.id, patch: { state: [{ channel: "creds", update }] }, asNode: "first" });
+    for (const update of [[shown[1]!], [{ ...shown[0]!, name: "pay" }, shown[1]!], [{ name: "map", key: word }]]) {
+      const refusal = { status: 422, message: expect.stringMatching(/^Entry "(?:pay|map)": creds\.0\.key holds \[redacted\], and it is not clear which value it stands for\. Type the value to use\.$/u) };
+      await expect(client.previewFork(parent.id, request(update))).rejects.toMatchObject(refusal);
+      await expect(client.fork(parent.id, request(update))).rejects.toMatchObject(refusal);
+    }
+    expect(sent).toHaveLength(1);
+    await client.fork(parent.id, request([shown[1]!, shown[0]!]));
+    expect(sent[1]!.body).toMatchObject({ resume: { __omega_command__: { update: { creds: [creds[1], creds[0]] } } } });
+    const unread = await setup({ stateEditContinue: true, secrets });
+    await expect(unread.client.fork(unread.parent.id, { ...request(shown), checkpointId: unread.checkpoint.id })).rejects.toMatchObject({ status: 422 });
+  });
+
   it("R8544-STATE-EDIT-FORK: a state-edited fork updates at the native checkpoint id and continues in one runs request", async () => {
     const { client, sent, thread, parent, checkpoint } = await setup({ stateEditContinue: true });
     const request = { checkpointId: checkpoint.id, patch: { state: [{ channel: "messages", update: [{ id: "m1", content: "edited" }] }] }, asNode: "first" };
@@ -331,7 +355,7 @@ describe("bridge checkpoint forks over /studio/v1", () => {
     for (const { body } of forked.sent) expect(body).toMatchObject(metadata);
     const waiting = await setup({ metadata, schemaless: true, waiting: true, capable: false });
     expect(waiting.parent.status).toBe("waiting");
-    const resumed = await waiting.client.resume(waiting.parent.id, { checkpointId: waiting.parent.checkpoints.at(-1)!.id, input: { note: "start" } });
+    const resumed = await waiting.client.resume(waiting.parent.id, { checkpointId: waiting.parent.checkpoints.at(-1)!.id, command: { resume: "yes" } });
     expect(resumed).toMatchObject({ id: waiting.parent.id, status: "succeeded" });
     expect(waiting.sent).toHaveLength(2);
     for (const { body } of waiting.sent) expect(body).toMatchObject(metadata);
@@ -445,13 +469,13 @@ describe("bridge checkpoint forks over /studio/v1", () => {
       status: 422, code: "breakpoint_unknown_node", details: { reason: "breakpoint_unknown_node", nodeId: "agent" }
     });
     expect((await getRunBreakpoints(client, parent.id)).breakpoints).toEqual(cleared.breakpoints);
-    // Resume without a corrective PUT. Studio preserves the run input; check what the adapter actually received.
-    const input = { note: "start" };
-    const resumed = await client.resume(parent.id, { checkpointId: parent.checkpoints.at(-1)!.id, input });
+    // Resume without a corrective PUT. Check what the adapter actually received: the answer, and not the run's input.
+    const resumed = await client.resume(parent.id, { checkpointId: parent.checkpoints.at(-1)!.id, command: { resume: "yes" } });
     expect(resumed).toMatchObject({ id: parent.id, status: "succeeded" });
-    expect(sent.map(({ route, body }) => [route, body.resume])).toEqual([
-      ["/omega-bridge/v1/runs", null], ["/omega-bridge/v1/runs", input]
-    ]);
+    expect(sent.map(({ route }) => route)).toEqual(["/omega-bridge/v1/runs", "/omega-bridge/v1/runs"]);
+    expect(sent[0]!.body.resume).toBeNull();
+    expect(JSON.stringify(sent[1]!.body.resume)).toContain("yes");
+    expect(JSON.stringify(sent[1]!.body.resume)).not.toContain("start");
   });
 
   it("interrupted bridge: Continue rejects an explicit after-agent breakpoint before claim or attachment", async () => {
@@ -508,7 +532,7 @@ describe("bridge checkpoint forks over /studio/v1", () => {
     const { storedIds, reports, atDispatch, restore } = staleBreakpoints(h);
     try {
       const completed = operation === "Resume"
-        ? await h.client.resume(id, { checkpointId: h.parent.checkpoints.at(-1)!.id, input: { note: "start" } })
+        ? await h.client.resume(id, { checkpointId: h.parent.checkpoints.at(-1)!.id, command: { resume: "yes" } })
         : await h.client.continueRun(id);
       expect(completed).toMatchObject({ id, status: "succeeded" });
       expect(atDispatch).toEqual([{ droppedReports: 1, remainingIds: [] }]);
@@ -542,7 +566,7 @@ describe("bridge checkpoint forks over /studio/v1", () => {
     await recordBeforeCapability(h);
     expect((await h.devStore.runs.get(h.parent.id))!.workflow.metadata).not.toHaveProperty("bridgeCheckpointReplay");
     expect(h.devStore.index.get(h.parent.id)!.workflow.metadata).not.toHaveProperty("bridgeCheckpointReplay");
-    const resumed = await h.client.resume(h.parent.id, { checkpointId: h.parent.checkpoints.at(-1)!.id });
+    const resumed = await h.client.resume(h.parent.id, { checkpointId: h.parent.checkpoints.at(-1)!.id, command: { resume: "yes" } });
     expect([resumed.id, resumed.status]).toEqual([h.parent.id, "succeeded"]);
     expect(h.sent).toHaveLength(2);
     expect(h.sent[1]!.route).toBe("/omega-bridge/v1/runs");

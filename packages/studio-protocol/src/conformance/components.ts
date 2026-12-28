@@ -226,10 +226,11 @@ export const STUDIO_PROJECT_MANIFEST_SCHEMA: Schema = {
     name: text,
     env: envSchema,
     http: { type: "object", description: "Trusted custom route and middleware declarations validated by omega serve." },
-    auth: object({
+    auth: { anyOf: [object({
       path: { type: "string", pattern: STUDIO_PROJECT_AUTH_PATH_PATTERN.source },
-      storeScope: { type: "string", enum: ["principal"], description: "Opt in to per-user store namespaces taken from the verified storeNamespacePrefix attribute." }
-    }, ["storeScope"]),
+      storeScope: { type: "string", enum: ["principal"], description: "Opt in to per-user store namespaces taken from the verified storeNamespacePrefix attribute." },
+      actsForUsers: { type: "boolean", enum: [false], description: "false: a caller who signed in may start runs only under names the sign-in returned, unless an auth handler lets this one caller act for users. Left out, names the caller used before in this store count too." }
+    }, ["storeScope", "actsForUsers"]), object({ actsForUsers: { type: "boolean", enum: [false] } })] },
     threads: object({
       ttlMinutes: { type: "integer", minimum: 1 },
       sweepMinutes: { type: "integer", minimum: 1, description: "Sweep interval in minutes (default 5)." }

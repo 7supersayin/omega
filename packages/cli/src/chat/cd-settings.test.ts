@@ -224,6 +224,8 @@ describe("what no flag says", () => {
     expect(taken({ mode: "plan", spentUsd: 0.25 })).toEqual({ mode: "plan", spentUsd: 0.25 });
     expect(taken({ mode: "auto-edit" })).toEqual({ mode: "auto-edit" });
     expect(taken({ spentUsd: 0 })).toEqual({ spentUsd: 0 });
+    expect(taken({ spentUsd: 0, uncountedCalls: 2 })).toEqual({ spentUsd: 0, uncountedCalls: 2 });
+    expect(taken({ mode: "plan", spentUsd: 0.5, uncountedCalls: 0 })).toEqual({ mode: "plan", spentUsd: 0.5 });
     expect(taken({})).toEqual({});
     expect(withCarriedSettings({ A: "1" }, undefined)).toEqual({ A: "1" });
   });
@@ -252,7 +254,7 @@ describe("what no flag says", () => {
     }
     expect(spent).toBeCloseTo(0.3, 6);
     const stopped = cap(1);
-    expect(() => stopped.assertCanSpend()).toThrow(/Hard spend cap reached/u);
+    expect(() => stopped.assertCanSpend()).toThrow(/^Cost limit reached \(\$1\.00 of \$\d+\.\d\d used\)/u);
     expect(hardBudgetSpentUsd(stopped)).toBe(1);
   });
 

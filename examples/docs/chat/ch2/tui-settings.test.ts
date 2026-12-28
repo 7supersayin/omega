@@ -24,13 +24,13 @@ function table(page: string, header: string): [string, string][] {
 
 test("the names, and what /keymap set does with a free, a reserved and a held chord", async () => {
   assert.deepEqual(describe(await main()), [
-    "/theme      future-agi, midnight-obsidian, tokyo-night, catppuccin-mocha, nord-frost, solarized-light, paper-light, color, dark, auto, light, plain, forge, nebula, matrix, ice",
+    "/theme      future-agi, midnight-obsidian, tokyo-night, catppuccin-mocha, nord-frost, solarized-light, paper-light, color, dark, auto, terminal, light, plain, forge, nebula, matrix, ice",
     "/skin       default, mono, neon, paper",
     "/indicator  braille, line, arc, circle, bounce, dots, pulse",
     "/motion     full, reduced, off",
     "/keymap set palette ctrl+o  ok: palette → ctrl+o",
-    "/keymap set palette ctrl+t  refused: ctrl+t is reserved (transcript pager)",
-    '/keymap set editor ctrl+x   refused: conflict: ctrl+x is bound to both "sessions" and "editor"',
+    "/keymap set palette ctrl+t  refused: ctrl+t is reserved (transcript pager). Free: ctrl+n, ctrl+q",
+    '/keymap set editor ctrl+x   refused: ctrl+x is taken by sessions: switch session (resume picker). Free: ctrl+n, ctrl+q',
     'tui-keymap.json             {"palette":"ctrl+o"}'
   ]);
 });

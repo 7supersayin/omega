@@ -5470,6 +5470,9 @@ export type EventTimeGranularity = "day" | "week" | "month" | "year";
 // @public
 export type EventTimeResolution = "off" | "annotate" | "phrase-only";
 
+// @internal
+export function everyPlaybookMadeOf(stored: readonly MemoryRecord[], going: readonly MemoryRecord[]): readonly MemoryRecord[];
+
 // @public
 export function evictDecayedMemories(store: MemoryStore, options?: DecayEvictionOptions): Promise<DecayEvictionResult>;
 
@@ -6936,6 +6939,9 @@ export function hasCalendarWeakJointAnswerSubjectSupport(question: string, selec
 // @public
 export function hashCanonical(value: unknown): string;
 
+// @internal
+export function hasItsTasks(playbook: MemoryRecord, stored: readonly MemoryRecord[]): boolean;
+
 // @public
 export function hasJointAnswerSubjectSupport(question: string, selectedMemories: readonly string[]): boolean;
 
@@ -7560,11 +7566,17 @@ export function isMemoryVectorSource(value: unknown): value is MemoryVectorSourc
 // @public
 export function isMultimodalEmbedder(embedder: MemoryEmbedder | undefined): embedder is MultimodalEmbedder;
 
+// @internal
+export function isNamelessPlaybook(record: MemoryRecord): boolean;
+
 // @public
 export function isoToUtcDayNumber(iso: string): number | undefined;
 
 // @public
 export function isPlanCapableFactResolveExtractor(extractor: FactResolveExtractor): boolean;
+
+// @internal (undocumented)
+export function isPlaybook(record: MemoryRecord): boolean;
 
 // @public
 export function isPromotionBlastRadiusScope(value: unknown): value is PromotionBlastRadiusScope;
@@ -11407,6 +11419,11 @@ export interface MemoryDeletionReceipt {
     // (undocumented)
     readonly tombstonesErased?: number;
     readonly verified: boolean;
+}
+
+// @public (undocumented)
+export interface MemoryDeletionReceipt {
+    readonly summariesErased?: number;
 }
 
 // @public
@@ -18263,6 +18280,12 @@ export interface PlaybookLifecycleSweepResult {
     readonly protocol: typeof OMEGA_LIVING_OUTCOME_FEEDBACK_PROTOCOL;
 }
 
+// @internal
+export function playbooksMadeOf(stored: readonly MemoryRecord[], going: readonly MemoryRecord[]): readonly MemoryRecord[];
+
+// @internal
+export function playbooksOfUsers(stored: readonly MemoryRecord[], going: readonly MemoryRecord[]): readonly MemoryRecord[];
+
 // @public
 export interface PlaybookUtilityMetrics {
     readonly empiricalSuccessRate: number;
@@ -21901,6 +21924,11 @@ export interface VerifiableDeleteOptions {
     readonly requestedBy?: string;
     readonly verifyAttempts?: number;
     readonly verifyRetryDelayMs?: number;
+}
+
+// @public (undocumented)
+export interface VerifiableDeleteOptions {
+    readonly keepSummaryIds?: readonly string[];
 }
 
 // @public

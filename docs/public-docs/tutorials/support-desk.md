@@ -265,7 +265,7 @@ A refused call reaches the model as the tool result `{ approval: "rejected", rea
 
 <details><summary>Source</summary>
 
-Arguments are checked against the input schema before approval (`packages/core/src/runtime.ts:7259-7302`). Which annotations need approval: `toolApprovalReason` (`packages/core/src/runtime.ts:11766-11799`). With no handler the decision is a refusal (`packages/core/src/runtime.ts:11008-11024`), and every decision is recorded as a `tool.approval.resolved` trace event (`packages/core/src/runtime.ts:11054-11066`). A refused call's result: `rejectedToolResult` (`packages/core/src/runtime.ts:11885-11906`).
+Arguments are checked against the input schema before approval (`packages/core/src/runtime.ts:7368-7411`). Which annotations need approval: `toolApprovalReason` (`packages/core/src/runtime.ts:11912-11945`). With no handler the decision is a refusal (`packages/core/src/runtime.ts:11152-11168`), and every decision is recorded as a `tool.approval.resolved` trace event (`packages/core/src/runtime.ts:11200-11212`). A refused call's result: `rejectedToolResult` (`packages/core/src/runtime.ts:12029-12053`).
 
 </details>
 
@@ -368,7 +368,7 @@ The test checks what triage was shown: one tool, `omega_handoff`, whose `agent` 
 
 <details><summary>Source</summary>
 
-`omega_handoff` is offered only to an agent with `handoffs`, with the list as its enum (`packages/core/src/runtime.ts:4848-4857`, `packages/core/src/runtime.ts:11233-11274`), and a handoff request ends the run (`packages/core/src/runtime.ts:9167-9181`). The routing loop: the `maxHandoffs` default, the approval refusal, the carried history and input, and `handoffChain` (`packages/core/src/framework.ts:1940-2055`). `tools: []` as a closed list on `app.run` (`packages/core/src/framework.ts:5235-5256`), and a missing list as every tool (`packages/core/src/tools.ts:567-583`).
+`omega_handoff` is offered only to an agent with `handoffs`, with the list as its enum (`packages/core/src/runtime.ts:4889-4898`, `packages/core/src/runtime.ts:11379-11420`), and a handoff request ends the run (`packages/core/src/runtime.ts:9297-9311`). The routing loop: the `maxHandoffs` default, the approval refusal, the carried history and input, and `handoffChain` (`packages/core/src/framework.ts:1940-2055`). `tools: []` as a closed list on `app.run` (`packages/core/src/framework.ts:5235-5256`), and a missing list as every tool (`packages/core/src/tools.ts:567-583`).
 
 </details>
 
@@ -454,7 +454,7 @@ The nine messages are the customer's question, triage's handoff call and its res
 
 <details><summary>Source</summary>
 
-The history goes between the system prompt and the new message (`packages/core/src/runtime.ts:11202-11206`), and the run's `messages` go on its result (`packages/core/src/runtime.ts:9869`). A routed hop builds its history the same way, without the system message (`packages/core/src/framework.ts:2013-2017`, `packages/core/src/framework.ts:2030-2041`, `packages/core/src/framework.ts:5166-5200`).
+The history goes between the system prompt and the new message (`packages/core/src/runtime.ts:11348-11352`), and the run's `messages` go on its result (`packages/core/src/runtime.ts:10004`). A routed hop builds its history the same way, without the system message (`packages/core/src/framework.ts:2013-2017`, `packages/core/src/framework.ts:2030-2041`, `packages/core/src/framework.ts:5166-5200`).
 
 </details>
 
@@ -464,7 +464,7 @@ The gateway puts the desk behind a messaging platform. For each Slack delivery i
 
 <!-- include: examples/docs/tutorials/support-desk/05-slack.ts#L4-L51 -->
 ```ts
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { mkdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname } from "node:path";
@@ -524,11 +524,14 @@ The options also carry an `onEvent` callback, which the checkpoint uses to see w
 
 [Signed webhooks](../integrations/channels/signed-webhooks.md#platformwebhookentry) explains every field `register` takes. Mount the registry on an HTTP server. Slack signs the exact bytes it sends, so the registry gets the raw body:
 
-<!-- include: examples/docs/tutorials/support-desk/05-slack.ts#L53-L73 -->
+<!-- include: examples/docs/tutorials/support-desk/05-slack.ts#L53-L76 -->
 ```ts
 }
 
 const MAX_BODY_BYTES = 1_000_000;
+
+// A request that fails, say because its caller hangs up, gets 500 and the server goes on. Node logs no reason: catch and log what you need.
+EventEmitter.captureRejections = true;
 
 export function createSlackServer(registry: GatewayWebhookRegistry) {
   return createServer(async (req, res) => {

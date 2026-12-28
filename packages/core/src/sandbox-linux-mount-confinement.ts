@@ -19,7 +19,7 @@
  * the sandbox runs as it did, reporting that nothing here is enforced (the protected paths are still put back
  * after the command). Nothing here is claimed unless the probe made a real mount namespace.
  */
-import { spawnSync } from "node:child_process";
+import { spawnSync } from "./own-programs.js";
 import { accessSync, constants as fsConstants, lstatSync, readFileSync, readdirSync, realpathSync, statSync, watch, type Dirent } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import path from "node:path";
@@ -422,9 +422,10 @@ export function planLinuxMountConfinement(input: LinuxMountPlanInput): LinuxMoun
         const resolvedExtra = realpathOrUndefined(extra);
         if (resolvedExtra !== undefined && resolvedExtra !== resolvedTmpRoot && contains(resolvedTmpRoot, resolvedExtra)) {
           try {
-            if (statSync(resolvedExtra).isDirectory()) candidates.push(resolvedExtra);
+            const found = statSync(resolvedExtra);
+            if (found.isDirectory() || found.isFile()) candidates.push(resolvedExtra);
           } catch {
-            /* skip unreadable or absent keep dir */
+            /* skip an unreadable or absent one */
           }
         }
       }
@@ -464,7 +465,7 @@ export function planLinuxMountConfinement(input: LinuxMountPlanInput): LinuxMoun
             const resolved = realpathOrUndefined(candidate);
             return resolved === undefined || !contains(tmpIsolation.root, resolved);
           }),
-          ...tmpIsolation.keep.filter((kp) => kp !== root && !contains(root, kp))
+          ...tmpIsolation.keep.filter((kp) => kp !== root && !contains(root, kp) && statSync(kp, { throwIfNoEntry: false })?.isFile() !== true)
         ];
     if (tmpInWorkspace !== undefined) hostFolders = censusRoots.map((folder) => realpathOrUndefined(folder) ?? folder).filter((folder) => contains(root, folder));
     const census = socketCensus(censusRoots, root, skipped, hostFolders);
@@ -1424,10 +1425,10 @@ export const LINUX_MOUNT_SETUP_SCRIPT = [
   '    "$mnt" -n -t tmpfs -o nosuid,nodev,mode=1777 tmpfs "$stage" || fail "cannot stage private tmpfs for $troot"',
   '    i=0; while [ "$i" -lt "$nkeep" ]; do kp=$1; kr=$2; kw=$3; shift 3; i=$((i+1))',
   '      nolink "$kp" || fail "kept temp path is, or is under, a symlink now: $kp"',
-  '      [ -d "$kp" ] || fail "kept temp path is gone: $kp"',
+  '      [ -d "$kp" ] || [ -f "$kp" ] || fail "kept temp path is gone: $kp"',
   '      [ -z "$kw" ] || [ "$(ident "$kp")" = "$kw" ] || fail "kept temp path is not the one that was planned: $kp"',
   '      if [ "$mi" = "/proc/self/mountinfo" ] || [ -w "$stage" ]; then',
-  '        mkdir -p -- "$stage/$kr" || fail "cannot prepare kept temp mount point: $kp"',
+  '        if [ -d "$kp" ]; then mkdir -p -- "$stage/$kr"; else case "$kr" in */*) mkdir -p -- "$stage/${kr%/*}";; esac && : > "$stage/$kr"; fi || fail "cannot prepare kept temp mount point: $kp"',
   '        "$mnt" -n --bind -- "$kp" "$stage/$kr" || fail "cannot bind kept temp path: $kp"',
   '        [ -z "$kw" ] || [ "$(ident "$stage/$kr")" = "$kw" ] || fail "kept temp path changed under the bind: $kp"',
   '      else',
@@ -1511,7 +1512,7 @@ export const LINUX_MOUNT_SETUP_SCRIPT = [
   '  is_ro "$e" || fail "$p is not hidden read-only"',
   "done",
   // Sockets are walked without shifting: the probe below gets the same list.
-  'n3=$((nsock * 3)); nul=; if [ "$nsock" -gt 0 ]; then nul=$("$st" -L -c "%F %t:%T" -- /dev/null) || fail "cannot stat /dev/null"; fi',
+  'n3=$((nsock * 3)); nul=; if [ "$nsock" -gt 0 ]; then nul=$("$st" -L -c "%F %t:%T" -- /dev/null) || fail "cannot stat /dev/null"; fi; if [ "$((nsock - nsp))" -gt 3 ] && [ -z "$reach" ] && [ -n "$troot" ] && [ "$mi" = "/proc/self/mountinfo" ] && [ ! -e "$troot/.omega-mounts" ]; then tab=; k=0; j=0; for a in "$@"; do [ "$k" -lt "$n3" ] || break; k=$((k+1)); case $((k % 3)) in 1) p=$a; continue;; 2) e=$a; continue;; esac; j=$((j+1)); [ "$j" -gt "$nsp" ] && [ -S "$p" ] && nolink "$p" && tab="$tab/dev/null $e none bind 0 0\n"; done; if [ -n "$tab" ]; then printf %s "$tab" 2>/dev/null > "$troot/.omega-mounts" && "$mnt" -n -a -T "$troot/.omega-mounts" >/dev/null 2>&1; rm -f -- "$troot/.omega-mounts"; fi; fi', // Many sockets: one `mount` for all of them, in place of two programs for each. Its list has to be a file, so it stands for a moment in the private temp folder, which nobody else sees. The walk below looks at every socket again, and hides by itself what is still one.
   'k=0; j=0; for a in "$@"; do [ "$k" -lt "$n3" ] || break; k=$((k+1))',
   '  case $((k % 3)) in 1) p=$a; continue;; 2) continue;; esac; want=$a; j=$((j+1)); near hide',
   '  nolink "$p" || fail "host socket path is, or is under, a symlink now: $p"',
@@ -2031,4 +2032,21 @@ function hideLinkedStores(homes: readonly string[], input: LinkedStoresInput, hi
   if (found.closed?.own === true) hide(found.folder, found.closed.folder, what);
   for (const place of found.places) hide(place, place, what);
   return found.report;
+}
+
+/** The `setpriv` that has `--pdeathsig` (util-linux 2.33 and later), once it was looked for. */
+let endsWithUs: string | false | undefined;
+/**
+ * A command that starts with `unshare`, so that the kernel ends it when this program ends, also by SIGKILL: the program that waits
+ * for a stopped command and kills what is left of it is gone then. `setpriv` asks the kernel for that and becomes `unshare`, whose
+ * end takes everything in its PID namespace with it. Any other command, or a host whose `setpriv` cannot do it: as it is.
+ */
+export function linuxCommandThatEndsWithUs<T extends { readonly command: string; readonly args: readonly string[] }>(confined: T): T {
+  if (process.platform !== "linux" || path.basename(confined.command) !== "unshare") return confined;
+  if (endsWithUs === undefined) {
+    const setpriv = firstExecutable(CANDIDATES.setpriv);
+    const tried = setpriv === undefined ? undefined : spawnSync(setpriv, ["--pdeathsig", "KILL", "--", "true"], { stdio: "ignore", timeout: 5_000, env: { PATH: "/usr/bin:/bin" } });
+    endsWithUs = tried?.status === 0 && setpriv !== undefined ? setpriv : false;
+  }
+  return endsWithUs === false ? confined : { ...confined, command: endsWithUs, args: ["--pdeathsig", "KILL", "--", confined.command, ...confined.args] };
 }

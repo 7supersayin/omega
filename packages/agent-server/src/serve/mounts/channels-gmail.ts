@@ -14,7 +14,7 @@ import { createChannelStopHold } from "./channel-stop-hold.js";
 import { createChannelRedrive } from "./channel-redrive.js";
 import { isReservedCredentialEnvName } from "./channel-credential-env.js";
 import { markChannelRunBody } from "./channel-run-body.js";
-import { channelRunFailure, channelRunNotice, NO_ANSWER_EMPTY } from "./channel-send.js";
+import { channelRunFailure, channelRunNotice, NO_ANSWER_EMPTY, runReply } from "./channel-send.js";
 import { channelCancelledText, channelRunControl } from "./channel-run-control.js";
 
 /** Trusted host configuration. OAuth credentials are startup environment references, never worker inputs. */
@@ -243,7 +243,7 @@ function gmailMount(config: GmailChannelConfig, credentials: { clientId: string;
     if (notice === undefined && joined.status !== "succeeded") throw fault();
     // The notice reads as an email: a greeting and a sign-off around it, as a reply mail has. It is recorded wrapped, so a restart re-sends the same mail.
     const ended = notice === undefined ? undefined : gmailRunNotice(notice, config.displayName);
-    const reply = inbox.recordOutput(item, ended ?? joined.output, ended === undefined ? undefined : { ending: true });
+    const reply = inbox.recordOutput(item, ended ?? runReply(joined), ended === undefined ? undefined : { ending: true });
     await sendReply(message, item, reply);
     return false;
   };

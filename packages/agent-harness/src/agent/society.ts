@@ -10,7 +10,7 @@
 
 import { mkdir, rmdir } from "node:fs/promises";
 import { resolve } from "node:path";
-import { completionContractReceiptToJson, createCapabilityScorerProvider, createSocietyExecutorAskTools, createSocietyPhaseTiming, getAbortedSocietyRunResult, keepInternalCallsOnGenerate, LocalSandbox, priceTokensUsd, resolveFanOutConcurrency, runSociety, SOCIETY_INTEGRATOR_MODE_DEFAULT, societyExecutorAskNote, societyRequiredOutputsVerifier, type ModelProvider, type ModelRequest, type ModelResponse, type OmegaSpendBudgetLedger, type SocietyCandidate, type SocietyCompletionCheckDecision, type SocietyCompletionCheckInput, type SocietyIntegrationInput, type SocietyIntegrationPart, type SocietyIntegrationVerifier, type SocietyIntegratorMode, type SocietyMemberApproval, type SocietyRunResult, type SocietyRunTelemetry, type SocietyTelemetryFigure, type SocietyTelemetrySpend, type SocietyWorkDirectoryReport, type ToolDefinition } from "@omega/core";
+import { completionContractReceiptToJson, createCapabilityScorerProvider, createSocietyExecutorAskTools, createSocietyPhaseTiming, dedupeSubtasksByObjective, getAbortedSocietyRunResult, keepInternalCallsOnGenerate, LocalSandbox, priceTokensUsd, resolveFanOutConcurrency, runSociety, SOCIETY_INTEGRATOR_MODE_DEFAULT, societyExecutorAskNote, societyRequiredOutputsVerifier, type ModelProvider, type ModelRequest, type ModelResponse, type OmegaSpendBudgetLedger, type SocietyCandidate, type SocietyCompletionCheckDecision, type SocietyCompletionCheckInput, type SocietyIntegrationInput, type SocietyIntegrationPart, type SocietyIntegrationVerifier, type SocietyIntegratorMode, type SocietyMemberApproval, type SocietyRunResult, type SocietyRunTelemetry, type SocietyTelemetryFigure, type SocietyTelemetrySpend, type SocietyWorkDirectoryReport, type ToolDefinition } from "@omega/core";
 import type { AgentRunner, AgentSeedFile, AgentSocietyTelemetry, AgentSocietyTelemetrySpend, AgentSocietyWork, AgentTaskCheckReceipt, AgentTaskCompletionCheck, AgentTaskCompletionVerdict, AgentTaskInput, AgentTaskResult, AgentUsage } from "./contract.js";
 import type { SocietyConfig } from "./profiles.js";
 import { JsonlFileTraceSink } from "./trace.js";
@@ -330,7 +330,7 @@ export async function runSocietyTask(task: AgentTaskInput, options: RunSocietyTa
   const output = workDirectory !== undefined ? withSettledLine(result?.finalAnswer ?? mergedArtifact, report, settled) : mergedArtifact;
   // Stopped at the team's spend budget or call limit (core's terminatedBy is the admission's reason), or a call refused at
   // either during the run: budget_exhausted, never completed, with the work done kept in the output and the rows.
-  const stoppedError = block?.stoppedError(result?.terminatedBy);
+  const stoppedError = block?.stoppedError(result?.terminatedBy), failureLimit = block?.stoppedLimit(result?.terminatedBy);
   const conflictError = report !== undefined && !settledButForTaskCheck(teamCheck, result) ? openConflictError(report, options.taskFolderMadeByRun === true) : undefined, notDone = workDirectory !== undefined && task.signal?.aborted !== true ? notDoneError(result) : undefined, checkError = teamCheckError(teamCheck, result);
   const memberExecutionCompositionAttestations = memberResults.flatMap((member) =>
     member.executionCompositionAttestation === undefined ? [] : [member.executionCompositionAttestation]
@@ -359,7 +359,7 @@ export async function runSocietyTask(task: AgentTaskInput, options: RunSocietyTa
     status: abortReason !== undefined ? "canceled" : stoppedError !== undefined ? "budget_exhausted"
       : (workDirectory !== undefined ? result?.status === "completed" || completedButForSubstitution(result) : mergedArtifact.length > 0 && result?.completionCheck?.passed !== false) ? "completed" : task.signal?.aborted === true ? "canceled" : "failed",
     output: conflictError === undefined || abortReason !== undefined || stoppedError !== undefined ? output : output.length > 0 ? `${output}\n\n${conflictError}` : conflictError,
-    ...(abortReason !== undefined ? { error: `society aborted: ${abortReason}` } : stoppedError !== undefined ? { error: stoppedError } : conflictError !== undefined ? { error: withCheckError(conflictError, checkError) } : notDone !== undefined ? { error: withCheckError(notDone, checkError) } : checkError !== undefined ? { error: capitalized(checkError), failureCode: TASK_CHECK_FAILED_CODE } : {}),
+    ...(abortReason !== undefined ? { error: `society aborted: ${abortReason}` } : stoppedError !== undefined ? { error: stoppedError, ...(failureLimit !== undefined ? { failureLimit } : {}) } : conflictError !== undefined ? { error: withCheckError(conflictError, checkError) } : notDone !== undefined ? { error: withCheckError(notDone, checkError) } : checkError !== undefined ? { error: capitalized(checkError), failureCode: TASK_CHECK_FAILED_CODE } : {}),
     turns: memberResults.reduce((s, r) => s + r.turns, 0),
     toolCalls: memberResults.reduce((s, r) => s + r.toolCalls, 0),
     toolsUsed: [...new Set(memberResults.flatMap((r) => r.toolsUsed))],
@@ -670,12 +670,21 @@ function teamWorkBlock(ledger: OmegaSpendBudgetLedger | undefined, callLimit: { 
     if (by !== undefined) stop = { reason: reasonOf(by), by };
     return stop?.reason;
   };
+  const stoppedBy = (terminatedBy: string | undefined): "calls" | "tokens" | "usd" | undefined =>
+    stop !== undefined && terminatedBy === stop.reason ? stop.by : callLimit?.refused?.() === true ? "calls" : refused;
   return {
     check,
+    /** The limit that {@link stoppedError} is about. */
+    stoppedLimit: (terminatedBy: string | undefined): OmegaRunFailureLimit | undefined => {
+      const by = stoppedBy(terminatedBy);
+      if (by === undefined) return undefined;
+      return by === "calls" ? { dimension: "model_calls", limit: callLimit!.limit }
+        : { dimension: by, limit: by === "tokens" ? policy!.maxRunTokens! : policy!.maxRunUsd! };
+    },
     dispose: (): void => unsubscribe?.(),
     /** The run's error, in one sentence, when core stopped it with this admission's reason or a limit refused a call during it; else undefined. */
     stoppedError: (terminatedBy: string | undefined): string | undefined => {
-      const by = stop !== undefined && terminatedBy === stop.reason ? stop.by : callLimit?.refused?.() === true ? "calls" : refused;
+      const by = stoppedBy(terminatedBy);
       if (by === undefined) return undefined;
       const spent = ledger?.snapshot(), reason = reasonOf(by);
       if (by === "calls") return `society stopped at its model-call limit: ${callLimit!.calls()} of ${callLimit!.limit} calls made (${reason})`;
@@ -1190,7 +1199,7 @@ function givenPartsPlan(parts: SocietyConfig["parts"], candidates: readonly Soci
   if (!Array.isArray(parts) || parts.length === 0) throw new RangeError("parts must list at least one part.");
   if (parts.length > maxRuns) throw new RangeError(`parts lists ${parts.length} parts, more than maxSubtaskRuns (${maxRuns}).`);
   const members = candidates.map((candidate) => candidate.id);
-  const goals = new Map<string, number>();
+  const goals: { readonly id: string; readonly objective: string; readonly owner?: string }[] = [];
   const given = parts.map((part, index) => {
     // A part that is not an object (null, from a JavaScript caller) has no goal.
     if (typeof part !== "object" || part === null) throw new RangeError(`Part ${index + 1} of parts has no goal.`);
@@ -1198,11 +1207,11 @@ function givenPartsPlan(parts: SocietyConfig["parts"], candidates: readonly Soci
     const owner: unknown = Object.getOwnPropertyDescriptor(part, "owner")?.value;
     const goal = typeof rawGoal === "string" ? rawGoal.trim() : "";
     if (goal.length === 0) throw new RangeError(`Part ${index + 1} of parts has no goal.`);
-    // Goals compared as core compares objectives (normalizeObjectiveText): core runs only one of two equal goals.
-    const key = goal.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-    const first = goals.get(key);
-    if (first !== undefined) throw new RangeError(`Parts ${first} and ${index + 1} of parts have the same goal.`);
-    goals.set(key, index + 1);
+    // Goals compared by core itself: it runs only one of two equal goals for one member.
+    const asked = { id: `part-${index + 1}`, objective: goal, ...(typeof owner === "string" ? { owner } : {}) };
+    const first = goals.findIndex((earlier) => dedupeSubtasksByObjective([earlier, asked]).length === 1);
+    if (first >= 0) throw new RangeError(`Parts ${first + 1} and ${index + 1} of parts have the same goal.`);
+    goals.push(asked);
     if (owner !== undefined && (typeof owner !== "string" || !members.includes(owner))) {
       throw new RangeError(`Part ${index + 1} of parts names the owner ${String(owner)}, who is not a member of the team (${members.join(", ")}).`);
     }
@@ -1213,7 +1222,7 @@ function givenPartsPlan(parts: SocietyConfig["parts"], candidates: readonly Soci
     rationale: "the caller's parts",
     subtasks: given.map((part, index) => ({
       id: `part-${index + 1}`, objective: part.goal, role: "implement", dependsOn: [],
-      // A criterion of each part's own: core drops a part whose objective and criterion both nearly match an earlier part's.
+      // Names the part only: core compares parts by their goal and owner, not by their id.
       successCriterion: `part-${index + 1} is done`,
       ...(part.owner !== undefined ? { owner: part.owner } : {})
     }))
@@ -1326,3 +1335,4 @@ function societyMaxSubtaskRuns(config: SocietyConfig): number {
   }
   return value;
 }
+import type { OmegaRunFailureLimit } from "@omega/core"; // last, so the lines above keep their numbers

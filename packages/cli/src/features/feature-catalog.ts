@@ -211,7 +211,7 @@ export const OMEGA_FEATURES: readonly FeatureDefinition[] = [
     values: ["on", "off"],
     defaultValue: false,
     storage: "tui-prefs",
-    configPath: "verbose",
+    configPath: "stepsOpen",
   },
   {
     key: "motion",
@@ -243,7 +243,7 @@ export const OMEGA_FEATURES: readonly FeatureDefinition[] = [
     description: "Show rotating workflow tips in the bottom footer of omega chat",
     valueType: "boolean",
     values: ["on", "off"],
-    defaultValue: true,
+    defaultValue: false,
     storage: "tui-prefs",
     configPath: "tips",
   },
@@ -320,7 +320,7 @@ function writeJsonAtomically(file: string, raw: Record<string, unknown>): void {
 `,
     { mode: 0o600 },
   );
-  replaceFileSync(tmp, file);
+  replaceFileOnDiskSync(tmp, file);
   if (process.platform !== "win32") {
     try {
       chmodSync(file, 0o600);
@@ -779,5 +779,5 @@ export function formatFeatureValue(value: boolean | string): string {
   return value;
 }
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
-import { replaceFileSync } from "../replace-file.js";
+import { replaceFileOnDiskSync } from "../replace-file.js";
 import { readJsonFileSync } from "../json-file.js";

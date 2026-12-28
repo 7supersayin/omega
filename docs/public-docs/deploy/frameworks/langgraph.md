@@ -174,7 +174,8 @@ LangGraph imports. An entry ID combines the project-relative dotted module and
 export, such as `quickstart.agent`. Aliases of one graph in a module use the
 lexicographically first public export name. Invalid entry IDs are refused, not
 truncated. Importing a module executes its top-level code; discovery is not an
-import sandbox.
+import sandbox. A module that does not load is listed under its own name with the
+reason, the file and the line; the graphs of the other modules stay.
 
 To select exports explicitly, the bridge also accepts a `langgraph.json` containing
 `{"graphs":{"chosen":"./quickstart.py:agent"}}`. Selectors name project-local Python
@@ -294,13 +295,17 @@ example `{"graphs":{"chosen":"./quickstart.py:agent"},"env":{"APP_MODE":"develop
 Studio stages these values through its existing environment and masking path
 before the first child imports project code, and retains the declared names across
 the automatic environment-discovery restart. Shell values take precedence; both
-declared and effective values join the masking set. Conflicting project and inline
+declared and effective values join the masking set, except `true`, `false` and the settings
+of a model provider or of LangSmith that Omega knows, such as `LANGSMITH_PROJECT`; of an
+address among them only a user or password, its query and a key in its path do. Conflicting project and inline
 declarations follow the existing `env_conflict` policy. Only declared names and
 normal OS passthrough variables are sent initially, not unrelated host variables.
 Maps allow at most 100 valid variable names, string values without NUL, and no
 `OMEGA_*`, `FI_*` or `PYTHON*` names (case-insensitive). The automatic Python bridge
 also refuses `NODE_*`, `LD_*`, `DYLD_*`, `OPENSSL_*`, `PATH` and `GCONV_PATH` before
 staging or spawning, because they can change code loading before Python validation.
+An address such as `OPENAI_BASE_URL` is taken
+([what goes along with a key](../gateway-routing.md#what-goes-along-with-a-providers-key)).
 
 Studio masks declared and effective inline values of at least four characters in
 served HTTP/SSE string content and child logs; shorter inline values are not masked.
@@ -507,9 +512,9 @@ continuation are subject to the version and saver-schema checks below.
 The runtime-created child pause proof is not version-gated. It admits a dynamic
 pause only when persisted records pass the checks under Dynamic interrupts and resume.
 
-The admitted ranges for the gated features are `langgraph` 1.2.22 up to but not including 1.2.24, `langgraph-checkpoint` 4.3.1 up to but not including 4.3.3, and `langgraph-checkpoint-sqlite` 3.1.3 up to but not including 3.1.4. The tests ran on langgraph 1.2.22 and 1.2.23, checkpoint 4.3.1 and 4.3.2, and sqlite 3.1.3. The bridge also probes the installed saver: if its tables, columns or keys differ from the ones the bridge copies, the features stay off.
+The tested releases are `langgraph` 1.2.22 to 1.2.25 and 1.3.0 to 1.3.6, `langgraph-checkpoint` 4.3.1, 4.3.2 and 4.4.0 to 4.4.2, and `langgraph-checkpoint-sqlite` 3.1.3 and 3.2.0. The bridge also probes the installed saver: if its tables, columns or keys differ from the ones the bridge copies, the features stay off.
 
-A newer, untested version keeps them off, and the entry does not advertise them, unless a passing test run widens the range (`omega_bridge/adapters/_langgraph_versions.py`).
+A newer release of the same major version is tried when `omega serve` or `omega dev` starts: a small graph of Omega's own pauses, is answered, read, replayed, edited and copied in a private folder. When every answer is the expected one, the features stay on; the same line at start says so. With any other untested version, with one that fails the trial, and with the Postgres backend, they stay off and the entry does not advertise them. Graphs still run, but a run that a crash or a restart cut off cannot be continued with it. A run that was cut off while it ran with tested releases is kept: Continue answers 409 with `details.refusal` `bridge_checkpoint_unreadable`, nothing runs, and the run continues once tested releases are installed again. A run that was cut off while it ran with an untested version has to be started again. A run that waits for an answer can be answered, also after the packages change to tested ones. The line at start then names the untested package, what does not work and the `pip install` command that turns the features on.
 
 ## Start a run
 
@@ -593,6 +598,8 @@ compiled subgraph, or inside a runtime-created child with a verified persisted
 continuation. A single pending interrupt produces an
 `interrupt` event whose data is `{"value":{"question":"Approve?"}}` when that is
 the node's prompt. The prompt must be JSON-compatible.
+Studio shows it on the card where you answer: a string as it is, an object's `question` or `ask` in words with its
+other fields beneath, any other value as JSON.
 
 Resume with another run request for the same entry and thread, a fresh run ID,
 an object-valued `input` such as `{}`, and `resume: "approved"`. The bridge passes
@@ -614,7 +621,7 @@ How Studio checks answers on the other paths: [Answer an interrupt](../connect-f
 
 <details><summary>Source</summary>
 
-`sdks/python/omega_bridge/adapters/langgraph.py:151`, `sdks/python/omega_bridge/adapters/langgraph.py:2568-2580`.
+`sdks/python/omega_bridge/adapters/langgraph.py:173`, `sdks/python/omega_bridge/adapters/langgraph.py:2691-2703`.
 
 </details>
 
@@ -983,6 +990,8 @@ state write, a `goto`-only command can use the waiting checkpoint itself.
 
 With an auth module, a command that carries `goto` or `update` needs state-write permission (`updateThreadState`) as well as resume permission (`resumeRun`), on every route that accepts a command: a thread run, a thread run stream, and a run's own resume. The LangGraph-compatible run routes (`/threads/{id}/runs`, `/threads/{id}/runs/wait` and `/threads/{id}/runs/stream`) resume the thread's waiting run with the command, and decide it before the resume the same way: `goto` or `update` needs `updateThreadState` as well as `resumeRun`, and a refusal is a 403 that changes nothing.
 
+An answer that a program or a person may send twice needs the interrupt id: `command={"resume": {"<interrupt id>": "yes"}}`, with the id from the thread's state (`interrupts`), the run's `__interrupt__` or `input.requested`. A second answer with an id that has been answered, or that does not wait, is refused (409, "This question has been answered already; another one waits"), nothing runs, and the question that waits stays open. Of the same answer sent twice at once, exactly one counts. A plain answer (`command={"resume": "yes"}`) names no question. It answers the one that waits when it arrives, so a second one that arrives after the run asked its next question answers that one. Studio's `POST /studio/v1/runs/{run_id}/resume` always names its question, by `checkpointId`.
+
 Those routes carry a `Send` goto (`{node, input}`, or langgraph's `{node, arg}`) and an update of up to 100 `[key, value]` pairs, decided as a goto or an update is. Their `update_state` takes a subgraph `checkpoint_ns`; a run start's checkpoint in one is refused with 422. A command that is not an object, or that names a key other than `resume`, `update` and `goto`, is decided as a command with an `update`. A command with `resume` alone needs `resumeRun` only.
 
 `resume` answers the interrupt. With one pending, it is the answer itself, or,
@@ -1008,12 +1017,30 @@ breakpoint takes Continue, and other workflows keep their own decisions.
 Continue does not answer an `interrupt()`. A run waiting at one gets 409
 `invalid_run` with `details.refusal` `interrupt_pending`, which names the pending
 interrupt ids and the answer route (`/studio/v1/runs/{runId}/resume`). Nothing runs, the run keeps its state, and Continue does not send the
-run's input as a resume value. A run waiting at a compiled
+run's input as a resume value. A resume that carries no answer is refused in the same way. A run waiting at a compiled
 breakpoint, with no `interrupt()` pending, resumes. Continue may also carry one
 explicit answer, `{ "checkpointId": "<head>", "answer": { "interruptId": "<id>",
 "value": ... } }`. It must name the pending interrupt id and the head checkpoint it
 saw: a moved head gets 409, and an id that is not pending gets 409
 `interrupt_not_pending`, both before anything runs.
+
+A run can also be cut off after its question was answered, for example when the
+server restarts while the step still works on the answer. Continue then carries
+it on, and reads in the thread what became of the answer. A question that still
+waits there gets the same answer once more, and the step that asked starts again
+from its beginning, as in LangGraph: what it already did outside the graph can
+happen a second time. When the step had ended, the graph goes on behind it and
+the answer is not sent again. A question that the run was cut off with before it
+could show it, while a step beside it still worked, is asked again and waits for
+its answer. When the server stopped in the moment it took an answer, the thread
+can already be further than the run shows. An answer and Continue are then
+refused with HTTP 409 and nothing is sent; start a run with `input: null` on the
+thread to go on from its state. Nothing continues by itself when the server starts.
+
+Continue goes on from the last step that the run recorded. When the thread's own
+state was edited after the run stopped, that would lose the edit: Continue is
+refused with HTTP 409 and `details.refusal` `state_edited_after_stop`, and nothing
+runs. Start a run with `input: null` to go on from the edited state.
 
 Other refusals come from the bridge, after Studio has dispatched the command. An
 `update` key that is not a declared state channel fails the run with
@@ -1039,13 +1066,24 @@ and the optional `as_node`, `checkpoint_id` and `checkpoint_ns` selectors.
 
 The response is a `final` with the edited state, without running nodes. With
 `checkpointIdentity: true`, a persisted `checkpoint` event containing
-`checkpointId` and `next` precedes that final. This option requires a non-null
+`checkpointId` and `next`, and `messages` with the number of messages in its
+state and the newest one's ID, precedes that final. This option requires a non-null
 thread ID and an entry that advertises `stateEdit: "native-update-only-v1"`.
 
-The next plain run (`resume: null`, `input: {}`) continues the edited checkpoint
-once, without reinjecting that request's input. Later plain runs apply their input
-normally. This one-continuation behavior survives a child restart and native
-thread copy, including an edit whose continuation has no remaining nodes.
+The next plain run with an empty input (`resume: null`, `input: {}`) continues the
+edited checkpoint once. This one-continuation behavior survives a child restart
+and native thread copy. A run with an input applies that input, as LangGraph does,
+whatever the edit left to run. On a thread that has a state, `input: null` goes on
+from it, with or without an edit, as LangGraph's `None`; on one without a state it
+fails with `nothing_to_continue`.
+
+LangGraph's own client does the same with `input=None`: `client.runs.wait`, `create`
+and `stream` go on from a breakpoint in a new run, and the run that stopped there ends.
+`client.runs.list` shows that run as `interrupted`; LangGraph's own server shows `success`.
+At an `interrupt()` they give the same question again as `__interrupt__`: nothing runs,
+and the waiting run still takes the answer. Omega's own resume route
+(`/studio/v1/runs/{runId}/resume`) refuses a resume without an answer with 409 instead.
+On a thread that never ran, the client raises LangGraph's `EmptyInputError`.
 
 At a dynamic pause, supply `as_node` or `checkpoint_id` to select this edit
 operation; without either selector an update-only envelope is the Command update
@@ -1125,7 +1163,7 @@ This corrects the [1.0.0 notes](../../releases/1.0.0.md#corrections-to-100-notes
 
 <details><summary>Source</summary>
 
-`packages/studio/src/fork/routes.ts:192`; unknown and out-of-scope threads: `packages/studio/src/fork/thread-state-read.ts:23-26`, `packages/studio/src/fork/thread-state.ts:38-44`, `packages/studio/src/threads/run-start.ts:68-72`, `packages/studio/src/threads/thread-stamp.ts:19-27`; busy, unconfirmed cleanup and success: `packages/studio/src/fork/thread-state.ts:89-96`, `packages/studio/src/fork/bridge-thread-state.ts:305-308`, `packages/studio/src/fork/bridge-thread-state.ts:350`; body check: `packages/studio-protocol/src/fork.ts:351-364`; non-bridge and other bridge threads: `packages/studio/src/fork/thread-state.ts:54-56`, `packages/studio/src/fork/thread-state.ts:82-84`, `packages/studio/src/fork/thread-state.ts:90`; `values`: `packages/studio/src/fork/thread-state.ts:48-50`; state-editable bridge threads: `packages/studio/src/fork/bridge-thread-state.ts:301-304`, `packages/studio/src/fork/bridge-thread-state.ts:312-314`; lookup: `packages/studio/src/fork/thread-state.ts:130`, `packages/studio/src/fork/thread-state.ts:232-236`, `packages/studio/src/fork/thread-state.ts:266-269`.
+`packages/studio/src/fork/routes.ts:197`; unknown and out-of-scope threads: `packages/studio/src/fork/thread-state-read.ts:23-26`, `packages/studio/src/fork/thread-state.ts:41-47`, `packages/studio/src/threads/run-start.ts:71-75`, `packages/studio/src/threads/thread-stamp.ts:19-27`; busy, unconfirmed cleanup and success: `packages/studio/src/fork/thread-state.ts:95-102`, `packages/studio/src/fork/bridge-thread-state.ts:332-335`, `packages/studio/src/fork/bridge-thread-state.ts:377`; body check: `packages/studio-protocol/src/fork.ts:351-364`; non-bridge and other bridge threads: `packages/studio/src/fork/thread-state.ts:57-59`, `packages/studio/src/fork/thread-state.ts:88-90`, `packages/studio/src/fork/thread-state.ts:96`; `values`: `packages/studio/src/fork/thread-state.ts:51-53`; state-editable bridge threads: `packages/studio/src/fork/bridge-thread-state.ts:328-331`, `packages/studio/src/fork/bridge-thread-state.ts:339-341`; lookup: `packages/studio/src/fork/thread-state.ts:136`, `packages/studio/src/fork/thread-state.ts:260-264`, `packages/studio/src/fork/thread-state.ts:294-297`.
 
 </details>
 
@@ -1141,6 +1179,11 @@ This is native `update_state` on that namespace, so it behaves as LangGraph does
   no root edit marker is recorded, so a later plain run does not treat it as a root edit.
 - The next resume of the paused subgraph (`Command(resume=...)`) continues the subgraph
   from the written state. The final state matches native LangGraph for the same edits.
+- An answer by the question's interrupt ID, as Studio and LangGraph's client send it, is given when the
+  step asks the same again, with the same words. When the edit changes the words (an amount, a person) or
+  another step asks first, that question waits, with a new ID, for an answer of its own.
+- After an edit with `as_node` set to the node that asked, the edit stands in for that node's result:
+  the answer lets the graph go on, and no other question takes it.
 - An edit without a `checkpoint_id`, or with the current root head's id, is refused with
   `invalid_state_update` before any write when the thread does not currently hold that namespace
   under its root head. (Native LangGraph would silently create an orphan checkpoint for a
@@ -1190,7 +1233,18 @@ This is native `update_state` on that namespace, so it behaves as LangGraph does
   interrupted edit run reads the committed checkpoint back from that namespace's own history
   (`checkpoint_ns`) instead of replaying `update_state`; if history cannot confirm it, Continue
   reports an uncertain edit (HTTP 409). The original waiting run stays answerable after a
-  committed namespace edit, as in native LangGraph; a committed root edit still fences it.
+  committed namespace edit, as in native LangGraph.
+
+After an edit of the root state at a question, the waiting run stays answerable when the step that
+asked runs next, alone, and had asked nothing before: an edit without `as_node`, or as the step
+before it. The step runs again with the edited state, and the answer is given when it asks the same
+again, with the same words; a question whose words the edit changed waits, with a new ID, for an answer of its own.
+As in LangGraph, only the words of the question are compared: when they stay the same and just the state changed, the answer counts for the new state.
+After every other root edit (as the step that asked, at an earlier checkpoint, at several questions, at a question
+inside a subgraph or at the second question of one step) an answer to the waiting run is refused with HTTP 409 and
+the run is unchanged; start a run with `input: null` to go on from the edited state.
+So is an answer after an edit that was not made through this server, and one that names the head it saw
+(`POST .../continue` with `answer`): that head has moved.
 
 Studio reads a subgraph the same way. `GET /studio/v1/threads/{threadId}/state?checkpointNs=sub:<task-id>`
 answers the newest checkpoint of that namespace from the graph's own checkpointer (add `checkpointId` for an
@@ -1453,7 +1507,7 @@ A fork with `patch.state` edits and no node edits also works when the entry adve
 
 Node edits return HTTP 409 `checkpoint_not_forkable` ("A bridge graph's nodes are its own Python code; edit state instead"), and an entry without the capability returns 409 ("This bridge process is older and cannot apply state edits; upgrade the omega_bridge package"). A namespaced checkpoint cannot be used as a root replay target. To fork without edits from a supported declared subgraph checkpoint, use its listed checkpoint ID and send `checkpointNs` as described below. Refused forks create no run. A busy thread returns HTTP 409 `thread_busy`.
 
-A thread run that starts from an earlier checkpoint is a different request from a fork. A bridge thread is append-only, so such a request is refused with 409 `checkpoint_not_forkable` before anything else is checked. On a thread that is not append-only, `input: null` (regenerate) answers 422, and a thread whose run holding that checkpoint is still running answers 409 `thread_busy` ([known issue](../../help/known-issues.md#a-thread-run-from-an-earlier-checkpoint-has-three-refusals)).
+A thread run that starts from an earlier checkpoint is a different request from a fork. A bridge thread is append-only, so such a request is refused with 409 `checkpoint_not_forkable` before anything else is checked. LangGraph's client reads the reason in the 409's `detail`. To go on from that checkpoint, call `update_state` with its `checkpoint_id` first, then start the run without a checkpoint. On a thread that is not append-only, `input: null` (regenerate) answers 422, and a thread whose run holding that checkpoint is still running answers 409 `thread_busy` ([known issue](../../help/known-issues.md#a-thread-run-from-an-earlier-checkpoint-has-three-refusals)).
 
 #### Subgraph checkpoints in Studio
 
@@ -2061,6 +2115,8 @@ one value-free warning line.
   validation refuses it.
 - Forgetting a thread, and rolling back a checkpoint, use the same fencing as
   SQLite; a rollback journal records the Postgres frontier.
+- A thread goes on only at the server that ran it. Another server on the same database shows its runs
+  and refuses to continue or answer them with 409, as each server also keeps a folder for its threads.
 - `DELETE /omega-bridge/v1/deployment` drops only that deployment's schema, and
   returns 409 `thread_busy` while any run, copy or forget is in flight.
 - Runs on one thread are serialized across bridge processes sharing the
@@ -2437,7 +2493,7 @@ in the `POST /studio/v1/threads/count` body as `{"values": {...}}`, and give the
 
 <details><summary>Source</summary>
 
-Metadata containment: `packages/studio/src/threads/thread-views.ts:88-89`. LangGraph routes: `packages/agent-server/src/serve/mounts/langgraph/translate.ts:191-199`, `packages/agent-server/src/serve/mounts/langgraph/translate.ts:585`, `packages/agent-server/src/serve/mounts/langgraph/translate.ts:612`; status and `detail`: `packages/agent-server/src/serve/mounts/langgraph/translate.ts:15`, `packages/agent-server/src/serve/mounts/langgraph/translate.ts:49`.
+Metadata containment: `packages/studio/src/threads/thread-views.ts:90-91`. LangGraph routes: `packages/agent-server/src/serve/mounts/langgraph/translate.ts:196-204`, `packages/agent-server/src/serve/mounts/langgraph/translate.ts:590`, `packages/agent-server/src/serve/mounts/langgraph/translate.ts:617`; status and `detail`: `packages/agent-server/src/serve/mounts/langgraph/translate.ts:15`, `packages/agent-server/src/serve/mounts/langgraph/translate.ts:54`.
 
 </details>
 
@@ -2590,7 +2646,7 @@ The Python `RemoteGraph` and the JavaScript `remoteGraph` accept the constructor
 - `POST /threads/{thread_id}/commands` takes one command and answers `{ "type": "success", "id", "result" }`.
   - `run.start` starts a run on the thread and answers `{ "run_id" }`. A missing thread is created first, as the protocol expects.
   - On a thread whose run waits at an interrupt, `run.start` uses its `input` as the answer to that interrupt.
-  - `input.respond` answers the run that waits. A `responses` list answers several interrupts at once, keyed by interrupt id.
+  - `input.respond` answers the run that waits. A `responses` list answers several interrupts at once, keyed by interrupt id. One whose `interrupt_id` does not wait any more is answered with the error `no_such_interrupt`, and the question that waits stays open.
 - `POST /threads/{thread_id}/stream/events` takes `{ "channels", "namespaces", "depth", "since" }` and answers a server-sent event stream.
   - Supported channels: `values`, `updates`, `messages` (text content), `input` (`input.requested`), `lifecycle`, `custom`, `tasks` and `checkpoints`.
   - Each event carries `seq` and `event_id`. `seq` grows across the whole thread, and `event_id` is the same on every connection. The SSE `id` is the `seq`.
@@ -2640,11 +2696,11 @@ The Python `RemoteGraph` and the JavaScript `remoteGraph` accept the constructor
 - `agent.getTree`, `input.inject`, `state.get`, `state.listCheckpoints` and `state.fork` answer `not_supported`. Read state with `GET /threads/{thread_id}/state`.
 - The `tools` channel sends no events, and `messages` carries text blocks only.
 - A `seq` counts the thread's runs in order. Deleting a run, or a `rollback` that removes one, renumbers the runs after it, so after that reopen the stream without `since`.
-- An `input.respond` sent while the run is still on its way to the interrupt waits up to 10 seconds for it.
+- An `input.respond` with an `interrupt_id`, sent while the run is still on its way to that interrupt, waits up to 10 seconds for it. One without an `interrupt_id` does not wait: it answers the question that waits when it arrives, or gets `no_such_interrupt`.
 
 <details><summary>Source</summary>
 
-Routes: `packages/agent-server/src/serve/mounts/langgraph/translate.ts:143-144`. Commands: `packages/agent-server/src/serve/mounts/langgraph/thread-stream.ts:47-93`, `packages/agent-server/src/serve/mounts/langgraph/mount.ts:877-897`. Event stream request and resume cursor: `packages/agent-server/src/serve/mounts/langgraph/thread-stream.ts:105-127`. Events, `seq` and `event_id`: `packages/agent-server/src/serve/mounts/langgraph/thread-stream.ts:195-348`. Lifecycle status: `packages/agent-server/src/serve/mounts/langgraph/thread-stream.ts:164-169`. Current-run replay: `packages/agent-server/src/serve/mounts/langgraph/thread-stream.ts:393-436`. Stream piping: `packages/agent-server/src/serve/mounts/langgraph/mount.ts:383-425`. The 405 for any other GET: `packages/agent-server/src/serve/mounts/langgraph/thread-stream.ts:22-25`. WebSocket upgrade: `packages/agent-server/src/serve/mounts/langgraph/thread-stream-ws.ts:42-49`, `packages/agent-server/src/serve/front-server.ts:1584-1622`. WebSocket handshake, refusal and limits: `packages/agent-server/src/serve/mounts/langgraph/thread-stream-ws.ts:23-40`, `packages/agent-server/src/serve/mounts/langgraph/thread-stream-ws.ts:199-283`. Subscriptions and commands on the socket: `packages/agent-server/src/serve/mounts/langgraph/thread-stream-ws.ts:391-512`. Slow readers: `packages/agent-server/src/serve/mounts/langgraph/thread-stream-ws.ts:64-108`. Frames: `packages/agent-server/src/serve/mounts/langgraph/websocket.ts:39-145`. Contract tests with the official clients: `packages/agent-server/src/serve/langgraph-sdk-v3/README.md`.
+Routes: `packages/agent-server/src/serve/mounts/langgraph/translate.ts:148-149`. Commands: `packages/agent-server/src/serve/mounts/langgraph/thread-stream.ts:49-98`, `packages/agent-server/src/serve/mounts/langgraph/mount.ts:937-953`. Event stream request and resume cursor: `packages/agent-server/src/serve/mounts/langgraph/thread-stream.ts:110-132`. Events, `seq` and `event_id`: `packages/agent-server/src/serve/mounts/langgraph/thread-stream.ts:200-353`. Lifecycle status: `packages/agent-server/src/serve/mounts/langgraph/thread-stream.ts:169-174`. Current-run replay: `packages/agent-server/src/serve/mounts/langgraph/thread-stream.ts:398-441`. Stream piping: `packages/agent-server/src/serve/mounts/langgraph/mount.ts:406-448`. The 405 for any other GET: `packages/agent-server/src/serve/mounts/langgraph/thread-stream.ts:22-25`. WebSocket upgrade: `packages/agent-server/src/serve/mounts/langgraph/thread-stream-ws.ts:42-49`, `packages/agent-server/src/serve/front-server.ts:1588-1626`. WebSocket handshake, refusal and limits: `packages/agent-server/src/serve/mounts/langgraph/thread-stream-ws.ts:23-40`, `packages/agent-server/src/serve/mounts/langgraph/thread-stream-ws.ts:199-283`. Subscriptions and commands on the socket: `packages/agent-server/src/serve/mounts/langgraph/thread-stream-ws.ts:391-512`. Slow readers: `packages/agent-server/src/serve/mounts/langgraph/thread-stream-ws.ts:64-108`. Frames: `packages/agent-server/src/serve/mounts/langgraph/websocket.ts:39-145`. Contract tests with the official clients: `packages/agent-server/src/serve/langgraph-sdk-v3/README.md`.
 
 </details>
 
@@ -2663,4 +2719,4 @@ Routes: `packages/agent-server/src/serve/mounts/langgraph/translate.ts:143-144`.
 - [Double-texting and concurrent requests](https://docs.langchain.com/langsmith/double-texting)
 - [Cancel a run](https://docs.langchain.com/langsmith/cancel-run)
 
-When the entry reads native pending interrupts (`pendingInterrupts: head-v1`), Continue and an explicit Continue answer are checked against the native head read in the same request: any native pending interrupt gives 409 `invalid_run` with `details.refusal` `interrupt_pending` and the native ids, an answer must name an id pending at the native head and the head must still be the recorded checkpoint, and an unreadable head refuses (409 `native_head_unreadable`).
+When the entry reads native pending interrupts (`pendingInterrupts: head-v1`), Continue and an explicit Continue answer are checked against the native head read in the same request: any native pending interrupt gives 409 `invalid_run` with `details.refusal` `interrupt_pending` and the native ids, an answer must name an id pending at the native head and the head must still be the recorded checkpoint, and an unreadable head refuses (409 `native_head_unreadable`). A pause made with LangGraph packages Omega was not tested with has no recorded checkpoint. It can still be answered once tested packages are installed, as long as exactly its interrupt ids are still pending in the thread. A pause that is only a compiled breakpoint has no id, so nothing shows that the thread is still at it: it answers 409 with `details.refusal` `native_head_unknown`, nothing runs, and the run has to be started again.

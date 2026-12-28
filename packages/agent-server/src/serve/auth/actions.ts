@@ -17,6 +17,7 @@
 // uses it now).
 
 import type { IncomingHttpHeaders } from "node:http";
+import { noteRunCallerDecision } from "./run-caller.js";
 
 export type ServeResource =
   "server" | "entries" | "assistants" | "threads" | "runs" | "receipts" | "datasets" | "evaluators" | "experiments" | "dev" | "docs" | "store" | "metrics" | "deployment" | "crons" | "prices" | "prompts" | "projects" | "annotationQueues";
@@ -50,7 +51,7 @@ export const SERVE_ACTION_TABLE: Readonly<Record<string, ServeOperationRow>> = {
   startDeploy: { resource: "dev", action: "create", operatorOnly: true },
   // Worker lifecycle only (pid, exit code or signal, and the failure text GET /info reports too); omega serve runs
   // its worker with --reload=off, so no file-change event carries a path. No source, environment or prompt.
-  streamDev: { resource: "dev", action: "stream" },
+  streamDev: { resource: "dev", action: "stream" }, letRunsFinish: { resource: "dev", action: "update", operatorOnly: true },
   streamChanges: { resource: "runs", action: "stream" },
   getPrices: { resource: "server", action: "read" },
   setPrice: { resource: "prices", action: "write" },
@@ -324,9 +325,13 @@ export interface ServeAuthRequest extends ServeOperationAction {
  * operation by thread id or run id (get, update, delete, stream, cancel, state, interrupts, ...) the `filter` must match the target's persisted
  * metadata, else the caller gets 404, whether or not the handler reads `resourceContext`; a missing target is allowed and an unbound or orphan
  * run is 404. A filter that is not at most 8 string entries is refused. A getThread filter also constrains reuse of that thread by createThread.
+ *
+ * `actsForUsers: true` on an operation that starts a run, or reads or changes a run's memory, takes the userId, workspaceId and sessionId of the
+ * request or the stored run as they are. It is for a program of yours that signs in as a user and runs for others. `false` says that this caller
+ * runs only for itself. Without either, a name counts when the sign-in returns it, or when this store shows that the caller used it before.
  */
 export type ServeAuthDecision =
-  | { readonly allow: true; readonly metadata?: Readonly<Record<string, string>>; readonly filter?: Readonly<Record<string, string>> }
+  | { readonly allow: true; readonly metadata?: Readonly<Record<string, string>>; readonly filter?: Readonly<Record<string, string>>; readonly actsForUsers?: boolean }
   | { readonly allow: false; readonly status: 403 | 404; readonly reason: string; readonly entryFilter?: Readonly<Record<string, string>> };
 
 // Plain character checks: a stamp decision never depends on the mutable RegExp.prototype.
@@ -658,7 +663,9 @@ export async function decideServeRequest(handlers: ServeAuthHandlers, request: S
   const operatorOnly = serveOperatorOnlyRefusal(request.operationId, request.principal);
   if (operatorOnly !== undefined) return { allow: false, status: 403, reason: operatorOnly };
   const handler = serveHandlerOf(handlers, request);
-  return handler === undefined ? (request.resource === "prices" ? PRICE_WRITE_NEEDS_HANDLER : SERVE_IMPLICIT_ALLOW) : serveValidDecision(await handler(request));
+  const decision = handler === undefined ? (request.resource === "prices" ? PRICE_WRITE_NEEDS_HANDLER : SERVE_IMPLICIT_ALLOW) : serveValidDecision(await handler(request));
+  noteRunCallerDecision(request.principal, request.operationId, decision);
+  return decision;
 }
 
 /**

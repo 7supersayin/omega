@@ -30,9 +30,10 @@ import { chmod, readdir, readFile, realpath, rm, writeFile } from "node:fs/promi
 import path from "node:path";
 import { isDurableRunRecord, renameWithRetry, withFileStoreLock, type DurableRunRecord, type JsonObject, type Message } from "@omega/core";
 import { CHAT_SESSION_USER_METADATA_KEY } from "./chat/chat-user-id.js";
-import { CHAT_SESSION_METADATA_KEY, countTurns, loadSessionTranscript, restoreTranscript } from "./chat/session-controls.js";
+import { CHAT_SESSION_METADATA_KEY, countTurns, loadSessionTranscript, restoreBackgroundTaskRecords, restoreTranscript } from "./chat/session-controls.js"; import { listLiveSessions, type LiveSessionEntry, processIsGone } from "./chat/live-sessions.js"; import { canStillRun } from "./chat/lane-checkout-marks.js"; import { wordToCopy } from "./copy-line.js";
 import { CHAT_SESSION_INDEX_PROTOCOL, ChatSessionStoreV2, chatSessionRecordFileName, chatSessionStoreV2Root, LinkedChatSessionStoreError, refuseLinkedChatSessionStore } from "./chat/session-store-v2.js";
-import { TOOL_OUTPUT_DIRECTORY, savedToolOutputFiles, toolOutputSessionDirectory } from "./chat/tui/tool-output-artifacts.js";
+import { TOOL_OUTPUT_DIRECTORY, savedToolOutputFiles, toolOutputSessionDirectory } from "./chat/tui/tool-output-artifacts.js"; import { isEmptyAfterErase, noteErasedChats } from "./chat/erased-chats.js";
+import { nameSessionFiles } from "./chat/name-session-files.js"; import { projectOfChats } from "./chat/plans-of-user.js";
 
 /** The session store `omega chat` writes when no `--session-store` is given, relative to the current folder. */
 export const DEFAULT_CHAT_SESSION_STORE = ".omega/chat-sessions.json";
@@ -99,6 +100,19 @@ export async function listChatSessionRecords(storePath: string): Promise<Durable
     .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
 }
 
+/**
+ * The saved chat files of the store that are links, by their name beside it. An erase takes none of them: only the link
+ * would go, and the words it leads to would stay.
+ */
+export async function linkedChatFiles(storePath: string): Promise<string[]> {
+  const root = chatSessionStoreV2Root(storePath);
+  const files = await readdir(path.join(root, "records"), { withFileTypes: true }).catch(() => []);
+  return files
+    .filter((file) => file.isSymbolicLink() && file.name.endsWith(".json"))
+    .map((file) => path.join(path.basename(root), "records", file.name))
+    .sort();
+}
+
 /** Whether `record` (a chat session record) is selected; see the module comment. */
 export function chatSessionEraseSelects(record: DurableRunRecord, selection: ChatSessionEraseSelection): boolean {
   const sessionId = metadataString(record.metadata, CHAT_SESSION_METADATA_KEY);
@@ -116,6 +130,22 @@ export function chatSessionEraseSelects(record: DurableRunRecord, selection: Cha
 /** The name and the user of a saved session, and when it began. */
 export function chatSessionOwner(record: DurableRunRecord): { readonly sessionId: string; readonly userId: string | undefined; readonly since: string } {
   return { sessionId: metadataString(record.metadata, CHAT_SESSION_METADATA_KEY) ?? "", userId: nonEmpty(metadataString(record.metadata, CHAT_SESSION_USER_METADATA_KEY)), since: record.createdAt };
+}
+
+/** The saved chats with these names, each with its one project. Of a chat of another user nothing is said. */
+export async function projectsOfChats(
+  storePath: string,
+  names: readonly string[],
+  userId: string | undefined,
+): Promise<(ReturnType<typeof chatSessionOwner> & { readonly projectId: string })[]> {
+  const selection = { sessionIds: names, ...(userId === undefined ? {} : { ownerId: userId }) };
+  return (await listChatSessionRecords(storePath)).flatMap((record) => {
+    const saved = chatSessionOwner(record);
+    const [projectId, ...others] = projectIds(record);
+    return projectId !== undefined && others.length === 0 && names.includes(saved.sessionId) && chatSessionEraseSelects(record, selection)
+      ? [{ ...saved, projectId }]
+      : [];
+  });
 }
 
 export function chatSessionMatch(record: DurableRunRecord): ChatSessionMatch {
@@ -141,6 +171,70 @@ export async function chatSessionMatchesWithOutputs(storePath: string, records: 
   });
 }
 
+/** A background task that sends the messages of one of the sessions to its model until it ends. */
+export interface TaskAtWork {
+  readonly sessionId: string;
+  readonly taskId: string;
+  /** Its program is on another machine or in another container, so nobody here can ask whether it still runs. */
+  readonly isUnsure?: true;
+}
+
+/**
+ * The background tasks that a window runs with the messages of `records` (chat/tasks-with-messages.ts). They cannot be stopped from
+ * here, so nothing is erased while there is one. A window that was killed left its tasks as running: each names the program that
+ * runs it. A task of an older version does not, and counts while a window is open that can have started it.
+ */
+export async function tasksAtWorkWith(storePath: string, records: readonly DurableRunRecord[], env: NodeJS.ProcessEnv = process.env): Promise<TaskAtWork[]> {
+  if (records.length === 0) return [];
+  const wanted = new Set(records.map((record) => chatSessionOwner(record).sessionId));
+  const tasks = (await listChatSessionRecords(storePath)).flatMap((record) => {
+    const saved = chatSessionOwner(record).sessionId; // a window saves the tasks of all its chats with the one that it was opened with
+    return restoreBackgroundTaskRecords(record, { preserveRunning: true }).flatMap((task) =>
+      task.status === "running" && task.carriedTurns > 0 && task.continued !== true ? [{ task, saved }] : []);
+  });
+  const atWork: TaskAtWork[] = [];
+  let windows: readonly LiveSessionEntry[] | undefined;
+  for (const { task, saved } of tasks) {
+    let chats = [task.chat ?? saved];
+    const runs = await canStillRun(task);
+    if (runs === false) continue;
+    if (task.window === undefined) {
+      windows ??= await windowsInFolderOf(storePath, env);
+      const open = windows.filter(({ startedAt }) => Date.parse(startedAt) <= Date.parse(task.startedAt));
+      if (open.length === 0) continue;
+      if (task.chat === undefined) chats = [saved, ...open.map(({ sessionId }) => sessionId)]; // nor did it say in which chat of its window it began
+    }
+    const sessionId = chats.find((id) => wanted.has(id));
+    if (sessionId !== undefined) atWork.push({ sessionId, taskId: task.id, ...(runs === "maybe" ? { isUnsure: true as const } : {}) });
+  }
+  return atWork;
+}
+
+/** What an erase says about them, without a word of theirs, and what to do then. */
+export function tasksAtWorkWords(tasks: readonly TaskAtWork[], shown: (value: string) => string): { readonly cause: string; readonly next: string } | undefined {
+  if (tasks.length === 0) return undefined;
+  const line = (those: readonly TaskAtWork[], one: string, more: string, where: string): string[] => those.length === 0 ? [] : [
+    `${those.length} background ${those.length === 1 ? `task ${one}` : `tasks ${more}`} with the messages of a chat session ${where}: ${those.map(({ taskId, sessionId }) => `${shown(taskId)} (session ${shown(sessionId)})`).join(", ")}.`
+  ];
+  const sure = tasks.filter(({ isUnsure }) => isUnsure !== true), unsure = tasks.filter(({ isUnsure }) => isUnsure === true);
+  return {
+    cause: [...line(sure, "still works", "still work", "in an open window"), ...line(unsure, "may still work", "may still work", "on another machine or in another container")].join(" "),
+    next: [
+      ...(sure.length === 0 ? [] : ["Let it end, stop it in its window with /tasks, or close the chat windows of this folder, then run the erase again."]),
+      ...(unsure.length === 0 ? [] : [`Close the chat on the other machine or in the other container. If nothing runs there any more, open it once here and leave it: ${[...new Set(unsure.map(({ sessionId }) => `omega chat --resume ${wordToCopy(sessionId, "SESSION")}`))].join(", ")}. Then run the erase again.`])
+    ].join(" ")
+  };
+}
+
+/** The chat windows that are open in the folder of this store. */
+async function windowsInFolderOf(storePath: string, env: NodeJS.ProcessEnv): Promise<LiveSessionEntry[]> {
+  const placeOf = async (folder: string): Promise<string> => await realpath(folder).catch(() => path.resolve(folder));
+  const folder = await placeOf(path.dirname(path.dirname(path.resolve(storePath))));
+  const open = listLiveSessions({ env, prune: false }).filter((entry) => entry.pid !== process.pid && !processIsGone(entry));
+  const places = await Promise.all(open.map(async ({ workspace }) => await placeOf(workspace)));
+  return open.filter((_, index) => places[index] === folder);
+}
+
 /** The receipt file of a session record: `<recordId>.json`, or the store's own safe file name for an id that is not one. */
 export function chatSessionReceiptFile(receiptDir: string, recordId: string): string {
   const plain = path.basename(recordId) === recordId && recordId !== "." && recordId !== ".." && /^[A-Za-z0-9._-]+$/u.test(recordId);
@@ -158,6 +252,8 @@ export async function eraseChatSessions(
   options: { readonly reason: string; readonly requestedBy: string }
 ): Promise<ChatSessionErasureReceipt[]> {
   if (records.length === 0) return [];
+  // Only these chats say whose a plan, a shared page or an offloaded run of an earlier release is. If it cannot be written there, nothing is erased.
+  nameSessionFiles(records.map((record) => chatSessionMatch(record).sessionId), projectOfChats(storePath), storePath);
   const root = chatSessionStoreV2Root(storePath);
   const recordsDir = path.join(root, "records");
   const indexPath = path.join(root, "index.json");
@@ -190,6 +286,9 @@ export async function eraseChatSessions(
       for (const file of savedToolOutputFiles(toolOutputRoot, sessionId, record)) await rm(file, { force: true });
       if (sessionId !== "") await rm(toolOutputSessionDirectory(toolOutputRoot, sessionId), { recursive: true, force: true });
     }
+    await noteErasedChats(root, ids, writeJsonAtomic).catch(() => undefined); // the erase counts, whoever is told of it
+    // What a person allowed in the chat, in Omega's own folder.
+    for (const record of records) removeKeptAnswers(path.join(recordsDir, chatSessionRecordFileName(record.id)), process.env);
     // The derived search index names record ids: drop it, and the store rebuilds it from the remaining records.
     await rm(path.join(root, "search-index.json"), { force: true });
     // The single-file store an older chat wrote: its rows of these records go, the rest stay as they were.
@@ -205,11 +304,12 @@ export async function eraseChatSessions(
   const receipts: ChatSessionErasureReceipt[] = [];
   for (const record of records) {
     const match = chatSessionMatch(record);
-    const erased = (await fresh.get(record.id)) === undefined && !stored.records.some((row) => row.id === record.id);
+    const again = await fresh.get(record.id), isGone = again === undefined || isEmptyAfterErase(again); // a window that has it open begins it anew at once
+    const erased = isGone && !stored.records.some((row) => row.id === record.id);
     const projects = projectIds(record);
     const userId = nonEmpty(metadataString(record.metadata, CHAT_SESSION_USER_METADATA_KEY));
     const loaded = await loadSessionTranscript(fresh, match.sessionId, projects.length === 1 ? projects[0] : undefined, userId);
-    const loads = loaded.ok && loaded.recordId === record.id;
+    const loads = !isGone && loaded.ok && loaded.recordId === record.id;
     const { heldBy, derived } = holdersOf(record, stored, records);
     const receipt: ChatSessionErasureReceipt = {
       kind: "chat-session",
@@ -292,6 +392,7 @@ async function storedRows(storePath: string): Promise<StoredRows> {
     if (text === undefined) continue;
     let parsed: unknown;
     try { parsed = JSON.parse(text); } catch { parsed = undefined; }
+    if (isDurableRunRecord(parsed) && isEmptyAfterErase(parsed)) { indexed.delete(parsed.id); continue; }
     if (isDurableRunRecord(parsed)) { records.push({ ...parsed, from: name }); continue; }
     if (Array.isArray(parsed) && parsed.every(isDurableRunRecord)) { records.push(...parsed.map((row) => ({ ...row, from: name }))); continue; }
     if (isObject(parsed) && parsed["protocol"] === CHAT_SESSION_INDEX_PROTOCOL && Array.isArray(parsed["entries"])) {
@@ -375,7 +476,7 @@ async function names(dir: string): Promise<string[]> {
  * 0600 temporary file and rename, the store's own write convention: no partial file at the final path. Through a link the person made, the file it
  * leads to is written: a new file in the place of the link would leave the erased text in the old one. One that came with the project is replaced.
  */
-async function writeJsonAtomic(link: string, value: unknown): Promise<void> {
+export async function writeJsonAtomic(link: string, value: unknown): Promise<void> {
   const file = cameWithUntrustedFolder(link, process.env, true) ? link : await realpath(link).catch(() => link);
   const temporary = `${file}.${process.pid}.erase.tmp`;
   await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
@@ -516,3 +617,4 @@ function holdsAuthoredErasedTurn(other: readonly Message[], erased: readonly Mes
   );
 }
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { removeKeptAnswers } from "./chat/session-tool-approvals.js";

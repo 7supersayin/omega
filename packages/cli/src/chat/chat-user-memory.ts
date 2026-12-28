@@ -10,6 +10,7 @@ import type {
 import type { SocietyBrain } from "../society/brain.js";
 import { ownField } from "../own-fields.js";
 import { isFixedMember } from "./fixed-member.js";
+import type { WordsOfChats } from "./words-of-chats.js";
 
 /** The bounded lookup a store may offer beside `list()`; standing rules and session digests read through it. */
 const FIND_LIVE = Symbol.for("omega.memory.findLive");
@@ -19,6 +20,8 @@ const READER_RULE = Symbol.for("omega.memory.readerRule");
 const REFILL_ROWS = 100;
 /** Where the view keeps the store behind it, so that {@link unfilteredChatMemory} finds it through further proxies too. */
 const UNFILTERED = Symbol("omega.chat.unfilteredMemory");
+/** Reads the {@link HadUsers} of the chat. */
+const HAD_USERS = Symbol("hadUsers");
 
 type OwnedPlace = { readonly ownerId?: string };
 
@@ -46,31 +49,169 @@ function livingOf(record: MemoryRecord): unknown {
   return fieldOf(fieldOf(fieldOf(record, "metadata"), "ingest"), "omegaLiving");
 }
 
-/** The rule for one reading: which records a chat of `userId` may use, given the records it starts from. */
-function readerRule(userId: string | undefined): {
+/** The turn a line without an owner was said in, when `record` is a line the chat kept by itself ("Remember ...", "From now on ..."). */
+function keptLineTurn(record: MemoryRecord): string | undefined {
+  if (namedOwner(record) !== undefined) return undefined;
+  const metadata: unknown = fieldOf(record, "metadata");
+  if (fieldOf(metadata, "learned") !== true || fieldOf(metadata, "via") !== "lead-in")
+    return undefined;
+  if (fieldOf(metadata, "saidBy") === SAID_BY_NOBODY) return undefined;
+  const turn: unknown = fieldOf(metadata, "sourceRunId");
+  return typeof turn === "string" ? turn : undefined;
+}
+
+/** What a line says that a chat without `--user` kept (learning-workflow.ts). */
+export const SAID_BY_NOBODY = "nobody";
+
+/** What an erase writes into a line that stays although nobody can say whose it is: no chat uses it, also when no user is left. */
+export const SAID_BY_UNKNOWN = "?";
+const isOfUnknown = (record: MemoryRecord): boolean =>
+  namedOwner(record) === undefined &&
+  fieldOf(fieldOf(record, "metadata"), "saidBy") === SAID_BY_UNKNOWN;
+
+/** See {@link keptLineOwners}: the project's own word on whether somebody used `--user`, beside the records of the store. */
+export type HadUsers = () => boolean;
+
+/** The records that a dream made this one of, by id. */
+function madeFrom(record: MemoryRecord): readonly string[] {
+  const ids: unknown = fieldOf(fieldOf(record, "metadata"), "consolidatedFrom");
+  return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
+}
+
+/** The turn that each kept line without a name was said in, and who spoke in each turn that is there. */
+function turnsOf(records: readonly MemoryRecord[]): {
+  readonly lines: ReadonlyMap<string, string>;
+  readonly speakers: ReadonlyMap<string, string | undefined>;
+  readonly anyUser: boolean;
+} {
+  const lines = new Map<string, string>();
+  const speakers = new Map<string, string | undefined>();
+  let anyUser = false;
+  for (const record of records) {
+    const line = keptLineTurn(record);
+    if (line !== undefined) lines.set(record.id, line);
+    const owner = namedOwner(record);
+    anyUser ||= owner !== undefined;
+    const turn: unknown = fieldOf(fieldOf(record, "metadata"), "runId");
+    if (typeof turn === "string") speakers.set(turn, owner ?? speakers.get(turn));
+  }
+  return { lines, speakers, anyUser };
+}
+
+/**
+ * The users whose words a record without a name can hold: a line that a chat kept, by the turn it was said in, and what a dream made of
+ * such lines, by these. Earlier releases saved both without the user. `null` stands for a user nobody can name: the turn or the source is
+ * gone, and somebody uses `--user`, by the records of the store or by `hadUsers`. A record that is not in the answer is the project's.
+ */
+export function keptLineUsers(
+  records: readonly MemoryRecord[],
+  hadUsers: HadUsers = () => false,
+): ReadonlyMap<string, ReadonlySet<string | null>> {
+  const { lines, speakers, anyUser } = turnsOf(records);
+  const users = new Map<string, Set<string | null>>();
+  const made = records.filter(
+    (record) => namedOwner(record) === undefined && madeFrom(record).length > 0,
+  );
+  const unknown = records.filter(isOfUnknown);
+  if (!anyUser && unknown.length === 0 && (lines.size + made.length === 0 || !hadUsers()))
+    return users;
+  for (const [id, turn] of lines) {
+    const speaker = speakers.get(turn);
+    if (speaker !== undefined || !speakers.has(turn)) users.set(id, new Set([speaker ?? null]));
+  }
+  for (const { id } of unknown) users.set(id, new Set([...(users.get(id) ?? []), null]));
+  const stored = new Set(records.map(({ id }) => id));
+  // Something can also be made of what was made.
+  for (let before = -1, now = 0; before < now; ) {
+    before = now;
+    now = 0;
+    for (const record of made) {
+      const sources = madeFrom(record);
+      const all = new Set([record.id, ...sources].flatMap((id) => [...(users.get(id) ?? [])]));
+      if (sources.some((id) => !stored.has(id))) all.add(null);
+      if (all.size > 0) users.set(record.id, all);
+      now += all.size;
+    }
+  }
+  return users;
+}
+
+/** The user whose chats may use such a record; `null` when it is nobody's: two users are in it, or one nobody can name. */
+export function keptLineOwners(
+  records: readonly MemoryRecord[],
+  hadUsers?: HadUsers,
+): ReadonlyMap<string, string | null> {
+  return new Map(
+    [...keptLineUsers(records, hadUsers)].map(([id, users]) => [
+      id,
+      users.size === 1 ? [...users][0]! : null,
+    ]),
+  );
+}
+
+/** Among records to erase: what a dream made first, then the kept lines, then the turns. Each says whose the one before it is. */
+export function madeFromLinesFirst(
+  records: readonly MemoryRecord[],
+  users: ReadonlyMap<string, unknown>,
+): readonly MemoryRecord[] {
+  const rank = (record: MemoryRecord): number =>
+    !users.has(record.id) ? 2 : madeFrom(record).length > 0 ? 0 : 1;
+  return [...records].sort((left, right) => rank(left) - rank(right));
+}
+
+/** The rule for one reading: which records a chat of `userId` may use, given the records it starts from. `mayGo`: the rule for its words. */
+function readerRule(
+  userId: string | undefined,
+  lineOwners: ReadonlyMap<string, string | null>,
+  mayGo?: (record: MemoryRecord) => boolean | undefined,
+): {
   readonly over: (records: readonly MemoryRecord[]) => void;
   readonly admits: (record: MemoryRecord) => boolean;
 } {
   /** By episode id: whether a record the chat may use holds it. */
   const usable = new Map<string, boolean>();
+  /** The same for the words: undefined when no record holds the episode. */
+  const mayGoAlong = new Map<string, boolean>();
+  /** For a record that was made of others: when it does not say of which, it stays. */
+  const allMayGo = (made: readonly string[]): boolean =>
+    made.length > 0 && made.every((id) => mayGoAlong.get(id) === true || id.startsWith(IMPORTED));
+  const mayUse = (record: MemoryRecord): boolean =>
+    chatUserMayUse(record, userId) &&
+    (!lineOwners.has(record.id) || lineOwners.get(record.id) === userId);
   return {
     over(records) {
-      if (!records.some((record) => playbookSources(record).length > 0)) return;
+      if (!records.some((record) => sourcesOf(record).length > 0)) return;
       for (const record of records) {
+        if (mayGo !== undefined) mayGoAlong.set(record.id, mayGo(record) === true);
         const id: unknown = fieldOf(fieldOf(livingOf(record), "episode"), "episodeId");
-        if (typeof id === "string")
-          usable.set(id, usable.get(id) === true || chatUserMayUse(record, userId));
+        if (typeof id !== "string") continue;
+        usable.set(id, usable.get(id) === true || mayUse(record));
+        if (mayGo !== undefined)
+          mayGoAlong.set(id, mayGoAlong.get(id) !== false && mayGo(record) === true);
       }
     },
     admits: (record) =>
-      chatUserMayUse(record, userId) &&
-      playbookSources(record).every((id) => usable.get(id) !== false),
+      mayUse(record) &&
+      playbookSources(record).every((id) => usable.get(id) !== false) &&
+      (mayGo === undefined || (mayGo(record) ?? allMayGo(sourcesOf(record)))),
   };
 }
 
+/** What stands in place of an episode in a playbook that was imported as a skill. */
+const IMPORTED = "gbrain-skill:";
+
 /** The episodes a playbook without an owner was made from. In earlier releases a chat without `--user` could make one from a user's episodes. */
 function playbookSources(record: MemoryRecord): readonly string[] {
-  if (namedOwner(record) !== undefined) return [];
+  return namedOwner(record) === undefined &&
+    fieldOf(livingOf(record), "kind") === "procedural_playbook"
+    ? sourcesOf(record)
+    : [];
+}
+
+/** What a record was made from: the episodes of a playbook, the records that a dream put together. */
+function sourcesOf(record: MemoryRecord): readonly string[] {
+  const dreamed: unknown = fieldOf(fieldOf(record, "metadata"), "consolidatedFrom");
+  if (Array.isArray(dreamed)) return dreamed.filter((id): id is string => typeof id === "string");
   const living = livingOf(record);
   if (fieldOf(living, "kind") !== "procedural_playbook") return [];
   const ids: unknown = fieldOf(fieldOf(living, "playbook"), "provenanceEpisodeIds");
@@ -80,16 +221,33 @@ function playbookSources(record: MemoryRecord): readonly string[] {
 /**
  * The chat's memory store as its user may read it: every read leaves out what names another user, whatever wrote it and
  * whatever the query asks. Writes, deletes and every other member go to `inner` unchanged, the ones outside the
- * `MemoryStore` interface too. A store that holds no record with an owner reads exactly as it did.
+ * `MemoryStore` interface too. A store that holds no record with an owner reads exactly as it did. With `words`
+ * (words-of-chats.ts) a read also leaves out what was said in another place than the next request goes to, and a write is marked.
  */
-export function withChatUserMemory<S extends MemoryStore>(inner: S, userId: string | undefined): S {
+export function withChatUserMemory<S extends MemoryStore>(
+  inner: S,
+  userId: string | undefined,
+  words?: Pick<WordsOfChats, "admits" | "mark">,
+  hadUsers?: HadUsers,
+): S {
+  /** Read once: a chat of this release stores a user's kept line with the user's name. */
+  let lineOwners: Promise<ReadonlyMap<string, string | null>> | undefined;
+  const ownersOfLines = async (): Promise<ReadonlyMap<string, string | null>> => {
+    lineOwners ??= inner.list().then((records) => keptLineOwners(records, hadUsers));
+    try {
+      return await lineOwners;
+    } catch (error) {
+      lineOwners = undefined;
+      throw error;
+    }
+  };
   /** Keeps what the user may read. The episodes are listed only when a playbook without an owner is among the records. */
   const readable = async (
     records: readonly MemoryRecord[],
     all?: readonly MemoryRecord[],
   ): Promise<(record: MemoryRecord) => boolean> => {
-    const rule = readerRule(userId);
-    if (records.some((record) => playbookSources(record).length > 0))
+    const rule = readerRule(userId, await ownersOfLines(), words?.admits());
+    if (records.some((record) => sourcesOf(record).length > 0))
       rule.over(all ?? (await inner.list()));
     return rule.admits;
   };
@@ -104,7 +262,7 @@ export function withChatUserMemory<S extends MemoryStore>(inner: S, userId: stri
     const ask = async (
       asked: MemoryQuery,
     ): Promise<{ readonly all: MemorySearchResult[]; readonly kept: MemorySearchResult[] }> => {
-      const ruled = { ...asked, [READER_RULE]: readerRule(userId) };
+      const ruled = { ...asked, [READER_RULE]: readerRule(userId, await ownersOfLines(), words?.admits()) };
       const all = await (
         inner.search as (...args: unknown[]) => Promise<MemorySearchResult[]>
       ).call(inner, ruled, ...rest);
@@ -124,9 +282,14 @@ export function withChatUserMemory<S extends MemoryStore>(inner: S, userId: stri
   return new Proxy(inner, {
     get(target, property) {
       if (property === UNFILTERED) return target;
+      if (property === HAD_USERS) return hadUsers;
       const value: unknown = Reflect.get(target, property, target);
       if (typeof value !== "function" || property === "constructor") return value;
       if (property === "search") return search;
+      if (property === "put" && words !== undefined) {
+        return (record: Parameters<S["put"]>[0], ...rest: unknown[]): unknown =>
+          value.call(target, words.mark(record), ...rest);
+      }
       if (property === "list") {
         return async (
           scope?: MemoryScope,
@@ -171,8 +334,10 @@ export async function countNamedUserRecords(
   matches: (record: MemoryRecord) => boolean,
 ): Promise<number> {
   if (userId !== undefined) return 0;
-  return (await unfilteredChatMemory(memory).list()).filter(
-    (record) => namedOwner(record) !== undefined && matches(record),
+  const all = await unfilteredChatMemory(memory).list();
+  const lineOwners = keptLineOwners(all, Reflect.get(memory, HAD_USERS) as HadUsers | undefined);
+  return all.filter(
+    (record) => (namedOwner(record) !== undefined || lineOwners.has(record.id)) && matches(record),
   ).length;
 }
 
@@ -194,6 +359,8 @@ export function withChatUserBrain(brain: SocietyBrain, userId: string | undefine
     dir: brain.dir,
     shared: brain.shared,
     recall: (query) => brain.recall(query),
+    ...(brain.forgetChat !== undefined ? { forgetChat: brain.forgetChat.bind(brain) } : {}),
+    ...(brain.forgetFacts !== undefined ? { forgetFacts: brain.forgetFacts.bind(brain) } : {}),
     contribute: async () => ({
       written: false,
       reason: "a chat with --user keeps its words out of the shared brain",

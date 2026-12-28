@@ -1,4 +1,5 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { keyAlone } from "./tui/prompt-ready.test-helper.js";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createElement } from "react";
@@ -13,7 +14,7 @@ import { sessionMutatingBackendSlash } from "./tui/busy-input-policy.js";
 import { Shimmer } from "./tui/components/Shimmer.js";
 import { ApprovalOverlay } from "./tui/components/ApprovalOverlay.js";
 import { approvalTip } from "./tui/components/approval-card-text.js";
-import { APPROVAL_FULL_VIEW_HINT, APPROVAL_REVIEW_REQUIRED_HINT } from "./tui/components/approval-card-layout.js";
+import { APPROVAL_FULL_VIEW_HINT } from "./tui/components/approval-card-layout.js";
 import { deterministicSynthesisCapacityRequired } from "./tui/live-controller.js";
 import {
   CLASSIFIED_TURN_FAILURE_HEADLINES,
@@ -178,7 +179,7 @@ describe("TUI QA Pass 2 regressions (M10K-001..013 & SC-001..015)", () => {
     }
   });
 
-  it("M10K-003: hidden-diff ApprovalOverlay never shows pager-only back hint on choice screen and withholds approve digits", async () => {
+  it("M10K-003: hidden-diff ApprovalOverlay never shows pager-only back hint on choice screen, and the approve digit only shows the change until all of it was on the screen", async () => {
     const bigPreview = writeApprovalPreview(
       "app.ts",
       undefined,
@@ -207,21 +208,44 @@ describe("TUI QA Pass 2 regressions (M10K-001..013 & SC-001..015)", () => {
       })
     );
     await new Promise((r) => setTimeout(r, 40));
-    const before = stripAnsi(app.lastFrame() ?? "").replace(/[║╔╗╚╝═]/g, " ").replace(/\s+/g, " ");
+    const shown = () => stripAnsi(app.lastFrame() ?? "").replace(/[│╭╮╰╯─]/g, " ").replace(/\s+/g, " ");
+    const before = shown();
+    expect(before).toContain("Omega wants to write edit_file app.ts");
+    // No yes stands there while lines of the change were not on the screen.
+    expect(before).toMatch(/❯ Show the rest first, \d+ more lines No /);
+    expect(before).not.toMatch(/\bYes\b/);
     expect(before).not.toContain(APPROVAL_FULL_VIEW_HINT);
     expect(before).not.toMatch(/\b1 once\b/);
     expect(before).not.toMatch(/\b2 allow edits this session\b/);
     // Past the 600ms arming window, pressing `1` (the exact M10K-003 repro!) must NOT silently
-    // decide and must show APPROVAL_REVIEW_REQUIRED_HINT (never pager-only back hint).
+    // decide: it opens the change and says what was not on the screen (never pager-only back hint).
     await new Promise((r) => setTimeout(r, 750));
-    app.stdin.write("1");
+    app.stdin.write("1"); await keyAlone();
     await new Promise((r) => setTimeout(r, 50));
-    const after = stripAnsi(app.lastFrame() ?? "").replace(/[║╔╗╚╝═]/g, " ").replace(/\s+/g, " ");
-    expect(decided).toBeUndefined();
-    expect(after).not.toContain(APPROVAL_FULL_VIEW_HINT);
-    expect(after).toContain(APPROVAL_REVIEW_REQUIRED_HINT);
+    expect(shown()).not.toContain(APPROVAL_FULL_VIEW_HINT);
+    expect(shown()).toMatch(/❯ Show the next \d+ lines, \d+ are left No /);
+    expect(shown()).toContain("Nothing has run yet · Enter chooses · Esc back");
+    // The same key again shows the next lines, and decides nothing until every line was on the screen.
+    const seen = new Set<string>([...before.matchAll(/export const line\d+ =/g)].map(([line]) => line));
+    for (let page = 0; page < 12; page += 1) {
+      for (const [line] of shown().matchAll(/export const line\d+ =/g)) seen.add(line);
+      expect(decided).toBeUndefined();
+      if (!shown().includes("Show the next")) break;
+      expect(shown()).not.toMatch(/\bYes\b/);
+      await new Promise((r) => setTimeout(r, 1_100));
+      app.stdin.write("1"); await keyAlone();
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    // The gate's preview has 78 of the 80 lines, and the yes says so.
+    expect(seen.size).toBe(78);
+    expect(shown()).toMatch(/❯ Yes, also to 2 lines that Omega does not show No /);
+    // Once that could be read, it allows.
+    await new Promise((r) => setTimeout(r, 3_100));
+    app.stdin.write("1"); await keyAlone();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(decided).toBe("once");
     app.unmount();
-  });
+  }, 30_000);
 
   it("M10K-004: normal coding prompts mentioning 'total cents/dollars' do not trigger deterministic synthesis rejection", () => {
     expect(deterministicSynthesisCapacityRequired("Create ledgercli/reports.py that formats total cents/dollars per account")).toBe(false);
@@ -339,7 +363,7 @@ describe("TUI QA Pass 2 regressions (M10K-001..013 & SC-001..015)", () => {
     expect(redacted).not.toContain("supersecret123456");
   });
 
-  it("M10K-012: /compact receipt explains transcript-only token accounting vs status bar ctx%", () => {
+  it("M10K-012: /compact names the size of the conversation, and the room left stands in the bottom row alone", () => {
     const receipt: ChatCompactReceipt = {
       protocol: "omega-chat-compact/v0",
       generatedAt: "2026-12-10T00:00:00.000Z",
@@ -370,7 +394,7 @@ describe("TUI QA Pass 2 regressions (M10K-001..013 & SC-001..015)", () => {
     };
       const text = formatCompactReceipt(receipt, false);
       expect(text).toContain("The conversation went from about 4000 to about 900 tokens.");
-      expect(text).toContain("Transcript messages only; status bar ctx% also counts system prompt & tools.");
+      expect(text).not.toMatch(/ctx%|system prompt|Transcript/);
   });
 
   it("SC-004: bare `/model <id>` on active gateway switches directly on gateway", () => {
@@ -490,7 +514,7 @@ describe("TUI QA Pass 2 regressions (M10K-001..013 & SC-001..015)", () => {
   it("SC-009 & SC-010: `/keys` accurately describes approval shortcuts and `freshChatSessionId` avoids `chat-chat-`", () => {
     const overlays = KEYBINDINGS.find((s) => s.title.toLowerCase().includes("overlay"));
     const joined = (overlays?.bindings ?? []).map((i) => `${i.keys} ${i.action}`).join("\n");
-    expect(joined).toContain("1 once · 2 session · 3 always");
+    expect(joined).toContain("1 takes the first line, 2 and 3 mark the yes that covers more and Enter chooses it");
     expect(joined).toContain("v · ⌃O");
 
     const nextId = freshChatSessionId("chat-2026-12-10-abcd", new Date("2026-12-10T12:00:00Z"));

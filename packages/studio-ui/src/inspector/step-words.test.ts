@@ -45,6 +45,17 @@ describe("the step view's words", () => {
     expect(toldText([])).toBeUndefined();
   });
 
+  it("in a chat, what an agent was given is the new message, not every message of the person so far", () => {
+    const chat = (...prompt: [string, string][]) => [model("call_1", { content: {
+      promptSource: "step-input", response: "Yes.", prompt: prompt.map(([role, content]) => ({ role, content }))
+    } })];
+    const before: [string, string][] = [["system", "You are the returns desk."], ["user", "Refund R-2002, please."], ["assistant", "Refunded."]];
+    expect(givenByCall(chat(...before, ["user", "And R-2001?"]))).toBe("And R-2001?");
+    expect(givenByCall(chat(...before, ["user", "And R-2001?"], ["user", "It is blue."]))).toBe("And R-2001?\n\nIt is blue.");
+    // A prompt that ends with a reply (an agent that goes on from its own words) keeps the messages before it.
+    expect(givenByCall(chat(...before))).toBe("Refund R-2002, please.");
+  });
+
   it("reads an input by the answer rules: no runtime fields, no ids", () => {
     expect(inputWords({ message: "Where is A-1003?", traceId: "trace_9", agentId: "a" })).toBe("Where is A-1003?");
     expect(inputWords({ orderId: "A-1001", amount: 89 })).toBe("orderId: A-1001\namount: 89");

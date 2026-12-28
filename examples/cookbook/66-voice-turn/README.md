@@ -58,7 +58,7 @@ The live budget is three calls rather than two because a model sometimes asks fo
 
 <details><summary>Source</summary>
 
-The refused tool call on the answer turn and the one extra turn (`packages/core/src/runtime.ts:5696-5708`); the recipe's call cap (`examples/cookbook/66-voice-turn/index.mjs:78`).
+The refused tool call on the answer turn and the one extra turn (`packages/core/src/runtime.ts:5744-5756`); the recipe's call cap (`examples/cookbook/66-voice-turn/index.mjs:78`).
 
 </details>
 
@@ -112,7 +112,7 @@ An `OmegaSpeechProvider` is an object with an `id`, a `supports` list and two me
 
 <details><summary>Source</summary>
 
-The provider interface (`packages/core/src/speech.ts:127-146`) and its request fields (`packages/core/src/speech.ts:30-66`); the OpenAI-compatible provider's two endpoints (`packages/core/src/speech.ts:243`, `packages/core/src/speech.ts:267`).
+The provider interface (`packages/core/src/speech.ts:133-152`) and its request fields (`packages/core/src/speech.ts:30-66`); the OpenAI-compatible provider's two endpoints (`packages/core/src/speech.ts:287`, `packages/core/src/speech.ts:324`).
 
 </details>
 
@@ -206,7 +206,7 @@ A `signal` stops the turn at the next stage boundary: it is checked before speec
 
 <details><summary>Source</summary>
 
-`runOmegaVoiceTurn` (`packages/core/src/speech.ts:785-828`): the three stages and the signal checks (`packages/core/src/speech.ts:793-812`), the verdict and trace event (`packages/core/src/speech.ts:815`, `packages/core/src/speech.ts:742-776`). The governor's verdict (`packages/core/src/realtime-latency-governor.ts:187-233`) and its stage order (`packages/core/src/realtime-latency-governor.ts:34-40`).
+`runOmegaVoiceTurn` (`packages/core/src/speech.ts:853-897`): the three stages and the signal checks (`packages/core/src/speech.ts:861-880`), the verdict and trace event (`packages/core/src/speech.ts:883`, `packages/core/src/speech.ts:810-844`). The governor's verdict (`packages/core/src/realtime-latency-governor.ts:187-233`) and its stage order (`packages/core/src/realtime-latency-governor.ts:34-40`).
 
 </details>
 
@@ -252,7 +252,7 @@ When the provider has `transcribeStream` or `synthesizeStream`, the turn also yi
 
 <details><summary>Source</summary>
 
-`streamOmegaVoiceTurn` (`packages/core/src/speech.ts:841-1007`); the handler it gives `run` (`packages/core/src/speech.ts:922-927`); how a model stream event becomes a delta (`packages/core/src/speech.ts:1031-1043`).
+`streamOmegaVoiceTurn` (`packages/core/src/speech.ts:910-1079`); the handler it gives `run` (`packages/core/src/speech.ts:992-997`); how a model stream event becomes a delta (`packages/core/src/speech.ts:1103-1115`).
 
 </details>
 
@@ -267,7 +267,7 @@ When the provider has `transcribeStream` or `synthesizeStream`, the turn also yi
 
 <details><summary>Source</summary>
 
-Synthesis after the whole answer (`packages/core/src/speech.ts:942-956`); the default trace ids (`packages/core/src/speech.ts:738-739`); the three samples (`packages/core/src/speech.ts:794-812`).
+Synthesis after the whole answer (`packages/core/src/speech.ts:1012-1026`); the default trace ids (`packages/core/src/speech.ts:806-807`); the three samples (`packages/core/src/speech.ts:862-880`).
 
 </details>
 

@@ -12,6 +12,8 @@ import {
   type ModelStreamEvent,
   type ModelUsage,
 } from "@omega/core";
+import { addedEndpointOf } from "../connect/added-endpoint.js";
+import { ownField } from "../own-fields.js";
 import { openGatewayCallBilling } from "./gateway-billed-cost.js";
 import {
   markCallUsage,
@@ -24,7 +26,8 @@ import {
 } from "./model-call-account.js";
 
 /** What prices one physical call. */
-export interface ModelCallPricing extends Pick<ModelCallRecord, "providerId" | "model" | "route"> {
+export interface ModelCallPricing
+  extends Pick<ModelCallRecord, "providerId" | "model" | "route" | "endpoint"> {
   /** What the call asks for, known before it is sent. A finished call's usage carries what it got, and that wins. */
   readonly call?: ModelCallTerms;
 }
@@ -34,6 +37,8 @@ export interface ModelCallContext {
   readonly providerId: string;
   readonly model: string;
   readonly route?: ModelProvider["route"];
+  /** The provider's name as the person gave it, for a server that they added. */
+  readonly endpoint?: string | undefined;
 }
 
 /**
@@ -50,25 +55,30 @@ export function modelCallPricing(
   const serviceTier = request === undefined ? undefined : modelRequestServiceTier(leaf, request);
   const call =
     request === undefined ? {} : { call: serviceTier === undefined ? {} : { serviceTier } };
-  if (leaf.id === context.providerId) {
+  const isLead = leaf.id === context.providerId;
+  const added = addedEndpointOf(leaf) ?? (isLead ? ownField(context, "endpoint") : undefined);
+  const endpoint = added === undefined ? {} : { endpoint: added };
+  if (isLead) {
     const route = leaf.route ?? context.route;
     return {
       providerId: context.providerId,
       model: context.model,
-      ...(route !== undefined ? { route } : {}),
+      ...(route !== undefined ? { route } : endpoint),
       ...call,
     };
   }
   return {
     providerId: leaf.id,
     model: leaf.requestModel ?? leaf.route?.modelId ?? leaf.id,
-    ...(leaf.route !== undefined ? { route: leaf.route } : {}),
+    ...(leaf.route !== undefined ? { route: leaf.route } : endpoint),
     ...call,
   };
 }
 
 export interface ModelCallMeterOptions {
   readonly getContext: () => ModelCallContext;
+  /** Runs before {@link beforeCall}, for what has to be asked first; nothing waits when it returns undefined. */
+  readonly prepare?: ((pricing: ModelCallPricing) => Promise<void> | undefined) | undefined;
   /** Runs before each physical call is sent; it may throw to refuse the call. */
   readonly beforeCall?: (pricing: ModelCallPricing) => void;
   /** Told each finished call. `call` is undefined when an answered call reported no usage. */
@@ -92,11 +102,15 @@ export interface ModelCallMeter {
 export function createModelCallMeter(options: ModelCallMeterOptions): ModelCallMeter {
   const metered = new WeakSet<ModelProvider>();
 
+  const prepare = (leaf: ModelProvider, request: ModelRequest): Promise<void> | undefined =>
+    options.prepare?.(modelCallPricing(leaf, options.getContext(), request));
+
   const openCall = (leaf: ModelProvider, request: ModelRequest) => {
     const context = options.getContext();
-    const pricing = modelCallPricing(leaf, context, request);
-    const { call: asked, ...identity } = pricing;
-    options.beforeCall?.(pricing);
+    const asPlanned = modelCallPricing(leaf, context, request);
+    const { call: asked } = asPlanned;
+    const isOther = leaf.id !== context.providerId;
+    options.beforeCall?.(asPlanned);
     const account = ModelCallAccount.current();
     const billing = openGatewayCallBilling();
     let finished = false;
@@ -105,6 +119,9 @@ export function createModelCallMeter(options: ModelCallMeterOptions): ModelCallM
       finish(reported: ModelUsage | undefined, completed: boolean, response?: unknown): void {
         if (finished) return;
         finished = true;
+        // A default can go on with another model during the call (previous-default-model.ts): that one is paid.
+        const pricing = { ...modelCallPricing(leaf, context), ...(asked === undefined ? {} : { call: asked }) };
+        const { call: _asked, ...identity } = pricing;
         // A gateway can bill a call whose tokens it does not report: its cost still counts.
         const usage = reported ?? (billing.billed() ? {} : undefined);
         if (usage === undefined) {
@@ -118,7 +135,7 @@ export function createModelCallMeter(options: ModelCallMeterOptions): ModelCallM
           usage: own,
           completed,
           ...identity,
-          ...(leaf.id !== context.providerId ? { otherProvider: true as const } : {}),
+          ...(isOther ? { otherProvider: true as const } : {}),
           ...servedModel(response),
           agentId: typeof request.agent?.id === "string" ? request.agent.id : "other",
         };
@@ -151,6 +168,8 @@ export function createModelCallMeter(options: ModelCallMeterOptions): ModelCallM
       ...(leaf.countTokens !== undefined ? { countTokens: leaf.countTokens.bind(leaf) } : {}),
       [OMEGA_MODEL_PROVIDER_PHYSICAL_MAP]: (map) => wrapLeaf(map(leaf)),
       async generate(request: ModelRequest): Promise<ModelResponse> {
+        const question = prepare(leaf, request);
+        if (question !== undefined) await question;
         const call = openCall(leaf, request);
         try {
           const response = await call.run(() => leaf.generate(request));
@@ -168,6 +187,8 @@ export function createModelCallMeter(options: ModelCallMeterOptions): ModelCallM
       (wrapped as { stream?: ModelProvider["stream"] }).stream = async function* (
         request: ModelRequest,
       ): AsyncIterable<ModelStreamEvent> {
+        const question = prepare(leaf, request);
+        if (question !== undefined) await question;
         const call = openCall(leaf, request);
         const reading = createStreamUsageReading();
         let completed = false;

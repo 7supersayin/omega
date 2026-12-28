@@ -122,7 +122,7 @@ export async function main(ask: Ask = askOnTerminal) {
 
 <details><summary>Source</summary>
 
-The runtime derives an approval reason from `toolApprovalReason` or `approvalRequired`; a truthy reason causes the configured handler to be awaited, and required approval without a handler is denied (`packages/core/src/runtime.ts:10890-11025`). Annotation policy, risk and `unannotatedTools` contribute to that reason (`packages/core/src/runtime.ts:11766-11799`). The call waits for approval before execution (`packages/core/src/runtime.ts:7721-7725`); approval-gated calls are serial (`packages/core/src/runtime.ts:8729-8750`), and serial calls run in input order (`packages/core/src/tool-dispatch.ts:34-48`).
+The runtime derives an approval reason from `toolApprovalReason` or `approvalRequired`; a truthy reason causes the configured handler to be awaited, and required approval without a handler is denied (`packages/core/src/runtime.ts:11032-11169`). Annotation policy, risk and `unannotatedTools` contribute to that reason (`packages/core/src/runtime.ts:11912-11945`). The call waits for approval before execution (`packages/core/src/runtime.ts:7830-7834`); approval-gated calls are serial (`packages/core/src/runtime.ts:8859-8880`), and serial calls run in input order (`packages/core/src/tool-dispatch.ts:34-48`).
 
 </details>
 
@@ -158,7 +158,7 @@ OPENAI_API_KEY=... node --import tsx --experimental-loader ./examples/docs/_shar
 
 ## Answer in the tool's place
 
-A handler can also answer a gated call itself, without the tool running. Return `approved: false` with reviewer text in `response`, or with a structured `result`. The model reads it as the call's tool message. Each is at most 16 KiB, a `result` must match the tool's `outputSchema` when it has one, and a decision carries one of them and no edited `arguments`. This check answers with text, with data, and with a response over the limit:
+A handler can also answer a gated call, without the tool running. Return `approved: false` with text in `response`, or with a structured `result`. The model reads a `response` as a message from the reviewer, and a `result` as the call's tool message. Each is at most 16 KiB, a `result` must match the tool's `outputSchema`, if any, and a decision carries one of them and no edited `arguments`. This check sends text, data, and a response over the limit:
 
 <!-- verified-by: examples/docs/how-to/tools/ht2/answer-in-the-tools-place.test.ts -->
 ```bash
@@ -171,22 +171,22 @@ reviewer -> {"approved":false,"response":"Refunds over $100 go to a manager. Tel
 reviewer -> {"approved":false,"result":{"orderId":"B-2","refundedUsd":0,"status":"queued for manager"}}
 reviewer -> {"approved":false,"response":"<16385 characters>"}
 tool messages the model read:
-  {"approval":"responded","respondedBy":"reviewer","response":"Refunds over $100 go to a manager. Tell the customer to expect a call."}
+  {"approval":"responded","respondedBy":"reviewer","ran":false,"note":"This call did not run. The person's words follow as a message.","response":"Refunds over $100 go to a manager. Tell the customer to expect a call."}
   {"approval":"responded","respondedBy":"reviewer","result":{"orderId":"B-2","refundedUsd":0,"status":"queued for manager"}}
   {"approval":"rejected","reason":"A reviewer response exceeds the 16 KiB UTF-8 limit."}
 ```
 
-The first two calls did not reach `execute`. The third was refused for its size.
+The first two did not reach `execute`; the third was refused for its size.
 
 <details><summary>Source</summary>
 
-A decision with `response` or `result` answers the call, and the tool does not run (`packages/core/src/runtime.ts:7737-7748`). The checks, including the 16 KiB limits, the `outputSchema` match and the ban on `arguments` or both fields together, are in `packages/core/src/approval-arguments.ts:90-96` and `packages/core/src/approval-arguments.ts:277-286`. `examples/docs/how-to/tools/ht2/answer-in-the-tools-place.test.ts` runs the command above.
+A decision with `response` or `result` answers the call, and the tool does not run (`packages/core/src/runtime.ts:7846-7857`). The checks, including the 16 KiB limits, the `outputSchema` match and the ban on `arguments` or both fields together, are in `packages/core/src/approval-arguments.ts:90-96` and `packages/core/src/approval-arguments.ts:277-286`. `examples/docs/how-to/tools/ht2/answer-in-the-tools-place.test.ts` runs the command above.
 
 </details>
 
 ## Variations
 
-- **Gate lower-risk tools too.** A tool with a `risk` and no `approval` mode is asked about when its risk is at or above `approvalRiskThreshold`, `"high"` by default. Pass `approvalRiskThreshold: "medium"` to include medium-risk tools ([which calls need approval](../../components/approvals-and-hitl.md#which-calls-need-approval)).
+- **Gate lower-risk tools too.** A tool with a `risk` and no `approval` mode asks when its risk reaches `approvalRiskThreshold`, `"high"` by default. An unknown level (`"moderate"`) asks too. Pass `approvalRiskThreshold: "medium"` for medium-risk tools ([which calls need approval](../../components/approvals-and-hitl.md#which-calls-need-approval)).
 - **A policy instead of a person.** Return the decision from your own rules, such as a change freeze ([smallest example](../../components/approvals-and-hitl.md#smallest-working-example)).
 - **A handler that approves every call.** The connector send, delete and SQL write tools are on by default: `gmail_send_draft`, `outlook_send_draft`, `salesforce_delete_record` and `sql_execute_statement`. A handler or policy that approves everything lets an agent send mail, delete records and run any SQL statement. Pass `allowSend: false`, `allowDelete: false` or `allowWrites: false` to the connector to keep a tool out.
 - **A reviewer somewhere else.** Return a promise and settle it from a chat message or a button ([ask a person](../../components/approvals-and-hitl.md#ask-a-person)).
@@ -194,7 +194,7 @@ A decision with `response` or `result` answers the call, and the tool does not r
 
 <details><summary>Source</summary>
 
-The threshold defaults to `"high"` (`packages/core/src/runtime.ts:2460`), and a tool with a risk and no policy is gated at or above it (`packages/core/src/runtime.ts:11792-11796`).
+The threshold defaults to `"high"` (`packages/core/src/runtime.ts:2461`), and a tool with a risk and no policy is gated at or above it (`packages/core/src/runtime.ts:11938-11942`).
 
 </details>
 
@@ -212,7 +212,7 @@ The threshold defaults to `"high"` (`packages/core/src/runtime.ts:2460`), and a 
 
 <details><summary>Source</summary>
 
-With no handler, the runtime decides `approved: false` with that reason (`packages/core/src/runtime.ts:11008-11024`). The handler is awaited with no catch, so its error rejects the run (`packages/core/src/runtime.ts:11008-11013`).
+With no handler, the runtime decides `approved: false` with that reason (`packages/core/src/runtime.ts:11152-11168`). The handler is awaited with no catch, so its error rejects the run (`packages/core/src/runtime.ts:11152-11157`).
 
 </details>
 

@@ -12,11 +12,11 @@ import { editorTheme } from "./editor-theme.js";
 // Reuse CodeMirror's tag groups without adding a tag-library dependency. These keys identify its built-in inks;
 // only Studio tokens are rendered, so both the system theme and a theme change work without remounting the view.
 const STUDIO_SYNTAX_INKS: Readonly<Record<string, string>> = {
-  "#708": "var(--primary-ink)", // keywords
-  "#219": "var(--info)", // atoms
-  "#164": "var(--success)", // numbers / literals
-  "#a11": "var(--error)", // strings
-  "#085": "var(--success)", // type names
+  "#708": "var(--ds-data-5)", // keywords
+  "#219": "var(--ds-data-4)", // atoms
+  "#164": "var(--ds-data-4)", // numbers / literals
+  "#a11": "var(--ds-data-3)", // strings
+  "#085": "var(--ds-data-2)", // type names
   "#940": "var(--muted)" // comments
 };
 const studioHighlightStyle = HighlightStyle.define(defaultHighlightStyle.specs.map((spec) => (

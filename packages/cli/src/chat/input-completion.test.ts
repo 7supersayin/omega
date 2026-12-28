@@ -10,12 +10,16 @@ import {
 import { createReadlineCompleter } from "./input-source.js";
 import {
   activeMentionToken,
+  completeFoundPaths,
   completeMentionPath,
   completeMentionPathEntries,
   completeMentionPathFromEntries,
   completeSlashCommand,
   createChatCompletionSource,
-  listMentionPathEntries
+  listMentionPathEntries,
+  markedMention,
+  mentionRows,
+  splitMentionPath
 } from "./input-completion.js";
 import { resolveFileMentions } from "./input-workflow.js";
 import { chatSandboxPolicy } from "./sandbox-policy.js";
@@ -44,7 +48,7 @@ describe("chat input completion", () => {
     const complete = createChatCompletionSource({
       commandNames: ["/help", "/health", "/handoff"]
     });
-    await expect(complete("/he")).resolves.toEqual([["/health", "/help"], "/he"]);
+    await expect(complete("/he")).resolves.toEqual([["/help", "/health"], "/he"]); // the everyday commands first, as in the menu of /
   });
 
   it("completes bridge slash subcommands when their parent command is available", () => {
@@ -599,6 +603,8 @@ describe("chat input completion", () => {
   });
 
   it("adapts async completion sources for readline and fails closed", async () => {
+    const plain = createReadlineCompleter(async (input) => [["@a.js", "@b\u009bc.js", "@d\u202ee.js"], input]);
+    expect(await new Promise((resolve) => plain("@", (_error, result) => resolve(result)))).toEqual([["@a.js"], "@"]);
     const complete = createReadlineCompleter(async (input) => [["/help"], input]);
     await expect(readlineComplete(complete, "/he")).resolves.toEqual([["/help"], "/he"]);
 
@@ -739,6 +745,60 @@ describe("@-mention completion → submit round-trip (anti-theater, I4)", () => 
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  describe("the rows of the @ list", () => {
+    const file = (name: string) => ({ name, kind: "file" as const });
+    const leftOut = (name: string) => ({ ...file(name), isLast: true });
+    const made = (name: string) => ({ ...file(name), changedAt: 1 });
+    type Rows = Parameters<typeof mentionRows>[2];
+    const rows = (text: string, entries: Rows, found: Rows, skills: readonly string[] = []) => {
+      const mention = activeMentionToken(text)!;
+      const all = mentionRows(mention, { dir: splitMentionPath(mention.path).dir, entries }, found, skills);
+      return { all: [...all], mark: markedMention(text, all) };
+    };
+
+    it("a file that git leaves out is offered, and Enter does not take it before one has moved there", () => {
+      const maria = rows("@maria", [], [leftOut("vendor/doctrine/MariaDBPlatform.php")]);
+      expect(maria).toEqual({ all: ["@vendor/doctrine/MariaDBPlatform.php"], mark: -1 });
+      expect(rows("@types/node", [leftOut("node.d.ts")], [leftOut("dist/types/node.d.ts")]).mark).toBe(-1);
+      const { all } = maria;
+      expect([0, 1, 5].map((moved) => markedMention("@maria", Object.assign(all, { offers: 0 }), moved))).toEqual([-1, 0, 0]);
+      // The rows of the folder before say nothing about this one.
+      expect([...mentionRows(activeMentionToken("@src/a")!, { dir: ".", entries: [file("a.js")] }, [], [])]).toEqual([]);
+    });
+
+    it("what git keeps and what this chat made is marked, and stands before what is only offered", () => {
+      expect(rows("@cart", [leftOut("cart-old/")], [made("out/cart.csv"), file("src/cart.js"), leftOut("dist/cart.js")], ["@cart-review"])).toEqual({
+        all: ["@out/cart.csv", "@src/cart.js", "@cart-review", "@cart-old/", "@dist/cart.js"],
+        mark: 0
+      });
+      // The folder says that git leaves the file out, and the search knows that this chat made it.
+      expect(rows("@out/sa", [leftOut("sales.png")], [made("out/sales.png")])).toEqual({ all: ["@out/sales.png"], mark: 0 });
+    });
+
+    it("a folder that git leaves out is gone into when its whole name was typed", () => {
+      const dist = { name: "dist", kind: "directory" as const, isLast: true };
+      expect(rows("@dist", [dist], [dist])).toEqual({ all: ["@dist/"], mark: 0 });
+      expect(rows("@dis", [dist], [dist]).mark).toBe(-1);
+    });
+
+    it("what is exactly what was typed stands first, and a skill before a file that fits only without the dash", () => {
+      const near = file("src/codeReview.ts");
+      expect(rows("@code-review", [], [near], ["@code-review"])).toEqual({ all: ["@code-review", "@src/codeReview.ts"], mark: 0 });
+      expect(rows("@code-rev", [], [near], ["@code-review"]).all).toEqual(["@code-review", "@src/codeReview.ts"]);
+      expect(rows("@code-review", [], [file("docs/code-review.md")], ["@code-review"]).all[0]).toBe("@code-review");
+      expect(rows("@code", [], [near], ["@code-review"]).all).toEqual(["@src/codeReview.ts", "@code-review"]);
+      // A name with a dash is a person as often as a file.
+      expect(rows("@john-smith", [], [file("src/johnSmith.ts")])).toEqual({ all: ["@src/johnSmith.ts"], mark: -1 });
+      expect(rows("@refund-mail", [], [file("src/refund-mail.ts")]).mark).toBe(0);
+    });
+
+    it("a box that knows only the rows of the folder and of the search gets none that are only offered", () => {
+      const mention = activeMentionToken("@john-smith")!;
+      expect(completeFoundPaths(mention, [file("src/johnSmith.ts"), leftOut("dist/john-smith.js"), made("out/john-smith.md")])).toEqual(["@out/john-smith.md"]);
+      expect(completeMentionPathEntries(activeMentionToken("@")!, [leftOut("dist"), file("a.js")])[0]).toEqual(["@a.js"]);
+    });
   });
 
   // The completion path (activeMentionToken + completeMentionPathEntries) and the SUBMIT path

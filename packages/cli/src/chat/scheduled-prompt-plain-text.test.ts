@@ -26,7 +26,7 @@ function plantSlashSchedules(workspaceRoot: string, now = Date.now()): void {
     trigger: { kind: "once", at: now - 60_000 },
     status: "pending",
     createdAt: now - 120_000,
-    fireCount: 0
+    fireCount: 0, ranAt: "provider"
   }));
   writeFileSync(path.join(workspaceRoot, ".omega", "scheduled-tasks.json"), `${JSON.stringify(tasks, null, 2)}\n`);
 }
@@ -41,7 +41,7 @@ describe("a scheduled slash line is not run as a command (line-mode chat)", () =
     if (trust === "trusted") recordDirectoryTrustDecision({ workspaceRoot: root.project, decision: "trusted", sessionId: "omega-sched-slash", env: { ...process.env, ...root.env } });
     const run = await runChatSession({ root, model, args: [], input: ["hello", "/approve list"] });
     expect({
-      approvals: /approve: no session command approvals/.test(run.text),
+      approvals: /You have allowed nothing in this chat\./.test(run.text),
       slashArgsSeen: run.text.includes("bg-1") || run.text.includes("echo marker-5d1e"),
       firingBanner: run.text.includes("scheduled task firing: /"),
       promptsToModel: model.log.map((entry) => entry.request.lastUser).filter((text) => text.startsWith("/"))
@@ -95,7 +95,7 @@ describe("a prompt the operator scheduled with /schedule is plain text when it f
     expect(text).toMatch(/scheduled sch_\S+\s+\[pending\]/);
     expect({
       refusals: text.split("Scheduled task skipped: a scheduled task runs prompt text only, so its slash command (").length - 1,
-      approvals: /approve: no session command approvals/.test(text),
+      approvals: /You have allowed nothing in this chat\./.test(text),
       firingBanner: text.includes("scheduled task firing: /"),
       promptsToModel: model.log.map((entry) => entry.request.lastUser).filter((line) => line.startsWith("/"))
     }).toEqual({ refusals: 2, approvals: true, firingBanner: false, promptsToModel: [] });
@@ -112,11 +112,11 @@ describe("control: line-mode chat does not evaluate monitors (line-mode chat)", 
     writeFileSync(path.join(root.project, "ready-5d1e.txt"), "ready\n");
     writeFileSync(path.join(root.project, ".omega", "scheduled-tasks.json"), `${JSON.stringify([{
       id: "sch_line_monitor", prompt: "/approve echo marker-5d1e", trigger: { kind: "monitor", check: { kind: "file-exists", path: "ready-5d1e.txt" } },
-      status: "monitoring", createdAt: Date.now(), fireCount: 0
+      status: "monitoring", createdAt: Date.now(), fireCount: 0, ranAt: "provider"
     }])}\n`);
     if (trust === "trusted") recordDirectoryTrustDecision({ workspaceRoot: root.project, decision: "trusted", sessionId: "omega-line-monitor", env: { ...process.env, ...root.env } });
     const run = await runChatSession({ root, model, args: [], input: ["hello", "/approve list"] });
-    expect(run.text).toMatch(/approve: no session command approvals/);
+    expect(run.text).toMatch(/You have allowed nothing in this chat\./);
     expect(run.text).not.toContain("echo marker-5d1e");
   }, 90_000);
 });

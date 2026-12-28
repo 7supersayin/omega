@@ -56,6 +56,33 @@ describe("task-tree claims", () => {
     }
   });
 
+  it("lets lanes that only read share files and resources, but not with a lane that writes", async () => {
+    const workspace = await mkdtemp(path.join(os.tmpdir(), "omega-task-tree-claims-"));
+    try {
+      await mkdir(path.join(workspace, ".omega"), { recursive: true });
+      const coordinator = createTaskTreeClaimCoordinator(workspace)!;
+      const reader = { ...node, role: "researcher" as const, lane: "researcher" as const };
+      const admit = (id: string, from: typeof node | typeof reader) =>
+        coordinator.admit(originForTaskPlanNode("look", { ...from, id }));
+
+      const first = await admit("read-a", reader);
+      expect(first.ok).toBe(true);
+      expect(await admit("read-b", reader)).toMatchObject({ ok: true, claim: { conflicts: [] } });
+      expect((await loadTaskTreeClaims(workspace)).active).toHaveLength(2);
+
+      const writer = await admit("write", node);
+      expect(writer.ok).toBe(false);
+      expect(writer.claim?.conflicts).toHaveLength(2);
+
+      for (const { leaseId } of writer.claim!.conflicts)
+        await coordinator.release!({ ...first.claim!, leaseIds: [leaseId] }, "read");
+      expect((await admit("write", node)).ok).toBe(true);
+      expect((await admit("read-c", reader)).ok).toBe(false);
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+  });
+
   it("releases a lane's claim when it settles or never starts, so a dependent lane on the same files starts", async () => {
     const workspace = await mkdtemp(path.join(os.tmpdir(), "omega-task-tree-claims-"));
     try {

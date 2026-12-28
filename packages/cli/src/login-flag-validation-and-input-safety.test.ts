@@ -148,7 +148,7 @@ describe("login/logout flag validation, interactive input safety, and MCP home r
 
   it("repairs an owner-owned 0755 OMEGA_HOME only when mcp-tokens.json is absent, keeping strict refusal on existing stores and saves", () => {
     if (process.platform === "win32") return;
-    const looseHome = path.join(home, "loose-home");
+    const looseHome = path.join(home, "loose", ".omega");
     mkdirSync(looseHome, { recursive: true });
     chmodSync(looseHome, 0o755);
     const env = { OMEGA_HOME: looseHome } as NodeJS.ProcessEnv;
@@ -164,7 +164,7 @@ describe("login/logout flag validation, interactive input safety, and MCP home r
     expect(mcpTokenStorePath(env)).toBe(path.join(looseHome, "mcp-tokens.json"));
 
     // An existing store in a loosely-permissioned home is still refused, not repaired.
-    const existingHome = path.join(home, "existing-loose-home");
+    const existingHome = path.join(home, "existing", ".omega");
     mkdirSync(existingHome, { recursive: true, mode: 0o700 });
     const existingEnv = { OMEGA_HOME: existingHome } as NodeJS.ProcessEnv;
     setMcpToken(

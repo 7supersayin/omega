@@ -1,3 +1,4 @@
+import type { QuestionLine } from "./answer-words.js";
 import { lineSource } from "./input-source.js";
 import type { ChatCommandIo, ChatConfirmRequest } from "./types.js";
 import { writeOut } from "./utils.js";
@@ -11,6 +12,8 @@ export interface ControlPromptOptions {
 export interface ControlPromptSession {
   readonly origin: string;
   readonly signal: AbortSignal;
+  /** The chat's message line under the question, where there is one. */
+  readonly line?: QuestionLine;
   readLine(render: (origin: string) => void): Promise<string | undefined>;
 }
 
@@ -24,14 +27,18 @@ export interface ControlPromptSerializer {
   close(): void;
 }
 
-/** Admit entire prompt sessions, including multi-question interviews and addressed overlays. */
-export function createControlPromptSerializer(): ControlPromptSerializer {
+/**
+ * Admit entire prompt sessions, including multi-question interviews and addressed overlays. After a session that its own
+ * signal closed, the next one waits `restMs`: what ended the first may be about to end the next as well.
+ */
+export function createControlPromptSerializer(restMs = 0): ControlPromptSerializer {
   type Entry = { admit(): void; cancel(): void };
   const queue: Entry[] = [];
   let live: Entry | undefined;
   let closed = false;
+  let resting = false;
   const advance = (): void => {
-    if (closed || live !== undefined) return;
+    if (closed || resting || live !== undefined) return;
     live = queue.shift();
     live?.admit();
   };
@@ -47,8 +54,13 @@ export function createControlPromptSerializer(): ControlPromptSerializer {
           signal?.removeEventListener("abort", entry.cancel);
           // Revoke the scoped handle even on success, before admitting the next session.
           controller.abort();
-          if (live === entry) live = undefined;
-          else {
+          if (live === entry) {
+            live = undefined;
+            if (restMs > 0 && signal?.aborted === true) {
+              resting = true;
+              setTimeout(() => { resting = false; advance(); }, restMs);
+            }
+          } else {
             const index = queue.indexOf(entry);
             if (index !== -1) queue.splice(index, 1);
           }
@@ -65,7 +77,7 @@ export function createControlPromptSerializer(): ControlPromptSerializer {
           }
         };
         let unblock: (() => void) | undefined;
-        if (live !== undefined || queue.length > 0) {
+        if (resting || live !== undefined || queue.length > 0) {
           // Register in the submitter's context, not the previous session's.
           void new Promise<void>((ready) => { unblock = ready; }).then(start);
         }
@@ -93,13 +105,14 @@ export function createWithControlPrompt(serializer: ControlPromptSerializer, rea
   return (options, run) => serializer.run(options.signal, (signal) => run(controlPromptSession(options, signal, read)));
 }
 
-function controlPromptSession(options: ControlPromptOptions, signal: AbortSignal, read: ControlLineTransport): ControlPromptSession {
+function controlPromptSession(options: ControlPromptOptions, signal: AbortSignal, read: ControlLineTransport, line?: QuestionLine): ControlPromptSession {
   const origin = options.origin ?? "foreground";
   let reading = false;
   let ended = false;
   return {
     origin,
     signal,
+    ...(line !== undefined ? { line } : {}),
     async readLine(render) {
       if (signal.aborted || reading || ended) return undefined;
       reading = true;
@@ -187,6 +200,7 @@ export function withControlPrompt<T>(
     if (liveSignal.aborted) return undefined;
     const iterator = lineSource(io, undefined, { multiline: false, deferBufferedLines: true, answersOnly: true })[Symbol.asyncIterator]();
     const read: ControlLineTransport = async (render) => {
+      (iterator as ChatPhysicalIterator).drawsAgain?.(render);
       render();
       if (liveSignal.aborted) return undefined;
       let pending: Promise<IteratorResult<string>> | undefined;
@@ -242,7 +256,12 @@ export async function confirmAddressed(io: ChatCommandIo, request: ChatConfirmRe
 type ChatPhysicalIterator = AsyncIterator<string> & {
   /** Clear the question editor, returning a function that restores the composer at session end. */
   beginControlLine?(): () => void;
+  /** What stood in the composer when the question came, and a way to put text behind it. */
+  begunLine?(): string;
+  addToParkedLine?(text: string): void;
   cancelPendingRead?(): void;
+  /** What writes the open question once more when the process goes on after a stop. */
+  drawsAgain?(draw: () => void): void;
 };
 
 export interface ChatInputCoordinator {
@@ -367,6 +386,7 @@ export function createChatInputCoordinator(io: ChatCommandIo): ChatInputCoordina
       ticket = current;
       try {
         restoreDraft = activeIterator?.beginControlLine?.() ?? restoreDraft;
+        activeIterator?.drawsAgain?.(render);
         render();
       } catch (error) {
         current.resolve();
@@ -389,7 +409,11 @@ export function createChatInputCoordinator(io: ChatCommandIo): ChatInputCoordina
     return run(liveSignal);
   });
   const withPrompt: WithControlPrompt = (options, run) => occupy(options.signal ?? io.getControlPromptSignal?.(),
-    (signal) => run(controlPromptSession(options, signal, read)));
+    (signal) => run(controlPromptSession(options, signal, read, {
+      begun: () => activeIterator?.begunLine?.() ?? "",
+      giveBack: (text) => activeIterator?.addToParkedLine?.(text),
+      send: (line) => { heldComposerLines.push(line); }
+    })));
   const confirm = io.confirm;
 
   return {
@@ -443,6 +467,22 @@ export function isChatOutputTty(io: ChatCommandIo): boolean {
 
 export function isInteractiveChatIo(io: ChatCommandIo): boolean {
   return io.isTty ?? isChatOutputTty(io);
+}
+
+/**
+ * True when the line chat writes for a person who did not ask for details: plain words, no notes for the model. A script's
+ * output (a pipe, `-p`, `--json`) and `/verbose` keep every row 1.x prints.
+ */
+export function speaksToPerson(io: ChatCommandIo, verbose = false): boolean {
+  return !verbose && io.oneShot !== true && isInteractiveChatIo(io);
+}
+
+/**
+ * For one question from the shell (`-p`), asked before anything wraps the output: true where the person reads the answer in the terminal.
+ * They get the answer, as other command lines print it, without the rows about the run. A pipe, a file and `--json` keep every row.
+ */
+export function showsAnswerOnly(io: ChatCommandIo): boolean {
+  return (io.stdout === undefined || io.stdout === process.stdout) && io.isTty !== false && process.stdout.isTTY === true;
 }
 
 export function chatOutputColumns(io: ChatCommandIo): number | undefined {

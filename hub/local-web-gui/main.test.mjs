@@ -58,7 +58,10 @@ test("a JSON turn and a streamed turn in one session each make one model call, a
     assert.match(body.messages[0].content, /^You are Omega, a helpful general-purpose assistant\./);
   }
   const conversation = r.modelRequests[1].messages.filter((message) => message.role === "user" || message.role === "assistant");
-  assert.deepEqual(conversation.map((message) => [message.role, message.content]), [
+  // An endpoint that is not known to take a system message anywhere gets Omega's notes for the turn behind the words of the
+  // person, in a block that says whose they are.
+  const typed = (content) => content.replace(/\n\n<system-reminder>\nFrom Omega, [\s\S]*<\/system-reminder>$/u, "");
+  assert.deepEqual(conversation.map((message) => [message.role, typed(message.content)]), [
     ["user", "Hi! What can you help me with?"],
     ["assistant", r.turn1.reply],
     ["user", "What was my first message?"]
@@ -176,7 +179,7 @@ async function startWriter(workspace, env) {
   return { writer, writerEndpoint };
 }
 
-test("a task that writes gets the adversarial verifier", async (t) => {
+test("a task that writes gets the adversarial verifier when it asks for a check, and no extra call otherwise", async (t) => {
   const workspace = tempDir("omega-web-writer-ws-");
   const env = webEnv({ OMEGA_HOME: tempDir("omega-web-writer-state-") });
   const skipReason = await seedWriterTrust(workspace, env, process.env.OMEGA_BIN);
@@ -184,7 +187,7 @@ test("a task that writes gets the adversarial verifier", async (t) => {
 
   const { writer, writerEndpoint } = await startWriter(workspace, env);
   try {
-    const reply = await chat(writer, "Write the build steps to NOTES.md");
+    const reply = await chat(writer, "Write the build steps to NOTES.md and double-check them");
     assert.equal(reply.status, 200);
     assert.equal(reply.json.reply, "Wrote the build steps to NOTES.md.");
     assert.equal(readFileSync(join(writer.workspace, "NOTES.md"), "utf8"), "Build with pnpm.\n");
@@ -196,6 +199,16 @@ test("a task that writes gets the adversarial verifier", async (t) => {
   } finally {
     await writer.stop();
     await writerEndpoint.close();
+  }
+
+  const plain = await startWriter(workspace, env);
+  try {
+    const reply = await chat(plain.writer, "Write the build steps to NOTES.md");
+    assert.equal(reply.json.reply, "Wrote the build steps to NOTES.md.");
+    assert.equal(plain.writerEndpoint.requests.length, 2, "nobody asked for a check: one call writes, one answers");
+  } finally {
+    await plain.writer.stop();
+    await plain.writerEndpoint.close();
   }
 });
 
@@ -266,7 +279,7 @@ test("a bad --port exits 1, a non-loopback --host needs --allow-remote and warns
   assert.doesNotMatch(refused.stderr, /running at/);
   // 192.0.2.1 is a documentation address (RFC 5737): the warning prints, then the bind fails, so nothing is exposed.
   const exposed = runWeb(["--host", "192.0.2.1", "--allow-remote", "--port", "0"]);
-  assert.match(ownStderr(exposed), /^warning: --allow-remote exposes the unauthenticated web GUI \(authenticates no one\) over plain HTTP, with no TLS here: put an authenticating, TLS-terminating proxy in front of it on any network you do not fully control\.\n/);
+  assert.match(ownStderr(exposed), /^warning: --allow-remote opens omega web to the network over plain HTTP, with no TLS: whoever can read the traffic can take over the login\. Use --tls-cert and --tls-key, or put a TLS-terminating proxy in front of it\.\n/);
   assert.equal(ownStderr(exposed).split("\n").filter((line) => line.startsWith("warning:")).length, 1);
   assert.equal(exposed.status, 1);
 

@@ -182,14 +182,17 @@ The message gets `202 accepted` at once; the reply follows. Messages of one deli
 
 The same registration behind `node:http`, to deploy behind HTTPS at your callback URL. Set `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_ACCESS_TOKEN` and `WHATSAPP_PHONE_NUMBER_ID`:
 
-<!-- include: examples/docs/integrations/channels/whatsapp-server.ts#L3-L45 -->
+<!-- include: examples/docs/integrations/channels/whatsapp-server.ts#L3-L48 -->
 ```ts
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { createServer } from "node:http";
 import { WHATSAPP_PLATFORM } from "@omega/gateway";
 import { createWhatsAppWebhook } from "./whatsapp.ts";
 
 const MAX_BODY_BYTES = 1_000_000;
+
+// A request that fails, say because its caller hangs up, gets 500 and the server goes on. Node logs no reason: catch and log what you need.
+EventEmitter.captureRejections = true;
 
 export async function main(env = process.env) {
   const registry = createWhatsAppWebhook({
@@ -402,7 +405,7 @@ Text that fits one caption (up to 1024 characters) goes as the first file's capt
 
 A refused file's notice goes as its own text right before the next file, or after the last. It quotes the inbound message when it is the reply's first message.
 
-A part with only a `url` adds a labelled link to the text (`[name](url)`), and the server does not download it. The file's MIME type comes from its bytes, not from the declared `mimeType`. A reply sends up to 10 files, each up to 20 MiB and 25 MiB in all; any other file is named in a `Not attached:` notice that names the file, says why and what to ask for, with its type and size when size is the reason. Every file name that goes out, as an attachment, in a `Not attached:` notice or as a link label, has its invisible and bidirectional characters removed, lookalike characters folded (NFKC) and known credential values masked, before and after markup characters are dropped, so a name such as `invoice` + U+202E + `fdp.exe` reads as written. Files are stored with the reply before sending, and the progress count covers the text chunks and then the files, so a restart sends only the files the platform has not taken. When the output is an agent step's record, which holds the run's ids beside the answer, the reply is the answer alone. When parallel agent steps join into one output, the reply is each agent's answer under its agent's id, in the order of the join. An answer cut at a length limit ends with a line such as `Cut at the model's output limit.` Any other output keeps its text or JSON reply.
+A part with only a `url` adds a labelled link to the text (`[name](url)`), and the server does not download it. The file's MIME type comes from its bytes, not from the declared `mimeType`. A reply sends up to 10 files, each up to 20 MiB and 25 MiB in all; any other file is named in a `Not attached:` notice that names the file, says why and what to ask for, with its type and size when size is the reason. Every file name that goes out, as an attachment, in a `Not attached:` notice or as a link label, has its invisible and bidirectional characters removed, lookalike characters folded (NFKC) and known credential values masked, before and after markup characters are dropped, so a name such as `invoice` + U+202E + `fdp.exe` reads as written. Files are stored with the reply before sending, and the progress count covers the text chunks and then the files, so a restart sends only the files the platform has not taken. When the output is an agent step's record, which holds the run's ids beside the answer, the reply is the answer alone. When parallel agent steps join into one output, the reply is each agent's answer under its agent's id, in the order of the join. An answer cut at a length limit ends with a line such as `Cut at the model's output limit.` The reply of an agent that was stopped because it made no progress ends with a line that says so, also when the output is only its text, as for an agent entry or a team. An agent inside a map, one inside a nested workflow that hands on only its text, and an object that your workflow builds itself get no such line. Any other output keeps its text or JSON reply.
 
 ### Typing indicator under omega serve
 

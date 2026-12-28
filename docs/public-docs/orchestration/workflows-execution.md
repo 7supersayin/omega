@@ -215,13 +215,13 @@ ask step records: 1
 
 <details><summary>Source</summary>
 
-`packages/core/src/workflow.ts:4061-4067`, `packages/studio/src/interrupts/decision.ts:61-72`, `packages/studio/src/interrupts/decision.ts:108-115`, `packages/studio-protocol/src/conformance/json-schema.ts:18-23`, `packages/studio-protocol/src/conformance/json-schema.ts:140-148`, `packages/studio-protocol/src/conformance/json-schema.ts:206-211`, `packages/studio-protocol/src/conformance/json-schema.ts:236`, `packages/studio/src/resume-input.ts:121-128`.
+`packages/core/src/workflow.ts:4064-4070`, `packages/studio/src/interrupts/decision.ts:61-72`, `packages/studio/src/interrupts/decision.ts:108-115`, `packages/studio-protocol/src/conformance/json-schema.ts:18-23`, `packages/studio-protocol/src/conformance/json-schema.ts:140-148`, `packages/studio-protocol/src/conformance/json-schema.ts:206-211`, `packages/studio-protocol/src/conformance/json-schema.ts:236`, `packages/studio/src/resume-input.ts:146-153`.
 
 </details>
 
 ### Pause inside a tool step
 
-A tool that a tool step runs can stop partway and ask for a value with `workflowInterrupt(payload)`, as `interrupt()` does inside a LangGraph node. The run ends `waiting`, like a wait step: `output.waiting` has `kind: "wait"`, `interrupt: true`, the payload as `input`, and a `resumeKey` of the form `<step id>:interrupt:<n>`. A resume that puts the answer under that key in `metadata.workflowResumes` runs the tool again from the top, and the same call returns the answer:
+A tool that a tool step runs can stop partway and ask for a value with `workflowInterrupt(payload)`, as `interrupt()` does inside a LangGraph node. The run ends `waiting`, like a wait step: `output.waiting` has `kind: "wait"`, `interrupt: true`, the payload as `input`, and a `resumeKey` of the form `<step id>:interrupt:<n>`. When a router starts the step several times, each copy asks under a key of its own, so read the key from the waiting step. A resume that puts the answer under that key in `metadata.workflowResumes` runs the tool again from the top, and the same call returns the answer:
 
 <!-- include: examples/docs/orchestration/workflows/tool-interrupt.ts#L17-L62 -->
 ```ts
@@ -360,7 +360,7 @@ Output: {"waiting":{"kind":"wait","nodeId":"refund","reason":"Tool step refund i
 
 <details><summary>Source</summary>
 
-The default store for the run-store commands: `packages/cli/src/workflow-run-store-path.ts:14` and `:72-74`. The dev store file and its printed path: `packages/cli/src/dev/dev-print.ts:96`; it holds core's run records through `SqliteWorkflowRunStore`: `packages/studio/src/store/dev-store.ts:1-4`. The store key: `packages/core/src/store-encryption.ts:25-27`.
+The default store for the run-store commands: `packages/cli/src/workflow-run-store-path.ts:14` and `:72-74`. The dev store file and its printed path: `packages/cli/src/dev/dev-print.ts:99`; it holds core's run records through `SqliteWorkflowRunStore`: `packages/studio/src/store/dev-store.ts:1-4`. The store key: `packages/core/src/store-encryption.ts:25-27`.
 
 </details>
 
@@ -385,7 +385,7 @@ These steps pause a whole workflow. With [`expiresAfterMs`](workflows-options.md
 
 <details><summary>Source</summary>
 
-Both steps and the decision forms: `packages/core/src/workflow.ts:3796-4052`.
+Both steps and the decision forms: `packages/core/src/workflow.ts:3799-4055`.
 
 </details>
 
@@ -411,7 +411,7 @@ Both steps and the decision forms: `packages/core/src/workflow.ts:3796-4052`.
 
 <details><summary>Source</summary>
 
-`packages/core/src/workflow.ts:1098-1107`, `packages/core/src/workflow.ts:1214-1250`, `packages/studio/src/interrupts/decision-goto.ts:30`, `packages/studio/src/interrupts/decision-update.ts:7`, `packages/studio/src/interrupts/decision-update.ts:45-77`, `packages/core/src/workflow.ts:1655-1657`, `packages/studio-protocol/src/run.ts:326`.
+`packages/core/src/workflow.ts:1098-1107`, `packages/core/src/workflow.ts:1214-1250`, `packages/studio/src/interrupts/decision-goto.ts:30`, `packages/studio/src/interrupts/decision-update.ts:7`, `packages/studio/src/interrupts/decision-update.ts:45-77`, `packages/core/src/workflow.ts:1655-1657`, `packages/studio-protocol/src/run.ts:331`.
 
 </details>
 
@@ -512,14 +512,14 @@ distinct run ids: 3
 | Refusal | What you see | Next step |
 | --- | --- | --- |
 | `allowGraphChange` where the table above refuses it | The 400, with `details.field: "allowGraphChange"`; nothing runs. | Send the request again without the field. |
-| A resume, Continue or decision of a checkpoint written under a different graph | 409 `invalid_run`, `details.refusal: "workflow_graph_changed"`, message "The workflow graph changed since this checkpoint was written. Resume with allowGraphChange: true to run it under the new graph."; nothing runs. When no entry of the project declares the run's graph, the 409 `invalid_run` says the run "ran a graph no entry of this project declares any more". | Studio's resume routes do not take that switch: fork the checkpoint with `allowGraphChange: true`, or send a state write at it with the same switch. |
+| A resume, Continue or decision of a checkpoint written under a different graph | 409 `invalid_run`, `details.refusal: "workflow_graph_changed"`, a message that names the fork to send; nothing runs. When no entry of the project declares the run's graph, the 409 `invalid_run` says the run "ran a graph no entry of this project declares any more" and names the same fork. | Fork the checkpoint with `allowGraphChange: true` and `acknowledgeDrift: true`, as the message says, or send a state write at it with the same switches. A fork is a new run, and a waiting approval is asked again. |
 | A fork or state write of such a checkpoint without `allowGraphChange` | 409 `checkpoint_not_forkable`, `details.refusal: "workflow_graph_changed"`, message "Can't fork: the workflow graph changed since this checkpoint was written." | Send it again with `allowGraphChange: true`. If the answer is 409 `drift_not_acknowledged`, add `acknowledgeDrift: true` as well. |
 | A checkpoint with no fingerprint | 409 `invalid_run`, `details.refusal: "workflow_graph_unfingerprinted"`. | Send the same request with `allowUnfingerprintedCheckpoint: true`. |
 | A decision or run command with `update` or `goto` on an Omega workflow at such a checkpoint | A 409 or 422 refusal: such a command takes neither switch. | Fork the checkpoint instead. |
 
 <details><summary>Source</summary>
 
-Resume, Continue and run command: `packages/studio-protocol/src/run.ts:245-248`, `packages/studio-protocol/src/run.ts:275-278`, `packages/studio-protocol/src/run.ts:312-314`. Interrupt decisions: `packages/studio-protocol/src/interrupt.ts:202`, `packages/studio-protocol/src/interrupt.ts:211-213`. Fork and state write: `packages/studio-protocol/src/fork.ts:190`, `packages/studio-protocol/src/fork.ts:353`. The 409: `packages/studio/src/run-execution.ts:636-642`, `packages/core/src/workflow-graph-fingerprint.ts:41-43`, `packages/studio/src/routes/run-actions.ts:47`; forks: `packages/studio/src/fork/fork-plan.ts:110-118`, `packages/studio/src/fork/fork-plan.ts:138`; batches: `packages/studio-protocol/src/interrupt.ts:165-174`, `packages/studio/src/interrupts/decisions.ts:176`. Commands with `update` or `goto`: `packages/studio/src/interrupts/decisions.ts:332`, `packages/studio/src/runs/run-command.ts:158`.
+Resume, Continue and run command: `packages/studio-protocol/src/run.ts:250-253`, `packages/studio-protocol/src/run.ts:280-283`, `packages/studio-protocol/src/run.ts:317-319`. Interrupt decisions: `packages/studio-protocol/src/interrupt.ts:202`, `packages/studio-protocol/src/interrupt.ts:211-213`. Fork and state write: `packages/studio-protocol/src/fork.ts:190`, `packages/studio-protocol/src/fork.ts:353`. The 409: `packages/studio/src/run-execution.ts:663-669`, `packages/core/src/workflow-graph-fingerprint.ts:41-43`, `packages/studio/src/routes/run-actions.ts:51`; forks: `packages/studio/src/fork/fork-plan.ts:130-138`, `packages/studio/src/fork/fork-plan.ts:160`; batches: `packages/studio-protocol/src/interrupt.ts:165-174`, `packages/studio/src/interrupts/decisions.ts:192`. Commands with `update` or `goto`: `packages/studio/src/interrupts/decisions.ts:350`, `packages/studio/src/runs/run-command.ts:166`.
 
 </details>
 
@@ -574,7 +574,7 @@ Only a failure a retry could see reaches a handler. A cancelled run, a run limit
 
 <details><summary>Source</summary>
 
-Checkpoint phases and fields: `packages/core/src/workflow.ts:452-471`. The `finished` checkpoint after a completed round: `packages/core/src/workflow.ts:1929-1950`. Resume restores state: `packages/core/src/workflow.ts:1006-1055`. Checkpoint references and resume frontier: `packages/core/src/workflow.ts:4313-4374`. Graph check: `assertWorkflowGraphUnchanged` in `packages/core/src/workflow-graph-fingerprint.ts`.
+Checkpoint phases and fields: `packages/core/src/workflow.ts:452-471`. The `finished` checkpoint after a completed round: `packages/core/src/workflow.ts:1929-1950`. Resume restores state: `packages/core/src/workflow.ts:1006-1055`. Checkpoint references and resume frontier: `packages/core/src/workflow.ts:4366-4427`. Graph check: `assertWorkflowGraphUnchanged` in `packages/core/src/workflow-graph-fingerprint.ts`.
 
 </details>
 
@@ -734,7 +734,7 @@ Every mode's chunks have the same shapes as `streamWorkflow`'s, with the entrypo
 
 <details><summary>Source</summary>
 
-The event kinds and the awaited handler: `packages/core/src/workflow.ts:499-513`, `packages/core/src/workflow.ts:3193-3202`. The CLI's `--stream`: `packages/cli/src/cli-main.ts:2143-2157`. Model events summarize content and responses rather than copying the generated text: `packages/core/src/workflow.ts:2610-2643`, `packages/core/src/streaming.ts:399-450`, `packages/core/src/streaming.ts:480-515`.
+The event kinds and the awaited handler: `packages/core/src/workflow.ts:499-513`, `packages/core/src/workflow.ts:3196-3205`. The CLI's `--stream`: `packages/cli/src/cli-main.ts:2146-2160`. Model events summarize content and responses rather than copying the generated text: `packages/core/src/workflow.ts:2610-2643`, `packages/core/src/streaming.ts:399-450`, `packages/core/src/streaming.ts:480-515`.
 
 </details>
 
@@ -803,7 +803,7 @@ records in the store: 1; still waiting: 0
 
 <details><summary>Source</summary>
 
-The stores and the helpers: `packages/core/src/workflow-runs.ts:449-1150`, `packages/core/src/sqlite.ts:1858-1962`. Continuing a record in place: `packages/core/src/workflow-run-lineage.ts:115-162`.
+The stores and the helpers: `packages/core/src/workflow-runs.ts:449-1154`, `packages/core/src/sqlite.ts:1858-1962`. Continuing a record in place: `packages/core/src/workflow-run-lineage.ts:115-162`.
 
 </details>
 
@@ -904,6 +904,6 @@ The [CLI reference](../reference/cli.md#omega-workflow) lists every flag.
 
 <details><summary>Source</summary>
 
-The commands: `packages/cli/src/cli-main.ts:2193-2239`, `packages/cli/src/cli-main.ts:2277-2350`, `packages/cli/src/workflow-run-store-command.ts:24-104`. Answering a wait step: `packages/cli/src/workflow-resume-claim.ts:165-214`, `packages/cli/src/cli-main.ts:5452-5453`, `packages/cli/src/cli-main.ts:5483-5490`. Input parsing: `packages/cli/src/cli-main.ts:9654-9660`. The one provider and the tools: `packages/cli/src/cli-main.ts:7913-7932`, `packages/cli/src/cli-main.ts:5397-5410`, `packages/core/src/project-capabilities.ts:7-23`. Store selection: `packages/cli/src/run-stores.ts:22-25`, `packages/cli/src/delegated-work-artifact-store.ts:29-31`. The server message: `packages/cli/src/omega-server-unreachable.ts:24-26`.
+The commands: `packages/cli/src/cli-main.ts:2196-2242`, `packages/cli/src/cli-main.ts:2280-2353`, `packages/cli/src/workflow-run-store-command.ts:24-104`. Answering a wait step: `packages/cli/src/workflow-resume-claim.ts:165-214`, `packages/cli/src/cli-main.ts:5455-5456`, `packages/cli/src/cli-main.ts:5486-5493`. Input parsing: `packages/cli/src/cli-main.ts:9657-9663`. The one provider and the tools: `packages/cli/src/cli-main.ts:7916-7935`, `packages/cli/src/cli-main.ts:5400-5413`, `packages/core/src/project-capabilities.ts:7-23`. Store selection: `packages/cli/src/run-stores.ts:22-25`, `packages/cli/src/delegated-work-artifact-store.ts:29-31`. The server message: `packages/cli/src/omega-server-unreachable.ts:24-26`.
 
 </details>

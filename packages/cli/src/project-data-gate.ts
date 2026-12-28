@@ -5,7 +5,7 @@
  *
  * No `@omega/core` import: the chat fast start reads this before it loads anything else.
  */
-import { execFileSync } from "node:child_process";
+import { canLeadGitAway, execFileSync } from "./own-programs.js"; import { hasGit } from "./chat/repository-on-disk.js";
 import {
   accessSync,
   constants,
@@ -255,7 +255,7 @@ const MOST_LINKS = 40;
 /** `directory` and the folders above it up to the one that holds `.git`; empty outside a repository. */
 function foldersOfRepository(directory: string): readonly string[] {
   const folders = [directory];
-  while (!existsSync(path.join(folders.at(-1)!, ".git"))) {
+  while (!hasGit(folders.at(-1)!)) {
     const above = path.dirname(folders.at(-1)!);
     if (above === folders.at(-1)) return [];
     folders.push(above);
@@ -276,6 +276,8 @@ function trackedByGit(
   const directory = realPathOr(path.dirname(path.resolve(files[0])));
   const top = foldersOfRepository(directory).at(-1);
   if (top === undefined) return undefined;
+  // This can come before the question about the folder.
+  if (canLeadGitAway(top, ["ls-files"]) && !isTrustedFolder(top, env)) return "git-cannot-tell";
   const names = files.map((file) => path.basename(file));
   // GIT_DIR and its like would point git at another repository.
   const gitEnv: NodeJS.ProcessEnv = Object.fromEntries(
@@ -517,10 +519,17 @@ export function dreamScheduleNotice(
   const file = path.resolve(filePath);
   return `[omega] The dream schedule ${shownPath(`${file}.dream-schedule.json`)} came with this project. No memory dreaming runs in the background until you trust the folder with ${trustCommandFor(file, env)} and start the server again.`;
 }
+/** Whether git tracks the key of the memory at `file`: then it did come with the project. */
+function gitHasItsKey(file: string, env: NodeJS.ProcessEnv): boolean {
+  const key = memoryKeyFile(file);
+  return key !== undefined && trackedByGit([key], env) === "tracked-by-git";
+}
 /** Why such a memory is not simply the person's own. */
 function whereFrom(file: string, env: NodeJS.ProcessEnv): string {
   if (omegaLinkCameWithProject(file, env) || !omegaLinkHoldsMemory(file, env))
-    return "came with this project or from another computer";
+    return gitHasItsKey(file, env)
+      ? "came with this project or from another computer"
+      : "is not known to be yours: it came with this project or from another computer, or an Omega older than 1.10 that you still use started it";
   const { root, place } = omegaLinkBeforeTrust(file, env) ?? {};
   if (root === undefined || place === undefined) return "is behind a link that leads nowhere";
   const at = path.join(

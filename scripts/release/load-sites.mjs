@@ -27,6 +27,7 @@
 //   vm                node:vm compiling code (runInThisContext, runInNewContext, runInContext, compileFunction,
 //                     new Script, new SourceTextModule): its import() goes where the vm is told, not to the guard
 //   native-addon      process.dlopen
+//   process-replacement  process.execve(): this process becomes another program
 //   code-from-string  eval(), new Function(), Function(): reported, not refused. Node resolves an import() in such
 //                     code against the module that made it (a file of omega's package), so the run-time guard's
 //                     outside-package and held-name rules govern it; packages/cli/scripts/bundle-held-names.mjs
@@ -105,6 +106,30 @@ export const RESOLVER_MODULE = "packages/studio/dist/module-scope.js";
  * host-frame filtering; same 8 vm sites, same 1 node:vm load, zero host objects exposed).
  */
 export const FORGED_CONTEXT_MODULE = "packages/core/dist/forged-context.js";
+/**
+ * The two places outside the resolver that may replace this process, each once: `/restart` becomes the install's own
+ * command, and the launcher of a version that does not start becomes the version before it. Neither looks a name up.
+ */
+export const PROCESS_REPLACEMENT_SITES = Object.freeze(["packages/cli/dist/chat/become-command.js", "omega-launch.cjs"]);
+/**
+ * On Windows the first lines of the launcher start the version that an update put beside npm's own copy
+ * (packages/cli/scripts/launcher-starter.mjs). That is one load by a name read from the disk. It is allowed only in this file, and
+ * only while everything between the two marks has this digest. The lines stay on people's computers for years: a change of
+ * them needs a review for safety of its own, and a new name for the file they read.
+ */
+export const STARTER_FILE = "omega-launch.cjs";
+export const STARTER_DIGEST = "cca7fb87c15934e62213c6fb2d73b39471875a5f4978cf1a0dbdb2a52fa8adee";
+const STARTER_MARKS = ["// --- starter v1 ---\n", "// --- end of starter v1 ---\n"];
+/** The first and the last line of the reviewed starter in `text`; undefined when it is not there, or not exactly it. */
+function starterLines(file, text) {
+  const from = text.indexOf(STARTER_MARKS[0]);
+  const to = text.indexOf(STARTER_MARKS[1], from);
+  if (file !== STARTER_FILE || from < 0 || to < 0) return undefined;
+  const lines = text.slice(from, to + STARTER_MARKS[1].length);
+  if (createHash("sha256").update(lines).digest("hex") !== STARTER_DIGEST) return undefined;
+  const first = text.slice(0, from).split("\n").length;
+  return { first, last: first + lines.split("\n").length - 2 };
+}
 export const FORGED_CONTEXT_MODULE_DIGEST = "391b8287b9aeffb8d4d4a4cb1801dfd02e9bfe595f70ab0908f42457bfac8799";
 /** node:vm by either name: only FORGED_CONTEXT_MODULE may load it, and only while it matches its pin. */
 const VM_MODULES = new Set(["vm", "node:vm"]);
@@ -505,6 +530,8 @@ export function loadSites(text, file, ts = loadTypeScript()) {
         add(node, "vm", callee.name, node.arguments[0]?.getText(source) ?? "");
       } else if (callee !== undefined && callee.property && callee.name === "dlopen") {
         add(node, "native-addon", "process.dlopen", node.arguments[1]?.getText(source) ?? "");
+      } else if (callee !== undefined && callee.name === "execve") {
+        add(node, "process-replacement", "process.execve", node.arguments[0]?.getText(source) ?? "");
       } else if (callee !== undefined && CHILD_PROCESS.test(callee.name) && !(callee.property && /^exec\d*$/.test(callee.name)) && node.arguments.length > 0) {
         const command = commandStrings(ts, node.arguments[0], source);
         const base = command.map((value) => commandBase(value.trim().split(/\s+/)[0] ?? ""));
@@ -554,7 +581,7 @@ function bareRoot(specifier) {
 export function shippedFileKind(file) {
   if (file.startsWith("studio-ui-app/")) return "browser";
   if (/^python-bridge\/omega_bridge\/(?:[A-Za-z0-9_]+\/)*[A-Za-z0-9_]+\.py$/.test(file)) return "python-bridge";
-  if (/^node_runtime\/(?:(?:runtime|registry|typescript-resolution)\.mjs|adapters\/[a-z0-9-]+\.js)$/.test(file)) return "node-bridge";
+  if (/^node_runtime\/(?:[a-z0-9_-]+\/)*[a-z0-9_-]+\.[cm]?js$/.test(file)) return "node-bridge";
   if (/\.[cm]?js$/.test(file)) return "js";
   if (/\.sh$/.test(file)) return "shell";
   if (/\.(?:json|md|txt)$/.test(file) || /^(?:LICENSE|NOTICE|COPYING|THIRD-PARTY-NOTICES)(?:\.[a-z]+)?$/i.test(path.posix.basename(file))) return "data";
@@ -566,6 +593,7 @@ export function checkLoadSites(files, { shipped = Object.keys(files), resolver =
   const problems = [];
   const sites = [];
   let resolverSites = 0;
+  const replacements = new Set();
   const unpinned = [];
   // Sites each reviewed row has allowed so far, across every file: a row allows at most its count.
   const rowUses = new Map();
@@ -596,6 +624,7 @@ export function checkLoadSites(files, { shipped = Object.keys(files), resolver =
     // start code another way, and the pin is what the exception was granted for.
     if (pin.present && !pin.pinned) unpinned.push({ file, found: pin.found, vm: forgedSites.filter((site) => site.kind === "vm").length, loads: forgedSites.filter((site) => site.kind === "module").length });
     const forgedUnpinned = pin.present && !pin.pinned;
+    const starter = starterLines(file, text);
     let lines;
     for (const site of fileSites) {
       sites.push({ file, ...site });
@@ -640,6 +669,12 @@ export function checkLoadSites(files, { shipped = Object.keys(files), resolver =
           continue;
         }
       }
+      if (starter !== undefined && site.call === "require" && site.argument === "beside" && site.line >= starter.first && site.line <= starter.last) continue;
+      const isNamed = site.module === file || moduleSegments(text, site.module).length > 0;
+      if (site.kind === "process-replacement" && isNamed && PROCESS_REPLACEMENT_SITES.includes(site.module) && !replacements.has(site.module)) {
+        replacements.add(site.module);
+        continue;
+      }
       const what = site.kind === "module" ? `${site.call}(${site.argument}) loads a computed name` : `${site.call} (${site.kind}${site.launcher ? `: ${site.launcher}` : ""}) starts JavaScript`;
       problems.push(`${where}: ${what} outside ${resolver}; route it through packages/studio/src/module-scope.ts`);
     }
@@ -676,6 +711,7 @@ export async function checkReleaseTarball(input, { workDir } = {}) {
   const { mkdtemp, readFile, readdir, rm, stat } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
   const { execFileSync } = await import("node:child_process");
+  const { startPackProblems } = await import("../../packages/cli/scripts/start-pack.mjs");
   let root = input;
   let scratch;
   if ((await stat(input)).isFile()) {
@@ -697,6 +733,8 @@ export async function checkReleaseTarball(input, { workDir } = {}) {
     // The Studio page's assets run in a browser, which has no node_modules to resolve from.
     for (const file of shipped.sort()) if (["js", "shell"].includes(shippedFileKind(file))) files[file] = await readFile(path.join(root, file), "utf8");
     const result = checkLoadSites(files, { shipped, everyRowUsed: true });
+    // A chat's start on Windows runs what stands in this file: it has to be the parts that were checked here.
+    result.problems.push(...(await startPackProblems(root)));
     return { files: Object.keys(files).length, ...loadSitesReport(result) };
   } finally {
     if (scratch !== undefined) await rm(scratch, { recursive: true, force: true });

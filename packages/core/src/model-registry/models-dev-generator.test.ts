@@ -5,19 +5,27 @@ import { afterEach, describe, expect, it } from "vitest";
 import { modelsDevPrefixRoutes } from "../models.js";
 import { classifyModelsDevApi, renderModelsDevProvidersModule } from "./models-dev-protocol.js";
 import { renderModelsDevOtherProtocols } from "./models-dev-routes.js";
+import { MODELS_DEV_LIMITS } from "./models-dev-limits.js";
+import { modelsDevLimitTables } from "./route-limits.js";
 
 /**
  * The snapshot generator's own code: argument parsing, where it reads the catalog from, and the two
  * files it writes. It runs against the source modules here (no build) and a fake `fetch` (no network).
  */
 const generator = await import("../../scripts/gen-models-dev-providers.mjs");
-const core = { classifyModelsDevApi, renderModelsDevProvidersModule, modelsDevPrefixRoutes, renderModelsDevOtherProtocols };
+const core = { classifyModelsDevApi, renderModelsDevProvidersModule, modelsDevPrefixRoutes, renderModelsDevOtherProtocols, modelsDevLimitTables };
 
 const API = {
   "fireworks-ai": { id: "fireworks-ai", name: "Fireworks AI", npm: "@ai-sdk/openai-compatible", api: "https://api.fireworks.ai/inference/v1", env: ["FIREWORKS_API_KEY"], models: {} },
   azure: { id: "azure", name: "Azure", npm: "@ai-sdk/azure", env: ["AZURE_RESOURCE_NAME", "AZURE_API_KEY"] },
   "github-copilot": { id: "github-copilot", name: "GitHub Copilot", npm: "@ai-sdk/openai-compatible", api: "https://api.githubcopilot.com", env: ["GITHUB_TOKEN"] },
-  groq: { id: "groq", name: "Groq", npm: "@ai-sdk/groq", api: "https://api.groq.com/openai/v1", env: ["GROQ_API_KEY"] }
+  groq: { id: "groq", name: "Groq", npm: "@ai-sdk/groq", api: "https://api.groq.com/openai/v1", env: ["GROQ_API_KEY"], models: {
+    "b/small": { id: "b/small", limit: { context: 8192, output: 8192 } },
+    "a-new": { limit: { context: 1_000_000, input: 900_000, output: 128_000 } },
+    "embed-only": { id: "embed-only", limit: { context: 2048, output: 0 } },
+    "two words": { id: "two words", limit: { context: 10, output: 10 } },
+    "no-limit": { id: "no-limit" }
+  } }
 };
 
 const dirs: string[] = [];
@@ -74,6 +82,18 @@ describe("gen-models-dev-providers.mjs", () => {
     expect(readFileSync(path.join(dir, "models-dev-providers.ts"), "utf8")).toBe(renderModelsDevProvidersModule(providers, "2026-01-02"));
     expect(readFileSync(path.join(dir, "models-dev-other-protocols.json"), "utf8")).toBe(renderModelsDevOtherProtocols(providers, refused, "2026-01-02"));
     expect(refused.map((entry) => entry.id)).toEqual(["github-copilot"]);
+    // The third file: served providers only, sorted, without models that list no output limit or cannot stand in a row.
+    const limits = readFileSync(path.join(dir, "models-dev-limits.ts"), "utf8");
+    expect(limits).toContain('MODELS_DEV_LIMITS_GENERATED_AT = "2026-01-02"');
+    expect(limits).toContain('  groq: `\na-new 1000000 900000 128000\nb/small 8192 0 8192\n`,\n};');
+    expect(limits).not.toContain("azure");
     expect(lines).toEqual(['models.dev 2026-01-02: 4 providers; routes {"models.dev":1,"none":1,"omega":2}\n']);
+  });
+
+  it("the limits that ship cover every provider Omega serves through models.dev, and stay small", () => {
+    const text = Object.values(MODELS_DEV_LIMITS).join("");
+    expect(text.length).toBeLessThan(100_000);
+    expect(Object.keys(MODELS_DEV_LIMITS)).toEqual(expect.arrayContaining(["openai", "anthropic", "google", "openrouter", "groq", "xai", "mistral", "deepseek", "amazon-bedrock"]));
+    for (const row of text.trim().split(/\n+/)) expect(row).toMatch(/^\S+ \d+ \d+ [1-9]\d*$/);
   });
 });

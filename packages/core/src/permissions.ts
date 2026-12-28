@@ -154,7 +154,7 @@ export interface PermissionGrantFilter {
 
 /** A reviewer's decision on a pending permission request. */
 export interface PermissionDecisionInput {
-  /** `true` approves the request and creates a grant; `false` rejects it. */
+  /** `true` approves the request and creates a grant; `false` rejects it. Text such as `"yes"` or `"false"` counts as what it says; any other value throws. */
   readonly approved: boolean;
   /** Who decided. Recorded on the request and the grant. */
   readonly reviewerId?: string;
@@ -841,7 +841,7 @@ export function createToolPermissionApprovalRequest<TInput extends JsonObject = 
   context: RuntimeContext,
   options: ToolPermissionEnforcementOptions = {}
 ): ToolApprovalRequest {
-  const args = toolArgumentsForPermission(input);
+  const args = withGivenCallId(toolArgumentsForPermission(input), context); // a connected tool's own callId is part of what is approved
   const callId = toolPermissionCallId(tool.name, input, context, args);
   const reason =
     optionReason(options) ?? // the guard's reason as declared (PPOLL-GRANTS)
@@ -1351,12 +1351,12 @@ function toolPermissionEnforcementReason(
     return optionReason(options) ?? (handedOn(heldField(policy, "reason")) as string | undefined) ?? "Tool policy requires approval for every call.";
   }
   if (heldField(policy, "mode") === "on-risk" && riskAtLeast(fieldOf(annotations, "risk"), threshold)) {
-    return optionReason(options) ?? (handedOn(heldField(policy, "reason")) as string | undefined) ?? `Tool risk is ${riskText(fieldOf(annotations, "risk"))}; approval threshold is ${threshold}.`;
+    return optionReason(options) ?? (handedOn(heldField(policy, "reason")) as string | undefined) ?? `Tool risk is ${riskText(fieldOf(annotations, "risk"))}; approval threshold is ${threshold}.${riskWordsNote(handedOn(fieldOf(annotations, "risk")), threshold)}`;
   }
   if (!policy && (fieldOf(annotations, "destructive") || riskAtLeast(fieldOf(annotations, "risk"), threshold))) { // undetermined: destructive, at any threshold
     return optionReason(options) ?? (fieldOf(annotations, "destructive")
       ? "Tool is marked destructive and requires approval."
-      : `Tool risk is ${riskText(fieldOf(annotations, "risk"))}; approval threshold is ${threshold}.`);
+      : `Tool risk is ${riskText(fieldOf(annotations, "risk"))}; approval threshold is ${threshold}.${riskWordsNote(handedOn(fieldOf(annotations, "risk")), threshold)}`);
   }
 
   return undefined;
@@ -1385,20 +1385,7 @@ function isRiskAtLeast(risk: ToolRiskLevel | undefined, threshold: ToolRiskLevel
   if (!risk) {
     return false;
   }
-  return riskRank(risk) >= riskRank(threshold);
-}
-
-function riskRank(risk: ToolRiskLevel): number {
-  switch (risk) {
-    case "low":
-      return 1;
-    case "medium":
-      return 2;
-    case "high":
-      return 3;
-    case "critical":
-      return 4;
-  }
+  return reachesRisk(risk, threshold);
 }
 
 function stableStringify(value: JsonValue): string {
@@ -1863,7 +1850,7 @@ const grantsObjectPrototype = Object.prototype;
 function declaredApproval(decision: PermissionDecisionInput): unknown {
   const approved = restrictingField(decision, "approved", "The permission decision");
   if (approved === undefined && grantsCapturedHasOwn(grantsObjectPrototype, "approved")) throw new TypeError(INHERITED_APPROVAL);
-  return approved;
+  return decidedApproval(approved);
 }
 
 /** A record's or a filter's `userId` entry: none for no user. */
@@ -1877,7 +1864,7 @@ function workspaceEntry(workspace: string | undefined): { workspaceId?: string }
 }
 
 // ---------------------------------------------------------------------------------------------------
-import { restrictingField } from "./declared-field.js";
+import { restrictingField } from "./declared-field.js"; import { reachesRisk, riskRank, riskWordsNote } from "./tool-risk-level.js";
 // PPOLL-RUNTIME-OPTS-b: the permission guard's enforcement options read as the caller's options hold
 // them, themselves or through their own class or base object, never `Object.prototype`'s. At the end so that no line
 // above it moves (the docs cite this file by line number).
@@ -2101,3 +2088,14 @@ function matchesPerCallGrantForConsume(
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { parseJsonOfFile } from "@omega/memory/json-fault";
+
+import { approvalAnswer } from "./approval-answer.js";
+/** A decision's `approved` as a yes or a no. One that is neither throws before anything is recorded, so it never leaves a grant behind. */
+function decidedApproval(approved: unknown): boolean {
+  const answer = approvalAnswer(approved);
+  if (answer === "unclear") throw new TypeError("The permission decision's approved is neither yes nor no, so nothing was recorded. Pass approved: true or approved: false.");
+  return answer === "yes";
+}
+
+// Imported last (imports are hoisted) so the lines above keep their numbers: the docs cite them.
+import { withGivenCallId } from "./given-call-id.js";

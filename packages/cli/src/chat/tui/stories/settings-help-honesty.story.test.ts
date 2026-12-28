@@ -18,7 +18,7 @@ describe("story: /settings help is a settings dump, not a theme panel", () => {
   it("named /theme choices do not advertise teal or green for the default palettes", () => {
     const color = slashArgChoices("/theme").find((c) => c.value === "color");
     const matrix = slashArgChoices("/theme").find((c) => c.value === "matrix");
-    expect(color?.summary.toLowerCase()).toMatch(/neutral/);
+    expect(color?.summary).toContain("Omega's own look");
     expect(color?.summary.toLowerCase()).not.toMatch(/\bteal\b|\bgreen\b/);
     const forge = slashArgChoices("/theme").find((c) => c.value === "forge");
     expect(forge?.summary.toLowerCase()).toMatch(/warm dark|copper/);

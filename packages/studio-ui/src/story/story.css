@@ -1,5 +1,5 @@
 /* The workspace's two columns and the story (STUDIO-10X §6.3, §6.4). Calm: one primary action per state, words over
-   colour, 14 px body and 16 px message text, nothing under 12 px, 24 px hit targets, an 8 px grid. Tokens come from
+   colour, 15 px throughout, nothing under 13 px, 24 px hit targets, an 8 px grid. Tokens come from
    the theme; the Future AGI tokens (--primary-ink, --primary-line, --warning-line) fall back to the base ones. */
 
 /* Two columns: the story (52 %, at least 480 px) and the map (48 %, at least 420 px); the rail and the panel beside. */
@@ -10,7 +10,7 @@
    longest line, and at 390 the page would scroll sideways (P10). */
 .workspace-main { flex: 1 1 0; display: flex; min-height: 0; min-width: 0; }
 .workspace-column { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-.story-pane { flex: 52 1 0; min-width: 480px; min-height: 0; display: flex; flex-direction: column; position: relative; background: var(--surface); border-right: 1px solid var(--border); }
+.story-pane { flex: 52 1 0; min-width: 480px; min-height: 0; display: flex; flex-direction: column; position: relative; background: var(--bg); border-right: 1px solid var(--border); }
 /* The map gives way first, and only as far as the room left needs: the two columns' minimums never add up to more than
    the main landmark, so the map never runs under the node panel (whose buttons it would take the clicks of) and the page
    never scrolls sideways, also with the rail and the panel both open. */
@@ -27,7 +27,7 @@
 /* The column out of sight on a narrow window stays drawn but takes no room and no focus (EntryView keeps both). */
 .story-pane[hidden], .map-pane[hidden] { display: none; }
 .workspace-story > .panel { flex: none; }
-.map-head { display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 16px; border-bottom: 1px solid var(--border); background: var(--surface); flex: none; }
+.map-head { display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 16px; border-bottom: 1px solid var(--border); background: var(--bg); flex: none; }
 .map-where { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Jump to latest beside an older turn: the head wraps rather than cut "Turn 1 of 2 (older)". */
 .map-head:has(.map-latest) { flex-wrap: wrap; height: auto; min-height: 40px; }
@@ -52,14 +52,13 @@ form.map-run { display: block; padding: 6px 16px; border-bottom: 1px solid var(-
 /* Small text actions inside the story (the loop's verbs, card links). */
 .story-pane .text-button, .map-pane .text-button {
   border: 0; background: none; padding: 2px 4px; min-height: 24px; min-width: 24px; color: var(--primary-ink, var(--primary)); cursor: pointer; font-size: 13px;
-  font-weight: 500; border-radius: 6px;
+  font-weight: 500; border-radius: 0;
 }
-.story-pane .text-button:hover, .map-pane .text-button:hover { background: var(--primary-soft); }
+.story-pane .text-button:hover, .map-pane .text-button:hover { background: var(--surface-2); }
 /* One that starts a line under text or fields (the failure card's "Show what it was given", a form's "+ 2 optional")
    puts its words on their left edge: its 4 px side padding, the hover tint's room, hangs outside. */
 .story-pane .failure-given > .text-button, .map-pane .failure-given > .text-button,
 .story-pane .form-optional-toggle, .map-pane .form-optional-toggle { margin-left: -4px; }
-.story-pane kbd { font-size: 12px; padding: 0 5px; }
 
 /* The story */
 .story { display: flex; flex-direction: column; min-height: 0; flex: 1; }
@@ -72,7 +71,7 @@ form.map-run { display: block; padding: 6px 16px; border-bottom: 1px solid var(-
 .story-scroll { padding-bottom: 24px; scroll-padding-bottom: 24px; }
 .story-scroll[hidden] { display: none; }
 /* The step view in the turns' place (STUDIO-10X §6.3: the left column holds what you read; the composer stays under it). */
-.story-replaced { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 16px 40px 8px; }
+.story-replaced { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 16px 40px 8px; scroll-padding-block: 8px; }
 .story-scroll[data-following="false"] { overflow-anchor: auto; }
 .story-level { margin: 0 auto 16px; max-width: 760px; font-size: 13px; color: var(--text-2); }
 .story-totals { margin: 0 auto 16px; max-width: 760px; font-size: 13px; color: var(--text-2); }
@@ -81,8 +80,8 @@ form.map-run { display: block; padding: 6px 16px; border-bottom: 1px solid var(-
 .story-purpose { margin: 0; color: var(--text-2); font-size: 15px; }
 .story-examples { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 16px; }
 .story-examples .chip {
-  border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 999px; padding: 6px 14px; min-height: 32px;
-  cursor: pointer; font-size: 14px; text-align: left; max-width: 100%; overflow-wrap: anywhere;
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text); border-radius: 0; padding: 6px 14px; min-height: 32px;
+  cursor: pointer; font-size: 15px; text-align: left; max-width: 100%; overflow-wrap: anywhere;
 }
 .story-examples .chip:hover { border-color: var(--primary-line, var(--primary)); background: var(--primary-soft); }
 
@@ -93,28 +92,26 @@ form.map-run { display: block; padding: 6px 16px; border-bottom: 1px solid var(-
 .turn + .story-end, .branch-note + .story-end { margin-top: -12px; }
 .turn-head { display: flex; flex-direction: column; gap: 2px; }
 .turn-label { margin: 0; font-size: 13px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; }
-.turn-who { font-weight: 500; color: var(--text); }
+.turn-who { font-weight: 600; font-size: 15px; color: var(--bright); }
 .turn-versions { margin-left: auto; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--text-2); }
 /* One control (a slider over the versions, version-switcher): a group with two labelled buttons, each a 44 x 44 tap target. */
-.version-switch { display: inline-flex; align-items: center; gap: 4px; border-radius: 6px; }
+.version-switch { display: inline-flex; align-items: center; gap: 4px; border-radius: 0; }
 .version-switch:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.version-label { font-size: 14px; font-weight: 600; color: var(--text); white-space: nowrap; }
+.version-label { font-size: 15px; font-weight: 600; color: var(--text); white-space: nowrap; }
 .version-step {
-  display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; border-radius: 6px; font-size: 16px;
-  color: var(--text); cursor: pointer; user-select: none; background: var(--surface); border: 1px solid var(--border); padding: 0; font-family: inherit;
+  display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; border-radius: 0; font-size: 15px;
+  color: var(--text); cursor: pointer; user-select: none; background: var(--surface-2); border: 1px solid var(--border); padding: 0; font-family: inherit;
 }
 .version-step:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .version-step:disabled { opacity: 0.35; cursor: not-allowed; }
-.version-name { color: var(--text-2); font-size: 14px; overflow-wrap: anywhere; }
+.version-name { color: var(--text-2); font-size: 15px; overflow-wrap: anywhere; }
 
-.version-step:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+.version-step:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
 .turn[data-selected="false"] .turn-head { cursor: pointer; }
-/* The turn the map shows: a bar at its left and a ▸ before "You", never colour alone (aria-current says it too). */
-.turn[aria-current="true"] { position: relative; }
-.turn[aria-current="true"]::before { content: ""; position: absolute; left: -12px; top: 0; bottom: 0; width: 3px; border-radius: 2px; background: var(--primary-ink, var(--primary)); }
-.turn-picked { color: var(--primary-ink, var(--primary)); font-weight: 600; }
-.turn-input { margin: 0; font-size: 16px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-.turn-input-fields { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14px; }
+/* The turn the map shows has a ▸ before who speaks (aria-current says it too). */
+.turn-picked { color: var(--text-2); }
+.turn-input { margin: 4px 0; padding: 12px 24px; font-size: 15px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--message); color: var(--bright); }
+.turn-input-fields { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13.5px; }
 .turn-run-started { margin: 4px 0 0; font-size: 13px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .turn-started-by { margin: 4px 0 0; font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
 .turn-note { margin: 0; font-size: 13px; }
@@ -122,26 +119,27 @@ form.map-run { display: block; padding: 6px 16px; border-bottom: 1px solid var(-
 /* Steps group */
 .steps { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
 .steps-head {
-  width: 100%; display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 6px 12px; border: 0; background: none; color: var(--text-2);
+  width: 100%; display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 6px 24px; border: 0; background: none; color: var(--text-2);
   font-size: 13px; cursor: pointer; text-align: left;
 }
 .steps-head:hover { background: var(--surface-2); }
 .steps-line { flex: 1; min-width: 0; }
-.steps-wait { flex: none; color: var(--text-2); font-size: 12px; }
+.steps-wait { flex: none; color: var(--text-2); font-size: 13px; }
 .steps-caret { flex: none; }
 .steps-rows { list-style: none; margin: 0; padding: 4px 0 6px; border-top: 1px solid var(--border); }
-.step-row { position: relative; padding: 0 8px; }
+.step-row { position: relative; padding: 0 20px; }
 .step-main {
   width: 100%; display: grid; grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1.1fr) 48px; align-items: center; gap: 8px;
-  min-height: 32px; padding: 4px 4px; border: 0; background: none; color: var(--text); font-size: 14px; text-align: left; cursor: pointer; border-radius: 6px;
+  min-height: 32px; padding: 4px 4px; border: 0; background: none; color: var(--text); font-size: 15px; text-align: left; cursor: pointer; border-radius: 0;
 }
 .step-main:hover { background: var(--surface-2); }
-.step-row[data-selected="true"] .step-main { background: var(--primary-soft); }
+.step-row[data-selected="true"] .step-main { background: var(--surface-2); }
+.step-row[data-selected="true"] .step-title { color: var(--bright); font-weight: 600; }
 .step-mark { display: inline-grid; place-items: center; width: 20px; color: var(--muted); }
 .step-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.step-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+.step-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
 .step-time { text-align: right; color: var(--text-2); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.step-bar { display: block; height: 2px; margin: -2px 0 2px 32px; max-width: calc(100% - 40px); border-radius: 1px; background: var(--primary-line, var(--primary-soft)); }
+.step-bar { display: block; height: 2px; margin: -2px 0 2px 32px; max-width: calc(100% - 40px); border-radius: 0; background: var(--text-2); }
 /* A wait row is amber only while it waits; once decided it is a quiet record of the person's time. */
 .step-row[data-kind="wait"][data-status="waiting"] .step-main { background: var(--warning-soft); }
 .step-row[data-kind="wait"][data-status="waiting"] .step-title { color: var(--warning); font-weight: 500; }
@@ -161,7 +159,7 @@ form.map-run { display: block; padding: 6px 16px; border-bottom: 1px solid var(-
    first in the markup too, so a screen reader reads the row in the order it is drawn. */
 .step-model {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px;
 }
 .step-row[data-kind="step"][data-decision="withdrawn"] .step-model { grid-column: 2 / 4; grid-row: 2; }
 .step-row[data-kind="step"][data-decision="withdrawn"] .step-model + .step-meta { grid-row: 3; }
@@ -173,9 +171,9 @@ form.map-run { display: block; padding: 6px 16px; border-bottom: 1px solid var(-
 .step-live { margin: 0 4px 6px 32px; color: var(--text-2); font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .step-detail { margin: 0 4px 8px 32px; display: flex; flex-direction: column; gap: 6px; }
 .value-block { display: flex; flex-direction: column; gap: 2px; }
-.value-label { font-size: 12px; color: var(--muted); }
+.value-label { font-size: 13px; color: var(--muted); }
 .value-text {
-  margin: 0; padding: 8px 10px; background: var(--surface-2); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.5;
+  margin: 0; padding: 8px 10px; background: var(--surface-2); border-radius: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5;
 }
 /* Folded: twelve lines as laid out, then Show all; the text is never cut with "…" (calm rule 15). */
 .value-text[data-folded="true"] { max-height: calc(var(--value-lines, 12) * 1lh + 16px); overflow: hidden; }
@@ -183,15 +181,15 @@ form.map-run { display: block; padding: 6px 16px; border-bottom: 1px solid var(-
 
 /* Answer */
 .answer { display: flex; flex-direction: column; gap: 4px; }
-.answer-who { margin: 0; font-size: 13px; color: var(--text-2); }
-.markdown { font-size: 16px; line-height: 1.6; overflow-wrap: anywhere; }
+.answer-who { margin: 0; font-weight: 600; color: var(--bright); }
+.markdown { font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
 .markdown p, .markdown ul, .markdown ol { margin: 0 0 8px; }
 .markdown ul, .markdown ol { padding-left: 22px; }
 .markdown > :last-child { margin-bottom: 0; }
-.markdown code { font-size: 14px; background: var(--surface-2); border-radius: 4px; padding: 0 4px; }
+.markdown code { font-size: 13.5px; background: var(--surface); border-radius: 0; padding: 0 4px; }
 .markdown pre { margin: 0 0 8px; }
 .answer-fields { margin: 4px 0 0; display: grid; gap: 4px; }
-.answer-field { display: grid; grid-template-columns: minmax(80px, max-content) minmax(0, 1fr); gap: 12px; font-size: 14px; }
+.answer-field { display: grid; grid-template-columns: minmax(80px, max-content) minmax(0, 1fr); gap: 12px; font-size: 15px; }
 .answer-field dt { color: var(--text-2); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
 .answer-field dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .answer-fields-quiet .answer-field { font-size: 13px; color: var(--text-2); }
@@ -199,22 +197,22 @@ form.map-run { display: block; padding: 6px 16px; border-bottom: 1px solid var(-
 .answer-json { font-size: 13px; }
 
 /* Run line and actions */
-.run-line { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; font-size: 13px; color: var(--text-2); }
-.run-line-status { display: inline-flex; align-items: center; gap: 4px; font-weight: 500; }
+.run-line { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; font-size: 13px; font-style: italic; color: var(--text-2); }
+.run-line-status { display: inline-flex; align-items: center; gap: 4px; font-weight: 500; font-style: normal; }
 /* The " · " between parts ends the part before it, so a wrapped line never starts with it. Its own box: the cost part's
    dotted underline does not run under it. The status's 4 px gap stands for 4 px of its left margin. */
-.run-line > :not(:last-child)::after { content: "·"; display: inline-block; margin: 0 8px; color: var(--border-strong); font-weight: 400; }
+.run-line > :not(:last-child)::after { content: "·"; display: inline-block; margin: 0 8px; color: var(--rest); font-weight: 400; }
 .run-line > .run-line-status:not(:last-child)::after { margin-left: 4px; }
 .run-line-part[title] { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
 /* The provider defaults chip: a quiet button on the line; the row it opens takes the full width under the line. */
-.run-defaults-chip { font: inherit; font-size: 12px; color: var(--text-2); background: none; border: 1px solid var(--border-strong); border-radius: 999px;
+.run-defaults-chip { font: inherit; font-size: 13px; color: var(--text-2); background: none; border: 1px solid var(--border-strong); border-radius: 0;
   padding: 2px 8px; min-height: 24px; cursor: pointer; }
 .run-defaults-chip:hover, .run-defaults-chip[aria-expanded="true"] { color: var(--text); border-color: var(--text-2); }
 .run-line > .run-defaults:has(+ .run-defaults-row)::after { content: none; }
 .run-defaults-row { flex-basis: 100%; min-width: 0; margin-top: 6px; overflow-wrap: anywhere; }
-.run-line-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--info); animation: story-pulse 1.4s ease-in-out infinite; }
-@keyframes story-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
-@media (prefers-reduced-motion: reduce) { .run-line-dot { animation: none; } }
+/* Something runs: Omega's star, which flows. */
+.run-line-dot { font-family: var(--ds-font-mono); font-size: 14px; font-weight: 700; line-height: 1; color: var(--star); animation: star-flows 1.8s steps(12) infinite; }
+.run-line-dot::after { content: "◆"; }
 .turn-actions { display: flex; align-items: center; gap: 12px; margin-left: -4px; }
 /* On an earlier turn its Why? shows on hover or focus (while unseen it takes no click); its ⋯ stays in sight, in ink that reads at AA on the story and its hover tint. */
 .turn[data-at-rest="false"] .turn-actions > :not(.turn-menu) { opacity: 0; pointer-events: none; }
@@ -231,13 +229,15 @@ form.map-run { display: block; padding: 6px 16px; border-bottom: 1px solid var(-
 .story-pane .text-button.turn-more:hover { color: var(--text); }
 .turn-menu-list {
   position: absolute; left: 0; top: calc(100% + 4px); z-index: 20; min-width: 220px; padding: 4px; display: flex; flex-direction: column;
-  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
 }
 .turn-menu-item {
   display: flex; align-items: center; gap: 8px; justify-content: space-between; min-height: 32px; padding: 6px 10px; border: 0; background: none;
-  color: var(--text); text-align: left; cursor: pointer; border-radius: 6px; font-size: 13px;
+  color: var(--text); text-align: left; cursor: pointer; border-radius: 0; font-size: 13px;
 }
-.turn-menu-item:hover, .turn-menu-item:focus-visible { background: var(--surface-2); }
+/* A long list scrolls; no item gives way, so none lies over the next. */
+.turn-menu-list > * { flex-shrink: 0; }
+.turn-menu-item:hover, .turn-menu-item:focus-visible { background: var(--surface-3); }
 .turn-menu-item kbd { margin-left: auto; }
 .turn-menu-divider { border: 0; border-top: 1px solid var(--border); margin: 4px 2px; }
 /* Near the composer the menu opens upward (TurnMenu measures the room), so it never runs under the composer. */
@@ -247,25 +247,25 @@ form.map-run { display: block; padding: 6px 16px; border-bottom: 1px solid var(-
   overscroll-behavior: contain;
   box-shadow: var(--shadow), inset 0 -12px 10px -10px color-mix(in srgb, var(--text) 35%, transparent);
 }
-.turn-said { font-size: 12px; color: var(--success); }
+.turn-said { font-size: 13px; color: var(--success); }
 
 /* The branch note */
-.branch-note { max-width: 760px; margin: 0 auto 24px; padding: 12px 16px; border: 1px dashed var(--border-strong); border-radius: var(--radius); display: flex; flex-direction: column; gap: 10px; }
-.branch-note p { margin: 0; font-size: 14px; }
+.branch-note { max-width: 760px; margin: 0 auto 24px; padding: 12px 24px; background: var(--surface); display: flex; flex-direction: column; gap: 10px; }
+.branch-note p { margin: 0; font-size: 15px; }
 .branch-note .button { align-self: flex-start; }
 
 /* Raw events */
 .raw-events { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 .raw-head { display: flex; align-items: center; gap: 12px; }
 .raw-title { font-size: 13px; color: var(--text-2); }
-.segmented { margin-left: auto; display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
-.segmented button { border: 0; background: none; padding: 2px 10px; min-height: 24px; font-size: 12px; cursor: pointer; color: var(--text-2); }
-.segmented button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); font-weight: 600; }
-.raw-ids { margin: 0; display: grid; gap: 2px; font-size: 12px; }
+.segmented { margin-left: auto; display: inline-flex; border: 1px solid var(--border); border-radius: 0; overflow: hidden; }
+.segmented button { border: 0; background: none; padding: 2px 10px; min-height: 24px; font-size: 13px; cursor: pointer; color: var(--text-2); }
+.segmented button[aria-pressed="true"] { color: var(--bright); font-weight: 600; }
+.raw-ids { margin: 0; display: grid; gap: 2px; font-size: 13px; }
 .raw-id { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; align-items: center; }
 .raw-id dt { color: var(--muted); }
 .raw-id dd { margin: 0; overflow-wrap: anywhere; }
-.raw-list { margin: 0; max-height: 360px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.55; }
+.raw-list { margin: 0; max-height: 360px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.55; }
 
 /* Narrow: the story takes the width (P10: no horizontal scroll at 390). */
 @media (max-width: 720px) {
@@ -287,8 +287,8 @@ form.map-run { display: block; padding: 6px 16px; border-bottom: 1px solid var(-
 /* "↓ 3 new steps": in the flow above the composer (the story makes room), never over the story or the composer. */
 .new-steps { margin: 0; padding: 4px 40px 0; display: flex; justify-content: center; }
 .new-steps-pill {
-  min-height: 28px; padding: 2px 12px; border-radius: 999px; font-size: 13px; cursor: pointer;
-  background: var(--primary-soft); color: var(--primary-ink); border: 1px solid transparent;
+  min-height: 28px; padding: 2px 12px; border-radius: 0; font-size: 13px; cursor: pointer;
+  background: var(--surface); color: var(--text); border: 1px solid transparent;
 }
 .new-steps-pill:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (max-width: 720px) { .new-steps { padding: 4px 16px 0; } }
@@ -300,11 +300,11 @@ form.map-run { display: block; padding: 6px 16px; border-bottom: 1px solid var(-
    that opens the Subagents drawer. Words carry the meaning; a refusal adds the warning colour to the border only. */
 .subagent-chip {
   align-self: flex-start; display: inline-flex; align-items: center; min-height: 28px; padding: 2px 10px; margin-top: 4px;
-  border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface); color: var(--text);
-  font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+  border: 1px solid var(--border-strong); border-radius: 0; background: var(--surface-2); color: var(--text);
+  font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
 }
-.subagent-chip[data-refused="true"], .subagent-chip[data-not-started="true"] { border-color: var(--warning); }
-.subagent-chip:hover { background: var(--surface-2); }
+.subagent-chip[data-refused="true"], .subagent-chip[data-not-started="true"] { color: var(--warning); }
+.subagent-chip:hover { background: var(--surface-3); }
 .subagent-chip:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .chat-tools .subagent-chip { margin-top: 0; }
 
@@ -312,9 +312,9 @@ form.map-run { display: block; padding: 6px 16px; border-bottom: 1px solid var(-
    the whole strip is one 44 px target that opens the map. */
 .now-at {
   flex: none; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 16px; border: 0;
-  border-bottom: 1px solid var(--border); background: var(--surface-2); color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+  border-bottom: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer;
 }
-.now-at:hover { background: var(--primary-soft); }
+.now-at:hover { background: var(--surface-2); }
 .now-at:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .now-at-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .now-at-word { flex: none; color: var(--text-2); }
@@ -337,7 +337,7 @@ form.map-run { display: block; padding: 6px 16px; border-bottom: 1px solid var(-
   .story-pane .composer > * { flex-shrink: 0; }
   .story-pane .composer[data-mode="raw"] { max-height: 60vh; }
   .story-pane .composer .json-field { max-height: 30vh; min-height: 44px; }
-  .story-pane .composer .composer-note { font-size: 12px; line-height: 1.35; }
+  .story-pane .composer .composer-note { font-size: 13px; line-height: 1.35; }
   /* An agent's Graph (chat/ChatScreen.tsx): the story is what is read here, so the rows of buttons under the box sit
      close; the box keeps its "Input (JSON)" label and every line of words under it wraps, never cut short. */
   .agent-graph .story-pane .composer .composer-status[data-reserved="true"] { min-height: 0; }

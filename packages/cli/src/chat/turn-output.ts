@@ -1,11 +1,13 @@
+import { notThePerson } from "./who-speaks-in-lines.js";
 import type { ClthFusionTelemetry, JsonObject, MemoryRecord, RunOutput } from "@omega/core";
-import type { ChatCompletionFileCheck } from "./completion-contract-surface.js";
+import type { ChatCompletionFileCheck } from "./completion-contract-surface.js"; import type { mergeNotCompleteRecord } from "./background-merge-receipt.js";
 import { outputTruncationNotice } from "../output-truncation.js";
+import { fileFinder, type FindFile } from "./tui/answer-files.js";
 import { renderAssistant, renderCostCard, renderWeaveCard } from "../chat-render.js";
 import { formatSocietyBudgetStops, type ChatSessionUsageBreakdown } from "./turn-cost.js";
 import { renderRecallStrip } from "../chat-recall-strip.js";
 import { learnedConventionRecord, renderLearnedCard } from "./learning-workflow.js";
-import { formatMemoryMaskedNotice, withMaskedMemoryWrites } from "./memory-masked-notice.js"; import { formatRememberSecretsNotice, toolSecretNoticeLines, type ToolSecretTraceEvent } from "./tool-secret-notice.js";
+import { formatMemoryMaskedNotice, withMaskedMemoryWrites } from "./memory-masked-notice.js"; import { formatRememberSecretsNotice, toolSecretNoticeLines, type ToolSecretTraceEvent } from "./tool-secret-notice.js"; import { takeHelperNotice } from "./helper-notice.js";
 import { isAuthError, isReplyFormatError } from "./auth-error-hint.js";
 import { buildOneShotTurnFailure, formatOneShotTurnFailure, type OneShotTurnFailureInput } from "./one-shot-turn-failure.js";
 export { oneShotFailureContext } from "./one-shot-turn-failure.js";
@@ -14,7 +16,7 @@ import {
   renderSentinelCard,
   toToolResultRecord
 } from "./stream-records.js";
-import { chatOutputColumns, indentSubsequentLines, isInteractiveChatIo, writeBesideAnswer } from "./terminal-io.js";
+import { chatOutputColumns, indentSubsequentLines, isInteractiveChatIo, speaksToPerson, writeBesideAnswer } from "./terminal-io.js"; import { fileCheckProblems } from "./tui/plain-screen.js";
 import type {
   ChatCommandIo,
   ChatLearnedRecord,
@@ -31,8 +33,8 @@ import {
   writeOut
 } from "./utils.js";
 import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js"; import { formatSessionSearchClause, sessionSearchRecall } from "./session-search-recall-line.js";
-import { chatStyleFor } from "./theme.js"; import { CONTEXT_WINDOW_FULL_FIX, isContextWindowFullError } from "./context-window-full.js";
-import { wrapReceiptLine } from "./tui/receipt-layout.js"; import { TURN_CREDENTIAL_REFUSED, TURN_SIGN_IN_AGAIN, oneShotFailureRecord, writeBesideRecord, writeOneShotFailureForScript, writeTurnFailureBesideOutput } from "./script-failure-text.js"; import { ownField } from "../own-fields.js";
+import { chatStyle, chatStyleFor } from "./theme.js"; import { CONTEXT_WINDOW_FULL_FIX, isContextWindowFullError } from "./context-window-full.js";
+import { wrapReceiptLine } from "./tui/receipt-layout.js"; import { TURN_CREDENTIAL_REFUSED, turnSignInAgain, oneShotFailureRecord, writeBesideRecord, writeOneShotFailureForScript, writeTurnFailureBesideOutput } from "./script-failure-text.js"; import { ownField } from "../own-fields.js";
 import { reducedRunRefusalLine, type ReducedRunRefusal } from "./reduced-run-stop.js";
 import { commandsAfterLastEdit, formatCommandsAfterEdit } from "./commands-after-edit.js";
 
@@ -71,8 +73,12 @@ export interface ChatSuccessfulTurnCost {
 }
 
 export interface RenderFailedTurnOutputInput {
+  /** The way on when the chat is longer than the model can read, in place of the usual one (turn-checkpoint.ts `nextWithFewerSteps`). */
+  readonly next?: string | undefined;
   readonly io: ChatCommandIo;
   readonly json: boolean;
+  /** `/verbose` is on: the rows for support are printed too. */
+  readonly verbose?: boolean;
   readonly turn: number;
   readonly line: string; readonly sessionId?: string;
   readonly message: string; /** What the turn failed with. */ readonly error?: unknown; /** What refused the call, when that is a model server of this computer: "nothing is listening at …". */ readonly notRunning?: string | undefined;
@@ -128,6 +134,8 @@ export interface ChatTurnFailureRecovery {
 export interface RenderSuccessfulTurnOutputInput {
   readonly io: ChatCommandIo;
   readonly json: boolean;
+  /** `/verbose` is on: the rows about Omega's own receipts are printed too. */
+  readonly verbose?: boolean;
   readonly isTty: boolean;
   readonly turnRich: boolean;
   readonly turnLiveStream: boolean;
@@ -139,6 +147,10 @@ export interface RenderSuccessfulTurnOutputInput {
   readonly events: readonly JsonObject[];
   readonly run: RunOutput;
   readonly content: string;
+  /** The last answer that a second look refused in this turn. It stands above, printed whole. */
+  readonly refusedAnswer?: string | undefined;
+  /** The answer stands on the screen already: it was printed while it was written. */
+  readonly isPrinted?: boolean;
   readonly completionFileCheck?: ChatCompletionFileCheck;
   readonly toolCalls: readonly ChatToolCallRecord[];
   readonly initiator?: ChatInitiator;
@@ -164,7 +176,7 @@ export interface RenderSuccessfulTurnOutputInput {
   readonly fusion?: ClthFusionTelemetry;
   /** Set when remote TrajectDB turn span ingest failed after retries. */
   readonly trajectDbWarning?: string;
-  readonly memoryWarning?: string;
+  readonly memoryWarning?: string; /** A `/merge-task` of this turn that left files of the task out. */ readonly mergeNotComplete?: ReturnType<typeof mergeNotCompleteRecord>;
   readonly sessionWarning?: string;
 }
 
@@ -221,8 +233,8 @@ const TURN_REPLY_FORMAT = "Claude's reply did not match the required format, so 
 export function renderFailedTurnOutput(input: RenderFailedTurnOutputInput): void {
   const refusedModel = input.answerCut !== true ? rulesRefusedErrorIn(input.error)?.advice ?? refusedModelAdvice(input.message, input.asked) ?? (input.oneShot !== undefined ? knownTurnCause : knownChatTurnCause)({ message: input.message, asked: input.asked ?? (input.oneShot !== undefined ? { model: input.oneShot.model, provider: input.oneShot.backend, env: {} } : undefined), untrustedCertificate: input.untrustedCertificate === true }) : undefined;
   if (input.oneShot !== undefined) {
-    const failed: OneShotTurnFailureInput = { ...input.oneShot, message: input.message, ...(input.askedWaitMs ? { askedWaitMs: input.askedWaitMs } : {}), ...(input.answerCut === true ? { answerCut: true } : {}) };
-    if (input.json) writeOut(input.io, `${JSON.stringify({ turn: input.turn, input: input.line, sessionId: ownField(input, "sessionId"), ...(input.initiator !== undefined ? { initiator: input.initiator } : {}), error: copilotRefusalIn190(input.message), stopReason: "failed", recovery: oneShotFailureRecord(failed) })}\n`), writeBesideRecord(input.io, failed);
+    const failed: OneShotTurnFailureInput = { ...input.oneShot, ...reopenedOnNext(ownField(input.oneShot, "sessionId"), refusedModel), message: input.message, ...(input.askedWaitMs ? { askedWaitMs: input.askedWaitMs } : {}), ...(input.answerCut === true ? { answerCut: true } : {}) };
+    if (input.json) writeOut(input.io, `${JSON.stringify({ turn: input.turn, input: input.line, sessionId: ownField(input, "sessionId"), ...(input.initiator !== undefined ? { initiator: input.initiator } : {}), error: copilotRefusalIn190(input.message), stopReason: "failed", recovery: oneShotFailureRecord(failed, refusedModel) })}\n`), writeBesideRecord(input.io, failed, refusedModel);
     else if (isInteractiveChatIo(input.io)) writeOut(input.io, formatOneShotTurnFailure(withRefusedModel(buildOneShotTurnFailure(failed), refusedModel)));
     else writeOneShotFailureForScript(input.io, failed, input.notRunning, refusedModel);
     return;
@@ -241,18 +253,26 @@ export function renderFailedTurnOutput(input: RenderFailedTurnOutputInput): void
   const style = chatStyleFor(input.io);
   const columns = chatOutputColumns(input.io) ?? 80;
   const named = isInteractiveChatIo(input.io) ? refusedModel : undefined;
-  const script = !isInteractiveChatIo(input.io), full = !script && isContextWindowFullError(input.message); const refused = !script && !full && isAuthError(input.message); const account = script || full || refused || named !== undefined ? undefined : accountFailureLines(input.message); const secondary = [ // a full chat is named, with what to do; every other cause stays withheld
+  const script = !isInteractiveChatIo(input.io), full = !script && isContextWindowFullError(input.message); const refused = !script && !full && isAuthError(input.message); const account = script || full || refused || named !== undefined ? undefined : accountFailureLines(input.message); const secondary = speaksToPerson(input.io, input.verbose) ? recovery.failure.retried ? [style.muted(`  Tried ${recovery.failure.attempts} times.`)] : [] : [ // a full chat is named, with what to do; every other cause stays withheld
     ...(full || named !== undefined ? [] : ["  Details withheld."]),
     `  State: ${formatFailureState(recovery.failure)}`
   ].flatMap((line) => wrapReceiptLine(line, columns)).map((line) => style.muted(line));
   writeOut(input.io, [
     "",
     ...(named !== undefined ? wrapReceiptLine(`  Turn failed. ${named.what}`, columns) : account !== undefined ? wrapReceiptLine(`  Turn failed. ${account[0]}`, columns) : refused || isReplyFormatError(input.message) ? wrapReceiptLine(`  Turn failed. ${refused ? TURN_CREDENTIAL_REFUSED : TURN_REPLY_FORMAT}`, columns) : ["  Turn failed."]),
-    ...(input.answerCut === true && !script ? [`  ${cutAnswerHeadline(input.message)} ${CUT_ANSWER_KEPT}`] : full ? ["  This chat is longer than the model can read at once.", `  ${CONTEXT_WINDOW_FULL_FIX}`] : named !== undefined ? [`  ${named.inChat}`] : refused ? [`  ${TURN_SIGN_IN_AGAIN}`] : [...(input.askedWaitMs && !script ? [`  The provider asks to wait ${waitInWords(input.askedWaitMs)}.`] : []), account !== undefined ? `  ${account[1]}` : `  Use ${recovery.commands.previewRetry} to preview the last request.`]).flatMap((line) => wrapReceiptLine(line, columns))
+    ...(input.answerCut === true && !script ? [`  ${cutAnswerHeadline(input.message)} ${CUT_ANSWER_KEPT}`] : full ? ["  This chat is longer than the model can read at once.", `  ${input.next ?? CONTEXT_WINDOW_FULL_FIX}`] : named !== undefined ? [`  ${named.inChat}`] : refused ? [`  ${turnSignInAgain()}`] : [...(input.askedWaitMs && !script ? [`  The provider asks to wait ${waitInWords(input.askedWaitMs)}.`] : []), account !== undefined ? `  ${account[1]}` : `  Use ${recovery.commands.previewRetry} to preview the last request.`]).flatMap((line) => wrapReceiptLine(line, columns))
       .map((line) => style.bold(line)),
     ...secondary,
     ""
   ].join("\n")); if (script) writeTurnFailureBesideOutput(input.io, input, refusedModel);
+}
+
+/** For the chat without the full screen, which has no box to put anything into: what happened, what is safe, and what to write. */
+export function plainTroubleText(sentence: string, hasSteps: boolean, columns: number): string {
+  const next = hasSteps
+    ? 'What was done so far is kept. Write "go on" to go on from there.'
+    : "Your message is kept: /retry sends it again.";
+  return ["", ...wrapReceiptLine(`  ${sentence} ${next}`, columns), "", ""].join("\n");
 }
 
 function boundedFailureDetail(message: string): string {
@@ -321,6 +341,7 @@ export function renderSuccessfulTurnOutput(input: RenderSuccessfulTurnOutputInpu
   const effectiveMemoryWarning = input.memoryWarning ?? (failedProjectWrites.length > 0 ? `not saved to project memory: ${failedWriteReason(failedProjectWrites)}` : undefined);
   const sessionMemoryWarning = failedSessionWrites.length > 0 ? `not saved to session memory: ${failedWriteReason(failedSessionWrites)}` : undefined;
   const effectiveSessionWarning = [input.sessionWarning, sessionMemoryWarning].filter((text) => text !== undefined).join("; ") || undefined;
+  const failedTest = failedTestOfTurn(input.line, input.run.toolResults);
   const afterEdit = commandsAfterLastEdit(input.run.toolResults, input.toolCalls); const sessionId = ownField(input, "sessionId");
   if (input.json) {
     const record: ChatTurnRecord = {
@@ -328,12 +349,13 @@ export function renderSuccessfulTurnOutput(input: RenderSuccessfulTurnOutputInpu
       input: input.line,
       ...(input.initiator !== undefined ? { initiator: input.initiator } : {}),
       events: input.events,
-      content: input.content,
+      content: input.content, ...(input.run.noProgress !== undefined ? { noProgress: input.run.noProgress } : {}),
       ...(input.completionFileCheck !== undefined ? { completionFileCheck: input.completionFileCheck } : {}),
       ...(input.run.outputTruncation !== undefined ? { outputTruncation: input.run.outputTruncation } : {}),
       ...(input.run.verifyGate !== undefined ? { verifyGate: input.run.verifyGate } : {}),
       ...(sessionId !== undefined ? { sessionId } : {}),
       ...(afterEdit !== undefined ? { commandsAfterLastEdit: afterEdit } : {}),
+      ...(failedTest !== undefined ? { lastTestRunFailed: failedTest } : {}),
       runId: input.run.id,
       traceId: input.run.traceId,
       toolCalls: input.toolCalls,
@@ -350,7 +372,7 @@ export function renderSuccessfulTurnOutput(input: RenderSuccessfulTurnOutputInpu
       ...(memoriesMasked !== undefined && memoriesMasked.length > 0 ? { memoriesMasked } : {}),
       ...(input.fusion !== undefined ? { fusion: input.fusion } : {}),
       ...(input.trajectDbWarning !== undefined ? { trajectDbWarning: input.trajectDbWarning } : {}),
-      ...(effectiveMemoryWarning !== undefined ? { memoryWarning: effectiveMemoryWarning } : {}),
+      ...(effectiveMemoryWarning !== undefined ? { memoryWarning: effectiveMemoryWarning } : {}), ...(input.mergeNotComplete !== undefined ? { mergeNotComplete: input.mergeNotComplete } : {}),
       ...(effectiveSessionWarning !== undefined ? { sessionWarning: effectiveSessionWarning } : {})
     };
     writeOut(input.io, `${JSON.stringify(record)}\n`);
@@ -359,14 +381,17 @@ export function renderSuccessfulTurnOutput(input: RenderSuccessfulTurnOutputInpu
 
   renderAssistantReply(input);
   if (input.completionFileCheck?.notice !== undefined) {
-    for (const line of input.completionFileCheck.notice.split("\n")) writeBesideAnswer(input.io, `  ${line}\n`);
+    const { notice } = input.completionFileCheck;
+    for (const line of speaksToPerson(input.io, input.verbose) ? fileCheckProblems(notice) : notice.split("\n")) writeBesideAnswer(input.io, `  ${line}\n`);
   }
   const truncationNotice = outputTruncationNotice(input.run);
   if (truncationNotice) writeOut(input.io, `\n${truncationNotice}\n`);
   if (afterEdit !== undefined && input.io.oneShot === true) writeBesideAnswer(input.io, `  ${sanitizeExternalTerminalText(formatCommandsAfterEdit(afterEdit))}\n`);
+  const circle = notFinished(input.run); if (circle !== undefined) writeBesideAnswer(input.io, `  ${circle}${input.io.oneShot === true ? "" : ` ${GO_ON}`}\n`);
+  if (failedTest !== undefined) writeBesideAnswer(input.io, `  ${failedTestLine(failedTest)}\n`);
   if (input.run.stopReason === "turn_limit") writeBesideAnswer(input.io, "  stopped: the turn used every round --max-turns allows; raise --max-turns to give it more\n");
   if (input.refused !== undefined && input.refused.length > 0) writeOut(input.io, reducedRunRefusalLine(input.refused));
-  for (const notice of toolSecretNoticeLines(input.run, input.traceEvents ?? [], 2)) writeOut(input.io, `  ${notice}\n`); renderMemoryMaskedNotice(input, memoriesMasked); const remembered = formatRememberSecretsNotice(input.run.toolResults); if (remembered !== undefined) writeOut(input.io, `  ${remembered}\n`);
+  for (const notice of toolSecretNoticeLines(input.run, input.traceEvents ?? [], 2, speaksToPerson(input.io, input.verbose))) writeOut(input.io, `  ${notice}\n`); renderMemoryMaskedNotice(input, memoriesMasked); const helper = takeHelperNotice(); if (helper !== undefined) writeOut(input.io, `  ${helper}\n`); const remembered = formatRememberSecretsNotice(input.run.toolResults); if (remembered !== undefined) writeOut(input.io, `  ${remembered}\n`);
   writeNotSaved(input.io, effectiveMemoryWarning);
   writeNotSaved(input.io, effectiveSessionWarning);
   renderRecallCards(input);
@@ -388,16 +413,32 @@ export function renderSuccessfulTurnOutput(input: RenderSuccessfulTurnOutputInpu
   renderSentinel(input);
 }
 
-export function renderPostTurnActions(io: ChatCommandIo, options: { readonly json: boolean; readonly isTty: boolean }): void {
-  // A one-shot (io.oneShot) has exited by the time this would be read: no "Next: /copy | /last ..." footer.
-  if (options.json || !options.isTty || io.oneShot === true) {
+export function renderPostTurnActions(io: ChatCommandIo, options: { readonly json: boolean; readonly isTty: boolean; readonly verbose?: boolean }): void {
+  // Nobody asked for "Next: /copy | /last ...": `/verbose` only, and never for a one-shot (io.oneShot), which has exited.
+  if (options.json || !options.isTty || io.oneShot === true || options.verbose !== true) {
     return;
   }
   // OT-FIX-TUI-1-c: without OMEGA_MAINTAINER=1 the footer leaves out a maintainer command (`/release checklist`).
   writeOut(io, `  ${formatPostTurnActionFooter(true)}\n`);
 }
 
+/** A chat lays tables and formulas out; the answer of a one-shot (`-p`) keeps the form it has. */
+function answerLayout(io: ChatCommandIo, color: boolean): { readonly color: boolean; readonly width: number; readonly laidOut?: true; readonly files?: FindFile | undefined } {
+  const width = chatOutputColumns(io) ?? 80;
+  return io.oneShot === true ? { color, width } : { color, width, laidOut: true, files: fileFinder() };
+}
+
 function renderAssistantReply(input: RenderSuccessfulTurnOutputInput): void {
+  if (ownField(input, "isPrinted") === true) {
+    // While it was written, before its check. When the agent went on after it and came back with the same words, they were kept back.
+    if (!input.streamed.includes(input.content.trim())) writeOut(input.io, "\n");
+    return;
+  }
+  // Not where it was printed while it came (refused-answer.ts `withoutSameAnswer` keeps it back).
+  if (isSameAnswer(input.content, ownField(input, "refusedAnswer")) && !input.streamed.includes(input.content.trim())) {
+    writeOut(input.io, "\n"); // it stands there already, with what a second look said below it
+    return;
+  }
   if (input.streamed.length > 0 && (!input.turnRich || input.turnLiveStream)) {
     if (!renderMissingStreamSuffix(input)) {
       renderStreamFinalUpdate(input);
@@ -407,22 +448,33 @@ function renderAssistantReply(input: RenderSuccessfulTurnOutputInput): void {
   }
   if (input.turnRich) {
     if (input.content.length > 0) {
-      const width = chatOutputColumns(input.io) ?? 80;
       const color = input.io.color ?? process.env.NO_COLOR === undefined;
       // QA #13: sanitize the MODEL text first, then style it — renderAssistant's own SGR theme
       // escapes are applied after the strip, so Omega's colors survive while injected ones don't.
-      writeOut(input.io, indentSubsequentLines(renderAssistant(sanitizeExternalTerminalText(input.content), { color, width }), "  "));
+      writeOut(input.io, indentSubsequentLines(renderAssistant(notThePerson(input.io, sanitizeExternalTerminalText(input.content)), answerLayout(input.io, color)), "  "));
     }
     writeOut(input.io, "\n");
     return;
   }
 
   if (input.streamed.length === 0 && input.content.length > 0) {
-    writeOut(input.io, sanitizeExternalTerminalText(input.content));
+    writeOut(input.io, notThePerson(input.io, sanitizeExternalTerminalText(input.content)));
     writeOut(input.io, "\n");
     return;
   }
   writeOut(input.io, "\n");
+}
+
+/** An answer that the check refused, as the line chat prints an answer, with what was found below it (refused-answer.ts). */
+export function renderRefusedAnswer(io: ChatCommandIo, refused: RefusedAnswer, turnRich: boolean, isPrinted = false): void {
+  if (isPrinted) {
+    writeOut(io, `\n  ${refusedAnswerLine(refused.flaw)}\n`);
+    return;
+  }
+  const text = notThePerson(io, sanitizeExternalTerminalText(refused.answer));
+  const color = io.color ?? process.env.NO_COLOR === undefined;
+  const shown = turnRich ? indentSubsequentLines(renderAssistant(text, { color, width: chatOutputColumns(io) ?? 80 }), "  ") : text;
+  writeOut(io, `${shown.trimEnd()}\n\n  ${refusedAnswerLine(refused.flaw)}\n`);
 }
 
 function renderMissingStreamSuffix(input: RenderSuccessfulTurnOutputInput): boolean {
@@ -430,7 +482,7 @@ function renderMissingStreamSuffix(input: RenderSuccessfulTurnOutputInput): bool
     return true;
   }
   if (input.content.startsWith(input.streamed)) {
-    const suffix = sanitizeExternalTerminalText(input.content.slice(input.streamed.length));
+    const suffix = notThePerson(input.io, sanitizeExternalTerminalText(input.content.slice(input.streamed.length)));
     writeOut(input.io, input.turnRich ? suffix.replace(/\n/g, "\n  ") : suffix);
     return true;
   }
@@ -441,11 +493,10 @@ function renderStreamFinalUpdate(input: RenderSuccessfulTurnOutputInput): void {
   if (input.content.length === 0) {
     return;
   }
-  const width = chatOutputColumns(input.io) ?? 80;
   const color = input.io.color ?? process.env.NO_COLOR === undefined;
-  const safeContent = sanitizeExternalTerminalText(input.content);
+  const safeContent = notThePerson(input.io, sanitizeExternalTerminalText(input.content));
   const content = input.turnRich
-    ? renderAssistant(safeContent, { color, width })
+    ? renderAssistant(safeContent, answerLayout(input.io, color))
     : safeContent;
   const indentedContent = content.split("\n").map((line) => `  ${line}`).join("\n");
   writeOut(input.io, `\n  final update:\n${indentedContent}`);
@@ -469,6 +520,7 @@ function renderMemoryMaskedNotice(input: RenderSuccessfulTurnOutputInput, memori
 }
 
 function renderRecallCards(input: RenderSuccessfulTurnOutputInput): void {
+  if (speaksToPerson(input.io, input.verbose)) return; // what was remembered is news only for /verbose; /memory shows it
   const durableRecalled = (input.run.memoriesRecalled ?? []).filter((record) => record.scope !== "session");
   const recalledCount = durableRecalled.length; const searched = sessionSearchRecall(input.run.toolResults); // chat S6: a turn that ran session_search names it once on this card
   const searchedClause = searched === undefined ? "" : formatSessionSearchClause(searched); const color = input.io.color ?? (input.isTty && process.env.NO_COLOR === undefined);
@@ -508,7 +560,7 @@ function renderContextRotCards(input: RenderSuccessfulTurnOutputInput): void {
     return;
   }
   const color = input.io.color ?? (input.isTty && process.env.NO_COLOR === undefined);
-  const mark = color ? "[33m⚠[0m" : "⚠";
+  const mark = chatStyle(color, input.io.env).warn("⚠");
   for (const signal of input.run.contextRot ?? []) {
     const verb = signal.disposition === "continue_logged" ? "flagged" : "paused on";
     writeOut(input.io, `  ${mark} context check: ${verb} ${signal.kind.replace(/_/g, " ")} from '${signal.toolName}' — never silently continued on bad output.\n`);
@@ -517,7 +569,7 @@ function renderContextRotCards(input: RenderSuccessfulTurnOutputInput): void {
 
 function renderLearned(input: RenderSuccessfulTurnOutputInput): void {
   if (input.learned !== undefined) {
-    writeOut(input.io, renderLearnedCard(input.learned));
+    writeOut(input.io, renderLearnedCard(input.learned, speaksToPerson(input.io, input.verbose)));
   }
 }
 
@@ -527,7 +579,8 @@ function renderCost(input: RenderSuccessfulTurnOutputInput): void {
     return;
   }
   const cardColor = input.io.color ?? (input.isTty && process.env.NO_COLOR === undefined);
-  if (!scriptWithoutUsage(input, usage)) writeOut(
+  // A person asks for the numbers with /cost; a script gets them after every answer.
+  if (!scriptWithoutUsage(input, usage) && !speaksToPerson(input.io, input.verbose) && input.io.answerOnly !== true) writeOut(
     input.io,
     `  ${renderCostCard(usage, {
       color: cardColor,
@@ -553,23 +606,15 @@ function scriptWithoutUsage(input: RenderSuccessfulTurnOutputInput, usage: { rea
   return script && input.run.usage === undefined && !usage.inputTokens && !usage.outputTokens;
 }
 
-/** 1.9.0 saved in a memory file that is held or only read now, so it never printed these. */
-const NOT_SAVED_NEW = /: the memory file is (?:held|only read)$/u;
-
-/** The "not saved" line of a turn. In a script, stdout keeps what 1.9.0 printed there, and what is new goes to stderr. */
+/** The "not saved" line of a turn: a warning, so a script finds it on stderr. */
 function writeNotSaved(io: ChatCommandIo, warning: string | undefined): void {
-  if (warning === undefined) return;
-  if (io.oneShot !== true && isInteractiveChatIo(io)) return writeOut(io, `  ${warning}\n`);
-  const parts = warning.split("; ");
-  const before = parts.filter((part) => !NOT_SAVED_NEW.test(part));
-  const added = parts.filter((part) => NOT_SAVED_NEW.test(part));
-  if (before.length > 0) writeOut(io, `  ${before.join("; ")}\n`);
-  if (added.length > 0) writeBesideAnswer(io, `  ${added.join("; ")}\n`);
+  if (warning !== undefined) writeBesideAnswer(io, `  ${warning}\n`);
 }
 
 /** Why memory writes failed, the reason a person can act on first. */
 const WRITE_REASONS = [
   "its folder is not writable",
+  "the memory file is held until you trust the folder",
   "the memory file is held",
   "the memory file is only read",
   "the project is busy",
@@ -590,14 +635,20 @@ function memoryWriteReason(error: string): WriteReason {
   if (system !== undefined)
     return /^(?:EBUSY|EAGAIN|ELOCKED)$/u.test(system) ? "the project is busy" : "write failed";
   if (/memory file is held|nothing is saved in it|nothing in it was changed/u.test(error))
-    return "the memory file is held";
+    return /until the folder is trusted|trust the folder/u.test(error)
+      ? "the memory file is held until you trust the folder"
+      : "the memory file is held";
   if (error.includes("memory file is read-only")) return "the memory file is only read";
   return /lock|lease|busy/i.test(error) ? "the project is busy" : "write failed";
 }
 import { memoryFolderRefused } from "../memory-file-problem.js";
 import { cutAnswerHeadline, CUT_ANSWER_KEPT, CUT_ANSWER_NEXT } from "./cut-answer.js";
-import { type AskedModel, refusedModelAdvice, withRefusedModel } from "./refused-model-advice.js";
+import { type AskedModel, refusedModelAdvice, reopenedOnNext, withRefusedModel } from "./refused-model-advice.js";
 import { knownChatTurnCause, knownTurnCause } from "./known-turn-cause.js"; import { rulesRefusedErrorIn } from "./rules-in-use.js";
 import { waitInWords } from "./asked-wait.js";
 import { accountFailureLines } from "./auth-error-hint.js";
 import { copilotRefusalIn190 } from "../connect/copilot-token-exchange.js";
+import { failedTestLine } from "./interactive-verification.js";
+import { GO_ON, notFinished } from "./last-answer.js";
+import { isSameAnswer, refusedAnswerLine, type RefusedAnswer } from "./refused-answer.js";
+import { failedTestOfTurn } from "./tui/turn-progress-guard.js";

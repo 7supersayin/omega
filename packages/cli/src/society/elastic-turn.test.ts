@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ModelProvider, ModelRequest, ModelStreamEvent, ToolResult } from "@omega/core";
 import {
   ensureMinimumIndependentUnits,
@@ -307,6 +307,31 @@ describe("runElasticSocietyChatTurn (Phase ELASTIC / EL1)", () => {
     expect(result.tree.totalTools).toBe(3);
   });
 
+  it("what background work reported reaches the plan and the members, and is no part of the request", async () => {
+    const provider = new ElasticFixtureProvider(["inspect memory organ", "inspect society organ"]);
+    const contributions: BrainContribution[] = [];
+    const recalled: string[] = [];
+    const judged: string[] = [];
+    const result = await runElasticSocietyChatTurn({
+      text: "compare the two organs",
+      reported: "REPORTED-77 seven files",
+      provider,
+      brain: {
+        dir: "test-brain",
+        shared: false,
+        recall: async ({ text }) => { recalled.push(text); return EMPTY_BRAIN_RECALL; },
+        contribute: async (c) => { contributions.push(c); return { written: true }; },
+      },
+      verifyNode: async ({ goal }) => { judged.push(goal); return { ok: true, reason: "execution passed (bash, exit 0)" }; },
+    });
+    const reads = provider.seen.filter((_, index) => /decomposer|member/u.test(provider.calls[index]!));
+    expect(reads.length).toBeGreaterThanOrEqual(3);
+    for (const read of reads) expect(read).toContain("REPORTED-77");
+    expect([recalled, judged]).toEqual([["compare the two organs"], ["compare the two organs"]]);
+    expect(contributions).toHaveLength(1);
+    expect(JSON.stringify([contributions, result.tree])).not.toContain("REPORTED-77");
+  });
+
   it("recalls shared brain context into elastic work and contributes the joined result through the verifier gate", async () => {
     const provider = new ElasticFixtureProvider(["inspect memory organ", "inspect society organ"]);
     const contributions: BrainContribution[] = [];
@@ -553,5 +578,47 @@ describe("a plan with more parts than members loses no part", () => {
   it("a plan that fits is given as it came, one part a member", async () => {
     const { given } = await assigned(PARTS.slice(0, 3), { maxMembers: 3, splitByParts: true });
     expect([...given].sort()).toEqual(PARTS.slice(0, 3));
+  });
+});
+
+describe("a team whose members' model calls fail", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+  /** The decomposer names two parts; the model call of `beta` fails every time. */
+  const team = async (setting: string) => {
+    vi.stubEnv("OMEGA_MODEL_RETRY", setting);
+    const sent: string[] = [];
+    const answer = (request: ModelRequest): string => {
+      const id = request.agent.id;
+      const asked = JSON.stringify(request.messages);
+      sent.push(id === "elastic-member" && asked.includes("sub-task:\\nbeta") ? "beta" : id);
+      if (id === "elastic-decomposer") return JSON.stringify(["alpha", "beta"]);
+      if (sent.at(-1) === "beta") throw new Error("Model provider m1 failed: 429 rate limited");
+      return id === "elastic-joiner" ? "JOINED" : "solved: alpha";
+    };
+    const provider: ModelProvider = {
+      id: "refusing",
+      supports: ["text"],
+      generate: async (request) => ({ content: answer(request) }),
+      async *stream(request): AsyncIterable<ModelStreamEvent> {
+        yield { kind: "model.stream.completed", response: { content: answer(request) } };
+      },
+    };
+    const { text } = await runElasticSocietyChatTurn({ text: "alpha and beta", provider });
+    return { text, beta: sent.filter((who) => who === "beta").length };
+  };
+
+  it("starts no further round for them with OMEGA_MODEL_RETRY=off, and gives what the others did", async () => {
+    const off = await team("off");
+    expect(off.beta).toBe(1);
+    expect(off.text).toContain("solved: alpha");
+    expect(off.text).toContain(
+      "a member's model call failed, and OMEGA_MODEL_RETRY=off sends none again: Model provider m1 failed: 429 rate limited",
+    );
+  });
+
+  it("asks them again in the next rounds otherwise", async () => {
+    expect((await team("on")).beta).toBeGreaterThan(1);
   });
 });

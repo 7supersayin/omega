@@ -4,6 +4,7 @@
 // cancelled for that; `continue` (the default) lets the run finish whoever leaves. Counts are per server and live
 // only while clients are connected.
 
+import { runRow, runRowSync } from "../../runs/run-row.js";
 import type { StudioServerState } from "../../routes/route.js";
 import { cancelStudioRunWith } from "../../runs/cancel.js"; import { recordStudioRunStopper, STUDIO_SYSTEM_STOPPER } from "../../runs/run-stopper.js";
 import { sqliteRunCore } from "../../runs/sqlite-run-store.js";
@@ -12,6 +13,7 @@ const followers = new WeakMap<object, Map<string, number>>();
 
 /** Counts one client following `runId`. Releasing it after a stream error drops its count without cancelling the producer. */
 export function followStudioRunClient(state: StudioServerState, runId: string): (reason?: "stream-error") => void {
+  if (servingVisitor()) return () => undefined; // A visitor looks on: whether they come or leave, the run goes on as it would.
   const counts = followers.get(state.reads.registry) ?? new Map<string, number>();
   followers.set(state.reads.registry, counts);
   counts.set(runId, (counts.get(runId) ?? 0) + 1);
@@ -39,10 +41,13 @@ export function cancelStudioRunIfLive(state: StudioServerState, runId: string): 
   if (state.reads.registry.active.has(runId)) { cancel(); return; }
   const live = (status: string | undefined) => status === "running" || status === "queued";
   if (state.devStore.runStoreExternal) {
-    void state.devStore.runStore.index.get(runId).then((row) => {
+    void runRow(state.devStore.runStore.index, runId).then((row) => {
       if (!state.reads.registry.closing && live(row?.status)) cancel();
     }, () => undefined);
     return;
   }
-  if (live(sqliteRunCore(state.devStore.runStore.index, state.devStore.runStore.events).index.get(runId)?.status)) cancel();
+  if (live(runRowSync(sqliteRunCore(state.devStore.runStore.index, state.devStore.runStore.events).index, runId)?.status)) cancel();
 }
+
+// Imported last (imports are hoisted) so the cited line numbers above are unchanged.
+import { servingVisitor } from "../../auth/visitors.js";

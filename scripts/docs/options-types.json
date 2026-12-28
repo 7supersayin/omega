@@ -500,8 +500,8 @@
     ]
   },
   "counts": {
-    "types": 1735,
-    "fields": 14014
+    "types": 1741,
+    "fields": 14045
   },
   "types": [
     {
@@ -2798,6 +2798,7 @@
         "skillAdapterUses",
         "routeDecisions",
         "traceEvents",
+        "rankTiesByAnswer",
         "metadata"
       ]
     },
@@ -12246,6 +12247,42 @@
       ]
     },
     {
+      "id": "FleetWaitOptions",
+      "name": "FleetWaitOptions",
+      "module": "@omega/sdk",
+      "declaredIn": "packages/sdk/src/fleet.ts",
+      "reachedFrom": "new FleetClient().waitForRun(options) (PUBLIC_SDK_VALUE_EXPORTS)",
+      "fields": [
+        "surface",
+        "pollIntervalMs",
+        {
+          "name": "signal",
+          "from": "FleetRequestOptions",
+          "in": "packages/sdk/src/fleet.ts"
+        },
+        {
+          "name": "timeoutMs",
+          "from": "FleetRequestOptions",
+          "in": "packages/sdk/src/fleet.ts"
+        },
+        {
+          "name": "maxRetries",
+          "from": "FleetRequestOptions",
+          "in": "packages/sdk/src/fleet.ts"
+        },
+        {
+          "name": "idempotencyKey",
+          "from": "FleetRequestOptions",
+          "in": "packages/sdk/src/fleet.ts"
+        },
+        {
+          "name": "headers",
+          "from": "FleetRequestOptions",
+          "in": "packages/sdk/src/fleet.ts"
+        }
+      ]
+    },
+    {
       "id": "FleetWorkforceAgentCreateInput",
       "name": "FleetWorkforceAgentCreateInput",
       "module": "@omega/sdk",
@@ -12804,6 +12841,11 @@
         "flushOnExit",
         "fetch",
         "sleep",
+        {
+          "name": "excludeKinds",
+          "from": "FutureAgiTraceSinkOptions",
+          "in": "packages/core/src/futureagi-tracing.ts"
+        },
         {
           "name": "projectName",
           "from": "FutureAgiSpanOptions",
@@ -14692,6 +14734,18 @@
           "from": "QueryTransformModelOptions",
           "in": "packages/core/src/query-transform-retrievers.ts"
         }
+      ]
+    },
+    {
+      "id": "ImageGenerateOptions",
+      "name": "ImageGenerateOptions",
+      "module": "@omega/core",
+      "declaredIn": "packages/core/src/vertex-imagen.ts",
+      "reachedFrom": "createVertexGeminiImageProvider().generateImages(options) (@omega/core API imported by a docs example)",
+      "fields": [
+        "aspectRatio",
+        "negativePrompt",
+        "sampleCount"
       ]
     },
     {
@@ -20463,6 +20517,17 @@
       ]
     },
     {
+      "id": "ModelRateLimitBackoffOptions",
+      "name": "ModelRateLimitBackoffOptions",
+      "module": "@omega/core",
+      "declaredIn": "packages/core/src/model-retry.ts",
+      "reachedFrom": "ModelRetryOptions.rateLimitBackoff",
+      "fields": [
+        "totalMs",
+        "random"
+      ]
+    },
+    {
       "id": "ModelRequest",
       "name": "ModelRequest",
       "module": "@omega/core",
@@ -20591,6 +20656,11 @@
         },
         {
           "name": "connectionBackoff",
+          "from": "ModelRetryOptions",
+          "in": "packages/core/src/model-retry.ts"
+        },
+        {
+          "name": "rateLimitBackoff",
           "from": "ModelRetryOptions",
           "in": "packages/core/src/model-retry.ts"
         }
@@ -27025,6 +27095,19 @@
       ]
     },
     {
+      "id": "OmegaOpenAIRealtimeSpeechOptions",
+      "name": "OmegaOpenAIRealtimeSpeechOptions",
+      "module": "@omega/core",
+      "declaredIn": "packages/core/src/speech-openai-realtime.ts",
+      "reachedFrom": "OmegaOpenAISpeechProviderOptions.realtime",
+      "fields": [
+        "connectTimeoutMs",
+        "totalTimeoutMs",
+        "refuseOtherWords",
+        "webSocket"
+      ]
+    },
+    {
       "id": "OmegaOpenAISpeechProviderOptions",
       "name": "OmegaOpenAISpeechProviderOptions",
       "module": "@omega/core",
@@ -27036,6 +27119,7 @@
         "apiKey",
         "transcribeModel",
         "speechModel",
+        "realtime",
         "voice",
         "defaultHeaders",
         "fetch"
@@ -38830,6 +38914,26 @@
       ]
     },
     {
+      "id": "SqliteWorkflowRunStoreOptions",
+      "name": "SqliteWorkflowRunStoreOptions",
+      "module": "@omega/core",
+      "declaredIn": "packages/core/src/sqlite.ts",
+      "reachedFrom": "openSqliteWorkflowRunStore(options) (@omega/core API imported by a docs example)",
+      "fields": [
+        "workflowCheckpointEncoding",
+        {
+          "name": "timeoutMs",
+          "from": "SqliteStoreOptions",
+          "in": "packages/core/src/sqlite.ts"
+        },
+        {
+          "name": "workflowRunOwnershipGuard",
+          "from": "SqliteStoreOptions",
+          "in": "packages/core/src/sqlite.ts"
+        }
+      ]
+    },
+    {
       "id": "StallDetectorConfig",
       "name": "StallDetectorConfig",
       "module": "@omega/core",
@@ -41166,7 +41270,12 @@
         "now",
         "verifyAttempts",
         "verifyRetryDelayMs",
-        "remoteMirrors"
+        "remoteMirrors",
+        {
+          "name": "keepSummaryIds",
+          "from": "VerifiableDeleteOptions",
+          "in": "packages/memory/src/memory-deletion.ts"
+        }
       ]
     },
     {
@@ -41302,6 +41411,22 @@
         "maxBatch",
         "timeoutMs",
         "taskTypes"
+      ]
+    },
+    {
+      "id": "VertexGeminiImageProviderOptions",
+      "name": "VertexGeminiImageProviderOptions",
+      "module": "@omega/core",
+      "declaredIn": "packages/core/src/vertex-gemini-image.ts",
+      "reachedFrom": "createVertexGeminiImageProvider(options) (@omega/core API imported by a docs example)",
+      "fields": [
+        "serviceAccount",
+        "project",
+        "location",
+        "model",
+        "apiVersion",
+        "fetch",
+        "tokenSource"
       ]
     },
     {

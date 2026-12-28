@@ -152,21 +152,30 @@ describe("a key pasted in the chat", () => {
   it("names the provider only for a prefix no other provider uses", () => {
     expect(["sk-ant-x", "sk-or-x", "sk-proj-x", "gsk_x", "xai-x", "hf_x"].map(vendorOfApiKey))
       .toEqual(["anthropic", "openrouter", "openai", "groq", "xai", "huggingface"]);
+    expect(["AIzaSy-x", "AQ.Ab8-x"].map(vendorOfApiKey)).toEqual(["google", "google"]);
+    expect(vendorOfApiKey("AQx")).toBeUndefined();
     expect(vendorOfApiKey("sk-x")).toBeUndefined();
     expect(vendorOfApiKey("x")).toBeUndefined();
   });
 
   it("is refused in plain words when the provider refuses it, without repeating the key", async () => {
     const notice = await apiKeyRefusalNotice("groq", testKey, { env: {}, fetch: answer(401, "{}") });
-    expect(notice).toContain("Groq did not accept this key (HTTP 401");
+    expect(notice).toContain("Groq did not accept this key (");
     expect(notice).toContain("Nothing was saved. Copy the whole key and paste it again.");
     expect(notice).not.toContain(testKey);
+    const why = await apiKeyRefusalNotice("groq", testKey, { env: {}, fetch: answer(401, '{"error":{"message":"Invalid API Key"}}') });
+    expect(why).toContain("Groq did not accept this key (Invalid API Key).");
   });
 
   it("is let through when the provider accepts it or cannot be asked", async () => {
     const offline = (async () => { throw new TypeError("fetch failed"); }) as unknown as typeof fetch;
     expect(await apiKeyRefusalNotice("groq", testKey, { env: {}, fetch: answer(200, '{"data":[]}') })).toBeUndefined();
-    expect(await apiKeyRefusalNotice("groq", testKey, { env: {}, fetch: offline })).toBeUndefined();
+    let unanswered = 0;
+    const onNoAnswer = (): void => { unanswered += 1; };
+    expect(await apiKeyRefusalNotice("groq", testKey, { env: {}, fetch: answer(500, "{}"), onNoAnswer })).toBeUndefined();
+    expect(unanswered).toBe(0);
+    expect(await apiKeyRefusalNotice("groq", testKey, { env: {}, fetch: offline, onNoAnswer })).toBeUndefined();
+    expect(unanswered).toBe(1); // nobody has checked this key: the chat says so
     expect(await apiKeyRefusalNotice("ollama", testKey, { env: {}, fetch: answer(401, "{}") })).toBeUndefined();
   });
 

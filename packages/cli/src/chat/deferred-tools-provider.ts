@@ -15,8 +15,10 @@ import {
   CHAT_ORGANISM_FAMILY_TOOL_NAMES,
   isChatBrowserFamilyTool,
   isChatOrganismActionTool,
+  TOOL_SEARCH_TOOL_NAME,
   type ChatToolSurface,
 } from "./tool-surface.js";
+import { ownWords } from "./recalled-facts.js";
 import { isTrivialChatPrompt } from "./trivial-turn.js";
 import { parseChatWorkflowStatusInspectionControl } from "./workflow-status-inspection-control.js";
 import { parseChatWorkflowTaskTreeContinuationControl } from "./workflow-task-tree-continuation-control.js";
@@ -25,19 +27,22 @@ import { parseChatWorkflowTurnRouteControl } from "./workflow-turn-route.js";
 /** `CHAT_AGENT_ID` (agent-runtime.ts), repeated to keep this wrapper free of the toolkit import graph. */
 export const CHAT_TOOL_SURFACE_AGENT_ID = "omega-chat" as const;
 
-const TOOL_SEARCH_TOOL_NAME = "tool_search";
 const ORGANISM_ENTRY_TOOLS = new Set(["run_task_tree", "dispatch_task_tree", "drive_task_tree", "advance_task_tree"]);
 const CONVERSATIONAL_WITHHELD_CORE_TOOLS = new Set(CHAT_CORE_TOOL_NAMES.filter((name) => name !== TOOL_SEARCH_TOOL_NAME));
 const ALPHA_PARITY_BLOCK_START = "\n\nBefore completing, derive verification cases from the task contract";
 const INTERACTIVE_TURNS_HEADING = "\n\n# Interactive turns\n";
+/** Where a part of the instructions ends: at the next heading, and at each block that stands behind them (standing-section.ts). */
+export const NEXT_BLOCK =
+  /\n{1,2}(?:# |Memory context:|Project memory blocks|\[(?:OMEGA LIVING )?MEMORY CONTEXT|Relevant memory: facts|The person had Omega save|Rules of the person|The person you work for has saved rules)/u;
 
 /**
  * Where an instruction to the agent can start: the start of the message or a sentence or clause, or
  * after a request marker ("please", "then", "can you", "I want you to"). Every intent pattern below
  * needs one, so a sentence that DESCRIBES a browser, a background worker or a task tree
  * ("the button does not render in the browser", "the worker runs in the background") loads nothing.
+ * Of line breaks with only blanks between them the first one counts: what stands behind it stands behind each.
  */
-const IMPERATIVE_LEAD = String.raw`(?:^\s*|[\n.!?;:,]\s*|\b(?:please|then|and|also|now|first|next|(?:can|could|would|will)\s+you|(?:want|need|like)\s+you\s+to|go\s+ahead\s+and)\s+)(?:[-*]\s+)?(?:please\s+)?`;
+const IMPERATIVE_LEAD = String.raw`(?:^\s*|(?:(?<!\n\s*?)\n|[.!?;:,])\s*|\b(?:please|then|and|also|now|first|next|(?:can|could|would|will)\s+you|(?:want|need|like)\s+you\s+to|go\s+ahead\s+and)\s+)(?:[-*]\s+)?(?:please\s+)?`;
 /** Not inside a path or dotted name (`src/agents/subagent.ts`, `task-tree-direct/run.ts`). */
 const NOT_IN_PATH = String.raw`(?![\w/-]|\.\w)`;
 /**
@@ -69,9 +74,9 @@ const BROWSER_INTENT_PATTERNS: readonly RegExp[] = [
 ];
 
 /**
- * Plain requests to START background lanes, task trees, subagents or society delegation. Status
- * questions and code that merely names them load nothing: the organism route (its own control
- * message) and `tool_search` cover everything else.
+ * Plain requests to START background lanes, task trees, subagents or society delegation, read only in a script
+ * (`ChatToolSurface.modelDecides` turns them off where a person types). Status questions and code that merely names
+ * them load nothing: the organism route (its own control message) and `tool_search` cover everything else.
  */
 const ORGANISM_INTENT_PATTERNS: readonly RegExp[] = [
   imperative(
@@ -90,7 +95,16 @@ const DOCUMENT_INTENTS: readonly (readonly [tool: string, pattern: RegExp])[] = 
 ];
 
 /** A media URL is enough to load the deferred transcript tool, including on the lean one-shot surface. */
-const VIDEO_TRANSCRIPT_URL_PATTERN = /https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com\/(?:watch\?|shorts\/|live\/|embed\/)|youtu\.be\/|[^\s/?#]+\/[^\s?#]*\.(?:aac|flac|m4a|mp3|mp4|mpeg|oga|ogg|wav|webm)(?:[?#][^\s]*)?)/iu;
+const VIDEO_PAGE = /https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com\/(?:watch\?|shorts\/|live\/|embed\/)|youtu\.be\/)/iu;
+const HOST = /https?:\/\/[^\s/?#]+\//iu;
+const MEDIA_FILE = /\.(?:aac|flac|m4a|mp3|mp4|mpeg|oga|ogg|wav|webm)/iu;
+const namesMedia = (text: string): boolean =>
+  VIDEO_PAGE.test(text) ||
+  // The path behind the first host of a word holds the paths behind all others in it.
+  (text.match(/[^\s?#]+/gu) ?? []).some((word) => {
+    const host = HOST.exec(word);
+    return host !== null && MEDIA_FILE.test(word.slice(host.index + host[0].length));
+  });
 
 function textOf(content: string | readonly ContentPart[]): string {
   if (typeof content === "string") return content;
@@ -110,11 +124,11 @@ function latestUserText(request: ModelRequest): string {
   return "";
 }
 
-/** Where each operator turn starts: user messages, minus the runtime's own continuation prompts. */
+/** Where each operator turn starts: user messages, minus the runtime's own continuation prompts and the results of background work. */
 function operatorTurnStarts(messages: readonly Message[]): number[] {
   const starts: number[] = [];
   messages.forEach((message, index) => {
-    if (message.role === "user" && message.metadata?.runtimeContinuation === undefined) starts.push(index);
+    if (message.role === "user" && message.metadata?.runtimeContinuation === undefined && !isSettledResultsRow(message)) starts.push(index);
   });
   return starts;
 }
@@ -152,7 +166,7 @@ export interface ChatToolSurfaceLoad {
  * - a route that requires tools, from this turn's control message: the organism route / task-tree
  *   continuation controls load the task-tree family, a status-inspection control loads its
  *   suggested tools;
- * - a plain request to drive a site (browser family) or for background / task-tree / subagent work
+ * - a plain request to drive a site (browser family) or, in a script, for background / task-tree / subagent work
  *   (task-tree family, without the escalation rubric), a PDF/spreadsheet mention (its extractor),
  *   a YouTube/audio URL (the deferred transcript tool), or a deferred tool the operator named.
  */
@@ -204,11 +218,11 @@ export function chatToolSurfaceLoad(request: ModelRequest, surface: ChatToolSurf
     }
   });
   const userText = latestUserText(request);
-  if (VIDEO_TRANSCRIPT_URL_PATTERN.test(userText)) wanted.add("video_transcript");
+  if (namesMedia(userText)) wanted.add("video_transcript");
   if (surface.mode === "lean") {
     return { loaded: new Set([...present].filter((name) => wanted.has(name))), organismRoute: false };
   }
-  if (usedOrganism || ORGANISM_INTENT_PATTERNS.some((pattern) => pattern.test(userText))) {
+  if (usedOrganism || (surface.modelDecides !== true && ORGANISM_INTENT_PATTERNS.some((pattern) => pattern.test(userText)))) {
     for (const name of CHAT_ORGANISM_FAMILY_TOOL_NAMES) wanted.add(name);
   }
   if (usedBrowser || BROWSER_INTENT_PATTERNS.some((pattern) => pattern.test(userText))) {
@@ -330,8 +344,8 @@ export function compactConversationalSystemPrompt(text: string): string {
       "\n# Tools\nWorkspace, web, memory, browser, and agent tools load on demand via `tool_search` if needed." +
       next.slice(envIdx);
   }
-  next = stripLeadingSectionBlock(next, ALPHA_PARITY_BLOCK_START, /\n{1,2}(?:# |Memory context:|Project memory blocks|\[(?:OMEGA LIVING )?MEMORY CONTEXT)/u);
-  next = stripLeadingSectionBlock(next, INTERACTIVE_TURNS_HEADING, /\n{1,2}(?:# |Memory context:|Project memory blocks|\[(?:OMEGA LIVING )?MEMORY CONTEXT)/u);
+  next = stripLeadingSectionBlock(next, ALPHA_PARITY_BLOCK_START, NEXT_BLOCK);
+  next = stripLeadingSectionBlock(next, INTERACTIVE_TURNS_HEADING, NEXT_BLOCK);
   return next;
 }
 
@@ -371,7 +385,7 @@ export function shapeChatToolSurfaceRequest(request: ModelRequest, surface: Chat
     // Only greetings, first-turn acknowledgments, and two-operand arithmetic: a keyword denylist
     // also caught workspace requests ("Summarize the README", "What is in this project?") and
     // follow-up confirmations ("yes", "ok") after a proposal must keep full tools.
-    isTrivialChatPrompt(latestUserText(request), { hasPriorAssistantTurn });
+    isTrivialChatPrompt(ownWords(latestUserText(request)), { hasPriorAssistantTurn });
   // Loaded tools go AFTER the base list, so the base tools' serialized prefix is the same on every
   // request whatever is loaded.
   const baseTools = request.tools.filter((tool) =>
@@ -425,6 +439,8 @@ export function createDeferredToolsProvider(provider: ModelProvider, surface: Ch
     ...(provider.billing !== undefined ? { billing: provider.billing } : {}),
     ...(spendBinding !== undefined ? { [OMEGA_MODEL_PROVIDER_SPEND_BINDING]: spendBinding } : {}),
     [OMEGA_MODEL_PROVIDER_PHYSICAL_MAP]: (map) => createDeferredToolsProvider(map(provider), surface),
+    // The run measures its request by the tools that go out (core's model-provider-turn-hints.ts).
+    [Symbol.for("omega.model-provider.sent-request")]: (request: ModelRequest) => shapeChatToolSurfaceRequest(request, surface),
     generate: (request) => provider.generate(shapeChatToolSurfaceRequest(request, surface)),
     ...(provider.stream !== undefined
       ? { stream: (request: ModelRequest) => provider.stream!(shapeChatToolSurfaceRequest(request, surface)) }
@@ -437,3 +453,4 @@ export function createDeferredToolsProvider(provider: ModelProvider, surface: Ch
   });
   return keepInternalCallsOnGenerate(provider, wrapped);
 }
+import { isSettledResultsRow } from "./settled-lane-results.js";

@@ -31,7 +31,7 @@ export type PathKind = "directory" | "file" | "other";
 const ALWAYS_WRITES = new Set([
   "add", "am", "checkout", "cherry-pick", "commit", "commit-tree", "fast-import", "fetch", "filter-branch",
   "gc", "init", "merge", "mktag", "mktree", "mv", "pack-refs", "prune", "pull", "read-tree", "rebase",
-  "repack", "reset", "revert", "rm", "switch", "update-index", "update-ref", "write-tree", "maintenance"
+  "repack", "reset", "revert", "rm", "stage", "switch", "update-index", "update-ref", "write-tree", "maintenance"
 ]);
 
 /** Mixed subcommands: their first operand chooses between reading and writing. */
@@ -80,6 +80,31 @@ function configWrites(args: readonly (string | undefined)[]): boolean {
 }
 
 /**
+ * Whether `git clean <args…>` can delete: always, but for a dry run or a question for help. `-f` is no sign of it, for a setting can stand for that and
+ * `-i` asks instead. `-n` counts where it is an option, and not where it is the value of `-e`.
+ */
+export function gitCleanDeletes(args: readonly (string | undefined)[]): boolean {
+  let deletes = true;
+  for (let at = 0; at < args.length; at += 1) {
+    const text = args[at];
+    if (text === "--") break;
+    if (text === "-h" || text === "--help") return false;
+    if (text === undefined || !text.startsWith("-")) continue;
+    const long = /^--(no-)?([a-z][a-z-]*)(=)?/.exec(text);
+    if (long !== null) {
+      if ("dry-run".startsWith(long[2]!)) deletes = long[1] !== undefined;
+      else if ("exclude".startsWith(long[2]!) && long[1] === undefined && long[3] === undefined)
+        at += 1;
+      continue;
+    }
+    const value = text.indexOf("e", 1);
+    if (text.slice(1, value < 0 ? undefined : value).includes("n")) deletes = false;
+    if (value === text.length - 1) at += 1;
+  }
+  return deletes;
+}
+
+/**
  * Whether `git <subcommand> <args…>` writes the repository. `args` are the words after the subcommand;
  * an undefined word was built at run time.
  */
@@ -123,6 +148,10 @@ export function gitSubcommandWritesRepository(subcommand: string, args: readonly
 export interface GitRepositoryTarget {
   readonly chdirs: readonly string[];
   readonly gitDir?: string;
+  /** The line names it with `--git-dir`. */
+  readonly isNamed?: boolean;
+  /** Only the protected repository itself is meant, and none that is stored inside it, such as that of a submodule. */
+  readonly isItself?: boolean;
 }
 
 /**
@@ -163,7 +192,7 @@ export async function gitTargetIsProtected(bases: readonly string[], target: Git
     const gitDir = target.gitDir !== undefined ? await physical(dir, target.gitDir, realPath) : await discoverGitDirectory(dir, kindOf);
     if (gitDir === undefined) continue;
     const actual = await canonicalPath(gitDir, realPath);
-    if (actual === wanted || actual.startsWith(`${wanted}${path.sep}`)) return true;
+    if (actual === wanted || (target.isItself !== true && actual.startsWith(`${wanted}${path.sep}`))) return true;
   }
   return false;
 }

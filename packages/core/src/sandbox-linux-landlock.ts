@@ -26,7 +26,7 @@
  * `PYTHON*` variable on the import path, so a `json.py`, `struct.py` or `ctypes.py` planted in the
  * workspace (the command's working directory) cannot run before `landlock_restrict_self`.
  */
-import { spawnSync } from "node:child_process";
+import { spawnSync } from "./own-programs.js";
 import { accessSync, constants as fsConstants } from "node:fs";
 
 const PYTHON3_CANDIDATES = ["/usr/bin/python3", "/bin/python3", "/usr/local/bin/python3"] as const;
@@ -112,8 +112,11 @@ const START_LINES = [
   "        found = name if os.path.exists(name) else None",
   "    else:",
   "        found = next((p for p in (os.path.join(d, name) for d in os.get_exec_path()) if os.path.isfile(p)), None)",
-  "    shell_words = '. alias bg builtin cd declare dirs disown eval exec exit export fg getopts hash jobs let local popd pushd read readonly return set shift shopt source times trap type typeset ulimit umask unalias unset wait'",
-  "    if found is None and name in shell_words.split():",
+  "    shell_words = '. alias bg builtin cd declare dirs disown eval exec exit export fg getopts hash jobs let local popd pushd read readonly return set shift shopt source times trap type typeset ulimit umask unalias unset wait if for while until case select function time coproc { ! [[ (('",
+  "    closed = found is None and '/' in name and error.errno == errno.EACCES",
+  "    if closed:",
+  "        why = f'this user may not open {said} or a folder on the way to it. Check the path, or use a program this user may start.'",
+  "    elif found is None and name in shell_words.split():",
   "        why = f'{said} is a command of the shell itself, not a program. Write it and the commands that need it as one shell line, such as: cd DIR && COMMAND'",
   "    elif found is None and '/' not in name:",
   "        why = f'there is no program named {said} on the PATH. Install it, or give its full path.'",
@@ -121,6 +124,8 @@ const START_LINES = [
   "        why = f'no file {said} can be found. Check the path: without a / in front it starts in the folder the command runs in.'",
   "    elif os.path.isdir(found):",
   "        why = f'{said} is a folder, not a program. Name the program to run.'",
+  "    elif not os.access(found, os.X_OK) and os.stat(found).st_mode & 0o111:",
+  "        why = f'{said} is a program, but this user may not start it there: its rights are for somebody else, or programs may not run on that disk. Start it with the program that reads it, such as bash.'",
   "    elif not os.access(found, os.X_OK):",
   "        why = f'{said} is not marked as a program. Start it with the program that reads it, such as bash, or mark it with chmod +x first.'",
   "    elif error.errno in (errno.ENOENT, errno.ENOEXEC):",
@@ -128,7 +133,7 @@ const START_LINES = [
   "    else:",
   "        why = f'the system does not start {said} (error {error.errno}). Check the file, its folder and its arguments.'",
   "    sys.stderr.write(f'omega: nothing ran, because {why}\\n')",
-  "    sys.exit(127 if found is None else 126)",
+  "    sys.exit(127 if found is None and not closed else 126)",
 ] as const;
 
 /**
@@ -136,8 +141,12 @@ const START_LINES = [
  * before executing the target command via os.execvp. Any other error of its own ends it in one line, without the command.
  */
 export const LINUX_LANDLOCK_EXEC_SCRIPT = [
-  "import ctypes, errno, json, os, struct, sys",
-  "sys.excepthook = lambda kind, error, _: sys.stderr.write(f'omega-landlock: nothing ran: {kind.__name__}: {error}\\n')",
+  "import ctypes, errno, json, os, stat, struct, sys",
+  "def nothing_ran(kind, error, _):",
+  "    sys.stderr.write(f'omega-landlock: nothing ran: {kind.__name__}: {error}\\n')",
+  "    sys.stderr.flush()",
+  "    os._exit(126)",
+  "sys.excepthook = nothing_ran",
   "roots = json.loads(sys.argv[1])",
   "net_mode = sys.argv[2]",
   "proxy_port = int(sys.argv[3])",
@@ -182,14 +191,20 @@ export const LINUX_LANDLOCK_EXEC_SCRIPT = [
   "if roots is not None:",
   "    allow_paths = list(roots) + ['/dev/null', '/dev/zero', '/dev/full', '/dev/tty', '/dev/pts']",
   "    for p in allow_paths:",
-  "        if not os.path.exists(p):",
+  // One file that a person has opened, with its device and number: the rule belongs to that file, whatever has its name by now.
+  "        one = p if isinstance(p, list) else None",
+  "        if one is None and not os.path.exists(p):",
   "            continue",
   "        try:",
-  "            fd = os.open(p, os.O_PATH | os.O_CLOEXEC)",
+  "            fd = os.open(p if one is None else one[0], os.O_PATH | os.O_CLOEXEC | (0 if one is None else os.O_NOFOLLOW))",
   "        except OSError:",
   "            continue",
   "        try:",
-  "            rights = fs_dir_write if os.path.isdir(p) else fs_file_write",
+  "            if one is not None:",
+  "                found = os.fstat(fd)",
+  "                if not stat.S_ISREG(found.st_mode) or found.st_nlink != 1 or [str(found.st_dev), str(found.st_ino)] != one[1:]:",
+  "                    continue",
+  "            rights = fs_dir_write if one is None and os.path.isdir(p) else fs_file_write",
   "            rule = struct.pack('<Qi', rights, fd)",
   "            rc = libc.syscall(SYS_ADD, rfd, RULE_PATH_BENEATH, ctypes.c_char_p(rule), 0)",
   "            if rc != 0:",
@@ -291,7 +306,8 @@ export function linuxLandlockRecoveryHint(): string {
 }
 
 export interface BuildLinuxLandlockCommandInput {
-  readonly writableRoots?: readonly string[];
+  /** A folder or a file by its name, or one file with its device and number (`[path, "2049", "131"]`), which must still be that one. */
+  readonly writableRoots?: readonly (string | readonly [path: string, device: string, number: string])[];
   readonly networkMode?: "full" | "none" | "egress";
   readonly egressProxyPort?: number;
   /** No `socket(AF_UNIX)` for the command (see the module notes): for a command no mount namespace hides the host's Unix sockets from. */

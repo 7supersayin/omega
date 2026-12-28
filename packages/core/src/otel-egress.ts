@@ -34,7 +34,7 @@
  * and the POST with its retry policy are in `otel-egress-delivery.ts`.
  */
 
-import { createHash } from "node:crypto"; import { omegaVersion } from "./omega-version.js";
+import { omegaVersion } from "./omega-version.js";
 import { DEFAULT_OTEL_SERVICE_NAME, OTEL_SPAN_ATTRIBUTE_ALLOWLIST, withoutSessionAliases } from "./otel-attribute-allowlist.js";
 import {
   DEFAULT_RETRY_POLICY,
@@ -48,11 +48,13 @@ import { toOtelSpans } from "./otel-export.js";
 import { encodeOtlpProtobuf } from "./otel-protobuf.js";
 import type { OtlpKeyValue, OtlpSpan } from "./otel-export.js";
 import type { TraceEvent, TraceSink } from "./types.js";
-import { updateOpenCalls } from "./trace-call-lifecycle.js";
+import { endsWorkflow, openOtherRunStarts, otherRunOperation, updateOpenCalls } from "./trace-call-lifecycle.js";
 import { continuationBatch, continuationSpan, forgetContinuations } from "./otel-egress-continuation.js";
-import { genAiContentBySpan, genAiEvaluationEventsBySpan } from "./otel-genai-content.js";
+import { genAiContentBySpan, genAiEvaluationEventsBySpan, genAiRunErrorsBySpan } from "./otel-genai-content.js";
 import { registerTraceEventDetailConsumer, releaseTraceEventDetail } from "./trace-detail.js";
 import { startOtelGenAiMetrics } from "./otel-genai-metrics.js";
+import { toOtlpWireId } from "./otlp-wire-id.js";
+export { toOtlpWireId };
 
 export type { OtelEgressEncodeContext, OtelEgressEncodedRequest, OtelEgressEncodedTrace, OtelEgressRetryPolicy };
 // Keep the custom encoder/retry JSON contract; only default OTLP requests carry binary bodies.
@@ -109,11 +111,11 @@ export interface OtelEgressStats {
  * `resolveOtelEgressFromEnv` builds these from the standard OpenTelemetry variables:
  * `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` (or `OTEL_EXPORTER_OTLP_ENDPOINT`),
  * `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_SERVICE_NAME`, `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG`, and the Omega-only
- * `OMEGA_OTEL_MAX_QUEUE`, `OMEGA_OTEL_BATCH_SIZE`, `OMEGA_OTEL_FLUSH_MS` and `OMEGA_OTEL_MAX_TRACE_AGE_MS`, and the request timeout from
+ * `OMEGA_OTEL_MAX_QUEUE`, `OMEGA_OTEL_BATCH_SIZE`, `OMEGA_OTEL_FLUSH_MS`, `OMEGA_OTEL_MAX_TRACE_AGE_MS` and `OMEGA_OTEL_EXCLUDE_KINDS` (kinds added to the default `excludeKinds`), and the request timeout from
  * `OTEL_EXPORTER_OTLP_TRACES_TIMEOUT` (or `OTEL_EXPORTER_OTLP_TIMEOUT`).
  */
 export interface OtelEgressOptions {
-  /** Opt in to redacted message/tool content (16 KiB UTF-8 per attribute). Default false; ignored with encodeTrace. */
+  /** Opt in to redacted message/tool content and a failed workflow's error text (16 KiB UTF-8 per value). Default false; ignored with encodeTrace. */
   readonly captureMessageContent?: boolean;
   /**
    * Collector base endpoint or full traces URL. `/v1/traces` is appended when absent, unless
@@ -218,7 +220,7 @@ export interface OtelEgressOptions {
    * Event kinds never exported. Token-level streaming draws from its own budget and is excluded by
    * default: streaming a span per token is how a $50/month observability bill becomes $5,000.
    *
-   * A list you pass replaces the defaults rather than adding to them. Excluded events count as
+   * A list you pass replaces the defaults rather than adding to them; `OMEGA_OTEL_EXCLUDE_KINDS` and `FutureAgiTraceSinkOptions.excludeKinds` add instead. Excluded events count as
    * `kind_excluded`.
    *
    * @default DEFAULT_OTEL_EXCLUDED_KINDS
@@ -338,42 +340,12 @@ interface TraceBuffer {
   openCalls: TraceEvent[];
 }
 
-/** A child agent ending must not discard its enclosing workflow's remote parent context. */
-function hasOpenRemoteRun(events: readonly TraceEvent[]): boolean {
-  const ended = new Set(events.filter((event) => OTEL_RUN_TERMINAL_KINDS.has(event.kind) ||
-    event.kind === "workflow.finished" || event.kind === "workflow.failed").map((event) => event.runId));
-  return events.some((event) => (event.kind === "run.started" || event.kind === "workflow.started") &&
+/** Whether a run still goes on that must not be cut in two: a workflow (or another run with no `run.started`), or an
+ * agent run under a caller's span. A child agent ending must not end the trace its workflow still writes to. */
+function hasOpenRun(events: readonly TraceEvent[]): boolean {
+  const ended = new Set(events.filter((event) => OTEL_RUN_TERMINAL_KINDS.has(event.kind)).map((event) => event.runId));
+  return openOtherRunStarts(events).length > 0 || events.some((event) => event.kind === "run.started" &&
     Object.hasOwn(event.data, "traceParent") && event.data.traceParent !== undefined && !ended.has(event.runId));
-}
-
-/**
- * OMEGA IDS ARE NOT OTLP IDS, and a real collector says so by rejecting the batch.
- *
- * `tracing.ts` mints `span_<8 hex>` for spans and Omega's own `trace_...` for traces, which are
- * readable and stable and exactly right for the in-process consumers that already depend on them.
- * The OTLP wire format is stricter: a trace id is 32 lowercase hex characters and a span id is 16,
- * both non-zero. Posting the Omega forms produced an accepted-looking `200 {"partialSuccess":{}}`
- * with nothing ingested — the failure mode that makes "we ship OTLP" true on paper and false in a
- * collector.
- *
- * Normalizing here rather than in `toOtelSpans` is deliberate: the transform's existing consumers
- * read those ids, and changing them would be a breaking change to satisfy a transport. The wire is
- * the only place the wire's rules apply.
- *
- * SHA-256 truncation gives a deterministic, uniformly distributed mapping, so the same Omega id
- * always yields the same OTLP id — which is what preserves parent/child linkage, since a child's
- * `parentSpanId` and its parent's `spanId` are the same input string and therefore the same output.
- *
- * Valid non-zero lowercase W3C ids pass through unchanged; only local or invalid ids are hashed.
- * @param value - An Omega or W3C trace or span id.
- * @param hexChars - 32 for a trace id, 16 for a span id.
- * @returns The lowercase hex OTLP id, never all zeros. The same input always gives the same id.
- */
-export function toOtlpWireId(value: string, hexChars: 16 | 32): string {
-  if (value.length === hexChars && /^[0-9a-f]+$/.test(value) && !/^0+$/.test(value)) return value;
-  const digest = createHash("sha256").update(value).digest("hex").slice(0, hexChars);
-  // An all-zero id is invalid in OTLP and means "absent". Astronomically unlikely, cheap to exclude.
-  return /^0+$/.test(digest) ? digest.slice(0, hexChars - 1) + "1" : digest;
 }
 
 /**
@@ -576,10 +548,10 @@ export class OtelEgressSink implements TraceSink {
       this.queuedCount += 1;
       this.enforceQueueBound();
 
-      // A completed run releases its own calls. If another run shares this trace, keep its open
-      // calls whole too. A custom encoder decides for itself which events to hold back.
-      if (OTEL_RUN_TERMINAL_KINDS.has(event.kind) &&
-          (this.encodeTrace !== undefined || (buffer.openCalls.length === 0 && !hasOpenRemoteRun(buffer.events)))) {
+      // A completed run releases its own calls. If another run shares this trace, keep its open calls whole too. A
+      // custom encoder decides for itself which events to hold back, once no workflow around the run still goes on.
+      if ((OTEL_RUN_TERMINAL_KINDS.has(event.kind) || endsWorkflow(event)) && (this.encodeTrace !== undefined
+          ? openOtherRunStarts(buffer.events).length === 0 : buffer.openCalls.length === 0 && !hasOpenRun(buffer.events))) {
         const completed = this.takeTrace(event.traceId);
         if (completed !== undefined) this.track(this.deliver(completed.events, false, completed.firstSeenMs));
         if (this.traces.size === 0) this.clearTimer();
@@ -621,7 +593,7 @@ export class OtelEgressSink implements TraceSink {
     let decision = this.samplingDecisions.get(event.traceId);
     if (decision === undefined) {
       const sampled = traceIsSampled(event.traceId, this.sampleRatio);
-      if (event.kind !== "run.started" && event.kind !== "workflow.started") return undefined;
+      if (event.kind !== "run.started" && otherRunOperation(event) === undefined) return undefined;
       const parent = Object.hasOwn(event.data, "traceParent") ? event.data.traceParent : undefined;
       decision = {
         sampled: parent !== null && typeof parent === "object" && !Array.isArray(parent) &&
@@ -853,7 +825,7 @@ export class OtelEgressSink implements TraceSink {
       if (buffer === undefined) continue;
       // A trace waiting on a model or tool call is not idle: shipping it now would split that call.
       // An `encodeTrace` decides for itself what to hold back (the Future AGI sink holds open spans).
-      const idle = (this.encodeTrace !== undefined || (buffer.openCalls.length === 0 && !hasOpenRemoteRun(buffer.events))) && at - buffer.lastSeenMs >= this.flushIntervalMs;
+      const idle = (this.encodeTrace !== undefined || (buffer.openCalls.length === 0 && !hasOpenRun(buffer.events))) && at - buffer.lastSeenMs >= this.flushIntervalMs;
       const tooOld = at - buffer.firstSeenMs >= this.maxTraceAgeMs;
       if (!idle && !tooOld) continue;
       const taken = this.takeTrace(traceId);
@@ -902,11 +874,11 @@ export class OtelEgressSink implements TraceSink {
    */
   private encodeOtlp(batch: readonly TraceEvent[]): OtelTransportRequest[] {
     const continued = continuationBatch(this, batch, { bound: this.maxQueue, now: this.now(), maxAgeMs: 4 * this.maxTraceAgeMs });
-    const spans = toOtelSpans(continued.events).map((span) => continuationSpan(span, continued));
+    const spans = toOtelSpans(continued.events).filter((span) => !continued.carried.has(span.spanId)).map((span) => continuationSpan(span, continued));
     if (spans.length === 0) return [];
-    const content = this.releaseDetail ? genAiContentBySpan(continued.events) : undefined;
+    const content = this.releaseDetail ? genAiContentBySpan(continued.events) : undefined, errors = this.releaseDetail ? genAiRunErrorsBySpan(continued.events) : undefined;
     const evaluations = genAiEvaluationEventsBySpan(batch, this.releaseDetail !== undefined);
-    const filtered = spans.map((span) => this.withAllowedAttributes({ ...span,
+    const filtered = spans.map((span) => this.withAllowedAttributes({ ...span, ...(errors?.has(span.spanId) ? { status: { ...span.status, message: errors.get(span.spanId)! } } : {}),
       attributes: [...span.attributes, ...(content?.get(span.spanId) ?? [])],
       ...(evaluations.has(span.spanId) ? { events: [
         ...(span.events ?? []).filter((event) => event.name !== "gen_ai.evaluation.result"), ...evaluations.get(span.spanId)!
@@ -1070,7 +1042,7 @@ function resolveSampler(env: Readonly<Record<string, string | undefined>>): { sa
  * without a caller they use their named root sampler.
  * `OTEL_EXPORTER_OTLP_TRACES_TIMEOUT`, then `OTEL_EXPORTER_OTLP_TIMEOUT` (milliseconds per POST, default
  * 10000); `OMEGA_OTEL_MAX_QUEUE` (default 100000), `OMEGA_OTEL_BATCH_SIZE` (most spans per POST, default
- * 128), `OMEGA_OTEL_FLUSH_MS` (default 5000) and `OMEGA_OTEL_MAX_TRACE_AGE_MS` (default 300000). A value that does not parse, or is out of range, falls
+ * 128), `OMEGA_OTEL_FLUSH_MS` (default 5000) and `OMEGA_OTEL_MAX_TRACE_AGE_MS` (default 300000); `OMEGA_OTEL_EXCLUDE_KINDS` (comma-separated event kinds added to `DEFAULT_OTEL_EXCLUDED_KINDS`, never replacing it). A value that does not parse, or is out of range, falls
  * back to its default. `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` enables content only for
  * the exact value `true` (case-sensitive, no whitespace trimming); unset and all other values are off.
  *
@@ -1122,7 +1094,7 @@ export function resolveOtelEgressFromEnv(
     requestTimeoutMs: resolvedRequestTimeoutMs,
     flushIntervalMs: positiveInt(env.OMEGA_OTEL_FLUSH_MS, DEFAULT_FLUSH_INTERVAL_MS),
     maxTraceAgeMs: digitsPositiveInt(env.OMEGA_OTEL_MAX_TRACE_AGE_MS, DEFAULT_MAX_TRACE_AGE_MS),
-    sampleRatio: sampler.sampleRatio,
+    sampleRatio: sampler.sampleRatio, ...excludeKindsFromEnv(env),
     retry: {
       maxAttempts: 5,
       backoffMs: Math.min(500, resolvedRequestTimeoutMs),
@@ -1142,4 +1114,17 @@ function digitsPositiveInt(raw: string | undefined, fallback: number): number {
   if (raw === undefined || !/^\d+$/.test(raw)) return fallback;
   const parsed = Number(raw);
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+// Declared last so the lines above keep their numbers (docs cite them).
+/**
+ * `OMEGA_OTEL_EXCLUDE_KINDS`: comma-separated event kinds kept out of env-configured OTLP export, added to
+ * {@link DEFAULT_OTEL_EXCLUDED_KINDS} (for example `model.stream.raw`, one root-span event per provider stream
+ * frame). Unlike `OtelEgressOptions.excludeKinds`, which replaces the list, the variable can only narrow what
+ * leaves the process: it never re-enables the token-level stream events. Unset, blank or only commas returns no
+ * `excludeKinds` at all, so the sink keeps its default exactly. Spread before the caller's overrides, which win.
+ */
+function excludeKindsFromEnv(env: Readonly<Record<string, string | undefined>>): { readonly excludeKinds?: readonly string[] } {
+  const extra = (env.OMEGA_OTEL_EXCLUDE_KINDS ?? "").split(",").map((kind) => kind.trim()).filter((kind) => kind !== "");
+  return extra.length === 0 ? {} : { excludeKinds: [...new Set([...DEFAULT_OTEL_EXCLUDED_KINDS, ...extra])] };
 }

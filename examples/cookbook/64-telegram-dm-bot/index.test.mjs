@@ -54,7 +54,7 @@ test("on a model endpoint the bot runs the chat agent and keeps one conversation
   const users = (body) => body.messages
     .filter((message) => message.role === "user")
     .map((message) => typeof message.content === "string"
-      ? message.content.replace(/\n\n<system-reminder>[\s\S]*<\/system-reminder>$/u, "")
+      ? message.content.replace(/\n\n<system-reminder>[\s\S]*<\/system-reminder>$/u, "").replace(/^What you did for the earlier messages of this chat [\s\S]*?\n\n/u, "")
       : message.content)
     .filter((content) => typeof content === "string" && !/^\s*<system-reminder>[\s\S]*<\/system-reminder>\s*$/u.test(content));
   const second = bot.modelRequests.find((body) => users(body).at(-1) === "what is my name?");
@@ -84,7 +84,7 @@ test("two members of one group get separate conversations, kept across a restart
   const restartedSends = sends(restarted.botApi).map((message) => [message.chat_id, message.text]);
   assert.deepEqual(restartedSends.filter(([, text]) => text === refusal), [["-1001", refusal]]);
   assert.deepEqual(restartedSends.filter(([, text]) => text !== refusal), [
-    ["-1001", "I was shown 2 message(s) from you. Latest: and mine?"],
+    ["-1001", "I was shown 2 message(s) from you. Latest: and what is mine?"],
     ["42", "I was shown 1 message(s) from you. Latest: hello in private"]
   ]);
 
@@ -92,15 +92,15 @@ test("two members of one group get separate conversations, kept across a restart
   const users = (body) => body.messages
     .filter((message) => message.role === "user")
     .map((message) => typeof message.content === "string"
-      ? message.content.replace(/\n\n<system-reminder>[\s\S]*<\/system-reminder>$/u, "")
+      ? message.content.replace(/\n\n<system-reminder>[\s\S]*<\/system-reminder>$/u, "").replace(/^What you did for the earlier messages of this chat [\s\S]*?\n\n/u, "")
       : message.content)
     .filter((content) => typeof content === "string" && !/^\s*<system-reminder>[\s\S]*<\/system-reminder>\s*$/u.test(content));
   const ana = [...modelRequests, ...restartedRequests].filter((body) => /Ana|what is my name|hello in private/.test(users(body).join("\n")));
-  const bo = [...modelRequests, ...restartedRequests].filter((body) => /Bo|and mine/.test(users(body).join("\n")));
+  const bo = [...modelRequests, ...restartedRequests].filter((body) => /Bo|and what is mine/.test(users(body).join("\n")));
   assert.ok(ana.length > 0 && bo.length > 0);
-  for (const body of ana) assert.doesNotMatch(JSON.stringify(body.messages), /my name is Bo|and mine/);
+  for (const body of ana) assert.doesNotMatch(JSON.stringify(body.messages), /my name is Bo|and what is mine|- remember: ok/);
   for (const body of bo) assert.doesNotMatch(JSON.stringify(body.messages), /my name is Ana|what is my name|hello in private/);
-  assert.deepEqual(users(bo.find((body) => users(body).at(-1) === "and mine?")), ["my name is Bo", "and mine?"]);
+  assert.deepEqual(users(bo.find((body) => users(body).at(-1) === "and what is mine?")), ["my name is Bo", "and what is mine?"]);
   // Bo's turn saved a fact to project memory; it is stored, under Bo's own project, and no Ana request recalls it.
   assert.ok(bo.some((body) => body.messages.some((message) => message.role === "tool")), "the remember tool did not run");
   // Each user's stores are in their own directory under the Omega home, outside the working directory; the fact is only in Bo's.
@@ -179,6 +179,6 @@ test("node examples/cookbook/64-telegram-dm-bot/index.mjs runs every case", () =
   assert.match(run.stdout, /^ {2}\{"method":"sendMessage","body":\{"chat_id":"42","text":"Echo: remind me what is in the release notes"/m);
   assert.match(run.stdout, /^ {2}I was shown 2 message\(s\) from you\. Latest: what is my name\?$/m);
   assert.match(run.stdout, /^ {2}-1001: I was shown 1 message\(s\) from you\. Latest: my name is Ana\n {2}-1001: I was shown 1 message\(s\) from you\. Latest: my name is Bo\n {2}-1001: I was shown 2 message\(s\) from you\. Latest: what is my name\?$/m);
-  assert.match(run.stdout, /^ {2}-1001: I was shown 2 message\(s\) from you\. Latest: and mine\?$/m);
+  assert.match(run.stdout, /^ {2}-1001: I was shown 2 message\(s\) from you\. Latest: and what is mine\?$/m);
   assert.match(run.stdout, /^rejected token -> exit 1: /m);
 });

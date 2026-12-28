@@ -261,6 +261,96 @@ describe("connector-ooxml: pure deterministic Office Open XML connector", () => 
     expect(parse.segments[1]?.text).toContain("Active: false");
   });
 
+  it("reads each cell where it stands: beside an empty cell with a border, and behind an empty row", () => {
+    const text = (at: string, value: string) => `<c r="${at}" s="1" t="inlineStr"><is><t>${value}</t></is></c>`;
+    const xlsx = buildZip([
+      { name: "xl/workbook.xml", data: enc('<workbook><sheets><sheet name="Prices" sheetId="1" r:id="rId1"/></sheets></workbook>') },
+      // openpyxl writes `Target` in front of `Id`.
+      {
+        name: "xl/_rels/workbook.xml.rels",
+        data: enc('<Relationships><Relationship Type="x" Target="/xl/worksheets/sheet1.xml" Id="rId1"/></Relationships>')
+      },
+      { name: "xl/sharedStrings.xml", data: enc("<sst><si><t>Pear</t></si><si/><si><t>Plum</t></si></sst>") },
+      {
+        name: "xl/worksheets/sheet1.xml",
+        data: enc(
+          `<worksheet><sheetData><row r="1">${text("A1", "Product")}${text("B1", "Old price")}${text("C1", "New price")}</row>` +
+          `<row r="2">${text("A2", "Apple")}<c r="B2" s="1"/><c r="C2" s="1"><v>3</v></c></row><row r="3" ht="30"/>` +
+          `<row r="4"><c r="A4" t="s"><v>0</v></c><c r="B4"><v>2</v></c><c r="C4" s="1"/></row>` +
+          `<row r="5"><c r="A5" t="s"><v>2</v></c><c r="B5" t="s"><v>1</v></c><c r="C5"><v>6</v></c></row></sheetData></worksheet>`
+        )
+      }
+    ]);
+    const parse = ooxmlConnector().parse({ uri: "file:///prices.xlsx", filename: "prices.xlsx", bytes: xlsx });
+    expect(parse.segments.map(({ text: row, unit }) => [unit.key, row])).toEqual([
+      ["Prices!R2", "Sheet: Prices\nProduct: Apple\nNew price: 3"],
+      ["Prices!R4", "Sheet: Prices\nProduct: Pear\nOld price: 2"],
+      ["Prices!R5", "Sheet: Prices\nProduct: Plum\nNew price: 6"]
+    ]);
+  });
+
+  it("reads a table behind an empty paragraph as a table", () => {
+    const cell = (value: string) => `<w:tc><w:p><w:r><w:t>${value}</w:t></w:r></w:p></w:tc>`;
+    const docx = buildZip([
+      { name: "[Content_Types].xml", data: enc("<Types/>") },
+      {
+        name: "word/document.xml",
+        data: enc(
+          `<w:document><w:body><w:p w:rsidR="00A1"/><w:tbl><w:tr>${cell("Region")}${cell("Latency")}</w:tr>` +
+          `<w:tr>${cell("north")}<w:tc><w:p/></w:tc></w:tr></w:tbl></w:body></w:document>`
+        )
+      }
+    ]);
+    const parse = ooxmlConnector().parse({ uri: "file:///a.docx", filename: "a.docx", bytes: docx });
+    expect(parse.segments.map(({ text }) => text)).toEqual(["| Region | Latency |\n| --- | --- |\n| north |  |"]);
+  });
+
+  describe("a small file stays small", () => {
+    const workbook = (sheet: string, more: { readonly sheets?: string; readonly strings?: string } = {}) =>
+      buildZip([
+        { name: "xl/workbook.xml", data: enc(`<workbook><sheets>${more.sheets ?? '<sheet name="Prices" sheetId="1" r:id="rId1"/>'}</sheets></workbook>`) },
+        {
+          name: "xl/_rels/workbook.xml.rels",
+          data: enc('<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>')
+        },
+        { name: "xl/sharedStrings.xml", data: enc(more.strings ?? "<sst/>"), method: 0 },
+        { name: "xl/worksheets/sheet1.xml", data: enc(`<worksheet><sheetData>${sheet}</sheetData></worksheet>`), method: 0 }
+      ]);
+    const parse = (bytes: Uint8Array, filename = "prices.xlsx") => ooxmlConnector().parse({ uri: `file:///${filename}`, filename, bytes });
+    const cell = (at: string, value: string) => `<c r="${at}" t="inlineStr"><is><t>${value}</t></is></c>`;
+
+    it("tags a row of a very wide sheet with the columns that it fills", () => {
+      const rows = Array.from({ length: 5_000 }, (_, at) => `<row r="${at + 2}">${cell(`A${at + 2}`, `item ${at}`)}</row>`).join("");
+      const { segments } = parse(workbook(`<row r="1">${cell("A1", "Product")}${cell("XFD1", "Last")}</row>${rows}`));
+      expect(segments).toHaveLength(5_000);
+      expect(segments[0]).toMatchObject({ text: "Sheet: Prices\nProduct: item 0", tags: ["xlsx", "prices", "product"] });
+    });
+
+    it("refuses a workbook whose cells name one long text again and again", () => {
+      const strings = `<sst><si><t>${"a".repeat(1_000_000)}</t></si></sst>`;
+      const rows = Array.from({ length: 300 }, (_, at) => `<row r="${at + 1}"><c r="A${at + 1}" t="s"><v>0</v></c></row>`).join("");
+      expect(() => parse(workbook(rows, { strings }))).toThrow(/hold more than \d+ letters/u);
+    });
+
+    it("reads a sheet once that the workbook names twice", () => {
+      const sheets = '<sheet name="Prices" sheetId="1" r:id="rId1"/><sheet name="Again" sheetId="2" r:id="rId1"/>';
+      const { segments } = parse(workbook(`<row r="1">${cell("A1", "Product")}</row><row r="2">${cell("A2", "Apple")}</row>`, { sheets }));
+      expect(segments.map(({ text }) => text)).toEqual(["Sheet: Prices\nProduct: Apple"]);
+    });
+
+    it("does not fill up a table with one long row among many short ones", () => {
+      const td = "<w:tc><w:p><w:r><w:t>x</w:t></w:r></w:p></w:tc>";
+      const table = `<w:tbl><w:tr>${td.repeat(1_100)}</w:tr>${`<w:tr>${td}</w:tr>`.repeat(1_000)}</w:tbl>`;
+      const docx = buildZip([
+        { name: "[Content_Types].xml", data: enc("<Types/>") },
+        { name: "word/document.xml", data: enc(`<w:document><w:body>${table}</w:body></w:document>`), method: 0 }
+      ]);
+      const lines = parse(docx, "a.docx").segments[0]!.text.split("\n");
+      expect(lines).toHaveLength(1_002);
+      expect(lines.at(-1)).toBe("| x |");
+    });
+  });
+
   it("ingests Office docs end-to-end through ingestMemorySource + richMemoryConnectors()", async () => {
     const store = new InMemoryMemoryStore({ lexical: true, graph: true });
     const receipt = await ingestMemorySource(

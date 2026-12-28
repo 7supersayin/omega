@@ -8,6 +8,8 @@ import {
   formatSteerDeliveredReceipt,
   formatSteerIdleNotice,
   composeSteerFlushText,
+  frameLaneSteer,
+  typedWords,
   type SteerTarget,
 } from "./steer-delivery.js";
 
@@ -98,7 +100,7 @@ describe("steer-delivery — registry", () => {
 
 describe("steer-delivery — receipts", () => {
   it("registration receipt names the tool boundary for a turn steer", () => {
-    expect(formatSteerRegisteredReceipt(TURN)).toBe("↪ steering in — lands at the next tool boundary, or runs as the next turn");
+    expect(formatSteerRegisteredReceipt(TURN)).toBe("Omega reads this after the step that runs now, or when it is done.");
   });
 
   // T6 — the footer promised "⏎ queue next turn" while Enter actually STEERED, and on a text-only
@@ -107,16 +109,15 @@ describe("steer-delivery — receipts", () => {
   // other half of the honesty fix — the user learns the steer's fate AT REGISTRATION, not at settle.
   it("registration receipt commits to folding in when the turn can still reach a boundary", () => {
     expect(formatSteerRegisteredReceipt(TURN, { boundaryReachable: true })).toBe(
-      "↪ steering in — folds into this turn at the next tool boundary"
+      "Omega reads this after the step that runs now."
     );
   });
 
   it("registration receipt says IMMEDIATELY that a boundary-less turn will run the steer as the next turn", () => {
     const receipt = formatSteerRegisteredReceipt(TURN, { boundaryReachable: false });
-    expect(receipt).toContain("has not reached a tool boundary yet");
-    expect(receipt).toContain("runs as the next turn instead");
+    expect(receipt).toContain("at its next step, or as your next message when it is done");
     // …and the way out is named, because waiting for the turn is not the user's only option.
-    expect(receipt).toContain("Esc stops the turn and hands your text back");
+    expect(receipt).toContain("Esc stops it and gives you the text back");
   });
 
   it("registration receipt names the addressed member for a society steer", () => {
@@ -128,7 +129,7 @@ describe("steer-delivery — receipts", () => {
   it("delivery receipt is honest about folding into the turn / society context", () => {
     const reg = createSteerRegistry();
     const turn = reg.register({ ownerId: OWNER, text: "x", target: TURN });
-    expect(formatSteerDeliveredReceipt(turn)).toContain("folded into the turn");
+    expect(formatSteerDeliveredReceipt(turn)).toBe("Your words went to Omega.");
     const soc = reg.register({ ownerId: OWNER, text: "y", target: { kind: "society", role: "critic" } });
     expect(formatSteerDeliveredReceipt(soc)).toContain("folded into the society");
     expect(formatSteerDeliveredReceipt(soc)).toContain("critic");
@@ -146,6 +147,16 @@ describe("steer-delivery — frames", () => {
     expect(frame).toContain("mid-turn steer");
     expect(frame).toContain("course-correction");
     expect(frame.endsWith("stop refactoring, just add the test")).toBe(true);
+  });
+
+  it("a person's words come out of a saved chat without what stood in front of them", () => {
+    const words = "use blue\n\n[steering] is a word I typed";
+    const old =
+      "[steering] The user sent this WHILE you were working (a mid-turn steer, not a new unrelated request). It is a deliberate course-correction — re-evaluate your current approach against it, keep the work that is still right, and change course where the user is redirecting you.";
+    for (const row of [`${old}\n\n${words}`, frameTurnSteer(words), frameSocietySteer("writer", words)])
+      expect(typedWords(row)).toBe(words);
+    for (const row of [words, "[steering] wheel is broken\n\nfix it", frameLaneSteer("bg-1", words, "chat-agent")])
+      expect(typedWords(row)).toBe(row);
   });
 
   it("the society frame names the role and keeps one-answer semantics", () => {

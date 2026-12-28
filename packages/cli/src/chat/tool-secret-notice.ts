@@ -1,8 +1,9 @@
-import { redactFindings, scanSecretsAndPii } from "@omega/memory";
+import { redactFindings } from "@omega/memory"; import { SECRET_AND_PII_DETECTORS } from "@omega/memory/guards";
 import type { JsonObject, JsonValue, RunOutput, ToolResult } from "@omega/core";
-import stringWidth from "string-width";
+import { cellWidth, cutToCells } from "./cell-width.js";
 
 import { safeTuiText } from "./tui/error-safety.js";
+import { aboutOwnReceipt } from "./tui/plain-screen.js";
 import { toolDisplayName } from "./tui/tool-format.js";
 
 /**
@@ -33,6 +34,7 @@ export interface ToolSecretTraceEvent {
   readonly data: JsonObject;
 }
 
+const SECRET_DETECTORS = SECRET_AND_PII_DETECTORS.filter((detector) => detector.class === "secret");
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 function nonNegativeCount(value: unknown): number {
@@ -42,24 +44,6 @@ function nonNegativeCount(value: unknown): number {
 /** A detector id as the line prints it: no `secret.` prefix, and only the id's own characters. */
 function detectorLabel(id: string): string {
   return id.replace(/^secret\./, "").replace(/[^A-Za-z0-9._-]/g, "");
-}
-
-function columns(text: string): number {
-  return stringWidth(text);
-}
-
-/** `text` cut to at most `max` columns, the cut marked with `…`. */
-function cutToColumns(text: string, max: number): string {
-  if (columns(text) <= max) return text;
-  let out = "";
-  let width = 0;
-  for (const char of text) {
-    const next = columns(char);
-    if (width + next > max - 1) break;
-    out += char;
-    width += next;
-  }
-  return `${out}…`;
 }
 
 /**
@@ -82,14 +66,15 @@ export function formatToolSecretNotice(event: ToolSecretRedaction, target: strin
   const labels = [...new Set((event.detectors ?? []).filter((id): id is string => typeof id === "string").map(detectorLabel))].filter((label) => label.length > 0);
   const suffix = ` before the model saw it${labels.length > 0 ? ` (${labels.join(", ")})` : ""}`;
   const prefix = `${counted} masked in `;
-  const room = maxColumns - columns(prefix) - columns(suffix);
-  const line = `${prefix}${cutToColumns(target, Math.max(1, room))}${suffix}`;
-  return cutToColumns(line, maxColumns);
+  const room = maxColumns - cellWidth(prefix) - cellWidth(suffix);
+  const line = `${prefix}${cutToCells(target, Math.max(1, room))}${suffix}`;
+  return cutToCells(line, maxColumns);
 }
 
 /** `text` with every secret-shaped span replaced, as core's secret screen replaces it (`redactSecretSpans`). */
-function redactSecretSpans(text: string): string {
-  const findings = scanSecretsAndPii(text).filter((finding) => finding.class === "secret");
+export function redactSecretSpans(text: string): string {
+  // Without the search for personal data, which lists every word of the text first.
+  const findings = SECRET_DETECTORS.flatMap((detector) => detector.scan(text));
   return findings.length === 0 ? text : redactFindings(text, findings);
 }
 
@@ -162,13 +147,14 @@ export function takeToolSecretNotice(result: ToolResult, args: unknown, events: 
 
 /**
  * Line mode's lines for a turn (`turn-output.ts`): one per tool result the screen masked, in the run's order, each at
- * most {@link TOOL_SECRET_NOTICE_MAX_COLUMNS} columns with its `indent`. None without the turn's trace events.
+ * most {@link TOOL_SECRET_NOTICE_MAX_COLUMNS} columns with its `indent`. None without the turn's trace events. For a `person`
+ * the ones that only name a field of Omega's own receipts are left out.
  */
-export function toolSecretNoticeLines(run: Pick<RunOutput, "toolResults" | "messages">, events: readonly ToolSecretTraceEvent[], indent = 0): string[] {
+export function toolSecretNoticeLines(run: Pick<RunOutput, "toolResults" | "messages">, events: readonly ToolSecretTraceEvent[], indent = 0, person = false): string[] {
   if (events.length === 0) return [];
   return run.toolResults.flatMap((result) => {
     const notice = toolSecretNotice(result, toolCallArguments(run.messages, result.id), events, TOOL_SECRET_NOTICE_MAX_COLUMNS - indent);
-    return notice === undefined ? [] : [notice];
+    return notice === undefined || (person && aboutOwnReceipt(result.name, notice)) ? [] : [notice];
   });
 }
 
@@ -215,6 +201,11 @@ const CHAT_REMEMBER_TOOL = "remember";
  * (github-token)`, the counts summed over the turn's remember calls. `undefined` when none does.
  */
 export function formatRememberSecretsNotice(toolResults: readonly ToolResult[]): string | undefined {
+  const masked = secretsLeftOutOfFacts(toolResults), lines = [...savedRuleLines(toolResults), ...(masked === undefined ? [] : [masked])];
+  return lines.length === 0 ? undefined : lines.join("\n");
+}
+/** The part of it that is about secrets. */
+export function secretsLeftOutOfFacts(toolResults: readonly ToolResult[]): string | undefined {
   let count = 0;
   const detectors: string[] = [];
   for (const result of toolResults) {
@@ -229,7 +220,7 @@ export function formatRememberSecretsNotice(toolResults: readonly ToolResult[]):
     count += added;
     if (Array.isArray(ids)) for (const id of ids) if (typeof id === "string" && !detectors.includes(id)) detectors.push(id);
   }
-  if (count === 0) return undefined;
   const labels = detectors.map(detectorLabel).filter((label) => label.length > 0);
-  return `memory: stored with ${plural(count, "secret", "secrets")} masked${labels.length > 0 ? ` (${labels.join(", ")})` : ""}`;
+  return count === 0 ? undefined : `memory: stored with ${plural(count, "secret", "secrets")} masked${labels.length > 0 ? ` (${labels.join(", ")})` : ""}`;
 }
+import { savedRuleLines } from "./rules-said.js";

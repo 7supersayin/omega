@@ -27,10 +27,11 @@ React 18 and the CLI only copies the built page (`dist/app`).
   a different key in a connected tab, Studio asks which key to use. If the server refuses the link's key, Studio keeps
   this tab's key and shows a notice between the header and the view. Tabbing past it leaves it open; Dismiss or Escape
   while focus is in the notice closes it.
-- Home (`#/`, `src/home/`): one card per agent with its name, kind, the purpose line the server sends
+- Home (`#/`, `src/home/`): one row per agent (its card) with its name, kind, the purpose line the server sends
   (`description`), up to three example chips (the entry's `examples`, else its input schema's) and an ask box; focus
-  starts in the first ask box, and `1`, `2` and `3` on a focused card send its examples. Then "Waiting for you",
-  recent conversations (titled by their first input, never an id) and, collapsed, what needs attention. An entry the
+  starts in the first ask box, and `1`, `2` and `3` on a focused card send its examples. Above them "Waiting for you" and
+  the recent conversations (titled by their first input, never an id), below them, collapsed, what needs attention. `↑` and `↓`
+  go through all these rows; Enter opens the chat they are at, or goes into an agent's card. An entry the
   server cannot run is listed and never offered a Run. When `omega dev` stops, Home keeps what it last read and says
   so under the header, and the reconnect page (`src/connection/`) asks again by itself. When the server advertises
   `model-keys` and an agent's model has no key, the first send opens Add a model (`src/add-model/`): it names the
@@ -367,6 +368,14 @@ own.
   said; a screen with no map shows the same rows in a drawer (`TraceDrawer.tsx`). Its Whole turn row says what the
   run's header says; a step or call left open by an attempt that stopped (a crash, a reload) says Interrupted with "no
   end recorded", a wait the run went past says "Waited for you", and nothing says Running unless the run is running.
+- A graph that another framework runs in its own process (LangGraph in Python; `src/run/graph-steps.ts`,
+  `src/run/read-graph.ts`): the server's record of such a run holds one step for the whole graph. The page puts the
+  graph's own steps in its place, one for each task of LangGraph (a pass of a loop, a run of a node that went on beside
+  others), from the run's stream of tasks and its totals, so the map, the story and a step's page say the same after the
+  end as during the run. Such a graph has no step strip: `pass` in the address says which run of a step is shown. A value
+  that was not stored is said not to be kept, and why. Studio does not see the model calls of such a process: the run line
+  says "model calls not counted". A LangGraph graph in TypeScript tells the server no steps of its own yet, so it still
+  shows one step.
 - Chat shows one live ask headline. It names the sending call and, for an open ask after a timeout, says
   **stopped waiting, answer can be collected later**. The collapsed sending row can preview a matching answer
   collected in the same reply. For a later reply, read the collect row. **Open Travel Desk's run** appears when
@@ -515,7 +524,7 @@ own.
   a button ("A Wait step's answer can't be edited. Replay from here to answer it again."). The new run opens under its parent: the rail
   shows each thread's runs as a tree (a fork ⑂ or replay ↻ indented under the run it came from), the story shows it
   as the turn's next branch ("Branch 2 of 2" beside "Fork: input edited", ‹ back to Original), and the canvas marks edited nodes ◆ and
-  the nodes taken as they were dashed. The turn's ⋯ "Compare with the run it came from" (`src/compare/RunCompare.tsx`)
+  the nodes taken as they were say Reused. The turn's ⋯ "Compare with the run it came from" (`src/compare/RunCompare.tsx`)
   lists each step once, as the map names it: Same in both, Changed, New in this run or Not in this run (an answered
   wait is one step), above what changed in words. A thread's ⋯ menu also copies it (an independent copy, opened at once).
 - Change a step and rerun it (`src/presets/NodeSettings.tsx`, `src/editor/`, `src/fork/RerunFromStep.tsx`; STUDIO-10X §6.7,
@@ -551,7 +560,7 @@ own.
   they sit in its panel), and a refused Deploy or Stop or resume says its reason on the line under the button, inside the header.
   A 403 on Deploy, Stop or Resume in their panel reads in the role's words ("Your role can't stop the deployment"), with the
   server's reason after them when the list had allowed it; any other failure reads as before.
-  Each of them is reachable once at every width. From 600 px, inside an agent, the theme stays in view as well, without a hover.
+  Monitor is a header button; inside an agent on a phone it is an item of the menu button's list. Each of them is reachable once at every width. From 600 px, inside an agent, the theme stays in view as well, without a hover.
 
 - The run's ⋯ menu in the map's head (`src/run-options/`, `src/events/`), absent while nothing in it applies: Events,
   a drawer over the map with the run's stream read in any of the eight stream modes together (events by default), one row
@@ -569,7 +578,7 @@ own.
   `src/app/EntryScreen.tsx` picks it): the tree grows top down on the canvas while the run executes, folded from the
   run's `custom` stream (`omega.tree` events). Each card shows the task, its assignee and a verdict chip (Pass, Fail,
   Uncertain, Not checked), "×2" on a task solved twice, and a word while it works, is split or was given up; a
-  revised or pruned task is dashed and faded with that word. The step strip becomes an event scrubber ("Event 12 of
+  revised or pruned task is faded with that word. The step strip becomes an event scrubber ("Event 12 of
   40"; [ ] Home End too): dragging back shows the tree as it was after that event, and Replay plays the recorded
   events back (nothing runs again; a tree is never forked). A task's panel has Task, Evidence (the last
   certificate's verdict and evidence, or its length when it was too long for its event) and Attempts (every
@@ -640,7 +649,7 @@ so they add nothing to the page's first load. The screens use the `/studio/v1/an
 
 A tracing project is a named group that runs are recorded into (`/studio/v1/projects`; in Studio "project" also means the code project, so the page says "tracing project" where the two could be mistaken). Home's Projects link, beside its Agents heading, opens the Projects page (`#/projects`, `src/projects/`): each project with its name, description, run count and last run time, and one action, New project, on an empty page. The counts and times are left out when the server does not give them (a caller whose runs are scoped). A project is made, renamed and deleted on that page. A name is checked before the server is asked (a letter or digit first, then letters, digits, spaces and `. _ : -`, up to 128 characters), and the server's own answer, such as a name already taken, is shown in its words with the form kept open. Deleting asks first and says the runs stay and lose the project. A project's page (`#/projects/<id>`) shows its runs, the Runs list filtered by `?project=`, each linking to its run, with a link back to the Projects page.
 
-A run joins a project in Run settings: the Project choice lists the caller's projects by name, and the next runs from the page send `project` with that name (a stateless batch sends it too). Where a run is sent, the composer shows the choice in words, "Project: <name>" or "No project", and a click opens Run settings (in an agent's Graph the message box's Options button holds a Project choice in its place); with a project chosen the line under the composer reads "New runs go to <name>". The runs list (the Runs sheet) has a Project filter, shows each run's project, and shows an active project as a chip, "Project: <name> ×", whose × clears it. Home has a Runs link beside Projects that opens the list over Home, and a project's page has "Show these runs in the runs list", which opens it filtered to that project; from those places a row opens its run on its conversation. A project's page lists each run by the first line of its input, with the agent, the status in words and a relative time (the exact time on hover); the run's id is behind a Copy run id action. The run record opens with the run's project as a link to its page. A run with no project shows nothing in those places.
+A run joins a project in Run settings: the Project choice lists the caller's projects by name, and the next runs from the page send `project` with that name (a stateless batch sends it too). Where a run is sent, the composer shows the choice in words, "Project: <name>" or "No project", and a click opens Run settings (in an agent's Graph the message box's Options button holds a Project choice in its place); with a project chosen the line under the composer reads "New runs go to <name>". The runs list (the Runs page and the Runs sheet) filters by status and project and, behind More filters, by when a run started, its agent, its model and its feedback; on the page the filters are in the address (`#/runs?status=&started=&entry=&model=`), each one in use is a chip that takes it off, and the fields load when they are first opened. The ticked runs that are still going stop together (`src/runs/StopRuns.tsx`, `POST /studio/v1/runs/cancel`), after an inline confirmation; "Select all shown" ticks every listed run. It shows each run's project, and shows an active project as a chip, "Project: <name> ×", whose × clears it. Home has a Runs link beside Projects that opens the list over Home, and a project's page has "Show these runs in the runs list", which opens it filtered to that project; from those places a row opens its run on its conversation. A project's page lists each run by the first line of its input, with the agent, the status in words and a relative time (the exact time on hover); the run's id is behind a Copy run id action. The run record opens with the run's project as a link to its page. A run with no project shows nothing in those places.
 
 ## Edit state and reducers
 
@@ -659,8 +668,9 @@ A bridge chat shows each UI message a LangGraph graph pushes (`push_ui_message`)
 `pnpm --filter @omega/studio-ui build` runs `build/build.mjs` through the repository's atomic dist publisher: tsc for
 the Node side (`src/index.ts`: `findStudioUiApp()` locates the built page) and esbuild for the page into `dist/app`
 (`index.html` with a nonce placeholder, `assets/*` and `asset-manifest.json`). The build fails when the page is over
-its size budget: 450 KB gzipped for the initial load, 900 KB for everything (`build/budgets.mjs`). The page links one stylesheet; a lazy chunk's CSS file whose every style is in it is left out of
-`dist/app` and of the budget (`build/page-styles.mjs`). The page displays a
+its size budgets, gzipped: 450 KB for the initial load, 645 KB for an agent's first view and 1,200 KB for everything (`build/budgets.mjs`).
+The first two are what a person waits for; a view that loads when it is opened counts in the last one alone. The page links one stylesheet; a lazy
+chunk's CSS file whose every style is in it is left out of `dist/app` and of the budgets (`build/page-styles.mjs`). The page displays a
 loading shell before React mounts: a 48 px header with the product name, "Omega Studio", in the app's header tokens,
 and a live status that is empty in the HTML. An inline script sets the status to "Loading Studio…" 100 ms after the
 stylesheet has loaded, so screen readers announce it, and after four seconds updates the same status to "Still loading
@@ -672,14 +682,23 @@ and records each file as `initial` in `asset-manifest.json`:
 
 > The initial load is every JS and CSS byte the first route (Home) requests before it is interactive: index.html, the entry script with all its static imports (transitive), every chunk index.html preloads (modulepreload) with its static imports, and the stylesheets index.html links, each measured with gzip at level 9. Chunks the page loads with import() are not initial; the total is index.html and every file the build emits, fonts included, gzip level 9 as well.
 
-An agent's workspace (`src/app/entry-screen-chunk.tsx`: the map, the chat, the panels and their menus) is its
+What counts as an agent's first view is `AGENT_DEFINITION`, measured the same way over `AGENT_MODULES` and recorded as `agent`:
+
+> An agent's first view is the initial load and every JS byte the page of an agent requests before it is quiet and before anything on it is opened: the workspace's chunk, the map's and the subagent chip's, each with its static imports. A view that opens later (a drawer, a sheet, an editor) loads after that, or when it is first opened, and is not part of it. Chat, a task tree and a society draw no map and request less.
+
+An agent's workspace (`src/app/entry-screen-chunk.tsx`: the chat, the panels and their menus) is its
 own chunk, loaded the first time an agent is opened; while it loads, the page shows "Opening the agent…" in the
 workspace's place, the line the workspace shows while it reads the agent. The "Open a deployment chat" sheet's chunk, which Home's
 modules start loading as they load, is preloaded by index.html and counted as initial.
-`e2e/r3-home-initial.spec.ts` checks that a cold load of Home requests no JS or CSS outside the initial files.
+`e2e/r3-home-initial.spec.ts` checks that a cold load of Home requests no JS or CSS outside the initial files, and
+`e2e/agent-first-view.spec.ts` that an agent's page requests none outside its first view until it is quiet, that Chat does not request
+the map before that, that a drawer's chunk is requested when it opens, and that every sheet of an answer's ⋯ opens after Omega was replaced.
 
 Drawers opened from a ⋯ menu (Memory, the keyed store, Evaluators, Subagents, Audit, Thread state history, Edit
-state) load as their own chunks (`src/app/lazy-chunk.ts`), outside the initial load; their CSS stays in the entry style.
+state) load as their own chunks (`src/app/lazy-chunk.ts`) when they are first opened, or before that once the agent's page has
+been quiet for three seconds (`loadRest`); their CSS stays in the entry style. So a page that stays open while Omega is updated
+opens them all the same, although the new server no longer has the old files. A chunk the server answers with 404 is not asked for
+again: its sheet says that Omega was updated and offers to reload the page.
 
 ## Tests
 

@@ -31,7 +31,8 @@ from validate import redact
 STORY_PROMPT = "story echo prompt"
 STORY_UNKNOWN_MODEL = "tui-depth-no-such-model"
 STORY_UNKNOWN_MODEL_RESPONSE = "isn't a known model — opening the picker"
-STORY_TRUST_RESPONSE = "Decide later: this session runs reduced (answer not saved). The next launch here asks again; /trust decides it."
+# The start of a folder that is not trusted; only the detailed view repeats the answer of the card.
+STORY_TRUST_RESPONSE = "Omega asks before it changes anything here."
 STORY_SCHEMA = "omega.tui-e2e.story.v1"
 
 
@@ -56,19 +57,19 @@ def story_command(node: str, root: Path, workspace: str) -> list[str]:
 def story_actions() -> list[InputAction]:
     """start → Esc trust → type → submit → Esc cancel → unknown-model error → /exit."""
     return [
-        InputAction(0.0, "wait_for", b"trust check", timeout=30.0),
+        InputAction(0.0, "wait_for", b"Do you trust the folder", timeout=30.0),
         InputAction(0.0, "write", b"\x1b"),
-        InputAction(0.0, "wait_for", b"type a task", timeout=30.0, latest=True),
+        InputAction(0.0, "wait_for", b"What should we do?", timeout=30.0, latest=True),
         InputAction(0.0, "write", STORY_PROMPT.encode("utf-8")),
         InputAction(0.1, "write", b"\r"),
         InputAction(0.0, "wait_for", f"Echo: {STORY_PROMPT}".encode("utf-8"), timeout=30.0),
         InputAction(0.0, "write", b"\x1b"),
-        InputAction(0.0, "wait_for", b"type a task", timeout=30.0, latest=True),
+        InputAction(0.0, "wait_for", b"What should we do?", timeout=30.0, latest=True),
         InputAction(0.0, "write", f"/model {STORY_UNKNOWN_MODEL}".encode("utf-8")),
         InputAction(0.1, "write", b"\r"),
         InputAction(0.0, "wait_for", b"select", timeout=30.0, latest=True),
         InputAction(0.0, "write", b"\x1b"),
-        InputAction(0.0, "wait_for", b"type a task", timeout=30.0, latest=True),
+        InputAction(0.0, "wait_for", b"What should we do?", timeout=30.0, latest=True),
         InputAction(0.0, "write", b"/exit"),
         InputAction(0.1, "write", b"\r"),
     ]
@@ -83,7 +84,7 @@ def _has(clean: str, *needles: str) -> bool:
 def classify_story_transcript(raw: str) -> list[Result]:
     """Score the echo story from rendered text. Order is not required — redraws interleave."""
     clean = clean_stream(raw)
-    started = _has(clean, "trust check") or _has(clean, "new directory") or _has(clean, "type a task") or _has(clean, "omega")
+    started = _has(clean, "Do you trust the folder") or _has(clean, "What should we do?") or _has(clean, "omega")
     trusted = _has(clean, STORY_TRUST_RESPONSE)
     typed = _has(clean, STORY_PROMPT)
     submitted = _has(clean, "echo:") or _has(clean, f"Echo: {STORY_PROMPT}") or _has(clean, "echo ·")

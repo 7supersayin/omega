@@ -27,6 +27,11 @@ export function printableName(name: string): string {
   );
 }
 
+/** {@link printableName} for each of `names`, as one list. */
+export function printableNames(names: readonly string[]): string {
+  return names.map((name) => printableName(name)).join(", ");
+}
+
 /** A line Omega laid out around outside text, printable: unlike {@link printableName} it keeps the line's spacing. */
 export function laidOutLine(line: string): string {
   return printableLine(maskForDisplay(line));

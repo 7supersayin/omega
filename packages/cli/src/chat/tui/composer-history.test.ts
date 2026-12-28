@@ -92,7 +92,7 @@ describe("composer-history (W4-06 — pure undo/redo stack)", () => {
   });
 
   it("undoes a paste-collapse token as ONE atomic step (not char-by-char)", () => {
-    const token = "[pasted 8 lines — sent in full]";
+    const token = "[8 pasted lines]";
     // The paste is a single keystroke → a single record of the pre-paste "".
     const h = record(createComposerHistory(), snap("", 0));
     const step = undo(h, snap(token))!;

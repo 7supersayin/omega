@@ -500,6 +500,11 @@ function buildTransport(input: {
   });
   switch (route.transport) {
     case "chat-completions":
+      // As its default model in connect/backend.ts: OpenAI's newer models take tools and reasoning together only over the Responses API.
+      if (route.provider.id === "apertis" && openAiApiRefusesTemperature(id)) return createOpenAIAdaptiveProvider({
+        ...common, env, supportsTemperature: false,
+        ...(input.reasoningEffort !== undefined && route.capabilities.reasoningEffort.value === "yes" ? { reasoningEffort: input.reasoningEffort } : {})
+      });
       // The vendor's `toolChoice: "none"` handling, as on the core `vendor:model` route (Gemini as text, Groq's recovery).
       return withLocalServerPatience(withLocalContextWindow(withVendorToolChoiceNoneRecovery(route.provider.id, new ChatCompletionsCompatibleProvider({
         ...common,
@@ -569,7 +574,7 @@ export function withRouteIdentity(
       case "image": return routeReadsPictures(route);
       case "audio": return route.capabilities.audioInput.value === "yes";
       case "video": return route.capabilities.videoInput.value === "yes";
-      case "file": return route.capabilities.fileInput.value === "yes";
+      case "file": return routeReadsPdfs(route);
       // Text and event are not represented by media-input hard gates; retain only the transport's
       // own declaration for them.
       // A search result is text with a source, so it needs no media-input gate either.
@@ -712,7 +717,7 @@ function boundCredential(binding: Extract<BindResult, { readonly ok: true }>, ro
   if (credentialSource === "key-file") {
     return { vendor, source: "key-file", authMode: "apiKey", place: "key-file", held: async () => (await readProviderKeyFile(store.dir, vendor, route.provider.aliases)) === key };
   }
-  return account === undefined ? undefined : { vendor, source: "store", authMode: key === undefined ? "oauth" : "apiKey", place: account.provenance === "connect-v1" ? "connect" : account.id, held: () => providerAccountHeld(store, account.id, key), ...(key === undefined ? { elsewhere: otherServerFor(vendor, env, account.meta) } : {}) };
+  return account === undefined ? undefined : { vendor, source: "store", authMode: key === undefined ? "oauth" : "apiKey", place: account.provenance === "connect-v1" ? "connect" : account.id, held: () => providerAccountHeld(store, account.id, key), meta: account.meta, ...(key === undefined ? { elsewhere: otherServerFor(vendor, env, account.meta) } : {}) };
 }
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
@@ -733,6 +738,16 @@ export function routeReadsPictures({ ref, capabilities }: Pick<ResolvedRoute, "r
 }
 
 /**
+ * The same for a PDF, the only file that a chat attaches. Anthropic and OpenAI read one with every model that sees
+ * images; of Claude that is said of the present models, not of Claude 3 (platform.claude.com, PDF support, read 2026-12-25).
+ */
+function routeReadsPdfs({ ref, capabilities }: Pick<ResolvedRoute, "ref" | "capabilities">): boolean {
+  const { value } = capabilities.fileInput;
+  if (value !== "unknown") return value === "yes";
+  return ["anthropic", "openai"].includes(ref.providerId) && !/^claude-3/iu.test(ref.modelId) && everyModelSeesImages(ref);
+}
+
+/**
  * Models whose makers document image input for the whole family, so no model list is needed to know it: every Claude since
  * Claude 3, every Gemini, and OpenAI's GPT-4o, GPT-4.1 and GPT-5 chat models (not their audio, search or text-only siblings).
  * And the one model that a Kimi sign-in has.
@@ -744,7 +759,9 @@ function everyModelSeesImages(ref: { readonly providerId: string; readonly model
     case "google":
       return /^(?:models\/)?gemini-\d/iu.test(ref.modelId);
     case "openai":
-      return /^gpt-(?:4o|4\.1|5(?:\.\d+)?)(?:-(?:mini|nano|pro))?(?:-\d{4}-\d{2}-\d{2})?$/iu.test(ref.modelId);
+      if (/^gpt-(?:4o|4\.1|5(?:\.\d+)?)(?:-(?:mini|nano|pro))?(?:-\d{4}-\d{2}-\d{2})?$/iu.test(ref.modelId)) return true;
+      // Behind an address of the person's own (OPENAI_BASE_URL) the model may be of another maker, and its name says so.
+      return !/^(?:gpt|chatgpt|codex|o\d)/iu.test(ref.modelId) && gatewayRouteReadsImages(ref.modelId);
     case "moonshot": // the model of a Kimi sign-in: www.kimi.com/en/help/kimi-code/models, read 2026-12-25
       return ref.modelId === "kimi-for-coding";
     default:
@@ -763,6 +780,7 @@ function responsesTransport(ownServer: boolean, env: NodeJS.ProcessEnv, options:
   return createOpenAIAdaptiveProvider({
     id, model, baseUrl, env,
     responsesFirst: options,
+    ...toolPictures(model, env),
     ...(token !== undefined ? { token } : {}),
     ...(defaultHeaders !== undefined ? { defaultHeaders } : {}),
     ...(send !== undefined ? { fetch: send } : {}),
@@ -787,18 +805,25 @@ function keyInsteadOfConnectAccount(route: ResolvedRoute, accounts: readonly Pro
 }
 import { agreedKeyBeside } from "../connect/agreed-key.js";
 
-/** The route's limits, with the window its server really holds when that is a local one. */
+/** The route's limits, or the ones that ship with Omega, with the window its server really holds when that is a local one. */
 function servedRouteLimits(route: ResolvedRoute, material: ProviderSecretMaterial, env: NodeJS.ProcessEnv, fetchImpl: typeof fetch | undefined): ResolvedRoute["limits"] {
   const { baseUrl } = withOllamaHost(route, env).endpoint;
   const token = material.kind === "api-key" ? bearer(material)?.() : undefined;
-  if (route.transport !== "chat-completions" || baseUrl === undefined || material.kind === "oauth") return route.limits;
-  return withServedContextWindow(route.limits, {
+  const limits = withShippedModelLimits(route.limits, route.ref.providerId, route.ref.modelId) ?? {};
+  if (route.transport !== "chat-completions" || baseUrl === undefined || material.kind === "oauth") return limits;
+  return withServedContextWindow(limits, {
     model: route.ref.modelId, baseUrl, vendor: route.provider.id,
     ...(typeof token === "string" ? { apiKey: token } : {}),
     ...(route.endpoint.defaultHeaders !== undefined ? { headers: route.endpoint.defaultHeaders } : {}),
     ...(fetchImpl !== undefined ? { fetch: fetchImpl } : {})
-  }) ?? route.limits;
+  }) ?? limits;
 }
 import { withServedContextWindow } from "../connect/served-context-window.js";
 import { carryLocalServerPatience, localServerCallOptions, withLocalServerPatience, type LocalServerCallOptions } from "../connect/local-server-patience.js";
 import { wordToCopy } from "../copy-line.js";
+// Imported last (imports are hoisted) so the lines above keep the numbers the docs cite.
+import { withShippedModelLimits } from "@omega/core";
+
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { gatewayRouteReadsImages } from "@omega/core";
+import { toolPictures } from "../connect/tool-pictures.js";

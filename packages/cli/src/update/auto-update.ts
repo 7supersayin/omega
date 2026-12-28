@@ -4,9 +4,9 @@
  * Opt-out precedence (any disables automatic swap):
  *   - `OMEGA_NO_UPDATE_CHECK` non-empty (disables both check and auto-update)
  *   - `OMEGA_NO_AUTO_UPDATE=1` (or any truthy value: 1 / true / yes / on)
- *   - `OMEGA_AUTO_UPDATE=0` (or false / no / off)
+ *   - `OMEGA_AUTO_UPDATE=0` (or false / no / off / disabled / never / none), or any value that is not a known "on" one
  *   - `OMEGA_OFFLINE=1` (or true)
- *   - `autoUpdate: false` in `~/.omega/config.json`
+ *   - `autoUpdate: false` in `~/.omega/config.json`, or any value there that is not `true`
  *
  * No process spawning or dynamic imports live here (keeps bundle load-site checks clean).
  */
@@ -25,10 +25,16 @@ const AUTO_UPDATE_LOCK_OWNER = "owner.json";
 const STALE_LOCK_MS = 10 * 60 * 1000;
 
 const FALSY_VALUES = new Set(["0", "false", "no", "off"]);
+/** Words that turn updates off in `OMEGA_AUTO_UPDATE`. */
+const OFF_WORDS = new Set([...FALSY_VALUES, "disabled", "disable", "never", "none"]);
 const TRUTHY_VALUES = new Set(["1", "true", "yes", "on"]);
 
 export interface AutoUpdateConfig {
   readonly autoUpdate?: boolean;
+  /** True when config.json holds an `autoUpdate` that is neither true nor false; `autoUpdate` is then false. */
+  readonly autoUpdateUnknown?: true;
+  /** True when the person turned usage data off in the same file. */
+  readonly usageDataOff?: true;
 }
 
 /** Fail-soft read of `autoUpdate` from `~/.omega/config.json`. Never throws. */
@@ -40,7 +46,11 @@ export function readAutoUpdateConfig(env: NodeJS.ProcessEnv = process.env): Auto
       return {};
     }
     const record = parsed as Record<string, unknown>;
-    return typeof record["autoUpdate"] === "boolean" ? { autoUpdate: record["autoUpdate"] } : {};
+    const value = record["autoUpdate"] ?? undefined;
+    return {
+      ...(value === undefined ? {} : typeof value === "boolean" ? { autoUpdate: value } : { autoUpdate: false, autoUpdateUnknown: true as const }),
+      ...(usageDataOffIn(record) ? { usageDataOff: true as const } : {})
+    };
   } catch {
     return {};
   }
@@ -57,24 +67,37 @@ export function isOfflineMode(env: NodeJS.ProcessEnv = process.env): boolean {
  * or `OMEGA_AUTO_UPDATE=0` disables automatic swaps while still allowing read-only update notices.
  */
 export function isAutoUpdateDisabled(env: NodeJS.ProcessEnv = process.env, config: AutoUpdateConfig = {}): boolean {
-  if ((env["OMEGA_NO_UPDATE_CHECK"] ?? "").trim().length > 0) {
-    return true;
-  }
-  if (isOfflineMode(env)) {
-    return true;
-  }
+  return autoUpdateOffReason(env, config) !== undefined;
+}
+
+/**
+ * The setting that turns automatic updates off, in words for the user; undefined when they are on. A value of an
+ * on/off setting that Omega does not know counts as off: the user touched the switch, and a guess of "on" would
+ * replace their install. Pure.
+ */
+export function autoUpdateOffReason(env: NodeJS.ProcessEnv = process.env, config: AutoUpdateConfig = {}): string | undefined {
+  if ((env["OMEGA_NO_UPDATE_CHECK"] ?? "").trim().length > 0) return "OMEGA_NO_UPDATE_CHECK is set";
+  if (isOfflineMode(env)) return "offline mode is on (OMEGA_OFFLINE)";
   const noAuto = (env[NO_AUTO_UPDATE_ENV] ?? "").trim().toLowerCase();
-  if (noAuto.length > 0 && !FALSY_VALUES.has(noAuto)) {
-    return true;
-  }
+  if (noAuto.length > 0 && !FALSY_VALUES.has(noAuto)) return `${NO_AUTO_UPDATE_ENV} is set`;
   const autoEnv = (env[AUTO_UPDATE_ENV] ?? "").trim().toLowerCase();
-  if (autoEnv.length > 0 && FALSY_VALUES.has(autoEnv)) {
-    return true;
+  if (TRUTHY_VALUES.has(autoEnv)) return undefined;
+  if (autoEnv.length > 0) return unknownAutoUpdateSetting(env, config) ?? `${AUTO_UPDATE_ENV} turns them off`;
+  if (config.autoUpdate !== false) return undefined;
+  return unknownAutoUpdateSetting(env, config) ?? '"autoUpdate" is false in config.json';
+}
+
+/** Names the automatic-update switch that holds a value Omega does not know, with what to use instead; else undefined. Pure. */
+export function unknownAutoUpdateSetting(env: NodeJS.ProcessEnv = process.env, config: AutoUpdateConfig = {}): string | undefined {
+  const autoEnv = (env[AUTO_UPDATE_ENV] ?? "").trim().toLowerCase();
+  if (autoEnv.length > 0) {
+    return OFF_WORDS.has(autoEnv) || TRUTHY_VALUES.has(autoEnv)
+      ? undefined
+      : `${AUTO_UPDATE_ENV} has a value Omega does not know, which counts as off; use 1 to turn them on, or 0 to turn them off`;
   }
-  if (autoEnv.length > 0 && TRUTHY_VALUES.has(autoEnv)) {
-    return false;
-  }
-  return config.autoUpdate === false;
+  return config.autoUpdateUnknown === true
+    ? '"autoUpdate" in config.json has a value Omega does not know, which counts as off; use true to turn them on, or false to turn them off'
+    : undefined;
 }
 
 /** True when the user explicitly opted into automatic background updates via env or config. Pure. */
@@ -89,21 +112,51 @@ export function isAutoUpdateExplicitlyEnabled(env: NodeJS.ProcessEnv = process.e
   return config.autoUpdate === true;
 }
 
+/** `telemetry` of a parsed config.json: a feature switch counts first, then the chat's own, then the one for all. */
+function usageDataOffIn(record: Readonly<Record<string, unknown>>): boolean {
+  const { features, chat, telemetry } = record as {
+    readonly features?: { readonly telemetry?: unknown } | null;
+    readonly chat?: { readonly telemetry?: unknown } | null;
+    readonly telemetry?: unknown;
+  };
+  return [features?.telemetry, chat?.telemetry, telemetry].find((value) => typeof value === "boolean") === false;
+}
+
+/**
+ * Does Omega leave the look for a new version alone, because the person wants it to send nothing by itself? So it has
+ * always been with `"telemetry": false` in config.json. Whoever asks for automatic updates gets them all the same.
+ */
+export function looksAreOff(env: NodeJS.ProcessEnv = process.env, config: AutoUpdateConfig = readAutoUpdateConfig(env)): boolean {
+  return config.usageDataOff === true && !isAutoUpdateExplicitlyEnabled(env, config);
+}
+
 /** Path to the per-user auto-update lock directory (`~/.omega/auto-update.lock`). */
 export function autoUpdateLockPath(env: NodeJS.ProcessEnv = process.env): string {
   return path.join(connectHomeDir(env), AUTO_UPDATE_LOCK_DIR);
 }
 
-/** Is a process with this id running (one we may not signal counts as running)? */
+/**
+ * Is a process with this id running (one we may not signal counts as running)? Process 1 always runs. In a container it
+ * can be an omega; when it is something else, a container that is gone left the marker or the lock with that number.
+ */
 export function isPidAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 1) {
+  if (pid === 1) return /^omega(?:-launcher)?(?: |$)/u.test(processInfo(1)?.command ?? "");
+  if (!Number.isInteger(pid) || pid < 1) {
     return false;
   }
   try {
     process.kill(pid, 0);
-    return true;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+  // A process that ended keeps its id until its parent collects it. A chat that restarted itself (/restart) never
+  // collects what it started before, so on Linux such a process is recognized by its state.
+  if (process.platform !== "linux") return true;
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3) !== "Z";
+  } catch {
+    return true;
   }
 }
 
@@ -221,16 +274,38 @@ export async function withAutoUpdateLock<T>(
   env: NodeJS.ProcessEnv,
   action: () => Promise<T>,
   now: number = Date.now()
-): Promise<{ readonly acquired: true; readonly value: T } | { readonly acquired: false; readonly writeError?: string }> {
-  const lockDir = autoUpdateLockPath(env);
+): Promise<LockOutcome<T>> {
+  return withLock(autoUpdateLockPath(env), action, now);
+}
+
+/**
+ * Run `action` as the one background update of `installDir` that waits until no Omega runs from it. Every open window
+ * can start one, and two that wait would take each other for an open Omega. `isMine` is false once another took over.
+ */
+export async function withUpdateWait<T>(
+  env: NodeJS.ProcessEnv,
+  installDir: string,
+  action: (isMine: () => boolean) => Promise<T>
+): Promise<LockOutcome<T>> {
+  const install = createHash("sha256").update(installDir).digest("hex").slice(0, 8);
+  return withLock(path.join(connectHomeDir(env), `auto-update.wait-${install}.lock`), action);
+}
+
+export type LockOutcome<T> =
+  | { readonly acquired: true; readonly value: T }
+  | { readonly acquired: false; readonly writeError?: string };
+
+/** {@link withAutoUpdateLock} for any lock directory. */
+export async function withLock<T>(lockDir: string, action: (isMine: () => boolean) => Promise<T>, now: number = Date.now()): Promise<LockOutcome<T>> {
   const problem = lockProblem(lockDir, now);
   if (problem !== undefined) return problem === "held" ? { acquired: false } : { acquired: false, writeError: problem };
   try {
-    return { acquired: true, value: await action() };
+    return { acquired: true, value: await action(() => isOwn(lockDir, now)) };
   } finally {
     if (isOwn(lockDir, now)) removeLock(lockDir);
   }
 }
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { createHash } from "node:crypto";
 import { processInfo } from "./process-info.js";

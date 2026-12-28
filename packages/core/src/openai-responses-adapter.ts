@@ -20,7 +20,7 @@ import {
   type ChatCompletionsCompatibleOptions,
   type StructuredResponsesOptions
 } from "./models.js";
-import type { ModelLimits } from "./model-registry/capabilities.js";
+import type { ModelLimits } from "./model-registry/capabilities.js"; import { normalizeOpenAIBaseUrl } from "./openai-base-url.js"; export { normalizeOpenAIBaseUrl };
 import { declareRequestServiceTier, modelRequestServiceTier, readRequestReasoning } from "./model-request-reasoning.js"; import { ownField } from "./own-fields.js";
 import { toolWireAliasRouteDeclaration } from "./tool-wire-aliases.js";
 import { modelServerEndpoints, providerAppliedDefaults, providerAppliedDefaultsReaders } from "./trace-context/embedding-telemetry-fields.js";
@@ -65,20 +65,6 @@ export function isResponsesPreferredModel(model: string): boolean {
   return bare.startsWith("gpt-6") || bare.startsWith("gpt-5") || bare.startsWith("codex");
 }
 
-/**
- * Normalize an OpenAI-compatible base URL so appending `/responses` or `/chat/completions` yields
- * a clean endpoint URL (handles trailing slashes or callers that already appended an endpoint path).
- */
-export function normalizeOpenAIBaseUrl(baseUrl: string): string {
-  let normalized = baseUrl.trim().replace(/\/+$/u, "");
-  if (normalized.endsWith("/chat/completions")) {
-    normalized = normalized.slice(0, -"/chat/completions".length);
-  } else if (normalized.endsWith("/responses")) {
-    normalized = normalized.slice(0, -"/responses".length);
-  }
-  return normalized.replace(/\/+$/u, "");
-}
-
 /** Derive `<baseUrl>/responses` cleanly from any OpenAI-compatible base URL. */
 export function deriveResponsesEndpointUrl(baseUrl: string): string {
   return `${normalizeOpenAIBaseUrl(baseUrl)}/responses`;
@@ -90,9 +76,9 @@ export function deriveResponsesEndpointUrl(baseUrl: string): string {
  */
 export function deriveStickyPromptCacheKey(sessionOrTrajectoryId: string): string {
   const trimmed = sessionOrTrajectoryId.trim();
-  const sanitized = trimmed
-    .replace(/[^A-Za-z0-9._:-]+/gu, "-")
-    .replace(/^-+|-+$/gu, "");
+  const sanitized = withoutEdgeRuns(
+    trimmed.replace(/[^A-Za-z0-9._:-]+/gu, "-"),
+    "-");
   const core = sanitized.length > 0 ? sanitized : "default";
   if (core.startsWith(DEFAULT_STICKY_CACHE_KEY_PREFIX)) {
     return core.slice(0, MAX_PROMPT_CACHE_KEY_CHARS);
@@ -169,6 +155,11 @@ export interface OpenAIAdaptiveProviderOptions {
   readonly reasoningField?: "reasoning_effort" | "reasoning" | "none";
   readonly parallelToolCalls?: boolean;
   readonly strictTools?: boolean | null;
+  /**
+   * On Chat Completions, send an image that a tool returned in a user message of its own, because a tool message there
+   * cannot hold one. Off by default: set it for a model that reads images. The Responses API needs it not.
+   */
+  readonly toolResultImageBridge?: "user-message";
   readonly metadata?: JsonObject;
   /** Optional route token limits forwarded to both Responses and Chat Completions transports. */
   readonly limits?: ModelLimits;
@@ -279,6 +270,7 @@ export class OpenAIResponsesAdaptiveProvider implements ModelProvider {
       ...(options.reasoningField !== undefined ? { reasoningField: options.reasoningField } : {}),
       ...(options.strictTools !== undefined ? { strictTools: options.strictTools } : {}),
       ...(options.parallelToolCalls !== undefined ? { parallelToolCalls: options.parallelToolCalls } : {}),
+      ...(options.toolResultImageBridge !== undefined ? { toolResultImageBridge: options.toolResultImageBridge } : {}),
       ...(options.keepsTurnHints !== undefined ? { keepsTurnHints: options.keepsTurnHints } : {})
     };
 
@@ -399,3 +391,6 @@ export function createOpenAIAdaptiveProvider(
 ): OpenAIResponsesAdaptiveProvider {
   return new OpenAIResponsesAdaptiveProvider(options);
 }
+
+// Imported last (hoisted) so the lines above keep their numbers: census rows cite them.
+import { withoutEdgeRuns } from "./path-segment.js";

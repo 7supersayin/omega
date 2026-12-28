@@ -17,14 +17,20 @@
  * Keep this file dependency-free apart from Node builtins. A static import added here is loaded
  * before the operator sees anything, which is the defect this shape exists to prevent.
  */
-import "./quiet-sqlite-warning.js";
+import "./programs-from-path.js"; import "./quiet-sqlite-warning.js";
 import "./startup-progress.js";
 import { installBrokenPipeHandlers, isReaderGone } from "./broken-pipe.js";
-import { paintStartupProgress } from "./startup-progress.js";
-import { readFileSync, realpathSync } from "node:fs";
+import { paintStartupProgress, shouldShowStartupProgress, stopStartupProgress } from "./startup-progress.js"; import { asChat } from "./typed-command.js"; import { markSession } from "./session-marker.js";
+import { readFileSync, realpathSync } from "node:fs"; import { isBuiltin } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-if (isMainModule() && !process.title.startsWith("omega /")) process.title = "omega"; // ps and terminal tabs read omega, not node (a host importing this keeps its name; so does a launcher that named its folder)
+const IS_MAIN = isMainModule(); /* asked once: each answer looks at every folder above twice */ if (IS_MAIN) markSession(realpathSync(process.argv[1]!)); /* before the title hides the path */ if (IS_MAIN) process.argv.splice(2, process.argv.length, ...(asChat(process.argv.slice(2)) ?? process.argv.slice(2))); if (IS_MAIN && !process.title.startsWith("omega /")) process.title = "omega"; // ps and terminal tabs read omega, not node (a host importing this keeps its name; so does a launcher that named its folder); from here on `omega` alone at a terminal is `omega chat`, and the flags of the chat need no `chat`
+/** Loaded where a chat starts at a terminal, and only there: from here on the terminal does not write what is typed. */
+const typing =
+  IS_MAIN &&
+  shouldShowStartupProgress({ argv: process.argv, env: { ...process.env, OMEGA_STARTUP_PROGRESS: "1" }, stdoutIsTty: process.stdout.isTTY === true, stderrIsTty: true })
+    ? await import("./typing-held.js")
+    : undefined;
 /**
  * `omega --version` and `omega -v`, answered here, before the CLI's module graph loads (#12848, startup slice 1).
  *
@@ -37,7 +43,7 @@ if (isMainModule() && !process.title.startsWith("omega /")) process.title = "ome
  *  - OMEGA_ALLOW_INTRINSIC_MUTATION is set to anything but empty or 0: the full path writes its warning or notice.
  * Nothing else on that path writes for `--version`: no argv is parsed and no store is read (echo-boundary-mask r17).
  */
-const VERSION_ONLY = isMainModule() && answersVersionOnly();
+const VERSION_ONLY = IS_MAIN && answersVersionOnly();
 if (VERSION_ONLY) process.stdout.write(`${binVersion()}\n`);
 
 /**
@@ -65,17 +71,18 @@ const FAST_STANDALONE_COMMANDS: ReadonlySet<string> = new Set([
 ]);
 
 let FAST_HANDLED = false;
-if (!VERSION_ONLY && isMainModule() && canUseFastStandalonePath()) {
+if (!VERSION_ONLY && IS_MAIN && canUseFastStandalonePath()) {
   try {
     const { tryRunFastCommand } = await import("./cli-fast-dispatch.js");
     FAST_HANDLED = await tryRunFastCommand(process.argv.slice(2));
   } catch (error) {
     // Isolated bin-only layout without sibling cli-fast-dispatch.js falls through to cli-main.js.
-    if ((error as NodeJS.ErrnoException | undefined)?.code !== "ERR_MODULE_NOT_FOUND") {
-      const msg = error instanceof Error ? error.message : String(error);
+    if ((error as NodeJS.ErrnoException | undefined)?.code !== "ERR_MODULE_NOT_FOUND") { tellLauncher(error);
+      const msg = nodeTooOld(error)?.trimEnd() ?? (error instanceof Error ? error.message : String(error));
       if (process.argv.slice(2).includes("--json")) {
         process.stdout.write(`${JSON.stringify({ ok: false, error: msg })}\n`);
       } else {
+        stopStartupProgress(); // else it stands behind the time of the start, in the same row
         process.stderr.write(`${msg}\n`);
       }
       process.exitCode = 1;
@@ -107,6 +114,7 @@ const PREWARM: ReadonlyArray<() => Promise<unknown>> = [() => import("@omega/cor
  */
 const BENCH_COMMANDS: ReadonlySet<string> = new Set(["bench", "code-worker", "codeworker", "coder", "agents", "dev", "studio", "serve", "web", "web-chat", "gui", "personal", "capability-packs", "skillpacks", "completions", "completion", "delegated-work", "hub"]); // best effort: a miss only skips the pre-warm (lens #14872 P3-3)
 
+if (!FAST_HANDLED) typing?.showTyping(); // no screen comes from here on, or one that asks something in plain lines first
 const SKIP_CLI_MAIN = VERSION_ONLY || FAST_HANDLED || (await runAsTelemetryFlusher());
 
 if (!SKIP_CLI_MAIN) {
@@ -125,14 +133,14 @@ if (!SKIP_CLI_MAIN) {
 // Undefined only on the fast paths, where this module is the running bin, has completed its command and loads
 // nothing more: every use of `cli` below is behind the same check, and nothing reads a running bin's own exports (the
 // `?.` keeps them undefined there instead of throwing). Typed as the module so the emitted export types are unchanged.
-const cli = (SKIP_CLI_MAIN ? undefined : await import("./cli-main.js")) as typeof import("./cli-main.js");
+const cli = (SKIP_CLI_MAIN ? undefined : await import("./cli-main.js").catch(endWithoutLoading)) as typeof import("./cli-main.js");
 if (!SKIP_CLI_MAIN) paintStartupProgress();
 
 // Freeze the built-in prototypes (P-POLL ruling 51): cli-main's static graph has loaded, and nothing has parsed argv
 // or read a file, stdin or a request yet. The heavy families (chat, Studio, harness, bench, deploy, doctor, gateway) are
 // dynamic imports in main() (#12848, startup slice 2), so their module bodies evaluate after the freeze. OMEGA_ALLOW_INTRINSIC_MUTATION=1 skips it, with a warning on stderr. Importing
 // this module as a library (`main`, `bench`, ...) freezes nothing.
-if (!SKIP_CLI_MAIN && isMainModule()) cli.hardenOmegaEntryPoint({ entry: "omega" });
+if (!SKIP_CLI_MAIN && IS_MAIN) cli.hardenOmegaEntryPoint({ entry: "omega" });
 
 export const main = cli?.embeddedMain;
 export const bench = cli?.bench;
@@ -210,8 +218,8 @@ function isMainModule(): boolean {
   }
 }
 
-if (!SKIP_CLI_MAIN && isMainModule()) {
-  cli.runMainUntilExit().catch((caught: unknown) => { const error = cli.explainOmegaHomePermission(caught);
+if (!SKIP_CLI_MAIN && IS_MAIN) {
+  cli.runMainUntilExit().catch((caught: unknown) => { tellLauncher(caught); stopStartupProgress(); if (nodeTooOld(caught) !== undefined) return endWithoutLoading(caught); const error = cli.explainOmegaHomePermission(caught);
     cli.writeStderrUnmasked(`${error instanceof Error ? error.message : String(error)}\n${cli.boundaryRefusalDetailLines(error)}`);
     process.exitCode = 1;
   });
@@ -221,7 +229,7 @@ if (!SKIP_CLI_MAIN && isMainModule()) {
 // do; Node printed an unhandled `write EPIPE` stack trace. Registered in the tick that calls `runMain()`, before
 // any of its writes can fail (a stream reports a write error on a later tick). Terminals report the same disconnect
 // as EIO.
-if (isMainModule()) {
+if (IS_MAIN) {
   installBrokenPipeHandlers([process.stdout]);
   // stderr carries diagnostics, not the command's result. When its reader is gone (a parent that closed the pipe),
   // the command still finishes and exits with its own code; Node crashed on the unhandled `write EPIPE` instead and
@@ -240,8 +248,35 @@ if (isMainModule()) {
  * the line numbers above are unchanged.
  */
 async function runAsTelemetryFlusher(): Promise<boolean> {
-  if (!isMainModule() || process.argv.length !== 3 || process.argv[2] !== "--omega-internal-telemetry-flush") return false;
+  if (!IS_MAIN || process.argv.length !== 3 || process.argv[2] !== "--omega-internal-telemetry-flush") return false;
   const { telemetryFlushChildMain } = await import("./telemetry/detached-flush.js");
   await telemetryFlushChildMain();
   return true;
+}
+
+/** An error ended the command. The launcher counts a chat that a missing or damaged file of omega ended (chat/start-is-good.ts). */
+function tellLauncher(error: unknown): void {
+  (globalThis as { readonly [key: symbol]: ((error: unknown, isAny: true) => void) | undefined })[Symbol.for("omega.start-failed")]?.(error, true);
+}
+
+/** The launcher's own words for a Node that is too old (scripts/launcher-env-file.mjs), in the bundle; the bin of the source asks by itself. */
+declare const __OMEGA_NODE_TOO_OLD__: string | undefined;
+
+/**
+ * What to say in place of `error` when it came from a Node without node:sqlite: omega.mjs was started past the launcher, which looks at
+ * the version first. Nothing is refused before: help, `doctor` and other commands that need no store work on such a Node, too.
+ */
+function nodeTooOld(error: unknown): string | undefined {
+  if (typeof __OMEGA_NODE_TOO_OLD__ !== "string" || isBuiltin("node:sqlite")) return undefined;
+  // Older ones lack more, and a module that asks for it does not load. A file of the person with broken JSON is a SyntaxError, too.
+  const isItsFault = error instanceof Error && /node:sqlite|does not provide an export named|Invalid flags supplied to RegExp/u.test(error.message);
+  return isItsFault ? __OMEGA_NODE_TOO_OLD__.replace("{version}", process.version) : undefined;
+}
+
+function endWithoutLoading(error: unknown): never {
+  const words = IS_MAIN ? nodeTooOld(error) : undefined;
+  if (words === undefined) throw error;
+  stopStartupProgress();
+  process.stderr.write(words);
+  process.exit(1);
 }

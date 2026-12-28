@@ -54,7 +54,7 @@ export function workflowReceiptHudChip(receipt: ChatWorkflowTurnReceipt): TuiWor
     return {
       label: taskTree.declined === true
         ? "declined · planned tasks were not run"
-        : "failed · planned tasks did not complete",
+        : PLAN_NOT_COMPLETE,
       tone: "warn",
     };
   }
@@ -161,6 +161,18 @@ export function workflowReceiptIsNotable(receipt: ChatWorkflowTurnReceipt): bool
   return workflowReceiptHudChip(receipt).label !== WORKFLOW_RECEIPT_DONE_LABEL;
 }
 
+const PLAN_NOT_COMPLETE = "failed · planned tasks did not complete";
+
+/** The chip's state and command in the person's words: what is open, and the one command that is for them. */
+function plainNeed(label: string): string {
+  // This line stands under an answer: the message did not fail, and Omega may have made itself what the agents left open.
+  if (label === PLAN_NOT_COMPLETE) return "the agents did not finish their own plan";
+  const open = /^(in progress|paused|stalled|blocked) · /u.exec(label)?.[1];
+  if (open !== undefined) return `the plan is ${open === "in progress" ? "not finished yet" : open}`;
+  if (/^done · \d+ background · /u.test(label)) return "planned tasks finished";
+  return label.replace(/^needs action · (\/merge-task \S+)$/u, "background changes are ready · $1 brings them in");
+}
+
 export interface TuiWorkflowReceiptSettledLine {
   readonly label: string;
   readonly tone: TuiWorkflowReceiptChipTone;
@@ -176,7 +188,7 @@ export function workflowReceiptSettledLine(receipt: ChatWorkflowTurnReceipt): Tu
   const chip = workflowReceiptHudChip(receipt);
   if (chip.tone === "warn") {
     // Something needs the user (setup, a stalled plan, a failed tool) — always worth one line.
-    return { label: `${chip.label} · /verbose for the full report`, tone: "warn" };
+    return { label: `${plainNeed(chip.label)} · /verbose for the full report`, tone: "warn" };
   }
 
   const society = receipt.execution.society;

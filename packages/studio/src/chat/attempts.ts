@@ -9,6 +9,7 @@ import {
   isStudioAskOutcome, isStudioAskWait, studioChatGraphMessageOf, studioChatStreamPieceOf, studioChatTurnOf, studioOutputTruncationOf, studioSubagentModelOf,
   type StudioAskCollectedBy, type StudioChatOutputTruncation, type StudioChatToolCall, type StudioRunView
 } from "@omega/studio-protocol";
+import { runRow } from "../runs/run-row.js";
 import type { StudioServerState } from "../routes/route.js";
 import { projectRunSteers } from "../threads/run-steer-inspection.js";
 import { readPlanningRunView, readRunView } from "../threads/run-views.js";
@@ -39,7 +40,7 @@ export async function readChatAttempts(state: StudioServerState, threadId: strin
   // On a run store URL the thread and its links are in the run store; otherwise the SQLite file, read at once.
   const external = state.devStore.runStoreExternal;
   const runIds = external ? await state.devStore.records.threads.runsOf(threadId) : threads.runsOf(threadId);
-  for (const id of runIds) { const row = await index.get(id); if (row !== undefined) linked.push(row); }
+  for (const id of runIds) { const row = await runRow(index, id); if (row !== undefined) linked.push(row); }
   const entryId = (external ? await state.devStore.records.threads.get(threadId) : threads.get(threadId))?.entryId;
   // Stored workflow identity keeps history readable when the entry cannot currently load.
   const workflow = (entryId == null ? undefined : state.executions.get(entryId)?.fixture.workflow) ?? linked[0]?.workflow;
@@ -172,7 +173,7 @@ function foldReply(
       toolCalls: withCollects(toolCalls(streamed.calls, results), openFinishes, askSettlements(events), output === undefined ? secrets : undefined),
       // The run preset the reply ran with (W12); a reply of the agent as written has none.
       ...(view.preset === undefined ? {} : { preset: view.preset }),
-      ...outputTruncationOf(step)
+      ...outputTruncationOf(step), ...noProgressOf(step)
     }
   };
 }
@@ -334,6 +335,14 @@ function outputTruncationOf(step: AgentWorkflowStepResult | undefined): { output
   const output = step?.output;
   const marker = isObject(output) && Object.hasOwn(output, "outputTruncation") ? studioOutputTruncationOf(output.outputTruncation) : undefined;
   return marker === undefined ? {} : { outputTruncation: marker };
+}
+
+/** Why the agent of this step was stopped for going in circles, as the runtime wrote it into the stored output. */
+function noProgressOf(step: AgentWorkflowStepResult | undefined): { noProgress?: string } {
+  const output = step?.output;
+  const stop = isObject(output) && Object.hasOwn(output, "noProgress") ? output.noProgress : undefined;
+  const message = isObject(stop) && Object.hasOwn(stop, "message") ? stop.message : undefined;
+  return typeof message === "string" && message !== "" ? { noProgress: message } : {};
 }
 
 function errorOf(view: StudioRunView, step: AgentWorkflowStepResult | undefined): string | null {

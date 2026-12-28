@@ -18,7 +18,7 @@ import { createLaneRedaction } from "../stream/modes/lane-redaction.js";
 import type { StudioLocalTrace } from "./local-trace.js";
 import { foldNodeCalls, type WaitingToolCall } from "./node-calls.js";
 import { readAskCollections, readEarlierAskSends } from "./read-ask-collections.js";
-import { projectStudioCostLabels, readStudioRunTotals, studioWaitEnd, studioWaitStart } from "../summary/routes.js";
+import { projectStudioCostLabels, readStudioRunTotals, studioWaitStart } from "../summary/routes.js";
 import { readRunToolWaits } from "./tool-waits.js";
 import { studioTraceTree, type StudioTraceWaitInput } from "./trace-tree.js";
 import type { TraceToolWait } from "./trace-liveness.js";
@@ -45,7 +45,7 @@ async function nodeCalls(context: StudioRouteContext): Promise<void> {
     throw new StudioProtocolError("invalid_request", "calls take one nodeId: /studio/v1/runs/{runId}/calls?nodeId=<node>", 400, { field: "nodeId" });
   }
   const asked = await readAskedRun(state, runId);
-  const view = asked?.view ?? await readRunView(state, runId);
+  const view = asked?.view ?? await readRunView(state, runId, "public", "row");
   const lane = state.calls.contentLane;
   const waiting: WaitingToolCall[] = (await toolWaits(context, runId)).filter((row) => row.nodeId === nodeId).map((row) => ({
     ...toolWaitOf(row), arguments: lane === "local" && isObject(row.input) ? row.input : null
@@ -69,7 +69,7 @@ async function runTrace(context: StudioRouteContext): Promise<void> {
   const runId = runIdOf(context);
   if (context.url.search !== "") throw new StudioProtocolError("invalid_request", "the trace takes no parameters", 400);
   const asked = await readAskedRun(context.state, runId);
-  const run = asked?.view ?? await withAgentRunHint(context.state, runId, () => readRunView(context.state, runId));
+  const run = asked?.view ?? await withAgentRunHint(context.state, runId, () => readRunView(context.state, runId, "public", "row"));
   const waits: TraceToolWait[] = (await toolWaits(context, runId)).map((row) => ({ ...toolWaitOf(row), nodeId: row.nodeId }));
   // Every event recorded before the status and the waits were read is in the file before it is read: the spans
   // cannot lag them (a call decided since then has begun, and traceSpans drops its wait).
@@ -91,17 +91,20 @@ async function runTraceTree(context: StudioRouteContext): Promise<void> {
   context.reply.json(200, await studioRunTraceTree(context.state, runId));
 }
 
-/** The trace-tree answer for a run: what `GET /runs/{runId}/trace-tree` sends, and what a share freezes. */
-export async function studioRunTraceTree(state: StudioRouteContext["state"], runId: string) {
+/**
+ * The trace-tree answer for a run: what `GET /runs/{runId}/trace-tree` sends, and what a share freezes. A share is `forShare`:
+ * of a graph that ran in its own process it has what went into the graph and what came out, not what went on inside.
+ */
+export async function studioRunTraceTree(state: StudioRouteContext["state"], runId: string, forShare = false) {
   const children = await state.devStore.askedRuns?.children(runId) ?? [];
-  return withAgentRunHint(state, runId, () => readTraceTree(state, runId, children));
+  return withAgentRunHint(state, runId, () => readTraceTree(state, runId, children, forShare));
 }
 
-async function readTraceTree(state: StudioRouteContext["state"], runId: string, children: Parameters<typeof keptAskedRunIds>[1]) {
+async function readTraceTree(state: StudioRouteContext["state"], runId: string, children: Parameters<typeof keptAskedRunIds>[1], forShare = false) {
   const read = await readStudioRunTotals(state, runId);
   const waits: StudioTraceWaitInput[] = read.waits.map((row) => ({
     id: row.id, kind: row.kind, nodeId: row.nodeId, label: row.kind === "tool" ? row.tool?.toolName ?? row.label : waitLabel(row),
-    since: studioWaitStart(row), until: studioWaitEnd(row), decision: row.resolution?.decision ?? null, withdrawn: row.status === "withdrawn",
+    since: studioWaitStart(row), until: read.waitEnd(row), decision: row.resolution?.decision ?? null, withdrawn: row.status === "withdrawn",
     ...(row.kind === "tool" ? {
       tool: {
         callId: row.key, toolName: row.tool?.toolName ?? row.label ?? "tool", tag: row.tool?.tag ?? null,
@@ -118,7 +121,7 @@ async function readTraceTree(state: StudioRouteContext["state"], runId: string, 
     readEarlierAskSends(state, read.view, read.events)
   ]);
   const body = studioTraceTree({
-    runId, contentLane: state.calls.contentLane, events: read.events, steps: view.steps, waits, totals: read.totals, now: read.now,
+    runId, contentLane: state.calls.contentLane, events: read.events, steps: view.steps, waits, totals: read.totals, now: read.now, graphValues: !forShare,
     askedRunIds: keptAskedRunIds(read.events, children),
     pendingAsks: pendingAskedRuns(read.view, read.events, children, activeExecutionId),
     ...(read.view.askedBy === undefined ? {} : { askedBy: read.view.askedBy }),

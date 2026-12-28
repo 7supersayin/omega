@@ -6,10 +6,12 @@ import type { JsonObject, WorkflowBreakpoints } from "@omega/core";
 import type { StudioRunStatus } from "@omega/studio-protocol";
 import type { RevisionOwnership, RuntimeIdentity } from "../store/revision-ownership.js";
 import { StudioEventLog, type StudioLoggedEvent } from "./event-log.js";
+import { leavesBulkOut, listWithoutBulk } from "./event-read.js";
 import {
   StudioRunIndex, type StudioRunAttachment, type StudioRunClaimOptions, type StudioRunIndexEntry, type StudioRunOwner,
   type StudioRunProgress, type StudioRunStart
 } from "./run-index.js";
+import { listOf, readOf, readRun, readRuns } from "./run-row.js";
 import type { AdoptedRevisionWork, StudioRunEventStore, StudioRunIndexStore, StudioRunStore } from "./run-store.js";
 import type { StudioRuntimeLeases } from "./runtime-leases.js";
 import type { StudioRunNoticeInsert } from "./run-store-records.js";
@@ -32,11 +34,11 @@ export class SqliteStudioRunIndexStore implements StudioRunIndexStore {
   }
 
   get revisionOwnership(): RevisionOwnership { return this.sqlite.revisionOwnership; }
-  get(id: string): Promise<StudioRunIndexEntry | undefined> { return now(() => this.sqlite.get(id)); }
-  list(): Promise<StudioRunIndexEntry[]> { return now(() => this.sqlite.list()); }
+  get(id: string): Promise<StudioRunIndexEntry | undefined> { const read = readOf(arguments); return now(() => readRun(this.sqlite, id, read)); }
+  list(): Promise<StudioRunIndexEntry[]> { const read = listOf(arguments); return now(() => readRuns(this.sqlite, "list", read)); }
   changeSignature(): Promise<string> { return now(() => this.sqlite.changeSignature()); }
   attempts(): Promise<Map<string, number>> { return now(() => this.sqlite.attempts()); }
-  running(): Promise<StudioRunIndexEntry[]> { return now(() => this.sqlite.running()); }
+  running(): Promise<StudioRunIndexEntry[]> { const read = listOf(arguments); return now(() => readRuns(this.sqlite, "running", read)); }
   start(start: StudioRunStart, owner: StudioRunOwner | undefined): Promise<void> { return now(() => this.sqlite.start(start, owner)); }
   publishRequestMetadata(id: string, owner: StudioRunOwner, requestMetadata: JsonObject | undefined): Promise<void> {
     return now(() => this.sqlite.publishRequestMetadata(id, owner, requestMetadata));
@@ -87,7 +89,10 @@ export class SqliteStudioRunEventStore implements StudioRunEventStore {
   completeUnsaved(runId: string, events: readonly StudioLoggedEvent[], alongside: () => void): Promise<void> {
     return now(() => this.sqlite.completeUnsaved(runId, events, alongside));
   }
-  list(runId: string, afterSeq?: number): Promise<StudioLoggedEvent[]> { return now(() => this.sqlite.list(runId, afterSeq)); }
+  list(runId: string, afterSeq?: number): Promise<StudioLoggedEvent[]> {
+    const withoutBulk = leavesBulkOut(arguments);
+    return now(() => withoutBulk ? listWithoutBulk(this.sqlite, runId) : this.sqlite.list(runId, afterSeq));
+  }
   workflowRunOfAgent(agentRunId: string): Promise<string | undefined> { return now(() => this.sqlite.workflowRunOfAgent(agentRunId)); }
   count(runId: string): Promise<number> { return now(() => this.sqlite.count(runId)); }
   catchUp(runId: string, recorded: readonly JsonObject[]): Promise<number> { return now(() => this.sqlite.catchUp(runId, recorded)); }

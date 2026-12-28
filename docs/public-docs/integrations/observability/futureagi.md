@@ -47,7 +47,7 @@ For automatic tracing, see [Automatic trace export policy](../../production/obse
 
 <details><summary>Source</summary>
 
-The runtime attaches the Future AGI sink beside its own sink (`packages/core/src/runtime.ts:2385`); the decision to attach and the process-wide sink (`packages/core/src/futureagi-tracing.ts:303-333`); the configuration read from the environment (`packages/core/src/futureagi-tracing.ts:68-94`); the URL, headers, retry and deadline (`packages/core/src/futureagi-tracing.ts:146`, `packages/core/src/futureagi-tracing.ts:183-216`); the resource attributes (`packages/core/src/futureagi-spans.ts:116-149`).
+The runtime attaches the Future AGI sink beside its own sink (`packages/core/src/runtime.ts:2386`); the decision to attach and the process-wide sink (`packages/core/src/futureagi-tracing.ts:306-336`); the configuration read from the environment (`packages/core/src/futureagi-tracing.ts:68-94`); the URL, headers, retry and deadline (`packages/core/src/futureagi-tracing.ts:146`, `packages/core/src/futureagi-tracing.ts:183-217`); the resource attributes (`packages/core/src/futureagi-spans.ts:114-147`).
 
 </details>
 
@@ -158,6 +158,7 @@ The spans use the attribute names of Future AGI's traceAI SDKs:
 | Span | `fi.span.kind` | Attributes |
 | --- | --- | --- |
 | The run (`invoke_agent <agent id>`) | `AGENT` | `gen_ai.agent.id`, `gen_ai.agent.name`, `session.id`, `user.id` (with content on), `input.value` (the user turn), `output.value` (the answer) |
+| A workflow run (`invoke_workflow <workflow id>`), or [another run that is not an agent run](../../production/observability.md#spans) | `CHAIN` | `omega.run.id`; no cost or tokens, which are on the agent runs inside |
 | A model call (`chat <model>`) | `LLM` | `llm.model_name` and `llm.provider` of the provider that answered, the route a model router took or else the provider the run called (from `openai:gpt-6-luna`: `gpt-6-luna` and `openai`; an id with no `vendor:` prefix gives the model name only), `llm.token_count.prompt`, `.completion` and `.total`, `llm.invocation_parameters`, `llm.input_messages.N.message.role` / `.content` / `.tool_calls.M.tool_call.*` (the system messages and the newest messages, [up to a limit](#content-and-redaction)), `llm.output_messages.0.message.*`, `input.value` (the same messages as JSON), `output.value` |
 | A tool call (`execute_tool <name>`) | `TOOL` | `tool.name`, `tool.description` (with content on), `input.value` (the arguments), `output.value` (the result, or the error) |
 | A memory recall | `RETRIEVER` | `output.value` (the event's data) |
@@ -170,7 +171,7 @@ Each span keeps Omega's ids, counts and labels permitted by the [OTLP allowlist]
 
 <details><summary>Source</summary>
 
-The span mapping (`packages/core/src/futureagi-spans.ts:227-341`); the deployment and session stamped on every span (`packages/core/src/trace-context/span-identity.ts:43-55`, `packages/core/src/trace-context/deployment-identity.ts:63-79`); the tool annotations on the tool span (`packages/core/src/otel-genai-spans.ts:251-253`); messages flattened as traceAI does (`packages/core/src/futureagi-content.ts:123-139`); span events without data (`packages/core/src/futureagi-spans.ts:211`). The run content comes from the runtime, attached beside each event only while a Future AGI sink or exporter exists (`packages/core/src/trace-detail.ts:61-96`, `packages/core/src/runtime.ts:3081-3091`, `packages/core/src/runtime.ts:5417-5441`, `packages/core/src/runtime.ts:6029-6046`, `packages/core/src/runtime.ts:8147-8166`, `packages/core/src/runtime.ts:8594-8601`, `packages/core/src/runtime.ts:9989-10004`).
+The span mapping (`packages/core/src/futureagi-spans.ts:228-343`); the deployment and session stamped on every span (`packages/core/src/trace-context/span-identity.ts:43-55`, `packages/core/src/trace-context/deployment-identity.ts:63-79`); the tool annotations on the tool span (`packages/core/src/otel-genai-spans.ts:251-253`); messages flattened as traceAI does (`packages/core/src/futureagi-content.ts:123-139`); span events without data (`packages/core/src/futureagi-spans.ts:210`). The run content comes from the runtime, attached beside each event only while a Future AGI sink or exporter exists (`packages/core/src/trace-detail.ts:61-96`, `packages/core/src/runtime.ts:3082-3092`, `packages/core/src/runtime.ts:5462-5486`, `packages/core/src/runtime.ts:6091-6108`, `packages/core/src/runtime.ts:8256-8275`, `packages/core/src/runtime.ts:8724-8731`, `packages/core/src/runtime.ts:10131-10146`).
 
 </details>
 
@@ -191,7 +192,7 @@ The variables are read when a runtime is built, and one sink is shared by every 
 
 <details><summary>Source</summary>
 
-`resolveFutureAgiTracingConfig` (`packages/core/src/futureagi-tracing.ts:58-94`); one sink per configuration (`packages/core/src/futureagi-tracing.ts:303-316`).
+`resolveFutureAgiTracingConfig` (`packages/core/src/futureagi-tracing.ts:58-94`); one sink per configuration (`packages/core/src/futureagi-tracing.ts:306-319`).
 
 </details>
 
@@ -209,7 +210,7 @@ The agent's name still goes: it is the project name.
 Before anything is encoded, every content value goes through three redactions:
 
 - Fields whose names carry secrets (`apiKey`, `password`, `token`, `secret` and their spellings) are replaced with `[redacted]`.
-- Secret shapes in free text are replaced: `sk-…` and `hf_…` keys, Google API keys, AWS access and session key ids, GitHub tokens (classic and fine-grained), Slack tokens, JSON Web Tokens, `Authorization: Bearer …`, credentials inside URLs, `api_key=…` pairs, `?key=…` query parameters and private key blocks. So is a value with no prefix next to a secret-like name, as in `aws_secret_access_key = …` or `--password …`.
+- Secret shapes in free text are replaced: `sk-…` and `hf_…` keys, Google API keys, AWS access and session key ids, GitHub tokens (classic and fine-grained), Slack tokens, JSON Web Tokens, `Authorization: Bearer …`, credentials inside URLs, `api_key=…` pairs, `?key=…` query parameters and private key blocks. So is a value with no prefix next to a secret-like name, as in `aws_secret_access_key = …` or `--password …`. What only stands for a secret stays: `$MY_TOKEN`, `<your key>`, `password: string`.
 - Content redaction selects values of at least eight characters from recognized credential variables, excluding passphrase variables, and includes configured Future AGI keys. Selected values and supplied `secretValues` of at least eight characters undergo literal replacement with `[redacted]` before JSON text is parsed. JSON escaping can prevent a match, and later JSON reserialization can expose a supplied value. Other fields and unrecognized values require separate review.
 
 A value longer than 16,000 characters is cut and ends with `…[truncated N chars]`. A model span carries the system messages and the newest messages, up to 64,000 characters; `omega.llm.input_messages.omitted` counts the older ones left out. Images, audio and files inside messages are sent as placeholders such as `[image]`, not as data or URLs.
@@ -219,7 +220,7 @@ A value longer than 16,000 characters is cut and ends with `…[truncated N char
 
 <details><summary>Source</summary>
 
-The content switch, redaction and truncation (`packages/core/src/futureagi-content.ts:40-115`); the text rules (`packages/core/src/secret-redaction.ts:314-470`); the credential variables (`packages/core/src/futureagi-content.ts:166-170`).
+The content switch, redaction and truncation (`packages/core/src/futureagi-content.ts:40-115`); the text rules (`packages/core/src/secret-redaction.ts:350-519`); the credential variables (`packages/core/src/futureagi-content.ts:166-170`).
 
 </details>
 
@@ -245,6 +246,7 @@ Building the sink or the exporter yourself is for code that cannot use the envir
 | `flushOnExit` | `boolean` | No | `true` | Flush what is still buffered when the process is about to exit. |
 | `fetch` | `typeof globalThis.fetch` | No | — | `fetch` for the POSTs, injected for tests. When absent, the global `fetch`. |
 | `sleep` | `(ms: number) => Promise<void>` | No | — | Waits between retries, injected for tests. |
+| `excludeKinds` | `string[]` | No | — | Event kinds never sent, added to `DEFAULT_OTEL_EXCLUDED_KINDS` (the token-level stream events), for example `["model.stream.raw"]` to keep the one root-span event per provider stream frame out of the timeline. Unlike `OtelEgressOptions.excludeKinds`, which replaces the list, this can only narrow what is sent: it never re-enables the token-level events. Absent or `[]` is today's default. Excluded events count as `kind_excluded`. |
 | `projectName` | `string` | No | — | The `project_name` resource attribute for every trace. When absent or blank, each trace is named after the `name` of the agent whose `run.started` comes first, then that agent's id, then `omega`. |
 | `captureContent` | `boolean` | No | `false` | Send prompts, answers, tool input and output, and other free text (the user id, a failed run's error text, provider fallback errors). When false, spans carry structure, timing, names, token counts and ids only. |
 | `secretValues` | `string[]` | No | — | Supply exact secret values of at least 8 characters for literal replacement with `[redacted]` before JSON text is parsed. JSON escaping can prevent a match, and later JSON reserialization can expose a supplied value. |
@@ -271,7 +273,10 @@ Delivery settings:
 - `flushIntervalMs`: when a running trace is idle this long, the spans that have ended are sent. A span still open waits for its end.
 - `maxQueue`: the most events held across unsent traces.
 - `flushOnExit`: send what is left when the process is about to exit.
+- `excludeKinds`: event kinds never sent, added to the default `model.stream.delta`, `model.stream.token` and `model.stream.chunk`. `["model.stream.raw"]` keeps the one root-span event per provider stream frame out, so a long run's timeline keeps its model and tool events. Unlike `OtelEgressOptions.excludeKinds`, which replaces the list, this only adds to it: absent or `[]` is the default.
 - `fetch` and `sleep`: replace the HTTP call and the wait between retries, for tests.
+
+The sink the runtime attaches from `FI_API_KEY` and `FI_SECRET_KEY` has no variable for `excludeKinds` yet. `createFutureAgiTraceSinkFromEnv(env, { excludeKinds })` builds a sink from those variables with the option set.
 
 ### FutureAgiTraceExporterOptions
 
@@ -359,7 +364,7 @@ With the keys also in the environment, the same run is traced twice: once by the
 
 <details><summary>Source</summary>
 
-`FutureAgiTraceSink` (`packages/core/src/futureagi-tracing.ts:160-259`); `FutureAgiTraceExporter` and its request (`packages/core/src/futureagi-exporter.ts:49-114`).
+`FutureAgiTraceSink` (`packages/core/src/futureagi-tracing.ts:160-262`); `FutureAgiTraceExporter` and its request (`packages/core/src/futureagi-exporter.ts:49-114`).
 
 </details>
 
@@ -380,7 +385,7 @@ With the keys also in the environment, the same run is traced twice: once by the
 
 <details><summary>Source</summary>
 
-The counters and their snapshot (`packages/core/src/otel-egress.ts:88-104`, `packages/core/src/otel-egress.ts:824-832`, `packages/core/src/futureagi-tracing.ts:242-244`); a delivered post adds to `exported`, a failed one to `post_failed` (`packages/core/src/otel-egress.ts:926-943`); the shared sink (`packages/core/src/futureagi-tracing.ts:303-318`); the stderr notice (`packages/core/src/futureagi-tracing.ts:406-415`); the project name (`packages/core/src/futureagi-spans.ts:99-106`); run id (`packages/core/src/futureagi-spans.ts:393`) and trace id attributes (`packages/core/src/otel-genai-spans.ts:176`); the wire trace id (`packages/core/src/otel-egress.ts:372-378`); the base URL override (`packages/core/src/futureagi-tracing.ts:78`, `packages/core/src/futureagi-tracing.ts:91-94`).
+The counters and their snapshot (`packages/core/src/otel-egress.ts:90-106`, `packages/core/src/otel-egress.ts:796-804`, `packages/core/src/futureagi-tracing.ts:243-245`); a delivered post adds to `exported`, a failed one to `post_failed` (`packages/core/src/otel-egress.ts:898-915`); the shared sink (`packages/core/src/futureagi-tracing.ts:306-321`); the stderr notice (`packages/core/src/futureagi-tracing.ts:409-418`); the project name (`packages/core/src/futureagi-spans.ts:97-104`); run id (`packages/core/src/futureagi-spans.ts:395`) and trace id attributes (`packages/core/src/otel-genai-spans.ts:176`); the wire trace id (`packages/core/src/otlp-wire-id.ts:26-31`); the base URL override (`packages/core/src/futureagi-tracing.ts:78`, `packages/core/src/futureagi-tracing.ts:91-94`).
 
 </details>
 
@@ -394,7 +399,7 @@ The counters and their snapshot (`packages/core/src/otel-egress.ts:88-104`, `pac
 
 <details><summary>Source</summary>
 
-The retry policy and the per-attempt deadline (`packages/core/src/otel-egress-delivery.ts:71-73`, `packages/core/src/otel-egress-delivery.ts:96-136`, `packages/core/src/futureagi-tracing.ts:146`, `packages/core/src/futureagi-tracing.ts:209`); `record` does not throw (`packages/core/src/otel-egress.ts:505-549`); the exit flush (`packages/core/src/otel-egress.ts:488-491`). The end-to-end tests run a 500-answering stand-in and a script that exits without flushing (`packages/core/src/futureagi-tracing-e2e.test.ts`).
+The retry policy and the per-attempt deadline (`packages/core/src/otel-egress-delivery.ts:71-73`, `packages/core/src/otel-egress-delivery.ts:96-136`, `packages/core/src/futureagi-tracing.ts:146`, `packages/core/src/futureagi-tracing.ts:210`); `record` does not throw (`packages/core/src/otel-egress.ts:477-521`); the exit flush (`packages/core/src/otel-egress.ts:460-463`). The end-to-end tests run a 500-answering stand-in and a script that exits without flushing (`packages/core/src/futureagi-tracing-e2e.test.ts`).
 
 </details>
 

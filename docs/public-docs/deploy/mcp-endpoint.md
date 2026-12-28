@@ -5,7 +5,7 @@ Use `POST /mcp` on the **deployment runtime URL** to call project entries as too
 
 <details><summary>Source</summary>
 
-Mount registration: `packages/agent-server/src/serve/mounts/index.ts:15-17`. Protocol versions, route and POST requirement: `packages/agent-server/src/serve/mounts/mcp.ts:17-19`, `packages/agent-server/src/serve/mounts/mcp.ts:36-40`, `packages/agent-server/src/serve/mounts/mcp.ts:55-57`; the self-contained `2026-07-28` list and the separate approval-flow metadata checks: `packages/agent-server/src/serve/mounts/mcp.ts:86-142`; the modern list result: `packages/agent-server/src/serve/mounts/mcp.ts:242-243`. Tools-only capabilities: `packages/agent-server/src/serve/mounts/mcp.ts:192-198`; unknown legacy methods are refused by the method-not-found default: `packages/agent-server/src/serve/mounts/mcp.ts:287`.
+Mount registration: `packages/agent-server/src/serve/mounts/index.ts:15-17`. Protocol versions, route and POST requirement: `packages/agent-server/src/serve/mounts/mcp.ts:18-20`, `packages/agent-server/src/serve/mounts/mcp.ts:39-43`, `packages/agent-server/src/serve/mounts/mcp.ts:58-60`; the self-contained `2026-07-28` list and the separate approval-flow metadata checks: `packages/agent-server/src/serve/mounts/mcp.ts:89-145`; the modern list result: `packages/agent-server/src/serve/mounts/mcp.ts:251-252`. Tools-only capabilities: `packages/agent-server/src/serve/mounts/mcp.ts:196-202`; unknown legacy methods are refused by the method-not-found default: `packages/agent-server/src/serve/mounts/mcp.ts:296`.
 
 </details>
 
@@ -17,7 +17,7 @@ Origin checks apply independently. Default authentication supplies `{ kind: "tok
 
 <details><summary>Source</summary>
 
-Deployment-token verification: `packages/agent-server/src/serve/revision-control.ts:9-16`. Origin and authentication checks: `packages/agent-server/src/serve/front-server.ts:499-524`. MCP operation checks: `packages/agent-server/src/serve/mounts/mcp.ts:148-157`. Request-local identity, operation authorization and run permissions: `packages/agent-server/src/serve/mounts/types.ts:40-43`, `packages/agent-server/src/serve/mounts/types.ts:82-83`, `packages/agent-server/src/serve/mounts/types.ts:98-99`, `packages/agent-server/src/serve/front-server.ts:432-443`, `packages/agent-server/src/serve/auth/actions.ts:121`, `packages/agent-server/src/serve/auth/actions.ts:160-167`. URL and token workflow: `docs/public-docs/deploy/connect-to-a-deployment.md:8-24`, `docs/public-docs/deploy/quickstart.md:63`. Custom authentication admission: `packages/agent-server/src/serve/front-server.ts:1490-1518`.
+Deployment-token verification: `packages/agent-server/src/serve/revision-control.ts:9-16`. Origin and authentication checks: `packages/agent-server/src/serve/front-server.ts:500-525`. MCP operation checks: `packages/agent-server/src/serve/mounts/mcp.ts:151-160`. Request-local identity, operation authorization and run permissions: `packages/agent-server/src/serve/mounts/types.ts:40-43`, `packages/agent-server/src/serve/mounts/types.ts:82-83`, `packages/agent-server/src/serve/mounts/types.ts:98-99`, `packages/agent-server/src/serve/front-server.ts:433-444`, `packages/agent-server/src/serve/auth/actions.ts:122`, `packages/agent-server/src/serve/auth/actions.ts:161-168`. URL and token workflow: `docs/public-docs/deploy/connect-to-a-deployment.md:8-24`, `docs/public-docs/deploy/quickstart.md:65`. Custom authentication admission: `packages/agent-server/src/serve/front-server.ts:1494-1522`.
 
 </details>
 
@@ -52,7 +52,7 @@ curl --include --request POST 'https://agent.example.com/mcp' \
 
 <details><summary>Source</summary>
 
-Transport validation and notification responses: `packages/agent-server/src/serve/mounts/mcp.ts:55-80`. Initialization and ping: `packages/agent-server/src/serve/mounts/mcp.ts:192-198`. Version negotiation, notifications and session-free calls are exercised in `packages/agent-server/src/serve/mounts/mcp.test.ts:93-160`.
+Transport validation and notification responses: `packages/agent-server/src/serve/mounts/mcp.ts:58-83`. Initialization and ping: `packages/agent-server/src/serve/mounts/mcp.ts:196-202`. Version negotiation, notifications and session-free calls are exercised in `packages/agent-server/src/serve/mounts/mcp.test.ts:93-160`.
 
 </details>
 
@@ -70,13 +70,13 @@ curl --include --request POST 'https://agent.example.com/mcp' \
   --data '{ "jsonrpc": "2.0", "id": 3, "method": "tools/list" }'
 ```
 
-**Preserve each returned `inputSchema`.** Arguments require `input`, containing the entry's input value, and accept an optional non-blank `model`, a configured model ID (such as `provider:model-id`) that chooses the model for this run; every schema lists `model` beside `input`. For a string entry, use `arguments: { "input": "Ada" }`; object inputs use the same wrapper. Any other argument member fails validation, as does a `model` that is not a string or is blank.
+**Preserve each returned `inputSchema`.** Arguments require `input`, containing the entry's input value, and accept an optional non-blank `model`, a configured model ID (such as `provider:model-id`) that chooses the model for this run. The schema lists `model` beside `input` only for an entry with exactly one agent whose model can be chosen; a workflow without an agent or with several takes none, and a call that names one gets a tool result with `isError: true` that says so. For a string entry, use `arguments: { "input": "Ada" }`; object inputs use the same wrapper. Any other argument member fails validation, as does a `model` that is not a string or is blank.
 
 Object-valued entry schemas retain their own `$id`, or receive `urn:omega:entry:<id>:input`, preserving local-reference boundaries. This does not guarantee arbitrary client/schema interoperability. Non-ready entries appear with generic schemas; listing does not prove runnability.
 
 <details><summary>Source</summary>
 
-Catalog construction and tool names: `packages/agent-server/src/serve/mounts/mcp.ts:199-243`; preset-search refusal: `packages/agent-server/src/serve/mounts/mcp-assistants.ts:15-29`; call validation and readiness: `packages/agent-server/src/serve/mounts/mcp.ts:245-273`; configured-model check: `packages/studio/src/threads/run-model.ts:111-132`. Fixture entries and schemas: `packages/agent-server/src/serve/mounts/mcp.test.ts:18-25`, `packages/agent-server/src/serve/mounts/mcp.test.ts:37-45`; catalog order, argument wrapping and schema-resource assertions: `packages/agent-server/src/serve/mounts/mcp.test.ts:185-209`.
+Catalog construction and tool names: `packages/agent-server/src/serve/mounts/mcp.ts:203-252`; preset-search refusal: `packages/agent-server/src/serve/mounts/mcp-assistants.ts:15-29`; call validation and readiness: `packages/agent-server/src/serve/mounts/mcp.ts:254-282`; configured-model check: `packages/studio/src/threads/run-model.ts:111-135`. Fixture entries and schemas: `packages/agent-server/src/serve/mounts/mcp.test.ts:18-25`, `packages/agent-server/src/serve/mounts/mcp.test.ts:37-45`; catalog order, argument wrapping and schema-resource assertions: `packages/agent-server/src/serve/mounts/mcp.test.ts:185-209`.
 
 </details>
 
@@ -110,7 +110,7 @@ With MCP `2025-11-25` and earlier (legacy calls), any status other than `succeed
 
 <details><summary>Source</summary>
 
-Result encoding: `packages/agent-server/src/serve/mounts/mcp.ts:34`; entry checks, run creation, dispatch and joining: `packages/agent-server/src/serve/mounts/mcp.ts:259-285`; legacy status mapping: `packages/agent-server/src/serve/mounts/mcp.ts:312-319`; modern form input requests: `packages/agent-server/src/serve/mounts/mcp.ts:403-426`. The fixture responses: `packages/agent-server/src/serve/mounts/mcp.test.ts:47-51`; successful and incomplete results: `packages/agent-server/src/serve/mounts/mcp.test.ts:348-362`; unavailable result: `packages/agent-server/src/serve/mounts/mcp.ts:273`; a broken (unavailable) entry sets `isError`: `packages/agent-server/src/serve/mounts/mcp.test.ts:402`.
+Result encoding: `packages/agent-server/src/serve/mounts/mcp.ts:37`; entry checks, run creation, dispatch and joining: `packages/agent-server/src/serve/mounts/mcp.ts:268-294`; legacy status mapping: `packages/agent-server/src/serve/mounts/mcp.ts:327-334`; modern form input requests: `packages/agent-server/src/serve/mounts/mcp.ts:418-441`. The fixture responses: `packages/agent-server/src/serve/mounts/mcp.test.ts:47-51`; successful and incomplete results: `packages/agent-server/src/serve/mounts/mcp.test.ts:348-362`; unavailable result: `packages/agent-server/src/serve/mounts/mcp.ts:282`; a broken (unavailable) entry sets `isError`: `packages/agent-server/src/serve/mounts/mcp.test.ts:402`.
 
 </details>
 
@@ -154,7 +154,7 @@ By default, paused state expires after 24 hours and completed state after 10 min
 
 <details><summary>Source</summary>
 
-Approval-call headers, metadata, answer shapes, cancellation confirmation and permissions: `packages/agent-server/README.md:361-377`. Headers and metadata checks: `packages/agent-server/src/serve/mounts/mcp.ts:125-142`. Approval and answers: `packages/agent-server/src/serve/mounts/mcp.ts:320-349`. Refusal text: `packages/agent-server/src/serve/mounts/mcp.ts:310`. Cancellation, its confirmation and refused outcomes: `packages/agent-server/src/serve/mounts/mcp.ts:475-483`, `packages/agent-server/src/serve/mounts/mcp.ts:518-522`, `packages/agent-server/src/serve/mounts/mcp-cancel.test.ts:365-377`, `packages/agent-server/src/serve/auth/actions.ts:167`. State lifetime: `packages/agent-server/src/serve/mounts/mcp-continuation.ts:35-39`.
+Approval-call headers, metadata, answer shapes, cancellation confirmation and permissions: `packages/agent-server/README.md:361-377`. Headers and metadata checks: `packages/agent-server/src/serve/mounts/mcp.ts:128-145`. Approval and answers: `packages/agent-server/src/serve/mounts/mcp.ts:335-364`. Refusal text: `packages/agent-server/src/serve/mounts/mcp.ts:325`. Cancellation, its confirmation and refused outcomes: `packages/agent-server/src/serve/mounts/mcp.ts:490-498`, `packages/agent-server/src/serve/mounts/mcp.ts:533-537`, `packages/agent-server/src/serve/mounts/mcp-cancel.test.ts:365-377`, `packages/agent-server/src/serve/auth/actions.ts:168`. State lifetime: `packages/agent-server/src/serve/mounts/mcp-continuation.ts:35-39`.
 
 </details>
 
@@ -198,7 +198,7 @@ By default, paused state expires after 24 hours and completed state after 10 min
 
 <details><summary>Source</summary>
 
-Approval metadata: `packages/agent-server/src/serve/mounts/mcp.ts:125-142`. Refusal text: `packages/agent-server/src/serve/mounts/mcp.ts:310`. Cancellation failure and replay: `packages/agent-server/src/serve/mounts/mcp-cancel.test.ts:365-377`. Durable restart: `packages/agent-server/src/serve/mounts/mcp-continuation-durable.test.ts:339-359`.
+Approval metadata: `packages/agent-server/src/serve/mounts/mcp.ts:128-145`. Refusal text: `packages/agent-server/src/serve/mounts/mcp.ts:325`. Cancellation failure and replay: `packages/agent-server/src/serve/mounts/mcp-cancel.test.ts:365-377`. Durable restart: `packages/agent-server/src/serve/mounts/mcp-continuation-durable.test.ts:343-363`.
 
 </details>
 
@@ -220,7 +220,7 @@ Disconnects and timeouts abort network waiting, **not an already-created run**. 
 
 <details><summary>Source</summary>
 
-Disconnect handling: `packages/agent-server/src/serve/mounts/mcp.ts:46-53`. Per-fetch authorization, drain checks and timeout: `packages/agent-server/src/serve/mounts/mcp.ts:148-176`; discovery and run sequence: `packages/agent-server/src/serve/mounts/mcp.ts:199-285`; one run request, idempotency key only when given: `packages/studio-protocol/src/client/client.ts:272-275`, `packages/studio-protocol/src/client/client.ts:908-914`. Front-server authorization: `packages/agent-server/src/serve/front-server.ts:432-443`, `packages/agent-server/src/serve/front-server.ts:1275-1294`. Entry, creation and join action mappings: `packages/agent-server/src/serve/auth/actions.ts:66-69`, `packages/agent-server/src/serve/auth/actions.ts:121`, `packages/agent-server/src/serve/auth/actions.ts:160`. Authorization and draining cases: `packages/agent-server/src/serve/mounts/mcp.test.ts:364-386`.
+Disconnect handling: `packages/agent-server/src/serve/mounts/mcp.ts:49-56`. Per-fetch authorization, drain checks and timeout: `packages/agent-server/src/serve/mounts/mcp.ts:151-180`; discovery and run sequence: `packages/agent-server/src/serve/mounts/mcp.ts:203-294`; one run request, idempotency key only when given: `packages/studio-protocol/src/client/client.ts:272-275`, `packages/studio-protocol/src/client/client.ts:911-917`. Front-server authorization: `packages/agent-server/src/serve/front-server.ts:433-444`, `packages/agent-server/src/serve/front-server.ts:1279-1298`. Entry, creation and join action mappings: `packages/agent-server/src/serve/auth/actions.ts:67-70`, `packages/agent-server/src/serve/auth/actions.ts:122`, `packages/agent-server/src/serve/auth/actions.ts:161`. Authorization and draining cases: `packages/agent-server/src/serve/mounts/mcp.test.ts:364-386`.
 
 </details>
 
@@ -245,7 +245,7 @@ External proxies can add other errors.
 
 <details><summary>Source</summary>
 
-Limits and transport errors: `packages/agent-server/src/serve/mounts/mcp.ts:20`, `packages/agent-server/src/serve/mounts/mcp.ts:55-124`. Call parameters, context mapping and JSON-RPC errors: `packages/agent-server/src/serve/mounts/mcp.ts:245-306`, `packages/agent-server/src/serve/mounts/mcp.ts:27-29`. Front-server refusals: `packages/agent-server/src/serve/front-server.ts:499-524`, `packages/agent-server/src/serve/front-server.ts:394-398`, `packages/agent-server/src/serve/front-server.ts:1539-1541`. MCP operation refusals: `packages/agent-server/src/serve/mounts/mcp.ts:153-159`. Protocol/error cases: `packages/agent-server/src/serve/mounts/mcp.test.ts:388-405`; context validation and authorization cases: `packages/agent-server/src/serve/mounts/mcp.test.ts:225-284`.
+Limits and transport errors: `packages/agent-server/src/serve/mounts/mcp.ts:21`, `packages/agent-server/src/serve/mounts/mcp.ts:58-127`. Call parameters, context mapping and JSON-RPC errors: `packages/agent-server/src/serve/mounts/mcp.ts:254-321`, `packages/agent-server/src/serve/mounts/mcp.ts:28-30`. Front-server refusals: `packages/agent-server/src/serve/front-server.ts:500-525`, `packages/agent-server/src/serve/front-server.ts:395-399`, `packages/agent-server/src/serve/front-server.ts:1543-1545`. MCP operation refusals: `packages/agent-server/src/serve/mounts/mcp.ts:156-162`. Protocol/error cases: `packages/agent-server/src/serve/mounts/mcp.test.ts:388-405`; context validation and authorization cases: `packages/agent-server/src/serve/mounts/mcp.test.ts:225-284`.
 
 </details>
 

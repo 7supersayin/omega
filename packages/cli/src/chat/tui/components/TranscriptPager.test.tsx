@@ -70,7 +70,7 @@ describe("TranscriptPager (Ctrl-T overlay)", () => {
   });
 
   it("wraps long lines by default and lets no-wrap mode scroll to the tail", async () => {
-    const text = `${"x".repeat(60)} tail-visible`;
+    const text = `${"x".repeat(56)} tail-visible`;
     const source = sourceOf([msg("assistant", text)]);
     const { lastFrame, stdin } = render(
       <TranscriptPager
@@ -84,11 +84,9 @@ describe("TranscriptPager (Ctrl-T overlay)", () => {
       />,
     );
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("tail-visible"));
-    expect(lastFrame() ?? "").toContain("no-wrap");
 
     stdin.write("w");
-    await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("no-wrap"));
-    expect(lastFrame() ?? "").not.toContain("tail-visible");
+    await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("tail-visible"));
 
     for (let i = 0; i < 4; i += 1) stdin.write("\u001b[C");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("tail-visible"));
@@ -140,14 +138,14 @@ describe("TranscriptPager (Ctrl-T overlay)", () => {
     );
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("filler 1"));
     stdin.write("/");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("enter jumps"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Type what you look for"));
     stdin.write("needle");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("/needle"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Find in this chat: needle▏"));
     stdin.write("\r");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("2 matches · 1/2"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("needle · 1 of 2 · n and N go on"));
     expect(lastFrame() ?? "").toContain("needle one");
     stdin.write("n");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("2 matches · 2/2"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("needle · 2 of 2"));
     expect(lastFrame() ?? "").toContain("needle two");
   });
 
@@ -171,11 +169,11 @@ describe("TranscriptPager (Ctrl-T overlay)", () => {
     );
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("filler 1"));
     stdin.write("/");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("enter jumps"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Type what you look for"));
     stdin.write("ERROR: boom");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("/ERROR: boom"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Find: ERROR: boom▏"));
     stdin.write("\r");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("1 match · 1/1"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("ERROR: boom · 1 of 1"));
     expect(lastFrame() ?? "").toContain("ERROR");
   });
 
@@ -185,7 +183,41 @@ describe("TranscriptPager (Ctrl-T overlay)", () => {
       <TranscriptPager theme={defaultTuiTheme} source={source} raw={true} rows={5} onClose={noop} onToggleRaw={noop} />
     );
     stdin.write("/needlx\x7fe\r");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("2 matches · 1/2"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("needle · 1 of 2 · n and N go on"));
+  });
+
+  it("opened with Ctrl+F it is the search: what was typed on the way, the nearest place, Up and Enter further up, Esc back to the chat", async () => {
+    const onClose = vi.fn();
+    const body = Array.from({ length: 30 }, (_, i) => `line-${i + 1}${i % 10 === 0 ? " shop" : ""}`);
+    const { lastFrame, stdin } = render(
+      <TranscriptPager
+        theme={defaultTuiTheme}
+        source={sourceOf([msg("assistant", body.join("\n"))])}
+        raw={true}
+        rows={5}
+        startsAtEnd
+        finds={() => "sho"}
+        onClose={onClose}
+        onToggleRaw={noop}
+      />,
+    );
+    const sees = (text: string) => vi.waitFor(() => expect(lastFrame() ?? "").toContain(text));
+    await sees("Find in this chat: sho▏ · 3 of 3");
+    expect(lastFrame() ?? "").toContain("line-21 shop");
+    expect(lastFrame() ?? "").toContain("Up: further up · Down: further down · Esc back");
+    stdin.write("p");
+    await sees("shop▏ · 3 of 3");
+    stdin.write("\u001b[A");
+    await sees("shop▏ · 2 of 3");
+    stdin.write("\r");
+    await sees("shop▏ · 1 of 3");
+    expect(lastFrame() ?? "").toContain("line-1 shop");
+    stdin.write("\u001b[A");
+    await sees("Nothing further up · Down: further down · Esc back");
+    stdin.write("zz");
+    await sees('Nothing found for "shopzz". Try other words. · Esc back');
+    stdin.write("\u001b");
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 
   it("e selects the user entry under the cursor", async () => {
@@ -232,14 +264,8 @@ describe("TranscriptPager (Ctrl-T overlay)", () => {
       />,
     );
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("xxxx"));
-    // The body starts below the blank row under the title.
-    const firstBodyRow = (): string =>
-      (lastFrame() ?? "")
-        .split("\n")
-        .slice(1)
-        .join("\n")
-        .split(/│ +│\n/u)[1]
-        ?.split("\n")[0] ?? "";
+    // Half a row of air, the title and an empty row stand above the body.
+    const firstBodyRow = (): string => (lastFrame() ?? "").split("\n")[3] ?? "";
     for (let step = 0; step < 30 && !firstBodyRow().includes("second ask"); step += 1) {
       const before = lastFrame();
       stdin.write("j");
@@ -262,11 +288,25 @@ describe("TranscriptPager (Ctrl-T overlay)", () => {
     ] as const) {
       const footer = `${pagerPositionLine(98_765, 40, 123_456)} · ${pagerFooterHint(wrapMode, diffView)}`;
       expect(footer.length).toBeLessThanOrEqual(2 * 76 - 12);
-      for (const key of ["/ search", "e edit", "r raw", "/copy <n>", "q close"])
+      for (const key of ["/ search", "e edit", "r raw", "/copy <n>", "Esc closes"])
         expect(footer).toContain(key);
     }
     expect(pagerFooterHint(true)).toContain("w no-wrap");
     expect(pagerFooterHint(false)).toContain("w wrap ←/→");
+  });
+
+  it("stands on the surface of every list, and says where the words come from uncut in a narrow window", () => {
+    const source = { ...sourceOf([msg("assistant", "done")]), durableBacked: true };
+    const shown = (columns: number): string =>
+      render(
+        <TranscriptPager theme={defaultTuiTheme} source={source} raw={false} columns={columns} rows={6} onClose={noop} onToggleRaw={noop} />,
+      ).lastFrame() ?? "";
+    for (const columns of [40, 60, 80, 120]) {
+      expect(shown(columns)).not.toMatch(/[╭│]/u);
+      expect(shown(columns)).toContain("Esc closes");
+    }
+    expect(shown(80)).toContain("transcript · 1 entry · from the saved session record");
+    expect(shown(50)).toMatch(/transcript · 1 entry · from the saved record$/mu);
   });
 
   it("q closes and r toggles raw mode", async () => {
@@ -290,7 +330,7 @@ describe("TranscriptPager (Ctrl-T overlay)", () => {
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 
-  // Persona sim (power-slash-tour): the footer promises "q close", so the FIRST q — and the first Esc —
+  // Persona sim (power-slash-tour): q and Esc close it, so the FIRST q — and the first Esc —
   // must close the viewer, with no earlier key needed to "wake" it.
   it.each([
     ["q", "q"],
@@ -348,11 +388,58 @@ describe("TranscriptPager (Ctrl-T overlay)", () => {
     );
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("lines 1–5 of 31"));
     stdin.write("/"); // open the search draft
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("enter jumps"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Type what you look for"));
     stdin.write("\x1b[<65;1;1M"); // wheel down while the search draft is open
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("lines 4–8 of 31"));
-    // the draft stays a bare "/…" prompt — the raw sequence was NOT typed into it
-    expect(lastFrame() ?? "").toContain("/▌");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("lines 4–7 of 31"));
+    // nothing was typed into the search by the raw sequence
+    expect(lastFrame() ?? "").toContain("Find in this chat: ▏");
+  });
+
+  it("opens at the last line in the chat, goes up from there, and searches back", async () => {
+    const body = Array.from({ length: 30 }, (_, i) => `line-${i + 1}${i % 10 === 0 ? " shop" : ""}`);
+    const { lastFrame, stdin } = render(
+      <TranscriptPager
+        theme={defaultTuiTheme}
+        source={sourceOf([msg("assistant", body.join("\n"))])}
+        raw={true}
+        rows={5}
+        startsAtEnd
+        onClose={noop}
+        onToggleRaw={noop}
+      />,
+    );
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("lines 27–31 of 31"));
+    stdin.write("k");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("lines 26–30 of 31"));
+    stdin.write("G");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("lines 27–31 of 31"));
+    stdin.write("/shop\r");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("shop · 3 of 3"));
+    expect(lastFrame() ?? "").toContain("line-21 shop");
+  });
+
+  it("names as many keys as stand in one row, and always the way out", () => {
+    expect(pagerFooterHint(true, undefined, 56)).toContain("r raw · /copy <n> · Esc closes");
+    expect(pagerFooterHint(true, undefined, 56)).not.toContain("no-wrap");
+    expect(pagerFooterHint(true, "split", 30)).toBe("↑↓ · / search · Esc closes");
+    expect(pagerFooterHint(true, undefined, 5)).toBe("Esc closes");
+    const lines = Array.from({ length: 1_500 }, (_, i) => `line ${i}`).join("\n");
+    for (const columns of [40, 80, 120]) {
+      const { lastFrame } = render(
+        <TranscriptPager
+          theme={defaultTuiTheme}
+          source={sourceOf([msg("assistant", lines)])}
+          raw={false}
+          rows={16}
+          columns={columns}
+          startsAtEnd
+          onClose={noop}
+          onToggleRaw={noop}
+        />,
+      );
+      // Two rows of the border, the first row, 16 lines, the keys, and an empty row above and below the lines.
+      expect((lastFrame() ?? "").split("\n")).toHaveLength(22);
+    }
   });
 
   it("advertises the edit shortcut", () => {
@@ -421,13 +508,14 @@ describe("TranscriptPager (Ctrl-T overlay)", () => {
     await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/SPLIT[\s\S]*lines 1–3 of 7/u));
     const height = (lastFrame() ?? "").split("\n").length;
     stdin.write("/");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("enter jumps"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Type what you look for"));
     stdin.write("new-side");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("/new-side"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Find in this chat: new-side▏"));
     stdin.write("\r");
     await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/old[^\n]*│[^\n]*new-side/u));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("s inline"));
     expect(lastFrame() ?? "").toContain("lines 5–7 of 7");
-    expect((lastFrame() ?? "").split("\n").length).toBe(height + 1); // plus the search line
+    expect((lastFrame() ?? "").split("\n").length).toBe(height + 1); // plus the search line, because three rows stay in any case
     expect(lastFrame() ?? "").toContain("s inline");
     expect(lastFrame() ?? "").not.toContain("w no-wrap");
   });

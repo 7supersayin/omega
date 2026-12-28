@@ -19,6 +19,7 @@ import {
 import { createMockEmergenceProvider } from "@omega/core/testing";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { chatCommand } from "../chat-command.js";
+import { memoryCommand } from "../memory-command.js";
 
 import type { SocietyBrain } from "../society/brain.js";
 import { CHAT_AGENT_ID } from "./agent-runtime.js";
@@ -117,6 +118,42 @@ async function earlierReleaseRecords(
       omegaRetentionClass: "derived",
       dreamId: "dream-1",
       dreamPhase: 1,
+    },
+  });
+}
+
+/** One turn as an earlier release stored it: the turn names its user, the line the chat kept by itself does not. */
+async function earlierKeptLine(
+  store: MemoryStore,
+  owner: string | undefined,
+  turn: string,
+  line: string,
+  via: "lead-in" | "command" = "lead-in",
+): Promise<void> {
+  const place = { workspaceId: PROJECT, agentId: CHAT_AGENT_ID };
+  await store.put({
+    scope: "session",
+    sessionId: `chat-of-${owner ?? "nobody"}`,
+    ...place,
+    ...(owner !== undefined ? { ownerId: owner } : {}),
+    content: line,
+    tags: ["conversation"],
+    importance: 0.3,
+    metadata: { runId: turn, turnRole: "user" },
+  });
+  await store.put({
+    scope: "workspace",
+    kind: "procedural",
+    ...place,
+    content: line,
+    tags: ["convention", "learned", "project"],
+    importance: 0.8,
+    metadata: {
+      learned: true,
+      via,
+      projectId: PROJECT,
+      sessionId: `chat-of-${owner ?? "nobody"}`,
+      sourceRunId: turn,
     },
   });
 }
@@ -424,6 +461,39 @@ describe.each(stores)("the memory a chat may read (%s store)", (_name, open) => 
     expect(await titles("lee")).not.toContain("from-dana");
     expect(await titles(undefined)).toContain("from-nobody-known");
     expect(await titles("dana")).toContain("from-dana");
+  });
+
+  it("a line an earlier release kept without its user's name belongs to the user of its turn", async () => {
+    const store = open();
+    await earlierKeptLine(store, "dana", "run-1", `Remember my dog is ${WORD}`);
+    await earlierKeptLine(store, undefined, "run-2", "Remember the notes are in docs");
+    await earlierKeptLine(store, "dana", "run-3", "Notes use short titles", "command");
+    const lines = async (user: string | undefined): Promise<string[]> =>
+      (await withChatUserMemory(store, user).list("workspace")).map((record) =>
+        String(record.content),
+      );
+    const project = ["Remember the notes are in docs", "Notes use short titles"];
+    for (const user of [undefined, "lee"]) {
+      expect((await lines(user)).sort()).toEqual([...project].sort());
+      const view = withChatUserMemory(store, user);
+      const chosen: string[] = [];
+      const found = await view.search({
+        ...ask,
+        scopes: [...ask.scopes],
+        limit: 20,
+        selector: async ({ candidates }: { candidates: readonly MemoryRecord[] }) => {
+          chosen.push(...candidates.map((record) => JSON.stringify(record)));
+          return candidates.map((record) => record.id);
+        },
+      } as unknown as Parameters<MemoryStore["search"]>[0]);
+      expect(JSON.stringify([found, chosen])).not.toContain(WORD);
+    }
+    expect((await lines("dana")).sort()).toEqual([`Remember my dog is ${WORD}`, ...project].sort());
+    expect(
+      await countNamedUserRecords(withChatUserMemory(store, undefined), undefined, (record) =>
+        String(record.content).includes(WORD),
+      ),
+    ).toBe(2);
   });
 
   it("passes every other member on, and gives the whole store back to an erase, through further proxies too", async () => {
@@ -929,7 +999,7 @@ describe("omega chat with several users in one project", () => {
       tags: ["user-fact"],
       importance: 0.9,
     });
-    // More than a recall takes, so that the chat first asks the model to choose: that request must be clean too.
+    // More than a recall takes. A chat where the model may choose sends it all of them: that request must be clean too.
     for (let index = 0; index < 30; index += 1) {
       for (const ownerId of [undefined, "dana"]) {
         await store.put({
@@ -944,18 +1014,76 @@ describe("omega chat with several users in one project", () => {
       }
     }
     for (const user of [undefined, "lee"]) {
-      const line = (await lineChat(at, user, `old-${user ?? "none"}`, [QUESTION])).model;
-      expect(
-        line.requests.filter((request) => request.includes("You are selecting memories")).length,
-        "choosing requests",
-      ).toBeGreaterThan(0);
-      expect(line.leaks()).toBe(0);
+      for (const profile of ["", "conversational-model100"]) {
+        vi.stubEnv("OMEGA_CHAT_MEMORY_PROFILE", profile);
+        const session = `old-${user ?? "none"}-${profile}`;
+        const line = (await lineChat(at, user, session, [QUESTION])).model;
+        expect(
+          line.requests.some((request) => request.includes("You are selecting memories")),
+          "a request that chooses",
+        ).toBe(profile !== "");
+        expect(line.leaks()).toBe(0);
+      }
       expect((await tuiChat(at, user, `old-tui-${user ?? "none"}`, QUESTION)).model.leaks()).toBe(
         0,
       );
     }
     expect((await lineChat(at, "dana", "old-dana", [QUESTION])).model.leaks()).toBeGreaterThan(0);
   }, 180_000);
+
+  it.each([
+    ["this release", false],
+    ["an earlier release", true],
+  ] as const)(
+    'a line dana starts with "Remember" stays with dana, kept by %s, and an erase of dana takes it',
+    async (_name, earlier) => {
+      const at = place();
+      const line = `Remember my dog is called ${WORD}`;
+      if (earlier)
+        await earlierKeptLine(new FileMemoryStore(at.file, { graph: true }), "dana", "run-1", line);
+      else {
+        const said = await lineChat(at, "dana", "dana-1", [
+          line,
+          "/correct Notes use short titles",
+        ]);
+        expect(said.text).toContain(
+          `saved to the memory of dana (project: ${PROJECT}) — convention: ${line}`,
+        );
+        expect(said.text).toContain(
+          `saved to project memory (project: ${PROJECT}) — convention: Notes use short titles`,
+        );
+      }
+      const about = "What is my dog called?";
+      for (const user of [undefined, "lee"]) {
+        const line = await lineChat(at, user, `kept-${user ?? "none"}`, [about, "/learned"]);
+        expect(line.model.leaks()).toBe(0);
+        expect(line.text).not.toContain(WORD);
+        if (!earlier) expect(line.text).toContain("Notes use short titles");
+      }
+      const own = await lineChat(at, "dana", "dana-2", [about, "/learned"]);
+      expect(own.model.leaks()).toBeGreaterThan(0);
+      expect(own.text).toContain(WORD);
+      const out: string[] = [];
+      // The exit code is 3: lee's chat asked and answered the same, so those two texts are still in the store.
+      await memoryCommand(
+        [
+          "erase",
+          "--user",
+          "dana",
+          "--store",
+          at.file,
+          "--receipt-dir",
+          path.join(at.workspace, "receipts"),
+        ],
+        {
+          stdout: { write: (value: string) => (out.push(value), true) },
+        } as unknown as Parameters<typeof memoryCommand>[1],
+      );
+      expect(out.join("")).toContain("1 learned convention");
+      expect(JSON.stringify(await recordsIn(at))).not.toContain(WORD);
+    },
+    120_000,
+  );
 
   it("the lesson from dana's failed tool cautions dana's next chat and no other", async () => {
     const at = place();

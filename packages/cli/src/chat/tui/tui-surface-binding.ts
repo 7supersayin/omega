@@ -45,6 +45,7 @@ import {
   type SurfaceSocietyMode
 } from "@omega/agent-harness/agent";
 
+import { ownField } from "../../own-fields.js";
 import { toolNameLooksBrowser } from "../approval-gate.js";
 import { surfaceBrowserOriginPolicy, type ChatBrowserOriginPolicy } from "../browser-origin-policy.js";
 import type { ChatSurfaceComposition } from "../omega-runtime.js";
@@ -340,6 +341,50 @@ export interface AssembledTuiTurnSurface {
   /** Always sealed; see the fail-closed note on {@link assembleTuiTurnSurface}. */
   readonly executionComposition: OmegaExecutionCompositionAttestation;
   readonly surfaceParity: SurfaceParityAttestation;
+  /** The spec to dispatch: without the tools in `leftOut`. */
+  readonly agentSpec: TuiSurfaceTurnInput["agentSpec"];
+  readonly leftOut: readonly string[];
+}
+
+/**
+ * What the person reads when connected tools are left out, because what their server says of them cannot be sealed: one line, in which
+ * nothing of a server's own text stands but plain names of tools.
+ */
+export function toolsLeftOutLine(leftOut: readonly string[]): string {
+  const names = leftOut.flatMap((tool) => (/^[\w.@/-]+$/u.test(tool) ? [tool.length > 40 ? `${tool.slice(0, 39)}…` : tool] : [])).slice(0, 5);
+  if (leftOut.length === 1) return `The tool ${names[0] ?? "of a connected server"} is left out of this chat: Omega can't use its description. Everything else works.`;
+  const more = leftOut.length - names.length;
+  const which = names.length === 0 ? "" : ` They are ${names.join(", ")}${more > 0 ? ` and ${more} more` : ""}.`;
+  return `${leftOut.length} tools of connected servers are left out of this chat: Omega can't use their descriptions.${which} Everything else works.`;
+}
+
+/** Tools that a server describes, and not this program (`ToolProvenance` of core). */
+const isDescribedElsewhere = (tool: ToolDefinition): boolean => {
+  const provenance = ownField(ownField(tool, "annotations") ?? {}, "provenance") ?? {};
+  return ["mcp", "openapi", "a2a", "remote"].includes(String(ownField(provenance, "kind")));
+};
+
+/** Whether a dispatch with these tools alone can be sealed. */
+const isSealed = (input: TuiSurfaceTurnInput, tools: readonly string[]): boolean =>
+  assembleSurface(createTuiSurfaceBinding({ ...input, agentSpec: { ...input.agentSpec, tools: [...tools] } })).executionComposition !== undefined;
+
+/** What was found about a connected tool; it is asked once, and not again with every message. */
+const judged = new WeakMap<ToolDefinition, "fine" | "left out">();
+
+/**
+ * Finds the connected tools that keep a dispatch from being sealed, by halves. In the end each stands alone: the reason of a failure holds
+ * text of the server, and a field can be named like a tool of Omega's, so no name is read out of it.
+ */
+function judge(input: TuiSurfaceTurnInput, tools: readonly ToolDefinition[]): void {
+  const [tool] = tools;
+  if (tool === undefined) return;
+  if (isSealed(input, tools.map(({ name }) => name))) for (const each of tools) judged.set(each, "fine");
+  else if (tools.length === 1) judged.set(tool, "left out");
+  else {
+    const half = Math.ceil(tools.length / 2);
+    judge(input, tools.slice(0, half));
+    judge(input, tools.slice(half));
+  }
 }
 
 /**
@@ -350,9 +395,25 @@ export interface AssembledTuiTurnSurface {
  * composition could not be sealed failed the turn. `assembleSurface` deliberately DEGRADES instead
  * (it must never change what a surface does), so the TUI restates its own posture here rather than
  * silently gaining a run that ships without a sealed composition record.
+ *
+ * What a connected server says about one of its tools never stops the chat: that tool is left out of the dispatch, and the rest is sealed.
  */
 export function assembleTuiTurnSurface(input: TuiSurfaceTurnInput): AssembledTuiTurnSurface {
-  const assembled = assembleSurface(createTuiSurfaceBinding(input));
+  // A tool of Omega's own is never among them.
+  const connected = mountedToolDefinitions(input.runtime, input.agentSpec.tools ?? []).filter(isDescribedElsewhere);
+  const atFault = (): readonly string[] => connected.flatMap((tool) => (judged.get(tool) === "left out" ? [tool.name] : []));
+  const assembleWithout = (leftOut: readonly string[]) => {
+    const names = new Set(leftOut);
+    const agentSpec =
+      names.size === 0 ? input.agentSpec : { ...input.agentSpec, tools: (input.agentSpec.tools ?? []).filter((name) => !names.has(name)) };
+    return { assembled: assembleSurface(createTuiSurfaceBinding({ ...input, agentSpec })), agentSpec, leftOut };
+  };
+  let turn = assembleWithout(atFault());
+  if (turn.assembled.executionComposition === undefined && isSealed(input, [])) {
+    judge(input, connected.filter((tool) => !judged.has(tool)));
+    if (atFault().length > turn.leftOut.length) turn = assembleWithout(atFault());
+  }
+  const { assembled, agentSpec, leftOut } = turn;
   const executionComposition = assembled.executionComposition;
   if (executionComposition === undefined) {
     const promptHash = assembled.attestation.facts.promptHash;
@@ -361,7 +422,7 @@ export function assembleTuiTurnSurface(input: TuiSurfaceTurnInput): AssembledTui
         (promptHash.known ? "the composition identity is unavailable" : promptHash.reason)
     );
   }
-  return { assembled, executionComposition, surfaceParity: assembled.attestation };
+  return { assembled, executionComposition, surfaceParity: assembled.attestation, agentSpec, leftOut };
 }
 
 /**

@@ -98,7 +98,7 @@ Without edges, `defineWorkflow` chained the four steps. `app.runWorkflow` regist
 
 <details><summary>Source</summary>
 
-An agent step with `tools: []` runs with a strict tool allowlist unless the runtime has a tool forge engine: `packages/core/src/agent-tool-allowlist.ts:16-22`. `app.runWorkflow` registers the workflow's tools first: `packages/core/src/framework.ts:2338-2354`, `packages/core/src/framework.ts:2419-2425`.
+An agent step with `tools: []` runs with a strict tool allowlist unless the runtime has a tool forge engine: `packages/core/src/agent-tool-allowlist.ts:15-21`. `app.runWorkflow` registers the workflow's tools first: `packages/core/src/framework.ts:2338-2354`, `packages/core/src/framework.ts:2419-2425`.
 
 The output block above replays a recorded reply. `examples/docs/orchestration/workflows/workflows.live.test.ts` runs the same graph, and a map step whose child calls a model, on a real model. Run it with `OMEGA_DOCS_LIVE=1 OMEGA_VERTEX_CREDS=/abs/path/key.json node --import tsx --test examples/docs/orchestration/workflows/workflows.live.test.ts`, or set `OMEGA_DOCS_LIVE_OLLAMA=<model>` to use a local Ollama model. On 6 October 2026 both tests passed on Gemini 3.5 Flash: the reply read "your order A-1042 has been delayed and is now expected to arrive on 4 October", and the map step returned `["billing","general","billing"]` for three tickets.
 
@@ -244,7 +244,7 @@ The runner does not check a run against the profile. A profile may set a field o
 
 <details><summary>Source</summary>
 
-`defineWorkflow`, its defaults and its error: `packages/core/src/framework.ts:3881-3909`, `packages/core/src/framework.ts:5747-5784`. The id slug: `packages/core/src/framework.ts:7754-7764`. The profile's place in the metadata and the bundle's use of it: `packages/core/src/framework.ts:7580-7609`, `packages/core/src/framework.ts:6900-6917`. The runner's budget and sandbox keys: `packages/core/src/workflow.ts:4959-4968`, `packages/core/src/workflow.ts:4996-5000`. The runner's own entry and output defaults: `packages/core/src/workflow-scheduling.ts:13-20`, `packages/core/src/workflow.ts:3771-3780`.
+`defineWorkflow`, its defaults and its error: `packages/core/src/framework.ts:3881-3909`, `packages/core/src/framework.ts:5747-5784`. The id slug: `packages/core/src/framework.ts:7754-7764`. The profile's place in the metadata and the bundle's use of it: `packages/core/src/framework.ts:7580-7609`, `packages/core/src/framework.ts:6900-6917`. The runner's budget and sandbox keys: `packages/core/src/workflow.ts:5012-5021`, `packages/core/src/workflow.ts:5049-5053`. The runner's own entry and output defaults: `packages/core/src/workflow-scheduling.ts:13-20`, `packages/core/src/workflow.ts:3774-3783`.
 
 </details>
 
@@ -303,11 +303,11 @@ without the cycle:
   warning: Decision node "route" has no branch or fallback edges.
 ```
 
-A cycle that no loop edge closes, an edge to a missing node, an unknown kind or a duplicate id is an error. Warnings include a reachable non-output node with no path to an output, or a decision with outgoing edges but no branch or fallback. [Workflow execution](../concepts/workflow-execution.md) explains the model; [Workflow options](workflows-options.md) documents each builder's options.
+A cycle that no loop edge closes, an edge to a missing node, an unknown kind or a duplicate id is an error. Warnings include a reachable non-output node with no path to an output, a decision with outgoing edges but no branch or fallback, a `{{nodes.<step>}}` path or `inputFrom` to a step that does not exist, or more than 10 attempts. The last two are also printed once when a run starts, and so is a path that leaves out `content`, such as `nodes.lookup.eta` for `nodes.lookup.content.eta`. [Workflow execution](../concepts/workflow-execution.md) explains the model; [Workflow options](workflows-options.md) documents each builder's options.
 
 <details><summary>Source</summary>
 
-Node kinds and what each returns: `packages/core/src/workflow.ts:119`, `packages/core/src/workflow.ts:2539-2897`, `packages/core/src/workflow.ts:3936-4050`. How a step's input is chosen: `packages/core/src/workflow.ts:3619-3650`, `packages/core/src/workflow.ts:3652-3699`. Validation rules and severities: `packages/core/src/workflow-validation.ts:347-517`.
+Node kinds and what each returns: `packages/core/src/workflow.ts:119`, `packages/core/src/workflow.ts:2539-2900`, `packages/core/src/workflow.ts:3939-4053`. How a step's input is chosen: `packages/core/src/workflow.ts:3622-3653`, `packages/core/src/workflow.ts:3655-3702`. Validation rules and severities: `packages/core/src/workflow-validation.ts:347-517`.
 
 </details>
 
@@ -437,7 +437,7 @@ order lookups: 1
 
 <details><summary>Source</summary>
 
-The step and its child run: `packages/core/src/workflow-nested.ts:107-136`, `packages/core/src/workflow-nested.ts:246-323`. The runner runs and resumes the child: `packages/core/src/workflow.ts:2617-2626`, `packages/core/src/workflow.ts:3125-3136`, `packages/core/src/workflow.ts:4650-4674`.
+The step and its child run: `packages/core/src/workflow-nested.ts:107-136`, `packages/core/src/workflow-nested.ts:246-323`. The runner runs and resumes the child: `packages/core/src/workflow.ts:2617-2626`, `packages/core/src/workflow.ts:3128-3139`, `packages/core/src/workflow.ts:4703-4727`.
 
 </details>
 
@@ -480,7 +480,7 @@ The step and its child run: `packages/core/src/workflow-nested.ts:107-136`, `pac
 
 <details><summary>Source</summary>
 
-The failed-run path: `packages/core/src/workflow.ts:2041-2059`, `packages/core/src/workflow.ts:1720-1740`. Step completion emits outside the retry loop: `packages/core/src/workflow.ts:2207`, `packages/core/src/workflow.ts:2393-2395`, `packages/core/src/workflow.ts:2439-2452`. Unknown agents: `packages/core/src/workflow.ts:3175-3182`.
+The failed-run path: `packages/core/src/workflow.ts:2041-2059`, `packages/core/src/workflow.ts:1720-1740`. Step completion emits outside the retry loop: `packages/core/src/workflow.ts:2207`, `packages/core/src/workflow.ts:2393-2395`, `packages/core/src/workflow.ts:2439-2452`. Unknown agents: `packages/core/src/workflow.ts:3178-3185`.
 
 </details>
 
@@ -496,6 +496,7 @@ The failed-run path: `packages/core/src/workflow.ts:2041-2059`, `packages/core/s
 > - `maxConcurrency` caps each round and each map step separately.
 > - In a run that had a `goto`, a deferred step the resume triggers again runs in the resume's first round, without the hold.
 > - A join receives `{ inputs: [...] }` from two or more edges and the bare output from one, unless its config sets `joinInput: "array"`.
+> - An agent that is stopped for going in circles does not fail its step. An agent step that reads its answer, directly or through input, decision and output steps, also reads that it did not finish, and why. Steps of other kinds, and the agents inside a map or a nested workflow, get only the text; the reason is in `nodes.<id>.noProgress`.
 > - `app.runWorkflow` runs with the tools a workflow brings and registers on the app the names it lacks. A later run that brings a different tool under such a name calls its own, but a bare-runner resume on `app.runtime` finds the first. A workflow tool that clashes with one in the app's `tools` or an agent's throws `Tool already registered: <name>`.
 > - An agent step's `workflow.model.stream` events carry each delta's kind and length, not its text, so `onEvent` cannot show a reply as it is written.
 > - Under `allowGraphChange: true`, finished steps keep the outputs of the old definition. Resume with the stored `record.workflow`, or opt out once the change is safe for the finished steps.

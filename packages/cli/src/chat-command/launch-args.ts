@@ -101,11 +101,14 @@ export function chatAttachmentArguments(args: readonly string[]): ChatAttachment
   return { rest, attachments };
 }
 
+/** Whether a token is read as a flag. A dash with white space and a word behind it is not: no flag has that form, and a list in a message has. */
+const isFlagToken = (token: string): boolean => token.startsWith("-") && !/^-\s+\S/u.test(token);
+
 /**
  * The positional tokens of a chat launch, joined into one prompt, or `undefined` when there are none.
  * A value flag consumes the next token when that token is not itself a flag, as `unknownChatTuiFlags`
  * and `valueAfter` read it, so `--model gpt-5` keeps its value. `--continue` is a switch; chat-command.ts turns a title after it into `--continue=<title>` first.
- * Tokens that start with `-` are never part of the prompt.
+ * A token that starts with `-` is never part of the prompt, except one like `- milk and eggs`: {@link isFlagToken}.
  */
 export function chatPromptArgument(args: readonly string[]): ChatPromptArgument | undefined {
   const prompt: string[] = [];
@@ -116,7 +119,7 @@ export function chatPromptArgument(args: readonly string[]): ChatPromptArgument 
       prompt.push(...args.slice(index + 1));
       break;
     }
-    if (token.startsWith("-")) {
+    if (isFlagToken(token)) {
       rest.push(token);
       const takesValue = !token.includes("=") && chatLaunchFlagTakesValue(token, CHAT_TUI_VALUE_FLAGS);
       const next = args[index + 1];
@@ -130,6 +133,30 @@ export function chatPromptArgument(args: readonly string[]): ChatPromptArgument 
   }
   const text = prompt.join(" ").trim();
   return text.length > 0 ? { text, rest } : undefined;
+}
+
+/** What a chat says that has nothing to answer. */
+export const NO_MESSAGE = 'No message. Try: omega chat -p "your question"';
+/** What `-p` without words says where no person reads it: a script can know this sentence. */
+export const EMPTY_PROMPT = "omega chat did not start: prompt must not be empty.";
+export const noMessage = (): string => (process.stderr.isTTY === true ? NO_MESSAGE : EMPTY_PROMPT);
+
+/** `--print` and `--prompt`, as other command-line chats spell it, are `-p`. */
+export function withAskWord(args: readonly string[]): readonly string[] {
+  const { flags, promptText } = splitAtPromptText(args);
+  const asWord = (token: string): readonly string[] => {
+    const found = /^--(?:print|prompt)(?:=(?!-)(.*))?$/su.exec(token);
+    return found === null ? [token] : ["-p", ...(found[1] === undefined ? [] : [found[1]])];
+  };
+  return [...flags.flatMap(asWord), ...promptText];
+}
+
+/**
+ * `-p` without words: the message is what the pipe brings. Empty words (`-p ""`) are a mistake of the caller, and nothing is waited for.
+ * `-p -` has always been a chat of lines, a message each.
+ */
+export function asksForPipe(args: readonly string[]): boolean {
+  return splitAtPromptText(args).flags.includes("-p") && chatPromptArgument(args) === undefined && !args.some((token) => token === "-" || token.trim() === "");
 }
 
 /**
@@ -149,9 +176,7 @@ export function hasEmptyChatPromptArgument(args: readonly string[]): boolean {
     if (token === "-p" || token === "--prompt") {
       sawPromptFlag = true;
       const next = args[index + 1];
-      if (next === undefined || next.startsWith("--")) {
-        return true;
-      }
+      if (next === undefined || next.startsWith("--")) continue; // the words can stand before it
       prompt.push(next);
       index += 1;
       continue;
@@ -161,7 +186,7 @@ export function hasEmptyChatPromptArgument(args: readonly string[]): boolean {
       prompt.push(token.slice("--prompt=".length));
       continue;
     }
-    if (token.startsWith("-")) {
+    if (isFlagToken(token)) {
       const takesValue = token === "--continue" || (!token.includes("=") && chatLaunchFlagTakesValue(token, CHAT_TUI_VALUE_FLAGS)); // the word after --continue is never the empty prompt
       const next = args[index + 1];
       if (takesValue && next !== undefined && !next.startsWith("--")) {

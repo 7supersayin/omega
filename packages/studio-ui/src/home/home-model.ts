@@ -27,12 +27,17 @@ export interface HomeLists {
   readonly attention: readonly AttentionItem[];
 }
 
-/** An agent entry with no app beside it: it chats once its module exports one. */
+/**
+ * An agent entry with no app beside it: it chats once its module exports one. The advice names the function form: Studio
+ * calls it with its hooks, so a tool that needs a yes asks the person. With a plain app such a tool is refused, unasked.
+ */
 export const AGENTS_NOT_RUN_HERE = "Studio can show this agent but has nothing to chat with it on.";
-export const AGENT_FIX = "Export app (an OmegaApp from createOmega) beside it.";
+export const AGENT_FIX =
+  "Export app beside it, as a function, so that its tools can ask you: export const app = (studio) => createOmega({ ...studio, agents: [agent] });";
 /** A workflow or team with no app to run it on (its module exports no `app`). */
 export const NO_APP_HERE = "Studio can show it but has nothing to run it on.";
-export const NO_APP_FIX = "Export app (an OmegaApp from createOmega) from its module.";
+export const NO_APP_FIX =
+  "Export app from its module, as a function, so that its tools can ask you: export const app = (studio) => createOmega({ ...studio });";
 
 /** Agents with an ask box or Run (ready and runnable), and the rest under Needs attention. */
 export function homeLists(entries: readonly StudioEntry[]): HomeLists {
@@ -128,10 +133,21 @@ export function threadLook(thread: Pick<StudioThread, "status" | "lastRunStatus"
 
 const KIND_WORDS = { approval: "needs your approval", wait: "needs an answer", breakpoint: "is paused", tool: "wants to run" } as const;
 
-/** What a waiting decision asks, in words: "Review gate needs your approval", "Support tools wants to run write_file". */
-export function waitingWhat(item: StudioInterrupt, agent: string): string {
+/**
+ * What a waiting decision asks, in words: "Review gate needs your approval", "Support tools wants to run write_file". Who opened a
+ * shared link (`shared`) looks on, so there it "needs an approval".
+ */
+export function waitingWhat(item: StudioInterrupt, agent: string, shared = false): string {
   if (item.kind === "tool" && item.tool !== undefined && item.tool !== null) return `${agent} wants to run ${item.tool.toolName}`;
-  return `${agent} ${KIND_WORDS[item.kind]}`;
+  return `${agent} ${shared && item.kind === "approval" ? "needs an approval" : KIND_WORDS[item.kind]}`;
+}
+
+const WITHDRAWN_WORDS = { approval: "had asked for your approval", wait: "had asked for an answer", breakpoint: "was paused", tool: "had asked to use a tool" } as const;
+
+/** What a question that was withdrawn had asked: "Support tools had asked to run write_file". */
+export function withdrawnWhat(item: StudioInterrupt, agent: string): string {
+  if (item.kind === "tool" && item.tool !== undefined && item.tool !== null) return `${agent} had asked to run ${item.tool.toolName}`;
+  return `${agent} ${WITHDRAWN_WORDS[item.kind]}`;
 }
 
 /** "just now", "4 min ago", "2 h ago", "3 days ago". */

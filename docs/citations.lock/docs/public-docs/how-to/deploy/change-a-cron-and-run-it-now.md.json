@@ -3,7 +3,7 @@
   "about": "Written by `node scripts/check-public-docs.mjs --update-lock`. Per page, per citation string, one entry per occurrence in page order: the trimmed first cited line and the first 12 hex of sha256(trimmed cited lines joined by \\n). The citation-lock check fails when the cited text changes. Re-record only after checking the citations point at what the page means.",
   "docs": {
     "docs/public-docs/how-to/deploy/change-a-cron-and-run-it-now.md": {
-      "examples/docs/deploy/omega-deploy/support-bot/agent.ts:1-10": [{ "text": "import { agent, createOmega, InMemoryTraceSink } from \"@omega/core\";", "sha": "596b00d60848" }],
+      "examples/docs/deploy/omega-deploy/support-bot/agent.ts:1-10": [{ "text": "import { agent, createOmega, InMemoryTraceSink } from \"@omega/core\";", "sha": "7d8935805858" }],
       "examples/docs/how-to/deploy/cron-change-run/cron-change-run.test.ts:159-191": [{ "text": "test(\"Python uses the same authenticated server and returns one JSON line\",", "sha": "286b86287930" }],
       "examples/docs/how-to/deploy/cron-change-run/cron-change-run.ts:60-62": [{ "text": "} finally {", "sha": "8e59bed0ae32" }],
       "examples/docs/how-to/deploy/cron-change-run/cron-change-run.ts:86-88": [{ "text": "} finally {", "sha": "8e59bed0ae32" }],
@@ -24,9 +24,9 @@
       "packages/sdk/src/remote/client.ts:1898": [{ "text": "}", "sha": "d10b36aa74a5" }],
       "packages/sdk/src/remote/client.ts:204-206": [{ "text": "* type State = { messages: string[]; count: number };", "sha": "e05d1d266329" }],
       "packages/sdk/src/remote/client.ts:2199-2201": [{ "text": "", "sha": "ecd6b41102c7" }],
-      "packages/sdk/src/remote/types.ts:1549-1656": [{ "text": "", "sha": "18619e168945" }],
-      "packages/sdk/src/remote/types.ts:1627-1656": [{ "text": "", "sha": "d133772b0ffa" }],
-      "packages/sdk/src/remote/types.ts:3325-3329": [{ "text": "update(cronId: string, patch: RemoteCronUpdate, options?: RemoteCronOptions): Promise<RemoteCron>;", "sha": "881153b8adf5" }],
+      "packages/sdk/src/remote/types.ts:1552-1659": [{ "text": "", "sha": "18619e168945" }],
+      "packages/sdk/src/remote/types.ts:1630-1659": [{ "text": "", "sha": "d133772b0ffa" }],
+      "packages/sdk/src/remote/types.ts:3328-3332": [{ "text": "update(cronId: string, patch: RemoteCronUpdate, options?: RemoteCronOptions): Promise<RemoteCron>;", "sha": "881153b8adf5" }],
       "packages/studio/src/runs/crons-shared.ts:87-140": [{ "text": "export function planCronUpdate(row: StudioCronRow, update: ReturnType<typeof parseStudioCronUpdate>, now: number): CronUpdatePlan {", "sha": "cc8542059cea" }],
       "packages/studio/src/runs/crons.ts:195-210": [{ "text": "update(id: string, patch: ReturnType<typeof parseStudioCronUpdate>): StudioCronRow | undefined {", "sha": "ef2d5cbbf144" }],
       "packages/studio/src/runs/crons.ts:431-444": [{ "text": "/** A cron as the API shows it: never its run request (its input), never a token. */", "sha": "d16f97cff6e5" }],

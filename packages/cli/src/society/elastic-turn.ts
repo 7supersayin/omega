@@ -33,14 +33,14 @@ import { formatRecall, MEMBER_SEARCH_QUERY_GUIDANCE, SOCIETY_FORGE_GUIDANCE, SOC
 import { classifyVerdict, type VerdictClass } from "./execution-verifier.js";
 import { looksLikeReasoningScratchpad, societyWorkingNotesFinalAnswer } from "./final-answer.js";
 import { societyCandidateReconciliation } from "./candidate-reconciliation.js";
-import { createElasticExecutionBound, elasticToolCallAllowanceAvailable, type ElasticExecutionBound } from "./elastic-execution-bound.js";
+import { createElasticExecutionBound, ELASTIC_TEAM_DEADLINE_MS, elasticToolCallAllowanceAvailable, type ElasticExecutionBound } from "./elastic-execution-bound.js";
 
 export interface ElasticChatTurnInput {
   readonly text: string;
   readonly provider: SocietyChatTurnInput["provider"];
   /** Prior conversation turns (oldest→newest, excluding this request) — same context a normal turn gets. */
   readonly history?: SocietyChatTurnInput["history"];
-  /** Why the last turn's FORGED_TOOL markers were refused; every member reads it with the shared context. */ readonly forgeFeedback?: string;
+  /** Why the last turn's FORGED_TOOL markers were refused; every member reads it with the shared context. */ readonly forgeFeedback?: string; /** What background work reported since the last message, for the members beside the request. Nothing learned from the turn holds it. */ readonly reported?: string;
   /** Same shared brain used by the fixed society path: recall before fork, contribute after join. */
   readonly brain?: SocietyChatTurnInput["brain"];
   /** Session id for contribution provenance. */
@@ -107,7 +107,7 @@ export type ElasticMemberRunner = (input: ElasticMemberRunnerInput) => Promise<s
 
 const ROOT_ID = "elastic-root";
 /** Membership width default — matches the core elastic engine's own default (8). */
-const DEFAULT_MAX_MEMBERS = 8;
+export const DEFAULT_MAX_MEMBERS = 8;
 /** Redundant whole-task solving is a verification primitive, not unbounded vote amplification. */
 export const MAX_MINIMUM_INDEPENDENT_MEMBERS = 3;
 
@@ -258,11 +258,11 @@ async function solveMember(
   signal: AbortSignal | undefined,
   memberRunner: ElasticMemberRunner | undefined,
   laneRole: "primary" | "corroborator",
-  statefulToolOwner: boolean, ownsPart = false,
+  statefulToolOwner: boolean, ownsPart = false, memberId?: string,
 ): Promise<SolvedMember> {
   if (memberRunner !== undefined) {
     const out = await memberRunner({
-      question, provider, ...(ownsPart ? { ownsPart } : {}),
+      question, provider, ...(ownsPart ? { ownsPart } : {}), ...(memberId !== undefined ? { memberId } : {}),
       unit,
       laneRole,
       statefulToolOwner,
@@ -376,12 +376,12 @@ function retainedMemberOutputs(evidence: ElasticExecutionEvidence): MemberResult
 }
 
 export async function runElasticSocietyChatTurn(input: ElasticChatTurnInput): Promise<SocietyChatTurnResult> { return withSocietyModelRetry(() => runRetriedElasticSocietyChatTurn(input)); } async function runRetriedElasticSocietyChatTurn(input: ElasticChatTurnInput): Promise<SocietyChatTurnResult> {
-  const bound = createElasticExecutionBound(input.signal, input.deadlineMs ?? 120_000);
+  const bound = createElasticExecutionBound(input.signal, input.deadlineMs ?? ELASTIC_TEAM_DEADLINE_MS);
   // One ledger for every call of the turn: decomposer, members (provider or memberRunner), joiner, session budget.
   const provider = createSocietyUsageLedger(input.spend !== undefined ? { session: input.spend } : {}).provider(input.provider);
   const evidence: ElasticExecutionEvidence = { tree: EMPTY_SOCIETY_TREE, members: [] };
   try {
-    return await runBoundedElasticSocietyChatTurn({ ...input, signal: bound.signal }, bound, provider, evidence);
+    return await bound.within(() => runBoundedElasticSocietyChatTurn({ ...input, signal: bound.signal }, bound, provider, evidence));
   } catch {
     const why = bound.signal.reason instanceof Error ? bound.signal.reason.message : "elastic society stopped because an execution stage failed";
     if (evidence.spendStop !== undefined) input.spend?.stopped?.(evidence.spendStop);
@@ -430,7 +430,7 @@ async function runBoundedElasticSocietyChatTurn(input: ElasticChatTurnInput, bou
   let priorKnowledge: string | undefined;
   if (input.brain !== undefined) priorKnowledge = formatRecall(await bound.run(() => input.brain!.recall({ text: input.text })));
   // Why the last turn's FORGED_TOOL markers were refused reaches the members with the shared context.
-  if (input.forgeFeedback !== undefined && input.forgeFeedback.trim().length > 0) priorKnowledge = [priorKnowledge, input.forgeFeedback].filter((b) => b !== undefined).join("\n\n");
+  if (input.reported !== undefined) priorKnowledge = priorKnowledge === undefined ? input.reported : `${priorKnowledge}\n\n${input.reported}`; if (input.forgeFeedback !== undefined && input.forgeFeedback.trim().length > 0) priorKnowledge = [priorKnowledge, input.forgeFeedback].filter((b) => b !== undefined).join("\n\n");
 
   const emit = (event: SocietyEvent): void => {
     fold.apply(event);
@@ -462,7 +462,7 @@ async function runBoundedElasticSocietyChatTurn(input: ElasticChatTurnInput, bou
   let lastRoundFailedUnits: Array<{ readonly id: string; readonly error: string }> = [];
   // Units of the current plan to run again: set only when some of the plan's units completed and others failed.
   let pendingFailedUnits: ParallelUnit[] = [];
-  const deadlineMs = bound.deadlineAt; const planNote: { why?: string | undefined } = {}; const concerns = { unable: new Map<string, string>(), refused: new Map<string, string>() }; const memberIds = new Map<string, string>(); // per plan: members that could not act, and units the provider refused; per run: each seat's member
+  const now = () => Date.now() - bound.stoodMs(), deadlineMs = now() + bound.timeLeftMs(); const planNote: { why?: string | undefined } = {}; const concerns = { unable: new Map<string, string>(), refused: new Map<string, string>() }; const memberIds = new Map<string, string>(); // per plan: members that could not act, and units the provider refused; per run: each seat's member
   const result = await runElasticSociety({
     decomposeParallel: async (_feedback, round) => {
       checkAdmission("decompose");
@@ -483,7 +483,7 @@ async function runBoundedElasticSocietyChatTurn(input: ElasticChatTurnInput, bou
       if (lastRoundRanWholeTaskUnit) wholeTaskRounds.add(round);
       lastUnits = independentUnits.length > 0
         ? independentUnits
-        : [{ id: "whole", subtask: "Complete the entire task end-to-end." }]; evidence.plan = { units: lastUnits, started: new Set(), finished: new Set(), errors: new Map(), unable: concerns.unable };
+        : [{ id: "whole", subtask: "Complete the entire task end-to-end." }]; evidence.plan = { units: lastUnits, started: new Set(), finished: new Set(), errors: new Map(), unable: concerns.unable }; tellTasks(input, lastUnits.length);
       // Preserve the core engine's empty-decomposition retry contract: an empty response stays
       // empty. The minimum is applied only once the decomposer supplied a real unit.
       return independentUnits;
@@ -508,7 +508,7 @@ async function runBoundedElasticSocietyChatTurn(input: ElasticChatTurnInput, bou
           signal,
           input.memberRunner !== undefined ? provider.ledger.elasticMemberRunner(input.memberRunner, participant) : undefined,
           input.splitByParts === true || ctx.index === 0 ? "primary" : "corroborator",
-          ctx.index === 0, input.splitByParts === true,
+          ctx.index === 0, input.splitByParts === true, agentId,
         ));
         // Commit the finding before projecting transient UI events. Later rounds can supersede
         // the accepted candidate, but a stopped run must retain these earlier partial findings.
@@ -564,7 +564,7 @@ async function runBoundedElasticSocietyChatTurn(input: ElasticChatTurnInput, bou
         bound.stop("spend_budget", spendStop);
         return { passed: false, reason: `elastic society stopped at the ${spendStop}` };
       }
-      const concernStop = elasticConcernStop(bound, concerns, [...completedByUnitId.keys()], lastRoundFailedUnits.length); if (concernStop !== undefined) return { passed: false, reason: concernStop }; if (lastRoundFailedUnits.length > 0) {
+      const concernStop = elasticConcernStop(bound, concerns, [...completedByUnitId.keys()], lastRoundFailedUnits.map(({ id, error }) => evidence.plan?.errors.get(id) ?? error)); if (concernStop !== undefined) return { passed: false, reason: concernStop }; if (lastRoundFailedUnits.length > 0) {
         const ids = lastRoundFailedUnits.map((u) => u.id).join(", ");
         return { passed: false, reason: `${lastRoundFailedUnits.length} member unit${lastRoundFailedUnits.length === 1 ? "" : "s"} failed (${ids})` };
       }
@@ -578,7 +578,7 @@ async function runBoundedElasticSocietyChatTurn(input: ElasticChatTurnInput, bou
     maxMembers,
     maxConcurrent,
     deadlineMs,
-    now: () => Date.now(),
+    now,
     ...(input.signal !== undefined ? { signal: input.signal } : {}),
   });
 
@@ -599,7 +599,7 @@ async function runBoundedElasticSocietyChatTurn(input: ElasticChatTurnInput, bou
   if (joined.trim().length === 0 && usableLaneOutputs.length > 0) {
     joined = usableLaneOutputs.length === 1
       ? usableLaneOutputs[0]?.output ?? ""
-      : bound.reason() === undefined && Date.now() < deadlineMs
+      : bound.reason() === undefined && bound.timeLeftMs() > 0
         ? await bound.run((signal) => join(provider, input.text, usableLaneOutputs, signal)).catch(() => concatenateMemberOutputs(usableLaneOutputs))
         : concatenateMemberOutputs(usableLaneOutputs); // out of budget: deterministic assembly, no extra spend
   }
@@ -755,7 +755,7 @@ function elasticPlanObject(reply: string): Record<string, unknown> | undefined {
 
 // Members that could not act, and content the provider refused (member-output-check.ts). At the end so the cited lines
 // above keep their numbers.
-import { societyMemberOutputConcern, societyProviderRefusal } from "./member-output-check.js";
+import { isProviderFailure, societyMemberOutputConcern, societyProviderRefusal } from "./member-output-check.js";
 
 /** The stop when the provider refused a member's content: the units and the first reason. Undefined when none was refused. */
 function elasticRefusalStop(refused: ReadonlyMap<string, string>): string | undefined {
@@ -786,18 +786,27 @@ export interface ElasticMemberRunnerInput {
   readonly provider?: ElasticChatTurnInput["provider"];
   /** With `splitByParts`: the member owns its part of the request outright (no primary executor, no corroborators). */
   readonly ownsPart?: boolean;
+  /** The id of the member in the turn's events. */
+  readonly memberId?: string;
 }
 
 /**
  * The stop a round's members call for, or undefined: the provider refused a member's content (the same content is
- * refused again, so no further round), or every member of the plan that finished could not do its part. The bound is
+ * refused again, so no further round), a member's model call failed while `OMEGA_MODEL_RETRY=off` sends none again (a
+ * further round would), or every member of the plan that finished could not do its part. The bound is
  * stopped with the reason, so the turn ends with the members' finished work.
  */
 function elasticConcernStop(bound: ElasticExecutionBound, concerns: { readonly unable: ReadonlyMap<string, string>; readonly refused: ReadonlyMap<string, string> },
-  completed: readonly string[], failedUnits: number): string | undefined {
+  completed: readonly string[], failures: readonly string[]): string | undefined {
   const refused = elasticRefusalStop(concerns.refused);
   if (refused !== undefined) { bound.stop("provider_refusal", refused); return refused; }
-  if (failedUnits > 0 || completed.length === 0 || !completed.every((id) => concerns.unable.has(id))) return undefined;
+  const notSentAgain = modelRetryEnabled(process.env.OMEGA_MODEL_RETRY, true) ? undefined : failures.find(isProviderFailure);
+  if (notSentAgain !== undefined) {
+    const why = `a member's model call failed, and OMEGA_MODEL_RETRY=off sends none again: ${cutForDisplay(notSentAgain.replace(/\s+/gu, " ").trim(), 200)}`;
+    bound.stop("provider_refusal", why);
+    return why;
+  }
+  if (failures.length > 0 || completed.length === 0 || !completed.every((id) => concerns.unable.has(id))) return undefined;
   const unable = elasticUnableStop(concerns.unable);
   bound.stop("members_unable", unable);
   return unable;
@@ -850,6 +859,14 @@ interface ElasticExecutionEvidence {
     readonly unable: ReadonlyMap<string, string>;
   };
 }
+/** Into how many tasks the request was cut, merged into the input declared above (declared here so the lines above keep their numbers). */
+export interface ElasticChatTurnInput {
+  /** Told the number of tasks each time the request is cut into tasks; a new plan takes the place of the one before. */
+  readonly onTasks?: (tasks: number) => void;
+}
+function tellTasks({ onTasks }: ElasticChatTurnInput, tasks: number): void {
+  try { onTasks?.(tasks); } catch { /* observer only */ }
+}
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
-import { withSocietyModelRetry } from "./society-model-retry.js";
+import { withSocietyModelRetry } from "./society-model-retry.js"; import { modelRetryEnabled } from "@omega/core";
 import { societyUnfinishedNote, type SocietyUnfinishedPart } from "./unfinished-parts.js";

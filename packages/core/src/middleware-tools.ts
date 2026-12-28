@@ -14,6 +14,7 @@
 
 import { ownField } from "./own-fields.js";
 import type { DefineAgentOptions, OmegaAgentTool } from "./framework.js";
+import { givenTool } from "./framework-tool-registration.js";
 import type { RuntimeMiddleware } from "./runtime-middleware.js";
 import { isSuspendableTool, suspendableTool } from "./tool-suspension.js";
 import { ToolRegistry } from "./tools.js";
@@ -171,13 +172,15 @@ function approvalCopy(original: ToolDefinition): ToolDefinition {
     ...(project !== undefined ? { projectResultForModel: (output: JsonValue): JsonValue => project.call(original, output) } : {}),
     execute: (input, context) => original.execute(input, context)
   };
-  if (isSuspendableTool(original)) suspendableTool(copy);
+  if (isSuspendableTool(original)) suspendableTool(copy); if (isHelperTool(original)) helperTool(copy);
   originals.set(copy, original);
   return copy;
 }
 
 function sameTool(registered: ToolDefinition | undefined, original: ToolDefinition): boolean {
-  return registered !== undefined && (registered === original || originals.get(registered) === original);
+  if (registered === undefined) return false;
+  const given = givenTool(registered);
+  return given === givenTool(original) || originals.get(given) === original;
 }
 
 interface Planned {
@@ -308,3 +311,5 @@ export function agentWithMiddlewareTools(
   }
   return { ...agent, tools: [...existing, ...appended] };
 }
+
+import { helperTool, isHelperTool } from "./paused-turn-calls.js";

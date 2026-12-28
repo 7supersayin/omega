@@ -38,7 +38,7 @@ export interface SocietyChatTurnInput {
   readonly parallelTeams?: readonly string[];
   /** Prior conversation turns (oldest→newest, excluding this request): the context a normal turn has, for follow-ups. */
   readonly history?: readonly SocietyTurnMessage[];
-  /** Why the last turn's FORGED_TOOL markers were refused (`forgedToolRefusalFeedback`); added to the forge guidance. */ readonly forgeFeedback?: string;
+  /** Why the last turn's FORGED_TOOL markers were refused (`forgedToolRefusalFeedback`); added to the forge guidance. */ readonly forgeFeedback?: string; /** What background work reported since the last message, for the members beside the request. Nothing learned from the turn holds it. */ readonly reported?: string;
   /** The always-on machine-local SHARED BRAIN (Phase D). When present, the turn RECALLS prior learnings before
    *  solving and CONTRIBUTES a soft-prior insight after — cross-session, multi-society learning. */
   readonly brain?: SocietyBrain;
@@ -379,7 +379,7 @@ export async function runSocietyChatTurn(input: SocietyChatTurnInput): Promise<S
   // The tree as of the last event before the deadline: the partial result names the members that finished in time.
   const retainedFold = createSocietyTreeFold();
   try {
-    return await runBoundedSocietyChatTurn({ ...input, signal: bound.signal, shareTools: shareTools ?? false,
+    return await bound.within(() => runBoundedSocietyChatTurn({ ...input, signal: bound.signal, shareTools: shareTools ?? false,
       ...(input.workerExecutor !== undefined ? { workerExecutor: ledger.fixedMemberRunner(input.workerExecutor) } : {}),
       getWorkBlockReason: () => input.getWorkBlockReason?.() ?? ledger.blockReason(),
       onEvent: (event) => {
@@ -393,7 +393,7 @@ export async function runSocietyChatTurn(input: SocietyChatTurnInput): Promise<S
       ...(input.onTreeModel !== undefined ? {
         onTreeModel: (fold: SocietyTreeFold) => { if (bound.reason() === undefined) input.onTreeModel?.(fold); },
       } : {}),
-    }, bound, provider, diagnostics, planLog);
+    }, bound, provider, diagnostics, planLog));
   } catch (error) {
     if (bound.reason() !== "deadline") {
       input.signal?.throwIfAborted();
@@ -429,7 +429,7 @@ async function runBoundedSocietyChatTurn(input: SocietyChatTurnInput, bound: Ela
   if (input.brain !== undefined) {
     recall = await bound.run(() => input.brain!.recall({ text: input.text }));
     priorKnowledge = formatRecall(recall);
-  }
+  } if (input.reported !== undefined) priorKnowledge = priorKnowledge === undefined ? input.reported : `${priorKnowledge}\n\n${input.reported}`;
 
   // v2/L2 STRUCTURAL SEED — choose the society's starting ROSTER (the actual `roles` formation staffs), preferring:
   //  1. a roster a prior similar task converged on (RECALL → "same kind of task → same proven shape"), else
@@ -469,7 +469,7 @@ async function runBoundedSocietyChatTurn(input: SocietyChatTurnInput, bound: Ela
     {
       provider,
       executionRecorder: diagnostics, planLog,
-      maxWallClockMs: Math.max(0, bound.deadlineAt - Date.now()),
+      maxWallClockMs: Math.max(0, bound.timeLeftMs()),
       ...(seedRoster.length > 0 ? { roles: seedRoster } : {}),
       ...(input.parallelTeams !== undefined ? { parallelTeams: input.parallelTeams } : {}),
       ...(input.depth !== undefined ? { depth: input.depth } : {}),

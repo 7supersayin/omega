@@ -209,8 +209,8 @@ describe("GATE-CMP-008 — chat spend budgets on the TUI (default) surface", () 
       expect(c.messages.length).toBeGreaterThan(beforeUsage);
     }, { timeout: 10_000 });
     const usage = c.messages.filter((m) => m.role === "system").at(-1)?.text ?? "";
-    expect(usage, `/usage output: ${usage}`).toMatch(/sentinel\s+: alert/);
-    expect(usage).toContain("18 tok");
+    expect(usage, `/usage output: ${usage}`).toContain("limit for this chat: 4 tokens · it is over that now");
+    expect(usage).toContain("11 tokens in · 7 out");
   }, 60_000);
 
   it("prices a non-house model at its list price, as line mode does, so the USD cap is not a silent no-op", async () => {
@@ -278,6 +278,6 @@ describe("GATE-CMP-008 — chat spend budgets on the TUI (default) surface", () 
     await vi.waitFor(() => {
       expect(c.messages.length).toBeGreaterThan(before);
     }, { timeout: 10_000 });
-    expect(systemText(c.messages)).toContain("budgets            : none configured");
+    expect(systemText(c.messages)).toContain("limit for this chat: none");
   }, 60_000);
 });

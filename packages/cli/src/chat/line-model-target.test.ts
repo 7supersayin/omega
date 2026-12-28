@@ -101,7 +101,7 @@ describe("the provider a typed line-mode /model names", () => {
     expect(target("google/gemini-3-pro", "openrouter")).toBeUndefined();
     expect(target("claude-opus-5-5", "openrouter")).toBeUndefined();
     expect(target("mine/small-local", "mine")).toEqual({ vendor: "mine", model: "small-local" });
-    expect(target("mine/new-id", "mine")).toBeUndefined();
+    expect(target("mine/new-id", "mine")).toEqual({ vendor: "mine", model: "new-id" });
     expect(target("mine/small-local", "openrouter")).toEqual({
       vendor: "mine",
       model: "small-local",

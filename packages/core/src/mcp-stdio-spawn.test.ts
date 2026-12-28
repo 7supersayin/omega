@@ -1,7 +1,14 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
+import { existsSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
+  KILL_LATER,
   ambientMcpStdioNames,
   mcpStdioSpawnPlan,
   resolveWindowsCommand,
@@ -180,6 +187,117 @@ describe.skipIf(process.platform === "win32")("terminateMcpStdioChild", () => {
     await once(child.stdout, "data");
     terminateMcpStdioChild(child);
     expect(await once(child, "exit")).toEqual(exit);
+  });
+
+  // What omega does when a chat is left: it asks its servers to end, and is gone a moment later.
+  const leave = async (server: string, ends: string): Promise<{ pid: number; took: number }> => {
+    const script = `import { spawn } from "node:child_process";
+      import { terminateMcpStdioChild } from ${JSON.stringify(fileURLToPath(new URL("./mcp-stdio-spawn.ts", import.meta.url)))};
+      const server = spawn(process.execPath, ["-e", ${JSON.stringify(`${server} setInterval(() => {}, 60_000); console.log("up");`)}], { stdio: ["pipe", "pipe", "ignore"] });
+      server.stdout.once("data", () => { terminateMcpStdioChild(server); console.log(server.pid, Date.now()); setTimeout(() => { ${ends} }, 50); });`;
+    const omega = spawn(
+      process.execPath,
+      ["--import", "tsx", "--input-type=module", "-e", script],
+      {
+        cwd: fileURLToPath(new URL(".", import.meta.url)),
+        stdio: ["ignore", "pipe", "inherit"],
+      },
+    );
+    let said = "";
+    omega.stdout.on("data", (text: Buffer) => (said += String(text)));
+    await once(omega, "exit");
+    const [pid = 0, asked = 0] = said.trim().split(" ").map(Number);
+    return { pid, took: Date.now() - asked };
+  };
+  const isThere = (pid: number): boolean => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  const DEAF = 'process.on("SIGTERM", () => {});';
+
+  it.each([
+    ["ends", "process.exit(0);"],
+    ["ends with an error", 'throw new Error("the chat broke");'],
+  ])(
+    "a server that ignores SIGTERM does not outlive an omega that %s",
+    { timeout: 40_000 },
+    async (_name, ends) => {
+      const { pid, took } = await leave(DEAF, ends);
+      expect(took).toBeLessThan(1_500); // nobody waits for it
+      expect(isThere(pid)).toBe(true); // it still has its time to save
+      await sleep(6_000 - took);
+      expect(isThere(pid)).toBe(false);
+    },
+  );
+
+  it("a server that takes 2.5 seconds to save has them after omega is gone too", {
+    timeout: 40_000,
+  }, async () => {
+    const { pid, took } = await leave(
+      'process.on("SIGTERM", () => setTimeout(() => process.exit(0), 2_500));',
+      "process.exit(0);",
+    );
+    await sleep(1_800 - took);
+    expect(isThere(pid)).toBe(true);
+    await sleep(1_700);
+    expect(isThere(pid)).toBe(false);
+  });
+
+  it.each([
+    ["is killed when its time is over", "began at nine", true],
+    [
+      "is left alone when it is another program with the number of the server",
+      "began at ten",
+      false,
+    ],
+  ])("what still runs after omega %s", { timeout: 30_000 }, async (_name, later, killed) => {
+    const dir = await mkdtemp(path.join(tmpdir(), "omega-kill-later-"));
+    try {
+      const began = path.join(dir, "began");
+      const gone = path.join(dir, "gone");
+      await writeFile(began, "began at nine");
+      // A `ps` that takes its time: what it says has to be there before omega ends, not after.
+      const slow = `ps() { sleep 0.3; cat "$BEGAN"; }\nkill() { : > "$GONE"; }\n`;
+      const env = { PATH: "/usr/bin:/bin", BEGAN: began, GONE: gone };
+      spawnSync("/bin/sh", ["-c", slow + KILL_LATER, "omega", "1", "none"], {
+        stdio: "ignore",
+        env,
+      });
+      await writeFile(began, later);
+      await sleep(3_000);
+      expect(existsSync(gone)).toBe(killed);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("kills nobody where there is no sleep: a server keeps its time to save", {
+    timeout: 30_000,
+  }, async () => {
+    const server = spawn("sleep", ["60"]);
+    await once(server, "spawn");
+    const env = { PATH: "/none" };
+    spawnSync("/bin/sh", ["-c", KILL_LATER, "omega", "1", String(server.pid)], {
+      stdio: "ignore",
+      env,
+    });
+    await sleep(500);
+    expect(server.signalCode).toBeNull();
+    server.kill("SIGKILL");
+    await once(server, "exit");
+  });
+
+  it("holds no listener of its own once the servers are gone", { timeout: 30_000 }, async () => {
+    const before = process.listenerCount("exit");
+    const child = spawn("cat");
+    await once(child, "spawn");
+    terminateMcpStdioChild(child);
+    expect(process.listenerCount("exit")).toBe(before + 1);
+    await once(child, "exit");
+    expect(process.listenerCount("exit")).toBe(before);
   });
 
   it("does not wait for standard error that a process the server started still holds", {

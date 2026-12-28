@@ -25,6 +25,7 @@ from omega_bridge.registry import Found, json_value, state_parts, valid_checkpoi
 
 ADAPTER_ID = "langgraph"
 IMPORT_ROOTS = ("langgraph",)
+ANY_PROVIDER = True
 OPTIONAL_ENV = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL",
                 "LANGSMITH_TRACING", "LANGSMITH_API_KEY", "LANGSMITH_ENDPOINT", "LANGSMITH_PROJECT")
 
@@ -96,6 +97,27 @@ def own_checkpointer_notice(entry_id, agent):
     else:
         print("graph " + entry_id + ": own checkpointer (" + name + ") replaced; threads live in the bridge store",
               file=sys.stderr)
+
+
+def untested_versions_notice():
+    """Says once per start what a LangGraph release that is not a tested one means for the project: a newer one is tried first."""
+    from . import _langgraph_try, _langgraph_versions
+
+    untested = _langgraph_versions.untested()
+    if "no langgraph-checkpoint-sqlite" in untested and persistence.active_target() is None:
+        print("LangGraph: langgraph-checkpoint-sqlite is not installed in the agent's Python. Omega keeps a graph's state with it, so every "
+              "run of a graph fails without it. Install it, then start again: pip install " + _langgraph_versions.newest_tested()[-1], file=sys.stderr)
+    elif untested:
+        trial = persistence.active_target() is None and _langgraph_versions.worth_trying()
+        if trial and _langgraph_try.works(sys.modules[__name__]):
+            print("LangGraph: this project has " + ", ".join(untested) + ", newer than the releases this Omega release was tested with. Omega "
+                  "tried it at this start: a pause and its answer, a thread's state and history, replay, edit and copy work.", file=sys.stderr)
+            return
+        failed = "Omega tried it at this start and got another answer than expected, so a pause may fail too. A " if trial else "Graphs run, but a "
+        print("LangGraph: this project has " + ", ".join(untested) + ", which this Omega release was not tested with. " + failed +
+              "LangGraph client does not get the question when a graph pauses, nor a thread's state and history; threads cannot be edited, "
+              "replayed, forked or copied, and a run cut off by a crash or a restart cannot be continued. All of it works with: "
+              "pip install " + " ".join(_langgraph_versions.newest_tested()), file=sys.stderr)
 
 
 def select(module: ModuleType, name: str, *, factory: bool = False) -> Found:
@@ -1156,6 +1178,8 @@ def _declared_child_namespace(task, checkpoint, nested, namespace):
 # Set when a pause proof ran out of time. Running out of time decides nothing: the request answers a retryable error and leaves the thread
 # as it was (no refusal marker, no write), unlike an unprovable pause, which is refused.
 _PROOF_UNDECIDED = ContextVar("omega_pause_proof_undecided", default=False)
+# By the ID of a pause of this request whose step an edit of its subgraph left to run again: its new ID, and the pause (_note_asked_anew).
+_ASKED_ANEW = ContextVar("omega_pause_asked_anew", default=None)
 
 
 def _proof_ran_out_of_time():
@@ -1200,6 +1224,32 @@ def _shortened_budget(name, budget):
     return min(budget, float(int(seam))) if re.fullmatch(r"[0-9]{1,6}", seam, re.ASCII) else budget
 
 
+def _note_asked_anew(asked, head, namespace):
+    """Whether the edited `head` of a namespace runs exactly the step of the pause `asked` next, and the step has asked nothing before.
+
+    The step then asks under a new ID, the one of its new task, which is noted. An answer by the old ID is taken by LangGraph without a word.
+    """
+    anew, following = _ASKED_ANEW.get(), head.tasks
+    pause, prefix = asked.interrupts[0], namespace + "|" if namespace else ""
+    if not (asked.state is None and len(following) == 1 and following[0].name == asked.name
+            and not following[0].interrupts and following[0].state is None
+            and pause.id == _pause_id(f"{prefix}{asked.name}:{asked.id}", asked.id, ())):
+        return False
+    if anew is not None:
+        anew[pause.id] = (_pause_id(f"{prefix}{asked.name}:{following[0].id}", following[0].id, ()), pause)
+    return True
+
+
+def _asked_the_same_again(answers, anew, pending):
+    """The given answers, by the new ID, whose question waits again with the same words after an edit of its subgraph.
+
+    With other words it is another question (an amount, a person): nobody has answered that one.
+    """
+    waiting = {pause.id: pause for task in pending for pause in task.interrupts}
+    return {new: answers[old] for old, (new, asked) in anew.items()
+            if old in answers and new in waiting and _same_pause(SimpleNamespace(id=new, value=asked.value), waiting[new])}
+
+
 async def _edited_child_pause(root, child, task, nested, saver, child_namespace, chain, simulated=None, pretend=None, deadline=None):
     """A subgraph head that is a chain of native update children of the checkpoint the pause came from.
 
@@ -1235,11 +1285,53 @@ async def _edited_child_pause(root, child, task, nested, saver, child_namespace,
         # The SDK resolves a namespace's state from the root graph, whatever the namespace's depth.
         parent_snapshot = await root.aget_state(head.parent_config, subgraphs=True)
         parent = await _interrupt_task(child, parent_snapshot, saver, child_namespace, ancestors=chain, root=root,
-                                       pretend=pretend, deadline=deadline)
+                                       pretend=pretend, deadline=deadline, by_edit=True)
         if parent is not None:
-            return _same_pause(parent.interrupts[0], task.interrupts[0])
+            if not _same_pause(parent.interrupts[0], task.interrupts[0]):
+                return False
+            if simulated is None:
+                _note_asked_anew(parent, nested, child_namespace)
+            return True
         head = await saver.aget_tuple(head.parent_config)
     return _proof_ran_out_of_time()
+
+
+async def _edited_root_pause(graph, head, saver):
+    """The checkpoint and the task of the one question that a chain of edits of the root state was made on, or (None, None).
+
+    update_state at a question moves the thread's head to an update checkpoint on which nobody has asked yet, and a further edit adds
+    another one on top. LangGraph gives the next answer to the step that runs there. That is the question the person saw only when the
+    same step of the root runs next, alone, and had asked nothing else before; every other shape is refused, as before.
+    """
+    if any(task.interrupts for task in head.tasks):
+        return None, None
+    deadline = monotonic() + _EDIT_CHAIN_WALK_SECONDS
+    edit = await saver.aget_tuple(head.config)
+    while edit is not None and edit.metadata.get("source") == "update" and edit.parent_config is not None:
+        if monotonic() >= deadline:
+            _proof_ran_out_of_time()
+            break
+        parent = await graph.aget_state(edit.parent_config, subgraphs=True)
+        if any(task.interrupts for task in parent.tasks):
+            asked = await _interrupt_tasks(graph, parent, saver) if len(parent.tasks) == 1 else ()
+            if len(asked) == 1 and len(asked[0].interrupts) == 1 and _note_asked_anew(asked[0], head, ""):
+                return parent.config["configurable"]["checkpoint_id"], asked[0]
+            break
+        edit = await saver.aget_tuple(edit.parent_config)
+    return None, None
+
+
+def _answer_by_id(resume, pause_id):
+    """A resume that answers the one open question, with the answer under the question's ID; None when it carries no answer."""
+    if not isinstance(resume, dict) or "__omega_command__" not in resume:
+        return {"__omega_command__": {"resume_map": {pause_id: resume}}}
+    fields = resume["__omega_command__"]
+    if not isinstance(fields, dict) or "resume_map" in fields:
+        return resume
+    if fields.get("resume") is None:
+        return None
+    return {**resume, "__omega_command__": {**{key: value for key, value in fields.items() if key != "resume"},
+                                            "resume_map": {pause_id: fields["resume"]}}}
 
 
 async def _forked_child_pause(root, child, task, saver, child_namespace, chain, fork, deadline, pretend=None):
@@ -1295,12 +1387,15 @@ async def _forked_child_pause(root, child, task, saver, child_namespace, chain, 
 
 
 async def _interrupt_task(graph, snapshot, saver, namespace="", *, allow_runtime=False, ancestors=(), root=None,
-                          only=None, others=(), pretend=None, deadline=None):
+                          only=None, others=(), pretend=None, deadline=None, by_edit=False):
     root = graph if root is None else root
     checkpoint = await saver.aget_tuple(snapshot.config)
     if not _checkpoint_matches(checkpoint, snapshot.config["configurable"], namespace):
         return None
     pending = _active_interrupt_tasks(snapshot, checkpoint)
+    if by_edit and not pending:
+        # An edit as the asking step writes that step's result beside its question, on the checkpoint it edits.
+        pending = tuple(task for task in snapshot.tasks if task.interrupts)
     if only is not None:
         # One of several simultaneous pauses: prove it alone, with its siblings excluded.
         pending = tuple(task for task in pending if task.id == only.id)
@@ -1343,17 +1438,19 @@ async def _interrupt_task(graph, snapshot, saver, namespace="", *, allow_runtime
     return None
 
 
-async def _proved_tasks(graph, snapshot, saver, namespace="", *, allow_runtime=False, ancestors=(), depth=0):
+async def _proved_tasks(graph, snapshot, saver, namespace="", *, allow_runtime=False, ancestors=(), depth=0, root=None):
     """Every active pause of one snapshot, each proven to originate where the SDK says, or None.
 
     Several tasks can pause together at any level (parallel branches, Send fan-out, a subgraph holding
     parallel pauses). One unproven origin refuses the whole set, so nothing is published or resumed partly.
     A root node proves itself by its namespace hash; a declared subgraph by its own child snapshot,
-    recursively, whose pauses must be exactly the ones it propagated; a runtime-created child only by
+    recursively, whose pauses must be exactly the ones it propagated, or by the checkpoint that an edit
+    of its state was made on (_edited_child_pause, for one pause); a runtime-created child only by
     the runtime proof, when allow_runtime is set and it is the only pending task.
     """
     if depth > 16:
         return None
+    root = graph if root is None else root
     checkpoint = await saver.aget_tuple(snapshot.config)
     if checkpoint is None or not _checkpoint_matches(checkpoint, snapshot.config["configurable"], namespace):
         return None
@@ -1372,7 +1469,10 @@ async def _proved_tasks(graph, snapshot, saver, namespace="", *, allow_runtime=F
             if child_namespace is None:
                 return None
             leaves = await _proved_tasks(child, nested, saver, child_namespace, allow_runtime=allow_runtime,
-                                         ancestors=chain, depth=depth + 1)
+                                         ancestors=chain, depth=depth + 1, root=root)
+            if (leaves is None and len(task.interrupts) == 1
+                    and await _edited_child_pause(root, child, task, nested, saver, child_namespace, chain)):
+                continue
             leaf_pauses = [pause for leaf in leaves or () for pause in leaf.interrupts]
             if (leaves is None or len(leaf_pauses) != len(task.interrupts)
                     or not all(any(_same_pause(pause, own) for own in task.interrupts) for pause in leaf_pauses)):
@@ -2255,6 +2355,22 @@ def _mask_debug_config(config):
         if isinstance(configurable, dict) else {}
 
 
+def _newest_message(graph, values, following):
+    """Where the `messages` of a root state end: how many it holds and the newest one's id, for a checkpoint frame.
+
+    Never a message itself. Empty for a state without messages, or whose newest one has no id a page could match.
+    `edit: False` when a step `following` it is a graph of its own: an edit there cannot go on (_edit_state refuses it)."""
+    messages = values.get("messages") if isinstance(values, dict) else None
+    if not isinstance(messages, (list, tuple)) or not messages:
+        return {}
+    newest = messages[-1]
+    identity = newest.get("id") if isinstance(newest, dict) else getattr(newest, "id", None)
+    if not isinstance(identity, str) or not 0 < len(identity) <= 200 or not identity.isprintable():
+        return {}
+    nested = {name for name, _ in graph.get_subgraphs()}
+    return {"messages": {"count": len(messages), "newest": identity, **({"edit": False} if nested.intersection(following) else {})}}
+
+
 def _masked_checkpoint_payload(payload):
     """A checkpoint payload (a `debug` checkpoint part's payload, or a `checkpoints` stream chunk) with the caller's values removed."""
     payload = dict(payload)
@@ -2265,9 +2381,14 @@ def _masked_checkpoint_payload(payload):
     from omega_bridge.metadata_policy import allowed_metadata
     payload["metadata"] = allowed_metadata(payload.get("metadata"))
     if isinstance(payload.get("tasks"), list):
-        payload["tasks"] = [{**task, "state": _mask_debug_config(task["state"])} if isinstance(task, dict) and "state" in task else task
+        payload["tasks"] = [_with_clean_error({**task, "state": _mask_debug_config(task["state"])} if isinstance(task, dict) and "state" in task else task)
                             for task in payload["tasks"]]
     return payload
+
+
+def _with_clean_error(part):
+    """A task of a `tasks` or `debug` part with the text of its error cleaned (_clean_error)."""
+    return {**part, "error": _clean_error(part["error"])} if isinstance(part, dict) and part.get("error") is not None else part
 
 
 def _masked_debug_part(value):
@@ -2290,6 +2411,7 @@ def _masked_debug_part(value):
         payload = _masked_checkpoint_payload(payload)
     elif kind == "task":
         payload["metadata"] = {}
+    payload = _with_clean_error(payload)
     return {"type": kind, "step": _native_json(value["step"]), "timestamp": _native_json(value["timestamp"]),
             "payload": payload}
 
@@ -2335,13 +2457,14 @@ class _TaskStatus:
     """Turn the SDK's `tasks` (and `updates`) parts into bounded `task` frames (omega-bridge task-status-v1).
 
     Only structure leaves the process: names, ids, a per-namespace tick and a status. A task's `input` and `result`
-    never do, and its error text only on the content lane. A namespace is kept only when it is the root or every
+    never do, and its error text, cleaned (_clean_error), only on the content lane. A namespace is kept only when it is the root or every
     segment is `name:taskid` of a DRAWN group (the entry's described topology), at most 8 deep.
     """
 
-    def __init__(self, drawn, content_lane):
+    def __init__(self, drawn, content_lane, sent=()):
         self.drawn = drawn
         self.content_lane = content_lane
+        self.sent = sent     # what the caller sent with the run
         self.ticks = {}      # namespace -> {"step", "dirty", "pushes"}
         self.started = {}    # (namespace, task id) -> {"name", "step", "done"}
         self.wrote = {}      # (namespace, step, name) -> count of `updates` parts not yet consumed
@@ -2458,7 +2581,7 @@ class _TaskStatus:
         if cached:
             frame["cached"] = True
         if status == "failed" and self.content_lane:
-            text = " ".join(str(error).split())
+            text = " ".join(_clean_error(error, self.sent).split())
             text = "".join(char for char in text if char.isprintable())[:240]
             if text:
                 frame["error"] = text
@@ -3109,10 +3232,14 @@ async def _edit_subgraph_state(graph, saver, config, fields, namespace, refused,
     subgraph = next((child for name, child in graph.get_subgraphs(namespace=declared, recurse=True) if name == declared), None)
     builder = getattr(subgraph, "builder", None)
     update = fields["update"]
-    if builder is None or not isinstance(update, dict) or any(
-            not isinstance(key, str) or key not in builder.schemas[builder.state_schema] or key not in builder.channels
-            for key in update):
+    if builder is None or not isinstance(update, dict):
         raise ValueError("Invalid LangGraph subgraph state update keys")
+    fields_of = [key for key in builder.schemas[builder.state_schema] if key in builder.channels]
+    if any(key not in fields_of for key in update):
+        # The graph's own names only, never the one that was sent.
+        shown = [key for key in fields_of if not key.startswith("__")]
+        raise _PublicValueError("This nested graph has no such field. " + (
+            f"It has: {', '.join(shown[:30])}{' and more' if len(shown) > 30 else ''}." if shown else "It has none that can be changed."))
     if "as_node" in fields and (not isinstance(fields["as_node"], str) or fields["as_node"] not in builder.nodes):
         raise ValueError("Expected a declared writable LangGraph state edit node")
     if historical:
@@ -3444,7 +3571,7 @@ async def _stateless_checkpoints(saver, thread_state, keep=None):
             raise cancelled
 
 
-async def run(agent: object, input: object, thread_state: dict[str, object], *, on_start=None, on_state_edit=None):
+async def _run_once(agent: object, input: object, thread_state: dict[str, object], *, on_start=None, on_state_edit=None, answered=None):
     """Run, resume, or edit via resume={"__omega_command__": {"update": {...}}}.
 
     Idle edits accept optional as_node/checkpoint_id and execute no nodes. They
@@ -3454,6 +3581,7 @@ async def run(agent: object, input: object, thread_state: dict[str, object], *, 
     Command(update=...) semantics; resume/resume_map/goto envelopes are unchanged.
     With continue=True and an explicit root checkpoint_id, an advertised entry
     instead streams native None from the newly edited checkpoint in this run.
+    `answered` is for run(): whether an answer names a question that an edit made a new one, and the answers to give once more.
     """
     from langgraph.errors import GraphRecursionError
     from langgraph.types import Interrupt
@@ -3466,8 +3594,13 @@ async def run(agent: object, input: object, thread_state: dict[str, object], *, 
         yield {"kind": "error", "message": "State edit continuation is unsupported for this entry",
                "code": "state_edit_continue_unsupported"}
         return
-    if not functional and not isinstance(input, dict):
+    # LangGraph's own way to go on from the thread's state is None; a run without a thread has none.
+    # An answer comes with the input of the run before it, which can be None as well.
+    without_input = input is None and thread_state.get("threadId") is not None
+    goes_on = without_input and resume is None
+    if not functional and not isinstance(input, dict) and not without_input:
         raise TypeError("Expected the graph's native JSON state input")
+    given = input
     if functional:
         json_value(input)  # Forward JSON as-is; None retains the SDK's own meaning.
         if thread_state.get("checkpoint_ns"):
@@ -3512,7 +3645,8 @@ async def run(agent: object, input: object, thread_state: dict[str, object], *, 
     native_debug = native_streams and thread_state.get("nativeStreamModes") == ["debug"]
     context_options = _context_options(agent, thread_state)
     # Live task status (the host asked for `taskStatus`): the SDK's own `tasks` parts, as bounded `task` frames.
-    task_status = (_TaskStatus(_drawn_group_ids(agent, functional), thread_state["contentLane"])
+    task_status = (_TaskStatus(_drawn_group_ids(agent, functional), thread_state["contentLane"],
+                               (input, resume, thread_state.get("context"), thread_state.get("configurable")))
                    if thread_state.get("taskStatus") is True else None)
     status_modes = ["tasks"] if task_status is not None and "tasks" not in stream_modes else []
     directory = Path(thread_state["dataDir"])
@@ -3557,7 +3691,11 @@ async def run(agent: object, input: object, thread_state: dict[str, object], *, 
                 # only at that base's immediate update child, never any SDK update.
                 if (marked == checkpoint or (_state_edit_head(saved, thread_id, _state_edit_intent(state_edit_intent))
                                              and marked != [*checkpoint, "consumed"])):
-                    input = None  # Continue the edit once, without reinjecting request state.
+                    # An empty input continues the edit, once. Any other is the thread's next input and is run, as LangGraph does.
+                    if not input:
+                        input = None
+            elif goes_on:
+                result = {"kind": "error", "message": "This thread has no state to go on from; send an input", "code": "nothing_to_continue"}
         previous_head = None
         if resume is not None:
             snapshot = await graph.aget_state(config, subgraphs=True)
@@ -3585,6 +3723,7 @@ async def run(agent: object, input: object, thread_state: dict[str, object], *, 
                 resumed_tasks = ()
             else:
                 _PROOF_UNDECIDED.set(False)
+                _ASKED_ANEW.set(anew := {})
                 if replay_config is not None:
                     config = replay_config
                 if "checkpoint_id" in config["configurable"]:
@@ -3596,6 +3735,11 @@ async def run(agent: object, input: object, thread_state: dict[str, object], *, 
                     resumed_tasks = await _functional_interrupt_tasks(snapshot, saver, agent)
                 else:
                     resumed_tasks = await _interrupt_tasks(graph, snapshot, saver, allow_runtime=True)
+                    if not resumed_tasks:
+                        _, asked = await _edited_root_pause(graph, snapshot, saver)
+                        by_id = _answer_by_id(resume, asked.interrupts[0].id) if asked is not None else None
+                        if by_id is not None:
+                            resumed_tasks, resume, fields = (asked,), by_id, by_id["__omega_command__"]
             refused = json.loads(refusal.read_text()) if refusal.is_file() else None
             checkpoint = [thread_id, snapshot.config["configurable"].get("checkpoint_id")]
             if refused == checkpoint and not continuing_edit:
@@ -3640,7 +3784,7 @@ async def run(agent: object, input: object, thread_state: dict[str, object], *, 
                             _remove_marker(static_pause)  # The old static checkpoint is no longer the head.
                             replay_pause.unlink(missing_ok=True)  # The old replay anchor cannot select the new edit.
                         if thread_state.get("checkpointIdentity") is True:
-                            edit_frame = {"kind": "checkpoint", "checkpointId": identity, "next": list(edited.next)}
+                            edit_frame = {"kind": "checkpoint", "checkpointId": identity, "next": list(edited.next), **_newest_message(graph, edited.values, edited.next)}
                         if continuing_edit:
                             # Continue EXACTLY the SDK's returned fork, not the old
                             # head or a new input run. Preserve per-request settings.
@@ -3657,6 +3801,9 @@ async def run(agent: object, input: object, thread_state: dict[str, object], *, 
                 try:
                     input = _resume_command(agent, resume, {pause.id for task in resumed_tasks for pause in task.interrupts},
                                             wire_shapes=True)
+                    answers = fields.get("resume_map", {}) if isinstance(fields, dict) else {}
+                    if answered is not None:
+                        answered.waited_for = not anew.keys().isdisjoint(answers)
                 except (TypeError, ValueError) as error:
                     repeated = str(error).startswith("A LangGraph channel without a reducer takes one value per step")
                     result = {"kind": "error", "code": "invalid_resume_command",
@@ -3680,6 +3827,9 @@ async def run(agent: object, input: object, thread_state: dict[str, object], *, 
                 and thread_state["threadId"] is not None and (directory / _KEPT_PAUSE).is_file()):
             # Nothing ran and nothing was written, so a kept stateless pause is still the thread's pause: the same request can be sent again.
             keep["paused"] = True
+        if result is None and resume is None and given and input is None:
+            # Nothing above may drop an input. Should it, the run must not end as if it had been used.
+            result = {"kind": "error", "message": "The input of this run was not used", "code": "input_not_used"}
         if result is None:
             _PROOF_DEADLINE.set(None)  # The request's budget covers its pre-run proofs; a pause decided after the graph ran starts its own.
             if resume is None:
@@ -3735,7 +3885,7 @@ async def run(agent: object, input: object, thread_state: dict[str, object], *, 
                             value = _masked_debug_part(value)
                             if value is None:
                                 continue
-                        payload = _json_state(value)
+                        payload = _json_state(_with_clean_error(value))
                         if not native_content:
                             # Metadata-only lane: the same content-free shape as the native frames, never the SDK's payload.
                             payload = (_shape_debug_part(value) if mode == "debug" else
@@ -3794,7 +3944,7 @@ async def run(agent: object, input: object, thread_state: dict[str, object], *, 
                     elif mode == "checkpoints" and not namespace and value["config"]["configurable"].get("checkpoint_ns", "") == "":
                         # The SDK's own next node names, verbatim: the checkpoint is recorded as the SDK has it.
                         frame = {"kind": "checkpoint", "checkpointId": value["config"]["configurable"]["checkpoint_id"],
-                                 "next": list(value["next"])}
+                                 "next": list(value["next"]), **_newest_message(graph, value.get("values"), value["next"])}
                         if frame["checkpointId"] == edited_identity:
                             continue  # The SDK may re-emit its starting edit checkpoint.
                         if durability == "sync":
@@ -3838,6 +3988,8 @@ async def run(agent: object, input: object, thread_state: dict[str, object], *, 
                     if pending:
                         _remove_marker(static_pause)
                         result = _interrupt_frame([pause for task in pending for pause in task.interrupts], thread_state)
+                        if answered is not None and answered.waited_for:
+                            answered.again = _asked_the_same_again(answers, anew, pending)
                     elif breakpoint is not None:
                         leaf = await _pause_leaf(graph, state, saver)
                         _publish_marker(static_pause, [thread_id, state.config["configurable"].get("checkpoint_id"), dict(breakpoint), leaf])
@@ -3875,11 +4027,10 @@ async def run(agent: object, input: object, thread_state: dict[str, object], *, 
                 raise
             except Exception as error:
                 edit_frame = None
-                # Values the caller sent (input, resume, context, configurable) and deployed variables' values can
-                # come back inside an error's text, so they are redacted from both the log line and the error frame
-                # (the declared-variable list never reaches this child, so every environment value is masked by value).
-                detail = _format_langgraph_error(error, _caller_strings(
-                    input, resume, thread_state.get("context"), thread_state.get("configurable")))
+                # Secrets the caller sent (input, resume, context, configurable) or the environment holds can come back inside an
+                # error's text, so they are redacted from both the log line and the error frame; without contents, everything sent is.
+                detail = _format_langgraph_error(error, (input, resume, thread_state.get("context"), thread_state.get("configurable")),
+                                                 contents=thread_state["contentLane"] is True)
                 try:
                     sys.stderr.write(f"omega-bridge: langgraph run failed: {detail}\n")
                     sys.stderr.flush()
@@ -3904,20 +4055,61 @@ async def run(agent: object, input: object, thread_state: dict[str, object], *, 
     yield result
 
 
+_NOTHING_RAN = ("pause_proof_timeout", "invalid_resume_command", "unsupported_resume", "unsupported_interrupt")
+
+
+async def run(agent: object, input: object, thread_state: dict[str, object], *, on_start=None, on_state_edit=None):
+    """One request of a run (_run_once), in which an answer also reaches a question that an edit of the state made a new one.
+
+    The answer goes by the question's ID, so the step asks again, under a new ID. When it asks the same, with the same words, the
+    answer is given by the new ID in this request; what was streamed until then comes again and is left out. When it asks something
+    else, or another step asks, that question waits: nobody has answered it.
+    """
+    answered, held, asked = SimpleNamespace(waited_for=False, again={}), [], None
+    async with aclosing(_run_once(agent, input, thread_state, on_start=on_start, on_state_edit=on_state_edit, answered=answered)) as frames:
+        async for frame in frames:
+            if answered.again and frame["kind"] == "interrupt":
+                asked = frame
+                break
+            if answered.waited_for and held is not None:
+                data = frame.get("data")
+                if frame["kind"] not in ("final", "error", "interrupt") and not (
+                        frame["kind"] == "update" and isinstance(data, dict) and data.get("event") == "graph_update"):
+                    held.append(frame)  # No step has ended yet: the one that asked may still ask the same.
+                    continue
+                for early in held:
+                    yield early
+                held = None
+            yield frame
+    if asked is None:
+        return
+    resume = {"__omega_command__": {"resume_map": answered.again}}
+    async with aclosing(_run_once(agent, input, {**thread_state, "resume": resume}, on_state_edit=on_state_edit)) as frames:
+        async for frame in frames:
+            if asked is not None and frame["kind"] == "error" and frame.get("code") in _NOTHING_RAN:
+                yield asked  # The answer could not be given: the question waits.
+                return
+            asked = None
+            yield frame
+
+
 run = _per_run_factory(run)
 
 
 def _native_versions_supported():
-    """Tested langgraph, checkpoint and checkpoint-sqlite releases, and the saver layout the bridge reads."""
+    """Tested langgraph, checkpoint and checkpoint-sqlite releases (or newer ones that passed the trial at start), and the saver layout the bridge reads."""
     from . import _langgraph_versions
     from ._langgraph_thread_copy import saver_schema_matches
 
-    return _langgraph_versions.graph_supported() and saver_schema_matches()
+    tried = _langgraph_versions.TRIED and persistence.active_target() is None
+    return (tried or _langgraph_versions.graph_supported()) and saver_schema_matches()
 
 
 def _forget_version_range():
+    from . import _langgraph_versions
     from ._langgraph_thread_copy import forget_saver_schema
 
+    _langgraph_versions.TRIED = False
     forget_saver_schema()
 
 
@@ -4263,20 +4455,70 @@ async def native_subgraph_state(agent, thread_state, *, checkpoint_id, depth):
 PENDING_INTERRUPTS_MAX = 64
 
 
-def _task_interrupt_ids(snapshot, found):
-    """Interrupt ids of one snapshot's tasks, then of each task's nested subgraph snapshot (get_state(subgraphs=True))."""
+def _answered_ids(namespace, task_id, writes):
+    """The questions of a task whose answers it holds: LangGraph keeps the answers of a step that was stopped, or that asks once more."""
+    from xxhash import xxh3_128_hexdigest
+
+    held = max((len(value) for owner, channel, value in writes
+                if owner == task_id and channel == "__resume__" and isinstance(value, list)), default=0)
+    return {xxh3_128_hexdigest((f"{namespace}|{count}" if count else namespace).encode()) for count in range(held)}
+
+
+async def _asked_before(subgraph, pause_id, saver):
+    """Whether a subgraph asked `pause_id` here or before, though none of its steps waits for it now. An edit of its state (source "update") is no step."""
+    deadline = monotonic() + _EDIT_CHAIN_WALK_SECONDS
+    at = await saver.aget_tuple(subgraph.config) if (subgraph.metadata or {}).get("source") == "loop" else None
+    while at is not None and monotonic() < deadline:
+        if any(channel == "__interrupt__" and isinstance(pauses, (tuple, list)) and any(pause.id == pause_id for pause in pauses)
+               for _, channel, pauses in at.pending_writes or ()):
+            return True
+        at = await saver.aget_tuple(at.parent_config) if at.parent_config is not None else None
+    return False
+
+
+async def _task_interrupt_ids(snapshot, saver, found, answered, inside):
+    """Interrupt ids of one snapshot's tasks, then of each task's nested subgraph snapshot (get_state(subgraphs=True)).
+
+    LangGraph lists the questions of a task until its whole step has ended. A task that has ended itself waits for nothing. A question
+    whose task holds its answer goes to `answered`: the task takes it when it runs again, and an answer sent now would go to the next one.
+    So does a question that a subgraph is done with: the step around the subgraph lists it until the whole subgraph has ended. While the two
+    lists differ LangGraph takes no answer for any of them (_proved_tasks): the graph has to run and ask again.
+    """
+    saved = await saver.aget_tuple(snapshot.config)
+    writes = (saved.pending_writes if saved is not None else None) or ()
+    ended = {task_id for task_id, channel, _ in writes if channel not in ("__error__", "__interrupt__", "__resume__")}
+    outer = snapshot.config["configurable"].get("checkpoint_ns", "")
     for task in snapshot.tasks:
-        for interrupt in task.interrupts:
-            if not isinstance(interrupt.id, str):
-                raise ValueError("Expected string interrupt ids")
-            found.add(interrupt.id)
+        if task.id in ended:
+            answered.update(pause.id for pause in task.interrupts)
+            continue
+        namespace = f"{outer}|{task.name}:{task.id}" if outer else f"{task.name}:{task.id}"
+        answered |= _answered_ids(namespace, task.id, writes)
+        listed = {interrupt.id for interrupt in task.interrupts}
+        if not all(isinstance(value, str) for value in listed):
+            raise ValueError("Expected string interrupt ids")
+        found |= listed
         state = getattr(task, "state", None)
         if state is not None and not isinstance(state, dict):
-            _task_interrupt_ids(state, found)
+            await _task_interrupt_ids(state, saver, within := set(), answered, inside)
+            if within and within != listed:
+                answered |= within | listed
+                inside |= within
+            elif not within:
+                answered.update([value for value in listed if await _asked_before(state, value, saver)])
 
 
 async def native_pending_interrupts(agent, thread_state):
-    """Ids only: the interrupt ids pending at the thread's native HEAD, root and subgraph tasks, sorted and deduped."""
+    """Ids only: the interrupt ids pending at the thread's native HEAD, root and subgraph tasks, sorted and deduped.
+
+    `command_kept`: a command's update or goto has been written here, for the end of the step.
+    `under_way`: the thread stands in the middle of a step, and only a run without an input goes on from there: a subgraph has gone on further
+    than the step around it shows, one of several open questions has its answer already, or the step that runs after an edit has begun and
+    waits for nothing.
+
+    When edits of the root state were made on a question that still can be answered, the checkpoint and the id are those of the question, and
+    `edited_head` is where the thread stands: only who knows that edit may take an answer for it.
+    """
     database, config = _native_store(agent, thread_state)
     if not _checkpoints_exist(database):
         return {"checkpoint_id": None, "interrupts": []}
@@ -4286,11 +4528,25 @@ async def native_pending_interrupts(agent, thread_state):
         checkpoint_id = snapshot.config.get("configurable", {}).get("checkpoint_id") if snapshot.config else None
         if not isinstance(checkpoint_id, str) or not checkpoint_id:
             return {"checkpoint_id": None, "interrupts": []}
-        found = set()
-        _task_interrupt_ids(snapshot, found)
+        found, answered, inside = set(), set(), set()
+        await _task_interrupt_ids(snapshot, saver, found, answered, inside)
+        if found & answered:
+            inside |= found - answered  # LangGraph takes no answer for these while one beside them has its own (_proved_tasks): they are asked again.
+            found = set()
+        saved = await saver.aget_tuple(snapshot.config)
+        kept = {"command_kept": True} if any(_command_write(owner, "") and channel != "__resume__"
+                                             for owner, channel, _ in (saved.pending_writes if saved is not None else None) or ()) else {}
+        # The step that runs after an edit has begun or ended here: it has asked anew or used the answer, and the old question is over.
+        begun = {owner for owner, _, _ in (saved.pending_writes if saved is not None else None) or ()} & {task.id for task in snapshot.tasks}
+        if inside or begun and not found and (snapshot.metadata or {}).get("source") == "update":
+            kept["under_way"] = True
         if len(found) > PENDING_INTERRUPTS_MAX:
             raise ValueError("Too many pending interrupts")
-        return {"checkpoint_id": checkpoint_id, "interrupts": [{"id": value} for value in sorted(found)]}
+        if not found and not begun and not inside and not _is_functional(agent):
+            asked_at, asked = await _edited_root_pause(graph, snapshot, saver)
+            if asked is not None:
+                return {"checkpoint_id": asked_at, "interrupts": [{"id": asked.interrupts[0].id}], "edited_head": checkpoint_id, **kept}
+        return {"checkpoint_id": checkpoint_id, "interrupts": [{"id": value} for value in sorted(found)], **kept}
 
 
 def _sdk_interrupts(items):
@@ -4311,7 +4567,7 @@ def _sdk_task_checkpoint(state):
 def _sdk_tasks(snapshot):
     """One snapshot's tasks as langgraph_sdk ThreadState rows carry them: no nested state, only the child's checkpoint config."""
     return [{"id": task.id, "name": task.name, "path": list(task.path),
-             "error": None if task.error is None else str(task.error), "interrupts": _sdk_interrupts(task.interrupts),
+             "error": None if task.error is None else _clean_error(task.error), "interrupts": _sdk_interrupts(task.interrupts),
              "checkpoint": _sdk_task_checkpoint(task.state), "state": None, "result": task.result}
             for task in snapshot.tasks]
 
@@ -4577,7 +4833,8 @@ async def replay(agent, input, thread_state, *, checkpoint_id):
             raise ValueError("LangGraph interrupts are unsupported for replay at this thread head")
         _PROOF_DEADLINE.set(None)  # The pre-run proof's budget ends here; a pause decided after the replay ran starts its own.
         identity = ["checkpoints"] if thread_state.get("checkpointIdentity") is True else []
-        task_status = (_TaskStatus(_drawn_group_ids(agent, _is_functional(agent)), thread_state["contentLane"])
+        task_status = (_TaskStatus(_drawn_group_ids(agent, _is_functional(agent)), thread_state["contentLane"],
+                                   (input, thread_state.get("context"), thread_state.get("configurable")))
                        if thread_state.get("taskStatus") is True else None)
         status_modes = ["tasks"] if task_status is not None and "tasks" not in stream_modes else []
         if "events" in stream_modes:
@@ -4612,7 +4869,7 @@ async def replay(agent, input, thread_state, *, checkpoint_id):
                         if value is None:
                             continue
                     yield {"kind": "update", "node": _update_node(namespace, "graph"), "data": {
-                        "event": "graph_debug" if mode == "debug" else "graph_task", "payload": _json_state(value)}}
+                        "event": "graph_debug" if mode == "debug" else "graph_task", "payload": _json_state(_with_clean_error(value))}}
                     continue
                 if native_streams and mode in ("values", "updates", "messages", "custom") and (
                         not namespace or _declared_message_namespace(graph, namespace)):
@@ -4655,7 +4912,7 @@ async def replay(agent, input, thread_state, *, checkpoint_id):
                     output, have_values = value, True
                 elif mode == "checkpoints" and not namespace and value["config"]["configurable"].get("checkpoint_ns", "") == "":
                     frame = {"kind": "checkpoint", "checkpointId": value["config"]["configurable"]["checkpoint_id"],
-                             "next": list(value["next"])}
+                             "next": list(value["next"]), **_newest_message(graph, value.get("values"), value["next"])}
                     # As run: sync streams its identity at once; other modes confirm persistence after settlement.
                     if durability == "sync":
                         yield frame
@@ -4737,46 +4994,19 @@ def _is_model_call_exception(error):
     return False
 
 
-def _caller_strings(*values):
-    """The string values (4+ characters) the caller sent, longest first, so error text can be redacted of them."""
-    found = set()
-    stack = list(values)
-    visited = 0
-    while stack and visited < 10_000:
-        value = stack.pop()
-        visited += 1
-        if isinstance(value, str):
-            if len(value) >= 4:
-                found.add(value)
-        elif isinstance(value, dict):
-            stack.extend(value.values())
-        elif isinstance(value, (list, tuple)):
-            stack.extend(value)
-    return sorted(found, key=len, reverse=True)
+_COLOUR = re.compile(r"(?:\x1b|\\x1b|\\u001b|\\033)\[[0-9;?]*[ -/]*[@-~]")  # Also as repr and JSON write it: its last letter would stand before a key.
 
 
-def _format_langgraph_error(error, caller_values=()):
-    """Format exception class + secret-masked message for both stderr and error frame.
+def _clean_error(error, sent=(), *, contents=True):
+    """The text of an error as one line for people and clients: without the secrets of the caller and the environment, and without
+    a key that is known by its form. "" when there is none, or when it cannot be told what must be hidden.
 
-    `caller_values` are strings the caller sent with the run; each is replaced by [REDACTED]. So is every value of
-    8 or more characters in this process's environment: the declared-variable list (OMEGA_BRIDGE_DEPLOY_DECLARED_ENV)
-    never reaches this child, so a deployed variable cannot be told apart by its name here, and 8 is the floor
-    bootstrap.py applies to declared names. Longest first, so a shorter value never splits a longer one.
+    `sent` are the values the caller sent with the run; `contents`: whether they may come back in an error (_secret_text.py hide_sent).
     """
-    name = type(error).__name__
-    raw = str(error).strip()
-    if not raw:
-        return name
-    masked = raw
-    hidden = set(caller_values)
-    hidden.update(value for value in os.environ.values() if value and len(value) >= 8)
-    for value in sorted(hidden, key=len, reverse=True):
-        masked = masked.replace(value, "[REDACTED]")
-    try:
-        from ..bootstrap import _sanitize_error_text
-        masked = _sanitize_error_text(masked)
-    except Exception:
-        pass
+    from .._secret_text import hide_secrets, hide_sent
+
+    raw = _COLOUR.sub("", str(error)).strip()
+    masked = re.sub(r"[\x00-\x1f\x7f]", " ", " ".join(hide_sent(raw, sent, os.environ, contents).splitlines())).strip()
     for env_key, env_val in os.environ.items():
         if not env_val or len(env_val) < 4:
             continue
@@ -4784,6 +5014,14 @@ def _format_langgraph_error(error, caller_values=()):
         if any(tok in upper for tok in ("KEY", "SECRET", "TOKEN", "PASSWORD", "CREDENTIAL", "AUTH")) or env_val in masked:
             if env_val in masked and (any(tok in upper for tok in ("KEY", "SECRET", "TOKEN", "PASSWORD", "CREDENTIAL", "AUTH")) or env_key in os.environ.get("OMEGA_DEPLOY_SECRET_NAMES", "").split(",")):
                 masked = masked.replace(env_val, "[REDACTED]")
+    return hide_secrets(masked)  # Not through bootstrap.py: that is the started program, and a second import of it fails.
+
+
+def _format_langgraph_error(error, sent=(), *, contents=True):
+    """Format exception class + secret-masked message for both stderr and error frame (_clean_error)."""
+    name, masked = type(error).__name__, _clean_error(error, sent, contents=contents)
+    if not masked:
+        return name
     if len(masked) > 400:
         masked = masked[:397] + "..."
     return f"{name}: {masked}"

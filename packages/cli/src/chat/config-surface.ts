@@ -1,3 +1,4 @@
+import { buildCachesOfChat } from "./build-caches.js";
 import path from "node:path";
 import {
   describeAnchoredPaths,
@@ -31,11 +32,11 @@ import {
   parseBooleanToggle, formatFullScreenOnlyRefusal,
   type ChatOperatorState
 } from "./operator-state.js";
-import { CHAT_CONFINED_DELETE_PROGRAMS, CHAT_HOME_SECRET_DIRS, CHAT_SHELL_KERNEL_READABLE_ENV_VAR, chatConfinedDeletePosture, chatSandboxReceipt, ignoredChatKernelReadablePaths } from "./sandbox-policy.js";
+import { CHAT_CONFINED_DELETE_PROGRAMS, CHAT_HOME_SECRET_DIRS, CHAT_SHELL_KERNEL_READABLE_ENV_VAR, chatConfinedDeletePosture, chatSandboxReceipt, chatSkillFolders, ignoredChatKernelReadablePaths } from "./sandbox-policy.js";
 import { normalizeChatEffortMode } from "./operator-effort.js";
 import { applyExplicitEffortPosture, applyFastModePosture, readEffortPosture, writeEffortPosture } from "./operator-effort-posture.js";
 import { applyChatEffortSelection, applyChatFastSelection } from "./operator-effort-selection.js";
-import type { ChatEffortRoute } from "./model-effort-profile.js";
+import { hasEffortLevels, type ChatEffortRoute } from "./model-effort-profile.js"; import { settingsForPerson } from "./plain-answers.js";
 import {
   projectChatConfigPath,
   readChatConfigScopes,
@@ -61,7 +62,7 @@ import {
   resolveChatLocale,
   type ChatLocale
 } from "./locale.js";
-import { writeOut } from "./utils.js";
+import { writeOut } from "./utils.js"; import { printableName } from "./directory-trust-preview.js";
 import { resolveChatStateDirectory } from "./state-directory.js";
 
 const PERMISSIONS_READONLY_PROTOCOL = "omega-chat-permissions-readonly/v0";
@@ -72,6 +73,8 @@ const PERMISSIONS_STORE_DEFAULT = ".omega/tool-permissions.json";
 export interface ConfigSafetySlashCommandInput {
   readonly io: ChatCommandIo;
   readonly json: boolean;
+  /** Whether a person reads the answer; a script and `/verbose` get every row. */
+  readonly person?: () => boolean;
   readonly buildConfigStatus: () => ChatConfigStatusInput;
   readonly buildPermissionsStatus: () => ChatPermissionsStatusInput;
   readonly operatorState?: ChatOperatorState;
@@ -145,6 +148,10 @@ export function createConfigSafetySlashCommands<Ctx>(
       if (name === "/debug-config") {
         // W3-09 — forensics view: every layer + winner per key, plus the receipted change history.
         writeOut(input.io, renderDebugConfigForensics(input, parsed.json));
+        return;
+      }
+      if (!parsed.json && input.person?.() === true) {
+        writeOut(input.io, settingsForPerson(input.buildConfigStatus(), name, hasEffortLevels(input.getEffortRoute?.())));
         return;
       }
       writeOut(input.io, formatConfigStatus({
@@ -727,18 +734,18 @@ function applyConfigAssignment(
       return { ok: true, applied: { thinking: parsed, fastMode: state.fastMode, effort: state.effort } };
     }
     case "personality":
-      state.personality = lower === "default" ? "default" : value.slice(0, 120);
+      state.personality = lower === "default" ? "default" : cutBeforeKey(value, 120, "");
       return { ok: true, applied: { personality: state.personality } };
     case "style":
     case "output-style":
       // The output style is its own setting (it used to overwrite the personality).
-      state.outputStyle = lower === "default" ? "default" : value.slice(0, 120);
+      state.outputStyle = lower === "default" ? "default" : cutBeforeKey(value, 120, "");
       return { ok: true, applied: { outputStyle: state.outputStyle } };
     case "title":
-      state.title = /^(clear|reset|none|untitled)$/iu.test(value) ? undefined : value.slice(0, 120);
+      state.title = /^(clear|reset|none|untitled)$/iu.test(value) ? undefined : beginningWithoutSecrets(value, 120);
       return { ok: true, applied: { title: state.title ?? "untitled" } };
     case "goal":
-      state.goal = /^(clear|reset|none|off|cancel)$/iu.test(value) ? undefined : value.slice(0, 500);
+      state.goal = /^(clear|reset|none|off|cancel)$/iu.test(value) ? undefined : cutBeforeKey(value, 500, "") || undefined;
       return { ok: true, applied: { goal: state.goal ?? "none" } };
     case "locale": {
       const locale = normalizeChatLocale(value);
@@ -1009,6 +1016,9 @@ function formatSandboxStatus(input: ChatPermissionsStatusInput, parsed: ParsedSa
     input.operator.extraReadDirs,
     input.networkHost !== undefined ? { networkHost: input.networkHost } : {}
   );
+  const caches = buildCachesOfChat(input.workspaceRoot), written = confinement.shell.writableRoots;
+  // The project's folder for build caches is in that list once a command ran.
+  const writable = caches === undefined || written.some((root) => root.endsWith(path.basename(caches))) ? written : [...written, `${caches} (what build tools download)`];
   const receipt = {
     protocol: SANDBOX_STATUS_PROTOCOL,
     command: "/sandbox --json",
@@ -1098,7 +1108,7 @@ function formatSandboxStatus(input: ChatPermissionsStatusInput, parsed: ParsedSa
     `    file tools       : confined to ${input.workspaceRoot} (read + write)`,
     ...(confinement.shell.writeConfinement === "enforced"
       ? [
-          `    shell writes     : confined by ${confinement.shell.mechanism} to ${confinement.shell.writableRoots.join(", ")}${tempDirectory.mode === "private" ? `, plus a temp directory of the session's own under ${tempDirectory.parent ?? "the OS temp directory"} ($TMPDIR)` : ""}`,
+          `    shell writes     : confined by ${confinement.shell.mechanism} to ${writable.join(", ")}${tempDirectory.mode === "private" ? `, plus a temp directory of the session's own under ${tempDirectory.parent ?? "the OS temp directory"} ($TMPDIR)` : ""}`,
           ...kernelRuleLines(confinement, input.workspaceRoot),
           "    shell reads      : NOT CONFINED beyond those — a command can read any other file this user can read"
         ]
@@ -1148,7 +1158,7 @@ function kernelRuleLines(confinement: SandboxConfinementReport, workspaceRoot: s
   const rules = confinement.shell.kernelRules;
   if (rules === undefined) return [];
   const rel = (entries: readonly string[]): string => relativeToRoot(entries, workspaceRoot);
-  const readable = readableSecretEntries(rules);
+  const readable = readableSecretEntries(rules), skills = chatSkillFolders(workspaceRoot);
   const ignored = ignoredChatKernelReadablePaths(workspaceRoot);
   const writeOnly = [...rules.toolchainConfigPaths, ...rules.statePaths];
   const readsFor = [
@@ -1158,7 +1168,7 @@ function kernelRuleLines(confinement: SandboxConfinementReport, workspaceRoot: s
   const toolchain = rel(rules.toolchainConfigPaths);
   return [
     ...(rules.secretPaths.length > 0 ? [`    kernel: no read  : ${rel(rules.secretPaths)} (contents; also no write) — whatever program asks`] : []),
-    ...(readable.length > 0 ? [`    kernel: read ok  : ${readable.map((entry) => `${entry.entry} (${entry.reason}; writes still denied)`).join(", ")}`] : []),
+    ...(readable.length > 0 ? [`    kernel: read ok  : ${readable.map((entry) => `${entry.entry} (${skills.includes(entry.entry) ? "skills" : entry.reason}; writes still denied)`).join(", ")}`] : []),
     ...(ignored.length > 0 ? [`    kernel: ignored  : ${ignored.map((entry) => `${entry.entry} (${entry.reason})`).join(", ")} — named in ${CHAT_SHELL_KERNEL_READABLE_ENV_VAR}; only a secret entry is downgraded`] : []),
     ...((confinement.shell.unconfinedHomeStores ?? []).length > 0 ? [`    kernel: not denied: ${confinement.shell.unconfinedHomeStores!.map((entry) => `~/${entry.store} (${entry.reason === "holds-workspace" ? "holds the workspace" : "unsafe path"})`).join(", ")} — home credential store(s) the kernel could not safely deny`] : []),
     ...(writeOnly.length > 0 ? [`    kernel: no write : ${rel(writeOnly)} — whatever program asks (reads allowed: ${readsFor.join(" and ")} work)`] : []),
@@ -1352,7 +1362,7 @@ function formatPermissionsReadOnlyHuman(kind: PermissionsReadOnlyAction, receipt
     `  permissions ${kind}:`,
     `    store              : ${receipt.path}`,
     `    ${noun}s        : ${receipt.count}`,
-    `    session approvals  : ${receipt.session.sessionApprovals.length > 0 ? receipt.session.sessionApprovals.join(", ") : "none"}`,
+    `    session approvals  : ${receipt.session.sessionApprovals.length > 0 ? receipt.session.sessionApprovals.map(printableName).join(" · ") : "none"}`,
     `    extra read dirs    : ${receipt.session.extraReadDirs.length > 0 ? receipt.session.extraReadDirs.join(", ") : "none"}`,
     `    read command       : ${kind === "queue" ? receipt.commands.queue : receipt.commands.grants}`,
     ...(receipt.workflow !== undefined ? [`    workflow           : ${formatWorkflowCockpitSummary(receipt.workflow)}`] : []),
@@ -1372,4 +1382,4 @@ function shellArg(value: string): string {
 
 // The report's own `network`, never one `Object.prototype` holds. Imports are hoisted; this one sits here so the change
 // leaves every earlier line where it was.
-import { ownField } from "../own-fields.js";
+import { ownField } from "../own-fields.js"; import { beginningWithoutSecrets, cutBeforeKey } from "./shown-secrets.js";

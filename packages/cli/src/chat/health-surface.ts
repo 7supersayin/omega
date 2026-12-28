@@ -20,7 +20,7 @@ import {
 import type { GatewayMonthlyQuota } from "../gateway-auth-store.js";
 import type { ChatCommandIo } from "./types.js";
 import { valueAfter, writeOut } from "./utils.js";
-import { buildDoctorReport, collectDoctorChecks, doctorBrowserProbe, formatDoctorCheckRows } from "../doctor/doctor-command.js";
+import type { DoctorReport } from "../doctor/doctor-command.js";
 import { buildDiagnosticPerfReport } from "./local-diagnostics.js";
 
 const COMMAND_ERROR_PROTOCOL = "omega-chat-command-error/v0";
@@ -34,6 +34,8 @@ export interface ChatHealthSlashCommands<Ctx> {
 
 export interface ChatHealthSlashCommandInput {
   readonly io: ChatCommandIo;
+  /** Whether a person reads the answer; a script and `/verbose` get every row. */
+  readonly person?: () => boolean;
   readonly json: boolean;
   readonly cfgArgs: readonly string[];
   readonly workspaceRoot: string;
@@ -57,6 +59,8 @@ export interface ChatHealthSlashCommandInput {
   readonly getHistoryMessages: () => number;
   readonly getCost: () => ChatUsageStatusInput["cost"];
   readonly getSentinel: () => ChatUsageStatusInput["sentinel"];
+  /** The limit that the person set for this chat at its start. */
+  readonly limit?: ChatLimit;
   readonly getBackgroundTasks: () => readonly ChatStatusBackgroundTask[];
   readonly getProviderUsageStatus?: () => ChatUsageStatusInput["providerUsage"];
   readonly getGatewayMonthlyQuota?: () => GatewayMonthlyQuota | undefined;
@@ -97,6 +101,10 @@ export function createHealthSlashCommands<Ctx>(
       }
       const providerUsage = input.getProviderUsageStatus?.();
       const monthlyQuota = input.getGatewayMonthlyQuota?.();
+      if (!parsed.json && input.person?.() === true) {
+        writeOut(input.io, usageForPerson({ cost: input.getCost(), limit: input.limit, sentinel: input.getSentinel(), backgroundTasks: input.getBackgroundTasks(), providerUsage, monthlyQuota }));
+        return;
+      }
       writeOut(input.io, formatUsageStatus({
         json: parsed.json,
         turn: input.getTurn(),
@@ -200,7 +208,7 @@ export function createHealthSlashCommands<Ctx>(
           return;
         }
         const shellReadinessFailure = input.getShellReadinessFailure?.();
-        const receipt = formatDoctorStatus({
+        const status: ChatDoctorStatusInput = {
           json: parsed.json,
           backend: input.getBackend?.() ?? valueAfter(input.cfgArgs, "--backend") ?? "echo",
           model: input.getModel(),
@@ -216,12 +224,19 @@ export function createHealthSlashCommands<Ctx>(
           backgroundTasks: input.getBackgroundTasks(),
           preactionDeny: input.preactionDeny,
           health: await input.buildHealthSnapshot()
-        });
+        };
+        const receipt = formatDoctorStatus(status);
         // W1-15: the SAME check registry `omega doctor` runs (collectDoctorChecks reads the same
         // files, runDoctorChecks emits the same ids) — the two doctors agree by construction.
+        // Loaded here, so that no chat start waits for the code of `omega doctor`.
+        const { buildDoctorReport, collectDoctorChecks, doctorBrowserProbe, formatDoctorCheckRows } = await import("../doctor/doctor-command.js");
         const { results } = collectDoctorChecks(input.io.env ?? process.env, input.workspaceRoot, await doctorBrowserProbe(input.io.env ?? process.env));
         if (parsed.json) {
-          writeOut(input.io, mergeDoctorReportIntoReceipt(receipt, results));
+          writeOut(input.io, mergeDoctorReportIntoReceipt(receipt, buildDoctorReport(results)));
+          return;
+        }
+        if (input.person?.() === true) {
+          writeOut(input.io, doctorForPerson(status, results, programNotes(input.workspaceRoot).slice(1).map((note) => note.trim())));
           return;
         }
         writeOut(input.io, receipt);
@@ -229,6 +244,7 @@ export function createHealthSlashCommands<Ctx>(
           "  setup checks — same registry as `omega doctor`:",
           ...formatDoctorCheckRows(results, "    "),
           ...(results.some((r) => r.fix !== undefined) ? ["    fixable — run `omega doctor --fix`"] : []),
+          ...programNotes(input.workspaceRoot),
           ""
         ].join("\n"));
       }
@@ -275,12 +291,12 @@ export function createHealthSlashCommands<Ctx>(
  */
 function mergeDoctorReportIntoReceipt(
   receipt: string,
-  results: Parameters<typeof buildDoctorReport>[0]
+  report: DoctorReport
 ): string {
   try {
     const parsed = JSON.parse(receipt) as { doctor?: Record<string, unknown> };
     if (parsed.doctor !== undefined && typeof parsed.doctor === "object") {
-      parsed.doctor["report"] = buildDoctorReport(results);
+      parsed.doctor["report"] = report;
       return `${JSON.stringify(parsed)}\n`;
     }
   } catch {
@@ -348,3 +364,13 @@ function formatJsonOnlyStatusArgumentError(line: string, token: string, args: st
     ""
   ].join("\n");
 }
+
+/** What parts of the program warned about in this chat, which is not printed into it (exit-listeners.ts). */
+function programNotes(workspaceRoot: string): readonly string[] {
+  const warnings = programWarnings();
+  if (warnings.length === 0) return [];
+  const reach = commandReach(chatSandboxReceipt(workspaceRoot).enforcement.shell.mountNamespace);
+  return ["  notes of the program:", ...warnings.map(({ code, text }) => `    ${code === LINUX_MOUNT_GROUP_EXPOSURE_WARNING_CODE && reach !== undefined ? reach : sanitizeExternalTerminalText(text)}`)];
+}
+const LINUX_MOUNT_GROUP_EXPOSURE_WARNING_CODE = "OMEGA_SANDBOX_LINUX_GROUPS_EXPOSED";
+import { doctorForPerson, usageForPerson, type ChatLimit } from "./plain-answers.js"; import { programWarnings } from "../exit-listeners.js"; import { chatSandboxReceipt, commandReach } from "./sandbox-policy.js"; import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js";

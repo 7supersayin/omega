@@ -42,6 +42,8 @@ export async function previewInputCost(
   sandbox: LocalSandbox,
   price?: OmegaModelPrice,
   priceUnknownReason?: string,
+  /** As the message is sent: see {@link resolveFileMentions}. */
+  options: { readonly forPerson?: true } = {},
 ): Promise<ChatInputCostPreview | undefined> {
   const trimmed = input.trim();
   if (/^\/load(?:\s|$)/u.test(trimmed)) {
@@ -58,7 +60,8 @@ export async function previewInputCost(
   if (!input.includes("@")) {
     return undefined;
   }
-  const resolved = await resolveFileMentions(input, sandbox);
+  // A picture or a PDF is sent as a file: its bytes are no text, and what a provider asks for them is not known here.
+  const resolved = await resolveFileMentions(input, sandbox, { files: true, ...options });
   const attachedChars = Math.max(0, resolved.input.length - input.length);
   return estimateInputCost(attachedChars, price, priceUnknownReason);
 }

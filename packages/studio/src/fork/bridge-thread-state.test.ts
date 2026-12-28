@@ -43,7 +43,11 @@ async function serve(options: {
   stateEditCapability?: boolean; withoutReplay?: boolean; framework?: string; resumeBusy?: boolean; crashAfterEdit?: boolean; historyBusy?: boolean; timeoutFirstEdit?: boolean; timeoutFirstResume?: boolean;
   reached?: ReturnType<typeof barrier>; hold?: ReturnType<typeof barrier>;
   /** Native history rows (newest first) by subgraph namespace; a namespace not listed answers the bridge's fixed 500. */
-  subgraphs?: Record<string, NativeRow[]>
+  subgraphs?: Record<string, NativeRow[]>;
+  /** The project's secret values, and what the root graph holds beside its count. */
+  secrets?: string[]; holds?: Record<string, unknown>;
+  /** What the thread shows as open (native_pending_interrupts of adapters/langgraph.py); the run then asks under the id int-a. */
+  open?: (head: string) => { checkpoint_id: string | null; interrupts: Array<{ id: string }>; edited_head?: string } | undefined
 } = {}) {
   vi.stubEnv("OMEGA_DEPLOY_NAME", "");
   const root = await mkdtemp(path.join(tmpdir(), "studio-native-state-edit-"));
@@ -59,6 +63,10 @@ async function serve(options: {
     nativeHistory.unshift({ checkpoint_id: `sdk-${nativeHead}`, parent_checkpoint_id: parent, checkpoint_ns: ns, next, values });
   };
   const bridge = new BridgeClient({ port: 1, token: "scripted-token" }, async (url, init) => {
+    if (url.endsWith("/pending-interrupts")) {
+      const open = options.open?.(`sdk-${nativeHead}`);
+      return open === undefined ? Response.json({ error: "pending_interrupts_failed" }, { status: 500 }) : Response.json(open);
+    }
     // bootstrap.py:289-350 replies with exactly entryId/threadId/checkpoints; langgraph.py:768-780 shapes each row.
     if (url.endsWith("/history")) {
       const request = JSON.parse(String(init.body)) as { entryId: string; limit: number; checkpoint_ns?: string };
@@ -95,7 +103,8 @@ async function serve(options: {
       }
       const update = fields.update as Record<string, unknown>;
       if (fields.as_node === "missing" || Object.hasOwn(update, "unknown")) {
-        return sse(frame("error", { message: "Invalid LangGraph state update, node or checkpoint", code: "invalid_state_update" }));
+        // A nested graph names its own fields (langgraph.py _edit_subgraph_state).
+        return sse(frame("error", { message: typeof fields.checkpoint_ns === "string" ? "This nested graph has no such field. It has: count." : "Invalid LangGraph state update, node or checkpoint", code: "invalid_state_update" }));
       }
       remember(["native_two"], { count: update.count, edited: true }, typeof fields.checkpoint_ns === "string" ? fields.checkpoint_ns : "");
       return sse((options.malformedIdentity ? "" : frame("checkpoint", { checkpointId: `sdk-${nativeHead}`, next: ["native_two"] }))
@@ -107,10 +116,11 @@ async function serve(options: {
       return sse(frame("error", { message: "The LangGraph pause could not be checked in time; nothing was changed, so the same request can be sent again", code: "pause_proof_timeout" }));
     }
     nodesRun += 1;
-    remember(options.interrupted ? ["native_one"] : [], { count: nodesRun });
+    remember(options.interrupted ? ["native_one"] : [], { ...options.holds, count: nodesRun });
     return sse(frame("update", { node: "native_one", data: { event: "graph_update" } })
       + (request.checkpointIdentity ? frame("checkpoint", { checkpointId: `sdk-${nativeHead}`, next: options.interrupted ? ["native_one"] : [] }) : "")
-      + (options.interrupted ? frame("interrupt", { value: { question: "Approve?" } }) : frame("final", { output: { count: nodesRun } })));
+      + (options.interrupted ? frame("interrupt", options.open === undefined ? { value: { question: "Approve?" } }
+        : { pause: "interrupt", value: [{ id: "int-a", value: { question: "Approve?" } }] }) : frame("final", { output: { count: nodesRun } })));
   });
   const { checkpointReplay: _capability, stateEdit: _stateEdit, ...withoutCapability } = ENTRY;
   const { stateEdit: _edit, ...replayOnly } = ENTRY;
@@ -118,7 +128,7 @@ async function serve(options: {
   const { checkpointReplay: _replay, ...editOnly } = ENTRY;
   const entry = { ...(options.capability === false ? withoutCapability : options.stateEditCapability === false ? replayOnly
       : options.withoutReplay ? editOnly : ENTRY),
-    ...(options.framework === undefined ? {} : { framework: options.framework }) };
+    ...(options.framework === undefined ? {} : { framework: options.framework }), ...(options.open === undefined ? {} : { pendingInterrupts: "head-v1" as const }) };
   const threads = new BridgeThreadStore(bridgeDataRoot(root, process.env), entry.id);
   const body = bridgeEntryKind.load({ omegaBridgeEntry: true, entry, client: bridge, threads, hidden: [], lastLine: () => "" });
   const devStore = await StudioDevStore.open({ location: path.join(root, "studio.sqlite") });
@@ -140,7 +150,7 @@ async function serve(options: {
   const project = options.remote ? remoteProject({ root, name: "Native state edits", source: "manifest", secretValues: [], tracing: "off", entries: [
     { ...described, body: { workflow: body.workflow, agents: [], tools: [], runnable: true } }
   ] }, 1, execute, undefined, undefined, undefined, undefined, (_generation, request) => bridge.history(entry.id, request.threadId, request.limit, undefined, request.checkpointNs))
-    : { root, name: "Native state edits", source: "manifest" as const, secretValues: [], entries: [{ ...described, body }] };
+    : { root, name: "Native state edits", source: "manifest" as const, secretValues: options.secrets ?? [], entries: [{ ...described, body }] };
   const server = await startStudioServer({ devStore, project });
   cleanups.push(async () => { await server.close(); devStore.close(); });
   const client = new StudioClient({ baseUrl: server.url, token: server.token });
@@ -316,7 +326,7 @@ describe("native bridge thread state update (scripted transport)", () => {
     try {
       expect(await Promise.race([reached.promise.then(() => "native"), editing.then(() => "returned", () => "refused")])).toBe("native");
       let resumed = false;
-      resuming = client.send("POST", `/studio/v1/runs/${first.id}/resume`, { checkpointId: first.lastCheckpointId }).finally(() => { resumed = true; });
+      resuming = client.send("POST", `/studio/v1/runs/${first.id}/resume`, { checkpointId: first.lastCheckpointId, command: { resume: "yes" } }).finally(() => { resumed = true; });
       void resuming.catch(() => undefined);
       await new Promise(resolve => setTimeout(resolve, 40));
       expect(resumed).toBe(false);
@@ -349,7 +359,7 @@ describe("native bridge thread state update (scripted transport)", () => {
   it("RESUME-PROOF-TIMEOUT-KEEPS-WAITING: a resume answered pause_proof_timeout keeps the waiting run, and the same resume sent again is dispatched", async () => {
     const { client, thread, first, requests, devStore } = await serve({ interrupted: true, timeoutFirstResume: true });
     const before = await client.getRun(first.id);
-    await expect(client.send("POST", `/studio/v1/runs/${first.id}/resume`, { checkpointId: first.lastCheckpointId }))
+    await expect(client.send("POST", `/studio/v1/runs/${first.id}/resume`, { checkpointId: first.lastCheckpointId, command: { resume: "yes" } }))
       .rejects.toMatchObject({ status: 409, code: "thread_busy" });
     const after = await client.getRun(first.id);
     expect(after.status).not.toBe("failed");
@@ -359,7 +369,7 @@ describe("native bridge thread state update (scripted transport)", () => {
     expect(threadsBeingAdmitted(devStore)).toBe(0);
     expect((await client.threadState(thread.id)).runId, "the waiting run is still the thread's waiting run").toBe(first.id);
     const dispatched = requests.length;
-    const resumed = await client.send<{ id: string; status: string }>("POST", `/studio/v1/runs/${first.id}/resume`, { checkpointId: first.lastCheckpointId });
+    const resumed = await client.send<{ id: string; status: string }>("POST", `/studio/v1/runs/${first.id}/resume`, { checkpointId: first.lastCheckpointId, command: { resume: "yes" } });
     expect(requests.length, "the same resume is sent to the bridge again").toBe(dispatched + 1);
     expect(resumed).toMatchObject({ id: first.id, status: "waiting" });
   });
@@ -370,7 +380,7 @@ describe("native bridge thread state update (scripted transport)", () => {
     expect((await paused.client.threadState(paused.thread.id)).runId, "the waiting run is still the thread's head").toBe(paused.first.id);
     const dispatched = paused.requests.length;
     const resumed = await paused.client.send<{ id: string; status: string }>("POST", `/studio/v1/runs/${paused.first.id}/resume`,
-      { checkpointId: paused.first.lastCheckpointId });
+      { checkpointId: paused.first.lastCheckpointId, command: { resume: "yes" } });
     expect(paused.requests.length, "the resume is dispatched, not refused").toBe(dispatched + 1);
     expect(resumed).toMatchObject({ id: paused.first.id, status: "waiting" });
 
@@ -386,7 +396,7 @@ describe("native bridge thread state update (scripted transport)", () => {
   it("R24R2-RESUME-CHILD-BUSY preserves a waiting record and releases its pre-execution claim", async () => {
     const { client, thread, first, devStore } = await serve({ interrupted: true, resumeBusy: true });
     const before = await client.getRun(first.id);
-    await expect(client.send("POST", `/studio/v1/runs/${first.id}/resume`, { checkpointId: first.lastCheckpointId }))
+    await expect(client.send("POST", `/studio/v1/runs/${first.id}/resume`, { checkpointId: first.lastCheckpointId, command: { resume: "yes" } }))
       .rejects.toMatchObject({ status: 409, code: "thread_busy" });
     expect(await client.getRun(first.id)).toMatchObject({ id: before.id, status: "waiting", output: before.output,
       lastCheckpointId: before.lastCheckpointId, checkpoints: before.checkpoints, steps: before.steps });
@@ -421,7 +431,7 @@ describe("native bridge thread state update (scripted transport)", () => {
   it("NS-RESUME answers the original waiting run natively after a committed subgraph-namespace edit", async () => {
     const { client, thread, first, requests } = await serve({ interrupted: true });
     await write(client, thread.id, { values: { count: 7 }, asNode: "inner", checkpointNs: "sub:task-1" });
-    const resumed = await client.send<{ status: string }>("POST", `/studio/v1/runs/${first.id}/resume`, { checkpointId: first.lastCheckpointId });
+    const resumed = await client.send<{ status: string }>("POST", `/studio/v1/runs/${first.id}/resume`, { checkpointId: first.lastCheckpointId, command: { resume: "yes" } });
     expect(resumed.status).toBeDefined();
     expect(requests).toHaveLength(3); // run, namespace edit, native resume dispatched
   });
@@ -429,8 +439,78 @@ describe("native bridge thread state update (scripted transport)", () => {
   it("NS-RESUME-ROOT-FENCE still refuses to answer a waiting run after a committed ROOT edit", async () => {
     const { client, thread, first } = await serve({ interrupted: true });
     await write(client, thread.id, { values: { count: 7 }, asNode: "native_one" });
-    await expect(client.send("POST", `/studio/v1/runs/${first.id}/resume`, { checkpointId: first.lastCheckpointId }))
+    await expect(client.send("POST", `/studio/v1/runs/${first.id}/resume`, { checkpointId: first.lastCheckpointId, command: { resume: "yes" } }))
       .rejects.toMatchObject({ status: 409, code: "invalid_run" });
+  });
+
+  /** The question asked at sdk-1 still counts, and the thread stands at `head`. */
+  const asked = (head: string) => ({ checkpoint_id: "sdk-1", interrupts: [{ id: "int-a" }], ...(head === "sdk-1" ? {} : { edited_head: head }) });
+
+  it("ROOT-RESUME answers the waiting run after a committed ROOT edit when the bridge shows its question open", async () => {
+    const { client, thread, first, requests } = await serve({ interrupted: true, open: asked });
+    for (const count of [7, 8]) await write(client, thread.id, { values: { count }, asNode: "native_one" });
+    await client.send("POST", `/studio/v1/runs/${first.id}/resume`, { checkpointId: first.lastCheckpointId, command: { resume: "yes" } });
+    expect(requests).toHaveLength(4); // run, two edits, the answer
+    expect(requests[3]!.resume).toEqual({ __omega_command__: { resume_map: { "int-a": "yes" } } });
+  });
+
+  it.each([
+    ["at the edited head, with nothing open", { checkpoint_id: "sdk-2", interrupts: [] }],
+    ["at the edited head, with a question of its own", { checkpoint_id: "sdk-2", interrupts: [{ id: "int-a" }] }],
+    ["at the run's checkpoint, with another question", { checkpoint_id: "sdk-1", interrupts: [{ id: "int-b" }], edited_head: "sdk-2" }],
+    ["at the run's checkpoint, with nothing open", { checkpoint_id: "sdk-1", interrupts: [] }],
+    ["at an edit that Studio did not make", asked("sdk-9")],
+    ["nothing that can be read", undefined]
+  ])("ROOT-RESUME-REFUSED: after a committed ROOT edit the bridge shows it %s, and nothing is dispatched", async (_what, open) => {
+    let edited = false;
+    const { client, thread, first, requests } = await serve({ interrupted: true, open: () => edited ? open : { checkpoint_id: "sdk-1", interrupts: [{ id: "int-a" }] } });
+    await write(client, thread.id, { values: { count: 7 }, asNode: "native_one" });
+    edited = true;
+    await expect(client.send("POST", `/studio/v1/runs/${first.id}/resume`, { checkpointId: first.lastCheckpointId, command: { resume: "yes" } }))
+      .rejects.toMatchObject({ status: 409, code: "invalid_run", message: expect.stringContaining("edited after this waiting run") });
+    expect(requests).toHaveLength(2);
+    expect((await client.getRun(first.id)).status).toBe("waiting");
+  });
+
+  it("HEAD-AFTER-EDIT: the edit is the thread's state until the waiting run is answered, and an edit of a subgraph never is; the history begins with that state", async () => {
+    const { client, thread, first } = await serve({ interrupted: true, open: asked });
+    const shown = async () => {
+      const state = await client.threadState(thread.id);
+      const { items } = await client.send<{ items: Array<{ runId: string; checkpoint: { id: string; createdAt: string } }> }>("GET", `/studio/v1/threads/${thread.id}/history?limit=100`);
+      expect(items[0]!.checkpoint.id).toBe(state.state!.checkpointId);
+      expect(new Set(items.map((item) => item.checkpoint.id)).size).toBe(items.length);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return state.runId;
+    };
+    const resume = async () => {
+      const { lastCheckpointId } = await client.getRun(first.id);
+      await client.send("POST", `/studio/v1/runs/${first.id}/resume`, { checkpointId: lastCheckpointId, command: { resume: "yes" } });
+    };
+    expect(await shown()).toBe(first.id);
+    await write(client, thread.id, { values: { count: 7 }, asNode: "inner", checkpointNs: "sub:task-1" });
+    expect(await shown()).toBe(first.id);
+    for (const count of [7, 8]) {
+      const edit = await write(client, thread.id, { values: { count }, asNode: "native_one" });
+      expect(await shown()).toBe(edit.run.id);
+    }
+    await resume();
+    expect(await shown()).toBe(first.id);
+    const later = await write(client, thread.id, { values: { count: 9 }, asNode: "native_one" });
+    expect(await shown()).toBe(later.run.id);
+  });
+
+  it("ROOT-ANSWER-AT-HEAD an edit that Studio did not make, or an answer that names the head it saw, is refused as moved", async () => {
+    let stands = "sdk-1";
+    const { client, thread, first, requests } = await serve({ interrupted: true, open: () => asked(stands) });
+    const answer = () => client.continueRun(first.id, { checkpointId: first.lastCheckpointId!, answer: { interruptId: "int-a", value: "yes" } });
+    const resume = () => client.send("POST", `/studio/v1/runs/${first.id}/resume`, { checkpointId: first.lastCheckpointId, command: { resume: "yes" } });
+    stands = "sdk-9";
+    for (const act of [answer, resume]) await expect(act()).rejects.toMatchObject({ status: 409, details: { refusal: "native_head_moved" } });
+    await write(client, thread.id, { values: { count: 7 }, asNode: "native_one" }).catch(() => undefined);
+    stands = "sdk-2";
+    await expect(answer()).rejects.toMatchObject({ status: 409, details: { refusal: "native_head_moved" } });
+    expect(requests.filter(({ resume: sent }) => JSON.stringify(sent)?.includes("resume_map"))).toHaveLength(0);
+    expect((await client.getRun(first.id)).status).toBe("waiting");
   });
 
   it("SCOPE-NO-REPLAY edits a stateEdit entry that cannot replay or fork (compile-time interrupts)", async () => {
@@ -470,6 +550,18 @@ describe("native bridge thread state update (scripted transport)", () => {
     expect(written.run.status).toBe("succeeded");
     expect(requests.at(-1)!.resume).toMatchObject({ __omega_command__: { update: { count: 7 }, checkpoint_id: "sdk-1", as_node: "native_one" } });
     expect(written.run.lineage).toMatchObject({ relation: "fork", parentRunId: first.id });
+  });
+
+  it("a run that waits takes another change of its nested graph after a first one, and after one that was refused", async () => {
+    const { client, thread, first, requests } = await serve({ interrupted: true });
+    const change = (values: Record<string, unknown>) => write(client, thread.id, { values, checkpointId: first.lastCheckpointId!, checkpointNs: "sub:task-1" });
+    await expect(change({ unknown: 1 })).rejects.toMatchObject({ status: 422, code: "invalid_request", message: "This nested graph has no such field. It has: count." });
+    for (const count of [7, 8]) expect((await change({ count })).run.status).toBe("succeeded");
+    expect(requests.slice(1).map((request) => request.resume)).toEqual([{ unknown: 1 }, { count: 7 }, { count: 8 }].map((update) => (
+      { __omega_command__: { update, checkpoint_id: "sdk-1", checkpoint_ns: "sub:task-1" } })));
+    // The question can still be answered.
+    await client.send("POST", `/studio/v1/runs/${first.id}/resume`, { checkpointId: first.lastCheckpointId, command: { resume: "yes" } });
+    expect(requests).toHaveLength(5);
   });
 
   it("an update that names a waiting checkpoint that is no longer the head still answers checkpoint_not_found", async () => {
@@ -745,6 +837,38 @@ describe("bridge thread subgraph reads by checkpointNs (scripted transport)", ()
     for (const item of page.items) expect(item).not.toHaveProperty("native");
     // Only the namespace read reaches the graph: no snapshot read at a native id taken from the subgraph's values.
     expect(historyRequests.slice(before)).toEqual([{ entryId: "graph", limit: 100, checkpoint_ns: NS }]);
+  });
+
+  describe("a hidden value that is sent back", () => {
+    const secrets = ["mail-51c0-for-tests", "pay-9e2b-for-tests"], HIDDEN = "[redacted]";
+    const MAIL = { name: "mail", key: secrets[0]! }, PAY = { name: "pay", key: secrets[1]! }, holds = { creds: [MAIL, PAY] };
+    const shown = { mail: { ...MAIL, key: HIDDEN }, pay: { ...PAY, key: HIDDEN } };
+    const sentOn = (requests: BridgeRunRequest[]) => (requests.at(-1)!.resume as { __omega_command__: { update: unknown } }).__omega_command__.update;
+    const nested = { checkpoint_id: "sdk-n", parent_checkpoint_id: null, checkpoint_ns: NS, next: ["inner"], values: holds };
+
+    it.each([["the thread's own state", {}], ["a nested graph's", { checkpointNs: NS }]])("goes to the graph as what its own entry holds there: %s", async (_name, where) => {
+      const { client, thread, requests } = await serve({ secrets, holds, subgraphs: { [NS]: [nested] } });
+      const edit = (values: unknown) => write(client, thread.id, { values, asNode: "inner", ...where } as StudioThreadStateUpdate);
+      const before = requests.length;
+      for (const [values, words] of [
+        [{ creds: [{ ...shown.pay, name: "sms" }] }, "creds.0.key holds [redacted], and it is not clear which value it stands for. Type the value to use."],
+        // The graph can add what is sent to the list that it has: this is a new entry then, and never gets another one's key.
+        [{ creds: [shown.mail, { ...shown.pay, name: "sms" }] }, "creds.0.key holds [redacted], and it is not clear which value it stands for. Type the value to use."],
+        [{ note: HIDDEN }, "note holds [redacted], which stands for a hidden value. Type the value to use, or take it out."],
+        [{ creds: [{ [HIDDEN]: 1 }] }, "creds.0 has a name that holds [redacted], which stands for a hidden value. Type the name to use, or take it out."]
+      ] as const) await expect(edit(values)).rejects.toMatchObject({ status: 422, code: "invalid_request", message: words });
+      expect(requests).toHaveLength(before);
+      await edit({ creds: [shown.pay, shown.mail] });
+      expect(sentOn(requests)).toEqual({ creds: [PAY, MAIL] });
+    });
+
+    it("is refused where the graph cannot be read, and is a text like any other where nothing is hidden", async () => {
+      const unread = await serve({ secrets, holds, subgraphs: {} });
+      await expect(write(unread.client, unread.thread.id, { values: { creds: [shown.pay] }, checkpointNs: NS })).rejects.toMatchObject({ status: 422, message: expect.stringContaining("creds.0.key holds [redacted]") });
+      const plain = await serve({ secrets, holds: { creds: [] } });
+      await write(plain.client, plain.thread.id, { values: { note: HIDDEN }, asNode: "inner" });
+      expect(sentOn(plain.requests)).toEqual({ note: HIDDEN });
+    });
   });
 
   it("a state write into a namespace without a checkpointId reaches the graph (the shared parser leaves that rule to native workflows)", async () => {

@@ -2,6 +2,8 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs
 import { ensurePrivateOmegaDir } from "../config.js";
 import path from "node:path";
 import { connectHomeDir } from "../../connect/store.js";
+import { maskLinesInPlace, typedJsonLine as jsonLineOf } from "../../connect/masked-lines-in-place.js";
+import { holdsKey } from "../typed-keys.js";
 
 /**
  * W1-13 — durable cross-session composer input history. Every submitted line (prompts, `!shell`,
@@ -11,7 +13,8 @@ import { connectHomeDir } from "../../connect/store.js";
  * `ignoredups`). The file is also BYTE-bounded: entries over
  * {@link INPUT_HISTORY_MAX_ENTRY_BYTES} are never stored or recalled (a multi-megabyte expanded
  * paste is not recallable input — and would pin its payload in memory on every first render), and
- * a rewrite keeps the whole file under {@link INPUT_HISTORY_MAX_FILE_BYTES}. Everything is
+ * a rewrite keeps the whole file under {@link INPUT_HISTORY_MAX_FILE_BYTES}. A line that holds a key is
+ * never stored, and one that an earlier version stored is taken out when the file is read. Everything is
  * fail-soft: a store that cannot read or write keeps the live session working — only durability is
  * lost.
  */
@@ -73,6 +76,22 @@ export function parseInputHistoryJsonl(
   return out.slice(-cap);
 }
 
+/** The file without its lines that must not stay; every other line stays as it is, also one that can not be read. */
+function withoutKeyLines(raw: string): string {
+  const lines = raw.split("\n");
+  const kept = lines.filter((line) => !holdsKey(line) && !parseInputHistoryJsonl(line).some(mustNotStay));
+  return kept.length === lines.length ? raw : kept.join("\n");
+}
+
+/** Its rights stay. A file that can not be written is read all the same. */
+function writeInPlace(filePath: string, latin1: string): void {
+  try {
+    writeFileSync(filePath, latin1, "latin1");
+  } catch {
+    // the lines with a key are not recalled, and the next start tries again
+  }
+}
+
 /** The real store: append-only JSONL with amortized compaction back down to the count + byte caps. */
 export function fileTuiInputHistoryStore(
   filePath = tuiInputHistoryFilePath(),
@@ -91,7 +110,12 @@ export function fileTuiInputHistoryStore(
         byteCount = 0;
         return [];
       }
-      const raw = readFileSync(filePath, "utf8");
+      maskLinesInPlace(filePath);
+      // One sign for each byte, so that the other lines stay as they are, whatever is in them.
+      const stored = readFileSync(filePath, "latin1");
+      const kept = withoutKeyLines(stored);
+      if (kept !== stored) writeInPlace(filePath, kept);
+      const raw = Buffer.from(kept, "latin1").toString("utf8");
       lineCount = raw.split("\n").filter((l) => l.trim().length > 0).length;
       byteCount = Buffer.byteLength(raw, "utf8");
       return parseInputHistoryJsonl(raw, cap, maxEntryBytes);
@@ -114,6 +138,7 @@ export function fileTuiInputHistoryStore(
         // would dump the payload back into the composer, and one entry could balloon the file.
         return;
       }
+      if (mustNotStay(line)) return;
       if (!primed) {
         prime(); // dedup works against the previous session's newest entry too
       }
@@ -122,7 +147,10 @@ export function fileTuiInputHistoryStore(
       }
       try {
         ensurePrivateOmegaDir(path.dirname(filePath));
-        const record = `${JSON.stringify({ at: new Date().toISOString(), text: line })}\n`;
+        const masked = typedJsonLine({ at: new Date().toISOString(), text: line });
+        if (masked === undefined) return;
+        maskLinesInPlace(filePath); // more keys can be known than at the start
+        const record = `${masked}\n`;
         appendFileSync(filePath, record, { mode: 0o600 });
         last = line;
         lineCount += 1;
@@ -134,7 +162,9 @@ export function fileTuiInputHistoryStore(
           const keptNewestFirst: string[] = [];
           let keptBytes = 0;
           for (let i = entries.length - 1; i >= 0; i -= 1) {
-            const compactLine = `${JSON.stringify({ text: entries[i] })}\n`;
+            const masked = typedJsonLine({ text: entries[i] });
+            if (masked === undefined) return;
+            const compactLine = `${masked}\n`;
             const size = Buffer.byteLength(compactLine, "utf8");
             if (keptNewestFirst.length >= cap || keptBytes + size > maxFileBytes) {
               break;
@@ -173,3 +203,15 @@ export function memoryTuiInputHistoryStore(
     },
   };
 }
+
+import { regExpTest } from "../../own-fields.js"; // last, so the documented line numbers above stay
+import { SERVER_VALUES } from "../hidden-keys.js";
+import { withoutServerPasswords } from "../address-password.js";
+
+/** `/mcp add` with a value for the server, which is often a key that looks like none. */
+const givesAServerValues = (line: string): boolean => regExpTest(/^\/mcp\s+add\s/iu, line) && regExpTest(SERVER_VALUES, line);
+const mustNotStay = (line: string): boolean => holdsKey(line) || givesAServerValues(line);
+
+/** A typed line as it is stored: of a server's address without its password. */
+const typedJsonLine = (entry: { readonly at?: string; readonly text: string | undefined }): string | undefined =>
+  jsonLineOf({ ...entry, text: withoutServerPasswords(entry.text ?? "") });

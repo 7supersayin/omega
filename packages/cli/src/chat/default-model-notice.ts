@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { modelListPrice } from "@omega/core";
 import type { ProviderCredential } from "../connect/provider-credential.js";
@@ -12,7 +12,8 @@ import {
   writeChatConfigFileAtomically,
   type ChatConfig,
 } from "./config.js";
-import { defaultModelIn190, oldDefaultModel } from "./old-default-models.js";
+import { modelSaid } from "./model-name.js";
+import { defaultModelIn190, isOmegaDefaultModel, oldDefaultModel } from "./old-default-models.js";
 import { resolveActiveProfileName } from "./profiles.js";
 
 /** Per provider, the default Omega last used or announced; under `refused`, the default the provider refused. */
@@ -34,6 +35,13 @@ export function rememberDefaultModel(key: string, model: string, env: NodeJS.Pro
     // Shown again next time.
   }
   return true;
+}
+
+/** Remembers `model`, which Omega took for a new account by itself, where that is its default: the next start then has no news about it. */
+export function rememberTakenDefault(vendor: ConnectVendor, model: string, env: NodeJS.ProcessEnv): void {
+  // A ChatGPT sign-in has a default of its own, see defaultModelNotice.
+  if (isOmegaDefaultModel(vendor, model))
+    rememberDefaultModel(model === VENDOR_PROFILES[vendor].defaultModel ? vendor : "openai-chatgpt", model, env);
 }
 
 /** Whether `vendor` refused `model`, its default, for this account the last time. */
@@ -70,6 +78,62 @@ function refusedDefaults(env: NodeJS.ProcessEnv): Record<string, unknown> {
   return typeof refused === "object" && refused !== null ? { ...refused } : {};
 }
 
+/**
+ * Remembers that a person took `model` when `vendor` refused `standard`, Omega's default. It counts while that is the
+ * default: a newer one is tried again.
+ */
+export const rememberInsteadOfDefault = (vendor: string, standard: string, model: string, env: NodeJS.ProcessEnv): void =>
+  rememberAtPlace(insteadPlace(vendor, env), standard, model, env);
+
+/** The same for `place`, one server that is asked by something else than the chat. */
+export function rememberAtPlace(place: string, standard: string, model: string, env: NodeJS.ProcessEnv): void {
+  const known = rememberedDefaults(env);
+  const instead = { ...objectIn(known.instead), [place]: { default: standard, model, kept: true } };
+  try {
+    writeChatConfigFileAtomically(noticeFile(env), { ...known, instead }, false);
+  } catch {
+    // The next start asks the provider again.
+  }
+}
+
+/** What {@link rememberAtPlace} kept for `place`, while `standard` is the default. */
+export function keptAtPlace(place: string, standard: string, env: NodeJS.ProcessEnv): string | undefined {
+  const instead = objectIn(rememberedDefaults(env).instead);
+  const { default: before, model } = objectIn(Object.hasOwn(instead, place) ? instead[place] : undefined);
+  return before === standard && typeof model === "string" && model !== "" ? model : undefined;
+}
+
+/** The model a person took when `vendor` refused `standard`, if they did. */
+export function insteadOfDefault(
+  vendor: string,
+  standard: string,
+  env: NodeJS.ProcessEnv,
+): string | undefined {
+  const instead = objectIn(rememberedDefaults(env).instead);
+  const place = insteadPlace(vendor, env);
+  // Until 1.14 there was one answer for every own address of a provider. It still counts where that server has none of its own.
+  const kept = Object.hasOwn(instead, place) || place === vendor ? place : `${vendor} at another address`;
+  const taken = objectIn(Object.hasOwn(instead, kept) ? instead[kept] : undefined);
+  if (place === "google" && taken.kept !== true && NEWEST_OF_1142.has(taken.model)) return undefined;
+  return taken.default === standard && typeof taken.model === "string" && taken.model !== ""
+    ? taken.model
+    : undefined;
+}
+
+/** What Omega 1.14.2 wrote down here for every new key of Google, without `kept`. Nobody chose it, and the free plan has none of them. */
+const NEWEST_OF_1142: ReadonlySet<unknown> = new Set([
+  "gemini-4-argon",
+  "gemini-4-carbon",
+  "gemini-4-neon",
+]);
+
+/** A server at an address of the person's own has other models than the provider. */
+const insteadPlace = (vendor: string, env: NodeJS.ProcessEnv): string =>
+  asksOwnServer(vendor, env) ? ownServerPlace(vendor, env) : vendor;
+
+const objectIn = (value: unknown): Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? { ...value } : {};
+
 /** Every model that a provider refused for this account and that is remembered here, as `<vendor>:<model>`. */
 export function refusedDefaultModels(env: NodeJS.ProcessEnv): readonly string[] {
   return Object.entries(refusedDefaults(env)).map(
@@ -84,12 +148,19 @@ export const GATEWAY_DEFAULT_IN_190 = "openai/gpt-5-mini";
 function lastDefaultModel(key: string, env: NodeJS.ProcessEnv): string | undefined {
   const known = rememberedDefaults(env);
   if (Object.hasOwn(known, key) && typeof known[key] === "string") return known[key];
-  // Every chat turn leaves a record in this file; the first start has not written one yet.
-  const usedBefore = existsSync(
-    path.join(connectHomeDir(env), "trajectories", "trajectories.jsonl"),
-  );
-  if (!usedBefore) return undefined;
-  return key === "gateway" ? GATEWAY_DEFAULT_IN_190 : defaultModelIn190(key);
+  const in190 = key === "gateway" ? GATEWAY_DEFAULT_IN_190 : defaultModelIn190(key);
+  return in190 !== undefined && hasAnsweredBefore(in190, env) ? in190 : undefined;
+}
+
+/** Whether `model` answered in one of the chats of this home: every chat turn leaves a record with its model in this file. */
+function hasAnsweredBefore(model: string, env: NodeJS.ProcessEnv): boolean {
+  try {
+    const turns = readFileSync(path.join(connectHomeDir(env), "trajectories", "trajectories.jsonl"), "utf8");
+    const id = model.slice(model.lastIndexOf("/") + 1);
+    return [...turns.matchAll(/"model":"([^"\\]*)"/gu)].some(([, used]) => used === id || used!.endsWith(`/${id}`));
+  } catch {
+    return false; // no chat yet
+  }
 }
 
 /**
@@ -129,7 +200,7 @@ export function defaultModelNotice(input: {
     rememberDefaultModel(key, standard, input.env);
     if (last === standard) return undefined;
     const keep = !chatGpt && oldDefaultModel(vendor, last)?.ended === false;
-    return `Omega's default for ${label} is now ${standard}; ${keep ? `keep the old one with /model ${last}` : "/model changes it"}`;
+    return `Omega's default for ${label} is now ${modelSaid(standard)}; ${keep ? `keep ${modelSaid(last)} with /model ${last}` : "/model changes it"}`;
   }
   // A server at an address of the person's own has its own models.
   if (requested !== config?.model || asksOwnServer(vendor, input.env)) return undefined;
@@ -142,18 +213,25 @@ export function defaultModelNotice(input: {
     !rememberDefaultModel(key, standard, input.env)
   )
     return undefined;
-  return `Your saved model ${requested} was Omega's default for ${label}; the default is now ${standard}. To switch: /model ${standard}`;
+  return `Your saved model ${modelSaid(requested)} was Omega's default for ${label}; the default is now ${modelSaid(standard)}. To switch: /model ${standard}`;
 }
 
-/** What to tell a person in an interactive chat on the Future AGI gateway whose default model is not the one of the last time. */
+/**
+ * What to tell a person in an interactive chat on the Future AGI gateway whose default model is not the one of the last time.
+ * `ofScripts`: what a script takes there, which does not change before the next sign-in.
+ */
 export function gatewayDefaultModelNotice(
   model: string,
   env: NodeJS.ProcessEnv,
+  ofScripts = model,
 ): string | undefined {
   const last = lastDefaultModel("gateway", env);
   rememberDefaultModel("gateway", model, env);
-  if (last === undefined || last === model) return undefined;
-  return `Omega's default for the Future AGI gateway is now ${model}; /model changes it`;
+  if (last === model || (last === undefined && ofScripts === model)) return undefined;
+  const answers = `${modelSaid(model)} answers now.`;
+  return ofScripts === model
+    ? `${answers} /model changes it.`
+    : `${answers} Your scripts keep ${modelSaid(ofScripts)}. /model changes them too.`;
 }
 
 /**
@@ -194,3 +272,4 @@ function costsNoMore(vendor: ConnectVendor, model: string, than: string): boolea
     now.outputPerMillionUsd <= before.outputPerMillionUsd
   );
 }
+import { ownServerPlace } from "./own-server-model.js"; // last, so no line above moves

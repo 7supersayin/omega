@@ -129,7 +129,7 @@ export const readSchedule = (dir) => JSON.parse(readFileSync(join(dir, SCHEDULE_
 
 <details><summary>Source</summary>
 
-The `manual` default: `packages/cli/src/durable-task-command.ts:274`. The cadences and their intervals: `packages/core/src/durable-task.ts:70`, `packages/core/src/durable-task.ts:2543-2558`. The worker's one provider, `echo` by default: `packages/cli/src/cli-main.ts:7927-7929`.
+The `manual` default: `packages/cli/src/durable-task-command.ts:274`. The cadences and their intervals: `packages/core/src/durable-task.ts:70`, `packages/core/src/durable-task.ts:2543-2558`. The worker's one provider, `echo` by default: `packages/cli/src/cli-main.ts:7930-7932`.
 
 </details>
 
@@ -189,13 +189,13 @@ export function drain(dir) {
 }
 ```
 
-Without `--watch`, `omega worker` drains up to `--max-runs` runs and stops at its first empty poll. It exits 0 when every drained run succeeded or nothing was queued, 1 when nothing was queued and `--fail-on-idle` was passed, and 2 when a drained run failed.
+Without `--watch`, `omega worker` drains up to `--max-runs` runs and stops at its first empty poll. It exits 0 when every drained run succeeded or nothing was queued, 1 when nothing was queued and `--fail-on-idle` was passed, and 2 when a drained run failed or a queued run waits for a worker that serves its model.
 
 Each queued run carries the schedule's due state in its metadata, including `nextRunAt`, the time its epoch was due. `drain` sets `lastRunAt` to the newest such time among this schedule's succeeded runs. That keeps the schedule anchored at 02:00, however late a run finished.
 
 <details><summary>Source</summary>
 
-The one-shot worker: `packages/cli/src/cli-main.ts:6156-6178`, `packages/cli/src/cli-main.ts:6210-6216`. The exit codes: `packages/cli/src/worker-exit-code.ts:14-19`. The due state in the run's metadata: `packages/core/src/runs.ts:2186-2213`.
+The one-shot worker: `packages/cli/src/cli-main.ts:6159-6181`, `packages/cli/src/cli-main.ts:6213-6219`. The exit codes: `packages/cli/src/worker-exit-code.ts:14-19`. The due state in the run's metadata: `packages/core/src/runs.ts:2186-2213`.
 
 </details>
 
@@ -263,7 +263,7 @@ Tick every 15 minutes, so a missed 02:00 firing is picked up by the next one. Th
 ## Try this
 
 - Delete `lastRunAt` from `nightly.schedule.json` and run the recipe. The first firing reports `never_run` and names its epoch after the current second; the next ones read that epoch from the run store and report `not_due` until a day has passed.
-- Set `model` in `omega.agent.json` to `gpt-nightly`, a model the echo worker cannot serve. The first drain exits 2 with `No provider is registered for model 'gpt-nightly'`, and `lastRunAt` stays at 22 September.
+- Set `model` in `omega.agent.json` to `gpt-nightly`, a model the echo worker cannot serve. The first drain leaves the run queued and exits 2, stderr names the command that serves `gpt-nightly`, and `lastRunAt` stays at 22 September.
 - Add `{dueReason}` to the `--input-template` in `schedule`, and read each night's reason in the stored run's output.
 
 ## Next

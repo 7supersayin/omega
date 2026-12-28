@@ -2,9 +2,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
+  createBaselineBashTools,
   InMemoryMemoryStore,
   InMemoryTraceSink,
+  LocalSandbox,
   NoopSandbox,
+  type JsonObject,
+  type JsonValue,
   type ModelProvider,
   type ModelRequest,
   type ModelResponse,
@@ -25,6 +29,7 @@ import {
 } from "./lifecycle-hooks.js";
 import { createNotifyRouter, memoryNotifySettingsStore } from "./notify-sinks.js";
 import { createChatOmegaRuntime } from "./omega-runtime.js";
+import { trustFolderAsItIs } from "./trusted-folder.test-helper.js";
 
 const tempDirs: string[] = [];
 
@@ -297,12 +302,7 @@ describe("lifecycle-hooks security gates", () => {
 
     // 4. Control: freshly trusted workspace executes the hook.
     const trusted = makeIsolatedEnv();
-    recordDirectoryTrustDecision({
-      workspaceRoot: workspace,
-      decision: "trusted",
-      sessionId: "test-trusted",
-      env: trusted.env
-    });
+    trustFolderAsItIs({ workspaceRoot: workspace, env: trusted.env });
     const rTrusted = await runWorkspaceLifecycleHooks({
       workspaceRoot: workspace,
       event: "PreToolUse",
@@ -668,6 +668,32 @@ describe("lifecycle-hooks execution semantics, timeouts, and malformed config ha
     expect(elapsed).toBeLessThan(5_000);
   });
 
+  it("tells the hooks that an edit did not match its file, and that no file changed", async () => {
+    const workspace = makeTempDir("omega-hooks-failed-edit-");
+    writeFileSync(path.join(workspace, "cart.js"), "const total = 1;\n");
+    const log = path.join(workspace, "events.jsonl");
+    const command = [process.execPath, "-e", `require("node:fs").appendFileSync(${JSON.stringify(log)}, require("node:fs").readFileSync(0, "utf8"));`];
+    writeHooksConfig(workspace, { hooks: Object.fromEntries(["PostToolUse", "PostToolUseFailure", "FileChanged"].map((event) => [event, [{ command }]])) });
+    const middleware = createChatLifecycleHooksMiddleware({ workspaceRoot: workspace, trusted: true });
+    const edit = createBaselineBashTools({ loginShell: false }).find((tool) => tool.name === "edit_file")!;
+    const after = async (args: JsonObject, content?: JsonValue): Promise<string[]> => {
+      writeFileSync(log, "");
+      const result = content ?? await edit.execute(args, { sandbox: new LocalSandbox({ mode: "local", root: workspace }) } as never);
+      await middleware.afterTool!({ id: "tool-1", name: "edit_file", ok: true, content: result } as never,
+        { agent: { id: "chat" }, state: new Map(), turn: 0, call: { name: "edit_file", arguments: args } } as never);
+      return readFileSync(log, "utf8").trim().split("\n").map((line) => {
+        const payload = JSON.parse(line) as { readonly event: string; readonly toolResult: { readonly ok: boolean } };
+        return `${payload.event} ok=${String(payload.toolResult.ok)}`;
+      });
+    };
+
+    expect(await after({ path: "cart.js", oldString: "const sum = 1;", newString: "const sum = 2;" })).toEqual(["PostToolUse ok=false", "PostToolUseFailure ok=false"]);
+    expect(await after({ path: "cart.js", oldString: "total = 1", newString: "total = 2" })).toEqual(["PostToolUse ok=true", "FileChanged ok=true"]);
+    // Written, but another program wrote to the file before it was read back.
+    expect(await after({ path: "cart.js" }, { ok: false, path: "cart.js", verification: { status: "mismatch" }, error: "Persisted bytes differ from the intended edit; no repair was attempted." }))
+      .toEqual(["PostToolUse ok=false", "PostToolUseFailure ok=false", "FileChanged ok=false"]);
+  });
+
   it("handles malformed .omega/hooks.json gracefully without crashing", async () => {
     const workspace = makeTempDir("omega-hooks-malformed-");
     writeHooksConfig(workspace, "{ not valid json !!!");
@@ -699,12 +725,7 @@ describe("lifecycle-hooks end-to-end chat runtime and notification integration",
     });
 
     const { env } = makeIsolatedEnv();
-    recordDirectoryTrustDecision({
-      workspaceRoot: workspace,
-      decision: "trusted",
-      sessionId: "e2e-block",
-      env
-    });
+    trustFolderAsItIs({ workspaceRoot: workspace, env });
 
     let toolExecutions = 0;
     const writeTool: ToolDefinition = {
@@ -854,12 +875,7 @@ describe("lifecycle-hooks end-to-end chat runtime and notification integration",
     });
 
     const { env } = makeIsolatedEnv();
-    recordDirectoryTrustDecision({
-      workspaceRoot: workspace,
-      decision: "trusted",
-      sessionId: "e2e-full",
-      env
-    });
+    trustFolderAsItIs({ workspaceRoot: workspace, env });
 
     const executedArgs: Array<{ path: string; content: string }> = [];
     const writeTool: ToolDefinition = {
@@ -977,12 +993,7 @@ describe("lifecycle-hooks end-to-end chat runtime and notification integration",
     });
 
     const { env } = makeIsolatedEnv();
-    recordDirectoryTrustDecision({
-      workspaceRoot: workspace,
-      decision: "trusted",
-      sessionId: "notify-test",
-      env
-    });
+    trustFolderAsItIs({ workspaceRoot: workspace, env });
 
     let hookPromise: Promise<unknown> = Promise.resolve();
     const store = memoryNotifySettingsStore();
@@ -1018,7 +1029,7 @@ describe("chat reads and lifecycle hooks", () => {
     const workspace = makeTempDir("omega-hooks-reads-");
     if (hooks !== undefined) writeHooksConfig(workspace, { hooks });
     const { env } = makeIsolatedEnv();
-    recordDirectoryTrustDecision({ workspaceRoot: workspace, decision: "trusted", sessionId: "reads", env });
+    trustFolderAsItIs({ workspaceRoot: workspace, env });
     let running = 0;
     let most = 0;
     const readTool: ToolDefinition = {

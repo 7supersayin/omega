@@ -254,11 +254,11 @@ describe("chat startup with MCP servers that do not answer", () => {
     await chat.started;
     expect(chat.live.hasStartupFailure?.()).toBe(false);
     expect(chat.text().split("\n")).toContain(WAIT_LINE);
-    expect(chat.text().indexOf(WAIT_LINE)).toBeLessThan(chat.text().indexOf("is still connecting"));
-    expect(chat.text()).toContain("'silent' is still connecting");
-    expect(chat.text()).toContain("'hung-http' is still connecting");
-    expect(chat.text()).toMatch(/missing.*(not found|unavailable|failed|install)/iu);
-    expect(chat.text()).toContain("+ 1 tool from MCP server 'healthy'");
+    expect(chat.text().indexOf(WAIT_LINE)).toBeLessThan(chat.text().indexOf("is still starting"));
+    expect(chat.text()).toContain("silent is still starting");
+    expect(chat.text()).toContain("hung-http is still starting");
+    expect(chat.text()).toContain("missing does not work");
+    expect(chat.text()).toContain("healthy (1 tool)");
     await vi.waitFor(() => expect(settled(chat.status)).toBe(1), { timeout: 20_000 });
     expect(chat.turnsFor("typed early")).toHaveLength(1);
     expect(chat.turnsFor("typed early")[0]!.tools).toContain("healthy_ping");
@@ -273,7 +273,7 @@ describe("chat startup with MCP servers that do not answer", () => {
     await controller?.shutdown?.();
     const headless = await launch([stdioServer("slow", 2_000)], { headless: true });
     await headless.started;
-    expect(headless.text()).toContain("+ 1 tool from MCP server 'slow'");
+    expect(headless.text()).toContain("slow (1 tool)");
     expect(headless.text()).not.toContain("Waiting for MCP servers");
   }, 60_000);
 
@@ -296,12 +296,12 @@ describe("chat startup with MCP servers that do not answer", () => {
       mcpStartupWaitMs: 200,
     });
     await chat.started;
-    expect(chat.text()).toContain("'slow' is still connecting");
-    expect(chat.text()).toContain("'dying' is still connecting");
-    await vi.waitFor(() => expect(chat.text()).toContain("+ 1 tool from MCP server 'slow'"), {
+    expect(chat.text()).toContain("slow is still starting");
+    expect(chat.text()).toContain("dying is still starting");
+    await vi.waitFor(() => expect(chat.text()).toContain("slow (1 tool)"), {
       timeout: 20_000,
     });
-    await vi.waitFor(() => expect(chat.text()).toMatch(/⚠[^\n]*dying/u), { timeout: 20_000 });
+    await vi.waitFor(() => expect(chat.text()).toContain("dying does not work"), { timeout: 20_000 });
     chat.live.submit("use it");
     await vi.waitFor(() => expect(chat.turnsFor("use it")).toHaveLength(1), { timeout: 20_000 });
     expect(chat.turnsFor("use it")[0]!.tools).toContain("slow_ping");
@@ -322,7 +322,7 @@ describe("chat startup with MCP servers that do not answer", () => {
       names.filter((name) => /^(?:fast|slow)_ping/u.test(name));
     const before = await offered("list the files before it joins");
     expect(mcp(before)).toHaveLength(8);
-    await vi.waitFor(() => expect(chat.text()).toContain("+ 8 tools from MCP server 'slow'"), {
+    await vi.waitFor(() => expect(chat.text()).toContain("slow (8 tools)"), {
       timeout: 20_000,
     });
     const after = await offered("list the files after it joined");
@@ -342,7 +342,7 @@ describe("chat startup with MCP servers that do not answer", () => {
     await chat.started;
     expect((await tuiMcpToggleOf(chat.live)!("slow", false)).ok).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 3_500));
-    expect(chat.text()).not.toContain("+ 1 tool from MCP server 'slow'");
+    expect(chat.text()).not.toContain("slow (1 tool)");
     chat.live.submit("use it");
     await vi.waitFor(() => expect(chat.turnsFor("use it")).toHaveLength(1), { timeout: 20_000 });
     expect(chat.turnsFor("use it")[0]!.tools).not.toContain("slow_ping");
@@ -354,7 +354,7 @@ describe("chat startup with MCP servers that do not answer", () => {
       startupTimeoutMs: 5_000,
     });
     await chat.started;
-    expect(chat.text()).toContain("+ 1 tool from MCP server 'slow'");
+    expect(chat.text()).toContain("slow (1 tool)");
   }, 60_000);
 });
 
@@ -396,6 +396,17 @@ describe("a chat startup that does not finish stops the MCP servers it launched"
     // Long before the server's own 30-second limit, which a closing process does not wait for.
     await vi.waitFor(() => expect(isRunning(pid)).toBe(false), { timeout: 10_000 });
     await closing;
+  }, 60_000);
+});
+
+describe("a chat startup that takes long", () => {
+  it("says after a few seconds what it waits for, and that it ended when it gave up", async () => {
+    platformStep.run = () => new Promise<never>(() => {});
+    const chat = await launch([], { startupTimeoutMs: 6_000 });
+    await vi.waitFor(() => expect(chat.status.some(({ start }) => typeof start === "object")).toBe(true), { timeout: 15_000 });
+    expect(chat.status.find(({ start }) => typeof start === "object")!.start).toEqual({ waitsFor: "your tools and MCP servers" });
+    await vi.waitFor(() => expect(chat.status.at(-1)!.statusLabel).toBe("startup timeout"), { timeout: 15_000 });
+    expect(chat.status.some(({ start }) => start === "ended")).toBe(true);
   }, 60_000);
 });
 

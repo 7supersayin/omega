@@ -9,7 +9,7 @@ import {
   type ChatWorkflowCockpitSummary
 } from "./workflow-cockpit-summary.js";
 import type { ChatWorkflowTurnReceipt } from "./workflow-turn-receipt.js";
-import type { ChatRequestLedgerRow } from "./request-ledger.js";
+import type { ChatRequestLedgerRow } from "./request-ledger.js"; import { costForPerson } from "./plain-status-words.js"; import { withVoiceNote } from "./voice-words.js";
 
 const COST_PROTOCOL = "omega-chat-cost/v0";
 
@@ -23,6 +23,7 @@ export interface ChatCostSnapshot {
   readonly unpricedTurns?: number;
   /** Why they had none, each reason once (`billed by your plan, not per token`, ...). */
   readonly unpricedReasons?: readonly string[];
+  readonly voiceNotCounted?: boolean;
   /** Physical model requests from the most recently settled turn, in provider order. */
   readonly requests?: readonly ChatRequestLedgerRow[];
   readonly cacheReadInputTokens?: number;
@@ -35,10 +36,12 @@ export interface ChatCostSnapshot {
 }
 
 export interface CostSlashCommandInput {
-  readonly io: ChatCommandIo;
+  readonly io: ChatCommandIo; /** Whether a person reads the answer; a script and `/verbose` get every row. */ readonly person?: () => boolean;
   readonly json: boolean;
   readonly getCost: () => ChatCostSnapshot;
   readonly getLastWorkflowReceipt?: () => ChatWorkflowTurnReceipt | undefined;
+  /** The cost limit in one line, for a person; undefined in a script. */
+  readonly getLimit?: () => string | undefined;
 }
 
 export function createCostSlashCommand<Ctx>(input: CostSlashCommandInput): ChatSlashCommand<Ctx> {
@@ -53,7 +56,9 @@ export function createCostSlashCommand<Ctx>(input: CostSlashCommandInput): ChatS
         writeOut(input.io, formatCostArgumentError(line, parsed.args, parsed.json));
         return;
       }
-      writeOut(input.io, formatCostStatus(input.getCost(), parsed.json, costWorkflowCockpit(input)));
+      writeOut(input.io, !parsed.json && input.person?.() === true ? costForPerson(input.getCost()) : formatCostStatus(input.getCost(), parsed.json, costWorkflowCockpit(input)));
+      const limit = parsed.json ? undefined : input.getLimit?.();
+      if (limit !== undefined) writeOut(input.io, `  ${limit}\n`);
     }
   };
 }
@@ -78,6 +83,7 @@ export function formatCostStatus(cost: ChatCostSnapshot, json: boolean, workflow
         ...(cost.priced ? { usd: Number(cost.usd.toFixed(4)) } : {}),
         ...(unpricedTurns > 0 ? { unpricedTurns } : {}),
         ...(reason !== undefined ? { reason } : {}),
+        ...(cost.voiceNotCounted === true ? { voiceNotCounted: true } : {}),
         ...(cost.requests !== undefined && cost.requests.length > 0 ? { requests: cost.requests } : {}),
         ...(chatCacheStatus(cost as ChatSessionCost) !== undefined ? { cache: chatCacheStatus(cost as ChatSessionCost) } : {}),
         ...(cost.children !== undefined && cost.children.length > 0 ? { children: cost.children } : {}),
@@ -87,7 +93,7 @@ export function formatCostStatus(cost: ChatCostSnapshot, json: boolean, workflow
     })}\n`;
   }
   const dollars = cost.priced
-    ? ` \u00b7 ${approximateChatCostUsd(cost.usd)}${unpricedTurns > 0 ? ` (${unpricedTurns} ${unpricedTurns === 1 ? "turn" : "turns"} unpriced)` : ""}`
+    ? ` \u00b7 ${withVoiceNote(approximateChatCostUsd(cost.usd), cost)}${unpricedTurns > 0 ? ` (${unpricedTurns} ${unpricedTurns === 1 ? "turn" : "turns"} unpriced)` : ""}`
     : ` \u00b7 (${reason ?? "price unknown for this model"})`;
   const requests = cost.requests === undefined || cost.requests.length === 0
     ? ""

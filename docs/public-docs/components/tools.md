@@ -67,9 +67,9 @@ export async function main() {
 
 <!-- annotations -->
 1. The name the model calls the tool by.
-2. Shorthand for a JSON Schema object with one required string property, `sku`, and no other properties.
+2. Shorthand for a JSON Schema object with one required string property, `sku`, and no other properties. To use a Zod schema instead, pass it as `schema`: `tool({ name, description, schema: z.object({ sku: z.string() }), execute })`. `execute` then gets its parsed, typed output.
 3. Annotations tell the runtime how to treat a call. `readOnly` says the tool changes nothing. The model does not see annotations.
-4. `execute` receives the checked arguments and returns a JSON value, which becomes the tool's result.
+4. `execute` receives the checked arguments and returns a JSON value, which becomes the tool's result. A tool that returns nothing has the result `null`.
 
 <!-- output-of: node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/components/tools/smallest-example-output.ts -->
 ```text
@@ -203,7 +203,7 @@ The provider request's schema filter leaves a tool that has annotations but does
 
 <details><summary>Source</summary>
 
-The checks run in this order in the runtime's tool loop: the allowlist (`packages/core/src/runtime.ts:7170-7197`), media (`packages/core/src/runtime.ts:7199-7239`), `beforeTool` middleware (`packages/core/src/runtime.ts:7245-7254`), validation (`packages/core/src/runtime.ts:7259-7302`), the repeat policy (`packages/core/src/runtime.ts:7303-7351`), approval (`packages/core/src/runtime.ts:7690-7736`), the pre-action authorizer (`packages/core/src/runtime.ts:7807-7864`), the syscall table (`packages/core/src/runtime.ts:7891-7939`) and `execute` (`packages/core/src/runtime.ts:7588-7603`), whose result `afterTool` middleware sees next (`packages/core/src/runtime.ts:8477-8537`).
+The checks run in this order in the runtime's tool loop: the allowlist (`packages/core/src/runtime.ts:7279-7306`), media (`packages/core/src/runtime.ts:7308-7348`), `beforeTool` middleware (`packages/core/src/runtime.ts:7354-7363`), validation (`packages/core/src/runtime.ts:7368-7411`), the repeat policy (`packages/core/src/runtime.ts:7412-7460`), approval (`packages/core/src/runtime.ts:7799-7845`), the pre-action authorizer (`packages/core/src/runtime.ts:7916-7973`), the syscall table (`packages/core/src/runtime.ts:8000-8048`) and `execute` (`packages/core/src/runtime.ts:7697-7712`), whose result `afterTool` middleware sees next (`packages/core/src/runtime.ts:8607-8667`).
 
 </details>
 
@@ -239,7 +239,7 @@ With `toolForgeEngine`, the model gets `forge_tool`: it names a capability it la
 
 <details><summary>Source</summary>
 
-The OpenAPI importer's risk and policy by method, and the risk extensions, are in `packages/core/src/openapi.ts:2065-2089`; `classifyOperation` replaces them (`packages/core/src/openapi.ts:384-395`). The MCP importer trusts a server's hints only when `trustedServer` is set (`packages/core/src/mcp.ts:4577-4620`). The toolkit's approvals are `never` unless `fullAccess` is `false` (`packages/core/src/agent-toolkit.ts:215-228`).
+The OpenAPI importer's risk and policy by method, and the risk extensions, are in `packages/core/src/openapi.ts:2066-2090`; `classifyOperation` replaces them (`packages/core/src/openapi.ts:384-396`). The MCP importer trusts a server's hints only when `trustedServer` is set (`packages/core/src/mcp.ts:4577-4620`). The toolkit's approvals are `never` unless `fullAccess` is `false` (`packages/core/src/agent-toolkit.ts:215-228`).
 
 </details>
 
@@ -307,7 +307,11 @@ call_3 {"error":"runtime tool allowlist denied","reason":"tool 'refund_order' is
 call_4 {"orderId":"A-1","status":"shipped"}
 ```
 
-The body of `get_order` ran twice, for `A-404` and `A-1`; the call with `orderId: 42` did not reach it. Failures that throw instead of failing one call:
+The body of `get_order` ran twice, for `A-404` and `A-1`; the call with `orderId: 42` did not reach it.
+
+A body that ran but returned a value JSON cannot write, such as a BigInt or an object that contains itself, is a failed call too. Its error says that the tool ran, so the model does not repeat the work. Return `String(value)` for a BigInt.
+
+Failures that throw instead of failing one call:
 
 - **Registering a tool** with a duplicate name in a `ToolRegistry`, or with no `inputSchema`, throws when it is registered.
 - **An agent that names a tool no one registered** stops the run before the first model call.
@@ -333,7 +337,7 @@ Refusals by the approval gate and the pre-action authorizer are failed calls too
 
 <details><summary>Source</summary>
 
-The `tool.finished` trace event carries the call's name, id, `ok` and metadata (`packages/core/src/runtime.ts:8593-8602`), and a thrown error's message is on the result's `error`, not in its metadata (`packages/core/src/tools.ts:941-946`).
+The `tool.finished` trace event carries the call's name, id, `ok` and metadata (`packages/core/src/runtime.ts:8723-8732`), and a thrown error's message is on the result's `error`, not in its metadata (`packages/core/src/tools.ts:943-948`).
 
 </details>
 

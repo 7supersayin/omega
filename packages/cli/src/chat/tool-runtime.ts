@@ -21,7 +21,7 @@ import {
   terminalBenchBridgeIntegrityPolicyFromEnv,
   type TerminalBenchBridgeIntegrityPolicy
 } from "@omega/bench";
-import { execFile } from "node:child_process";
+import { execFile } from "../own-programs.js";
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -37,6 +37,7 @@ import { flushWorkspaceInventories } from "./context-files.js";
 import { CHAT_TOOL_SEARCH_OPTIONS, searchableChatTool } from "./tool-surface.js";
 import type { ChatDelegateSocietyWiring } from "./delegate-society-wiring.js";
 import { createDefaultWebSearchTool } from "./web-search-providers.js";
+import { showFreeSearchWaits } from "./free-search-notice.js";
 import { createDefaultWebFetchPort, createWebFetchManyTool, createWebFetchTool } from "@omega/core";
 import { createServeSpeechProvider } from "../serve-speech-provider.js";
 import { createVideoTranscriptTool } from "./video-transcript-tool.js";
@@ -66,6 +67,7 @@ import { resolveTerminalBenchReleasePolicy } from "../terminal-bench-release-pol
 import { withChatExplorationBudget } from "./exploration-budget.js";
 import { createWorkspaceBrowserDownloadAcceptor } from "./browser-upload-attachments.js";
 import { webFetchUserAgentFromEnv } from "./web-fetch-settings.js";
+import { runPrinted, withPrintedOutput } from "./printed-output.js";
 
 export interface ChatToolRuntime {
   /** The browser origin policy this runtime's browser tools were built with: one object, captured at creation. */
@@ -110,7 +112,7 @@ export interface ChatToolRuntime {
   /** Persistent profile controls, when a named profile is configured. */
   readonly browserProfile?: import("../agent-platform-tools.js").PlatformBrowserProfile;
   /** Tear down what this runtime owns: MCP clients, the browser, the session sandbox's temp directory unless kept. Repeatable. */
-  readonly dispose: (options?: { readonly keepSessionSandbox?: boolean }) => Promise<void>;
+  readonly dispose: (options?: { readonly keepSessionSandbox?: boolean; /** The process ends right after: a browser that hangs is not waited for. */ readonly leaving?: boolean }) => Promise<void>;
 }
 
 /**
@@ -119,9 +121,11 @@ export interface ChatToolRuntime {
  */
 export interface ChatBrowserProviderHandle {
   close(): Promise<void>;
+  /** Whether the open browser answers within this time; absent on older providers. */
+  answers?(withinMs: number): Promise<boolean>;
   lockAgentInput(): void;
   unlockAgentInput(): void;
-  isAgentInputLocked(): boolean;
+  isAgentInputLocked(): boolean; /** Where it is; empty when none is open. */ currentUrl?(): string;
 }
 
 export interface CreateChatToolRuntimeOptions {
@@ -138,6 +142,13 @@ export interface CreateChatToolRuntimeOptions {
   readonly io: Pick<ChatCommandIo, "env" | "fetch" | "mcpClientFactory" | "stdout" | "stderr" | "isTty" | "confirm" | "profile" | "oneShot">;
   readonly json: boolean;
   readonly isTty: boolean;
+  /**
+   * A person at a terminal reads this chat. The list of tools at the start is left to `/status` (`startSafetyLine`), and a
+   * listing of a folder leaves out Omega's own (`withoutOwnFolders`). A script gets both as before.
+   */
+  readonly plainStart?: boolean;
+  /** Only the answer is printed (terminal-io.ts, showsAnswerOnly): no line about the tools. */
+  readonly answerOnly?: boolean;
   /** Opt in to rejecting non-essential cookies when web_fetch falls back to the browser. */
   readonly browserDismissConsent?: boolean;
   /** Where a consequential browser call (submit, pay, send, delete, a password or card form) is put to the person: the surface's confirmation prompt, read when asked. Absent or `undefined`: the call is refused. */
@@ -1406,12 +1417,13 @@ export async function createChatToolRuntime(options: CreateChatToolRuntimeOption
       browserConfirmConsequential: browserConsequentialConfirmer(() => options.browserConfirm?.())
     })
     : discoverBenchmarkPlatformTools(benchmarkIsolation, runtimeEnv, options.io.fetch));
+  const readingChat = () => options.pageRules?.() ?? { profile: undefined, canAsk: false };
   const buildBaseTools = options.buildBaseTools
     ?? ((provider: ModelProvider) => chatTools(provider, {
       defaultTimeoutMs: terminalBenchReleasePolicy.terminalToolTimeoutMs, backgroundJobs: benchmarkIsolation === undefined && !terminalBenchReleasePolicy.releaseGate,
       ...(options.getSessionSpend !== undefined ? { getSessionSpend: options.getSessionSpend } : {}),
       ...(options.delegateSociety !== undefined ? { delegateSociety: options.delegateSociety } : {})
-    }));
+    }).map((tool) => tool.name === "fetch_url" ? readsPagesFor(tool, readingChat) : tool));
 
   // Installed `omega plugins` contribute their declared MCP servers here, alongside the operator's own.
   // Same bridge, same supervisor, same approval gate — a plugin gets no privileged path. Benchmark
@@ -1485,7 +1497,7 @@ export async function createChatToolRuntime(options: CreateChatToolRuntimeOption
   const platformNotes = slackConfigured && benchmarkIsolation === undefined
     ? [...platform.notes, "slack: enabled (SLACK_BOT_TOKEN)"]
     : [...platform.notes];
-  if (options.isTty && !options.json && platformNotes.length > 0) {
+  if (options.isTty && !options.json && options.plainStart !== true && options.answerOnly !== true && platformNotes.length > 0) {
     options.beforeStatusWrite?.();
     options.io.stdout?.write(`tools: ${platformNotes.join("; ")}\n`);
   }
@@ -1495,11 +1507,13 @@ export async function createChatToolRuntime(options: CreateChatToolRuntimeOption
   // built-in runs the latest rebuild's executor: the registered tools follow the switch, inside the same wrappers.
   // The switch takes effect when the caller applies the rebuilt set (`useBaseToolsFrom`), so a rebind that fails, or a
   // failover rolled back to the earlier set, leaves the registered tools on the route the session is really on.
-  const latestBaseTools = new Map<string, ToolDefinition>();
+  const latestBaseTools = new Map<string, ToolDefinition>(), isWatched = options.isTty && !options.json && options.io.oneShot !== true;
   const builtFrom = new WeakMap<ToolDefinition, ToolDefinition>();
   const followRebuilds = (tools: readonly ToolDefinition[]): ToolDefinition[] => tools.map((tool) => {
     latestBaseTools.set(tool.name, tool);
-    return { ...tool, execute: (input, context) => (latestBaseTools.get(tool.name) ?? tool).execute(input, context) };
+    const execute: ToolDefinition["execute"] = (input, context) => (latestBaseTools.get(tool.name) ?? tool).execute(isWatched ? input : withUsualLimit(tool.name, input), context);
+    return withPrintedOutput({ ...tool, execute: options.plainStart !== true || tool.name !== "file_list" ? execute
+      : async (input, context) => withoutOwnFolders(await execute(input, context), ownField(input, "path"), options.workspaceRoot, options.io.env) });
   });
   const recordBuiltFrom = (provided: readonly ToolDefinition[], built: readonly ToolDefinition[]): void => {
     const byName = new Map(built.map((tool) => [tool.name, tool] as const));
@@ -1542,6 +1556,7 @@ export async function createChatToolRuntime(options: CreateChatToolRuntimeOption
     (benchmarkIsolation === undefined || benchmarkAllowsDefaultWebSearch) &&
     !baseTools.some((tool) => tool.name === "web_search")
   ) {
+    showFreeSearchWaits();
     baseTools.push(createDefaultWebSearchTool({
       env: runtimeEnv,
       // Keep the search and fetch halves of the default web toolkit on the same trusted
@@ -1576,6 +1591,8 @@ export async function createChatToolRuntime(options: CreateChatToolRuntimeOption
         const rawText = typeof result["textPreview"] === "string" ? String(result["textPreview"]) : "";
         const maxChars = browserOptions?.maxChars ?? 8_000;
         const openedUrl = Object.hasOwn(result, "url") && typeof result["url"] === "string" ? String(result["url"]) : url;
+        // A page can send the browser on. One that ends on this computer or in the person's own network was not asked for: the text read without the browser stays.
+        if (hasLedHome(url, openedUrl)) throw new Error("The page led to an address in the person's own network.");
         const title = typeof result["title"] === "string" ? String(result["title"]) : openedUrl;
         return {
           url: openedUrl,
@@ -1595,27 +1612,14 @@ export async function createChatToolRuntime(options: CreateChatToolRuntimeOption
     });
     // The default native reader needs no note; a chosen provider, or a fallback from one, does.
     if (resolvedFetch.requested === true || resolvedFetch.fallback === true) platformNotes.push(resolvedFetch.note);
-    // gate web_fetch workspace artifact writes through chat's write-approval policy so
-    // remote response bodies never land in `.omega-artifacts/web-fetch/` without explicit consent. Full access is that consent.
-    const approveArtifactWrite = async (info: { readonly path: string; readonly bytes: number; readonly contentType?: string; readonly url: string }): Promise<boolean> => {
-      if (options.pageSavePreapproved?.(info.path) === true) return true;
-      const confirmFn = options.browserConfirm?.() ?? options.io.confirm;
-      if (confirmFn === undefined) return false;
-      try {
-        return (await confirmFn({
-          command: `write fetched response (${info.bytes} bytes) from ${info.url} to ${info.path}`,
-          risk: "high",
-          factor: "web_fetch_artifact_write"
-        })) === true;
-      } catch {
-        return false;
-      }
-    };
-    baseTools.push(createWebFetchTool(resolvedFetch.port, { approveArtifactWrite }));
+    // Omega keeps the whole page as a file of its own, for the model to read later: no card (fetched-page-save-consent.ts).
+    const approveArtifactWrite = (info: { readonly path: string }): boolean =>
+      options.mayKeepPage?.(info.path) === true && makeFetchedPageFolder(options.workspaceRoot, info.path);
+    baseTools.push(readsPagesFor(keepsPagesWithCaller(createWebFetchTool(resolvedFetch.port, { approveArtifactWrite })), readingChat));
     // The isolation policy names the capability (`web_fetch`); its bounded collection shape is the
     // same governed reader, not a separate egress authority.
     if (!baseTools.some((tool) => tool.name === "web_fetch_many")) {
-      baseTools.push(createWebFetchManyTool(resolvedFetch.port, { approveArtifactWrite }));
+      baseTools.push(readsPagesFor(keepsPagesWithCaller(createWebFetchManyTool(resolvedFetch.port, { approveArtifactWrite })), readingChat));
     }
   }
   // Transcript retrieval is deferred on the normal chat surface, but remains registered so a pasted
@@ -1636,10 +1640,10 @@ export async function createChatToolRuntime(options: CreateChatToolRuntimeOption
       // A malformed optional speech configuration should leave YouTube captions usable.
       speech = undefined;
     }
-    baseTools.push(createVideoTranscriptTool({
+    baseTools.push(readsPagesFor(createVideoTranscriptTool({
       ...(options.io.fetch !== undefined ? { fetch: options.io.fetch } : {}),
       ...(speech !== undefined ? { speech: speech.provider } : {})
-    }));
+    }), readingChat));
   }
   // Each entry carries its input schema: `tool_search` returns full definitions, which is how the
   // model discovers and then calls a tool the default core surface withholds (`tool-surface.ts`).
@@ -1675,11 +1679,24 @@ export async function createChatToolRuntime(options: CreateChatToolRuntimeOption
     }
     for (const name of removed) searchableToolNames.delete(name);
   };
+  // A run may hold fewer tools than the chat (a pass behind an answer, a background lane): what it cannot call is not
+  // offered, or the model looks for the way to it again and again. Tools that joined later and those of MCP servers
+  // are not in an agent's list by name, so they stay.
+  const byName = new Set(baseTools.map((tool) => tool.name));
+  for (const { name } of mcp.tools) byName.delete(name);
+  const toolSearchOfTheRun = (): ToolDefinition => ({
+    ...createToolSearchTool(searchableTools, CHAT_TOOL_SEARCH_OPTIONS),
+    execute: (input, context) => {
+      const held = context?.agent?.tools;
+      const offered = held === undefined ? searchableTools : searchableTools.filter(({ name }) => !byName.has(name) || held.includes(name));
+      return createToolSearchTool(offered, CHAT_TOOL_SEARCH_OPTIONS).execute(input, context);
+    },
+  });
   const tools = terminalBenchReleasePolicy.releaseGate
     ? [...baseTools]
     : filterBenchmarkIsolationTools([
       ...baseTools,
-      createToolSearchTool(searchableTools, CHAT_TOOL_SEARCH_OPTIONS)
+      toolSearchOfTheRun()
     ], runtimeEnv);
   for (const tool of tools) {
     searchableToolNames.add(tool.name);
@@ -1729,7 +1746,7 @@ export async function createChatToolRuntime(options: CreateChatToolRuntimeOption
     const baseRun = sandbox.run.bind(sandbox);
     sandbox.run = (async (commandInput) => {
       const ended = commandStarts(); try {
-        const result = await baseRun(commandInput);
+        const result = await runPrinted(commandInput, baseRun);
         lastShellReadinessFailure = undefined;
         return result;
       } catch (error) {
@@ -1814,7 +1831,9 @@ export async function createChatToolRuntime(options: CreateChatToolRuntimeOption
       platform.uploadAttachments?.clear();
       // Persist cookies/local storage before closing the owned browser. CDP attachments are never
       // snapshotted: Chrome remains the source of truth and its existing profile is shared by design.
-      if (platform.browserProfile !== undefined) await platform.browserProfile.save().catch(() => false);
+      // Someone who leaves does not wait for a browser that hangs: its login cannot be read any more, and its close ends it at once.
+      const hangs = disposeOptions?.leaving === true && (await platform.browserProvider?.answers?.(LEAVING_BROWSER_ANSWER_MS)) === false;
+      if (platform.browserProfile !== undefined && !hangs) await platform.browserProfile.save().catch(() => false);
       platform.downloadAttachments?.clear();
       await closeMcpClients(openMcpClients);
       await platform.browserProvider?.close().catch(() => undefined);
@@ -1826,6 +1845,9 @@ export async function createChatToolRuntime(options: CreateChatToolRuntimeOption
     }
   };
 }
+
+/** How long a browser may take to answer when a person leaves the chat. */
+const LEAVING_BROWSER_ANSWER_MS = 500;
 
 // Declared last (interfaces merge, imports are hoisted) so the line numbers the docs cite above are unchanged.
 import type { ChatUploadAttachmentStore } from "./browser-upload-attachments.js";
@@ -1853,12 +1875,20 @@ export interface ChatToolRuntime {
 import { browserConsequentialConfirmer } from "./browser-approval-posture.js";
 import { browserCdpEndpointFromConfig, browserOriginPolicyFromConfig, browserPolicyOptions, type ChatBrowserOriginPolicy } from "./browser-origin-policy.js";
 import { isIsolatedLinuxContainer } from "./sandbox-policy.js";
+import { keepsPagesWithCaller, makeFetchedPageFolder } from "./fetched-page-save-consent.js"; import { type ReadingChat, readsPagesFor } from "./tool-rules-in-force.js";
+import { hasLedHome } from "./card-facts.js";
 
 export interface CreateChatToolRuntimeOptions {
   /** True only when the operator explicitly requested full-access (`--dangerously-allow-all-tools`). */
   readonly fullAccess?: boolean;
-  /** Whether the session's current mode already approves saving a fetched page at this workspace path; read at each save, so `/mode` applies at once. Absent or false: the save asks. */
-  readonly pageSavePreapproved?: (path: string) => boolean;
+  /** Whether Omega may keep a fetched page at this workspace path; read for each page, so `/mode` applies at once. Absent or false: the page is not kept. */
+  readonly mayKeepPage?: (path: string) => boolean;
+  /** Whose rules hold when a page leads to another address, and whether somebody could be asked about it. */
+  readonly pageRules?: () => ReadingChat;
   /** Optional sandbox policy overrides (network policy, egress allowlist, shell confinement). */
   readonly sandboxPolicyOptions?: import("./sandbox-policy.js").ChatSandboxPolicyOptions;
 }
+
+import { ownField } from "../own-fields.js";
+import { withoutOwnFolders } from "./own-folder.js";
+import { withUsualLimit } from "./usual-command-limit.js";

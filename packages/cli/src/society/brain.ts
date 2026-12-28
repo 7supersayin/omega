@@ -15,6 +15,11 @@ export interface BrainRecallQuery {
   readonly text: string;
   /** Max items per category (default left to the implementation). */
   readonly limit?: number;
+  /** Where the request goes that gets the answer, and which insights may go along there (chat/words-of-chats.ts). */
+  readonly goesTo?: string;
+  /** What an earlier version wrote says no place: whether it may go along too. */
+  readonly earlierToo?: boolean;
+  readonly admits?: (learned: { readonly ranAt?: string; readonly sessionId?: string }, saved: boolean) => boolean;
 }
 
 /** A prior verified solution to a similar goal. */
@@ -60,7 +65,13 @@ export interface BrainContribution {
   /** The decomposition that worked → persisted only on `executionVerified` (ground truth). */
   readonly decomposition?: readonly string[];
   /** Provenance — who/what produced this: one of {@link BRAIN_PROVENANCE_SOURCES}, a closed vocabulary (never secrets). */
-  readonly provenance: { readonly sessionId?: string; readonly source: BrainProvenanceSource };
+  readonly provenance: { readonly sessionId?: string; /** Where the model was. */ readonly ranAt?: string; /** The folder of the chat ({@link BrainChat}). */ readonly folder?: string; readonly source: BrainProvenanceSource };
+}
+
+/** A chat as the brain knows it. `folder` is no path, only the same for the same folder. */
+export interface BrainChat {
+  readonly sessionId: string;
+  readonly folder: string;
 }
 
 export interface BrainWriteResult {
@@ -79,6 +90,13 @@ export interface SocietyBrain {
   recall(query: BrainRecallQuery): Promise<BrainRecall>;
   /** Write back a result. Fail-closed: unverified contributions persist nothing. Never throws. */
   contribute(contribution: BrainContribution): Promise<BrainWriteResult>;
+  /**
+   * Takes out what was learned in a chat up to the time it was deleted, but not what a person had saved. `unclear` counts what
+   * stays because it says no folder: a chat with a name such as `main` can be one of another folder.
+   */
+  forgetChat?(chat: BrainChat, deletedAt: string): Promise<{ readonly taken: number; readonly unclear: number }>;
+  /** Takes out everything that has one of `facts` in its words, whoever learned it. Returns how much that was. */
+  forgetFacts?(facts: readonly string[]): Promise<number>;
 }
 
 export const EMPTY_BRAIN_RECALL: BrainRecall = {

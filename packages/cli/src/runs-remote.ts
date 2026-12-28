@@ -1,12 +1,11 @@
 import { constants } from "node:fs";
 import { open, readFile, stat } from "node:fs/promises";
-import { isIP } from "node:net";
 import { envProxyFetch, maskKnownSecretSpellings, secretValueSpellings } from "@omega/core";
 import { ownField, regExpReplace, regExpTest } from "./own-fields.js";
 import { cutForDisplay, maskForDisplay } from "./display-cut.js";
 import { captureProfileRequester, loadProfileRegistry, profileConnection, profileHome, type ProfileConnection } from "./chat/profiles.js";
 import { ProfileTokenFileError, readProfileTokenFile, type ProfileTokenHome } from "./profile-token-file.js";
-import { credentialOriginUrl } from "./store-environment.js";
+import { serverUrl, UsageError } from "./server-url.js"; export { serverUrl, UsageError };
 import { isUnreadableTokenFile, unreadableTokenFileMessage } from "./token-file-read.js";
 import { readRunStream, type RunStreamFrame } from "./runs-stream.js";
 import { maskProjectAuth, maskProjectAuthJson, projectAuthFlag, projectAuthHeaders, projectAuthHint, ProjectAuthUsageError, resolveProjectAuth } from "./runs-project-auth.js";
@@ -39,7 +38,6 @@ const JOIN_TIMEOUT_DEFAULT = 300, JOIN_TIMEOUT_MAX = 86400;
 const JOIN_REQUEST_MS = 240_000;
 /** `stream --max-events`: default and maximum. */
 const STREAM_EVENTS_DEFAULT = 10000, STREAM_EVENTS_MAX = 1_000_000;
-export class UsageError extends Error {}
 export class RemoteError extends Error {}
 /** A refused run list (HTTP 401 or 403): the message names the status and the server's reason; `hint` says what to send next. */
 export class RunListRefusal extends RemoteError {
@@ -289,16 +287,6 @@ export function bearerSource(token: string): string {
   }).join("");
 }
 /** The server URL exactly as written: no authority the WHATWG parser would repair, then HTTPS or loopback HTTP. */
-export function serverUrl(raw: string): URL {
-  const refuse = () => new UsageError("Server must be an unambiguous HTTPS URL (HTTP only on loopback), without credentials, query or fragment.");
-  let url: URL;
-  try { url = credentialOriginUrl(raw, true); } catch { throw refuse(); }
-  const authority = raw.slice(raw.indexOf("://") + 3).split("/")[0]!;
-  if (authority.toLowerCase() !== url.host.toLowerCase()) throw refuse();
-  const loopback = url.hostname === "localhost" || url.hostname === "[::1]" || (isIP(url.hostname) === 4 && url.hostname.startsWith("127."));
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) throw refuse();
-  return url;
-}
 export function jsonLine(value: unknown, token: string, redact: (s: string) => string): string {
   // JSON.parse may have rounded a numeric bearer or changed its spelling to exponent notation.
   const numeric = regExpTest(/^\d+(?![\s\S])/, token) ? Number(token) : undefined;

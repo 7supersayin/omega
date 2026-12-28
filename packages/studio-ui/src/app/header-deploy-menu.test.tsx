@@ -15,6 +15,8 @@ import { CALLER_CONTROLS } from "../connection/caller-controls.js";
 import { SchedulesAction } from "../schedules/SchedulesAction.js";
 import { DeployAction } from "./DeployAction.js";
 import { DeployMenu } from "./DeployMenu.js";
+import { MonitorAction } from "../monitor/MonitorAction.js";
+import { ProjectsLinks } from "../projects/ProjectsLink.js";
 
 vi.mock("../connection/ConnectionProvider.js", () => ({
   useConnection: () => context,
@@ -24,6 +26,13 @@ vi.mock("../schedules/SchedulesPanel.js", () => ({
   SchedulesPanel: () => (
     <div role="dialog" data-testid="schedules-panel">
       Schedules
+    </div>
+  ),
+}));
+vi.mock("../monitor/monitor-chunk.js", () => ({
+  MonitorSheet: () => (
+    <div role="dialog" data-testid="monitor-sheet">
+      Monitor
     </div>
   ),
 }));
@@ -189,6 +198,43 @@ describe("the Deploy menu inside an agent", () => {
     expect(menuButton()!.getAttribute("aria-expanded")).toBe("true");
   });
 
+  it("Monitor is an item of the ☰ menu inside an agent, and opens the header's own sheet", async () => {
+    use(["deployment:deploy"]);
+    const draw = async (home: boolean) => {
+      host = document.createElement("div");
+      document.body.append(host);
+      root = createRoot(host);
+      await act(async () =>
+        root!.render(
+          <header className="header" data-testid="header" data-workspace={home}>
+            <MonitorAction />
+            <ProjectsLinks home={home} />
+          </header>,
+        ),
+      );
+      await act(async () => q('[data-testid="header-menu"]')!.click());
+    };
+    const again = () => {
+      act(() => root!.unmount());
+      host!.remove();
+    };
+    // A server that lists no run analytics has no Monitor anywhere, and on Home its button stays in the row.
+    await draw(true);
+    expect(q('[data-testid="header-menu-monitor"]')).toBeNull();
+    again();
+    context.connection.info.capabilities.push("run-analytics");
+    await draw(false);
+    expect(q('[data-testid="header-menu-monitor"]')).toBeNull();
+    again();
+    await draw(true);
+    expect(q('[data-testid="monitor-sheet"]')).toBeNull();
+    await act(async () => q('[data-testid="header-menu-monitor"]')!.click());
+    expect(q('[data-testid="monitor-sheet"]')).not.toBeNull();
+    // The sheet gives focus back to where it was opened from: the menu's button, since the item is gone.
+    expect(document.activeElement).toBe(q('[data-testid="header-menu"]'));
+    expect(q('[data-testid="header-menu"]')!.getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("Escape closes the list and gives focus back to the menu button; a click outside closes it too", async () => {
     use(["deployment:deploy"]);
     await header();
@@ -257,6 +303,15 @@ describe("the stylesheet draws it only inside an agent from 900 px (each control
     );
     expect(outside).toContain(
       '.header[data-workspace="true"] .header-deploy, .header[data-workspace="true"] .header-schedules { display: none; }',
+    );
+  });
+
+  it("Monitor is in the ☰ menu only on a phone, where its button leaves an agent's row", () => {
+    expect(phone).toContain(
+      '.header[data-workspace="true"] .header-side > .button { display: none; }',
+    );
+    expect(css).toContain(
+      "@media (min-width: 600px) {\n  .header-places .header-menu-monitor { display: none; }\n}",
     );
   });
 

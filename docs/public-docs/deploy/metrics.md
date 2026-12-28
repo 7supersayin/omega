@@ -34,7 +34,7 @@ Handler lookup is `metrics:read`, then `metrics`, then `*`; no match allows the 
 
 <details><summary>Source</summary>
 
-Action callback and admission: `packages/agent-server/src/serve/front-server.ts:444-448`, `packages/agent-server/src/serve/front-server.ts:499-524`; request contract and policy selection: `packages/agent-server/src/serve/auth/actions.ts:305-315`, `packages/agent-server/src/serve/auth/actions.ts:594-599`, `packages/agent-server/src/serve/auth/actions.ts:652-659`; mount contract: `packages/agent-server/src/serve/mounts/types.ts:93`, `packages/agent-server/src/serve/mounts/types.ts:111-120`; metrics authorization: `packages/agent-server/src/serve/mounts/metrics.ts:127-131`.
+Action callback and admission: `packages/agent-server/src/serve/front-server.ts:445-449`, `packages/agent-server/src/serve/front-server.ts:500-525`; request contract and policy selection: `packages/agent-server/src/serve/auth/actions.ts:306-316`, `packages/agent-server/src/serve/auth/actions.ts:599-604`, `packages/agent-server/src/serve/auth/actions.ts:657-664`; mount contract: `packages/agent-server/src/serve/mounts/types.ts:93`, `packages/agent-server/src/serve/mounts/types.ts:111-120`; metrics authorization: `packages/agent-server/src/serve/mounts/metrics.ts:127-131`.
 
 </details>
 
@@ -91,7 +91,7 @@ JSON uses `Content-Type: application/json; charset=utf-8`. Its eight keys are `o
 
 <details><summary>Source</summary>
 
-Representation selection and response: `packages/agent-server/src/serve/mounts/metrics.ts:95-113`; `packages/agent-server/src/serve/mounts/metrics.ts:132-160`. JSON headers: `packages/agent-server/src/serve/front-server.ts:192`; `packages/agent-server/src/serve/front-server.ts:1530-1537`.
+Representation selection and response: `packages/agent-server/src/serve/mounts/metrics.ts:95-113`; `packages/agent-server/src/serve/mounts/metrics.ts:132-160`. JSON headers: `packages/agent-server/src/serve/front-server.ts:193`; `packages/agent-server/src/serve/front-server.ts:1534-1541`.
 
 </details>
 
@@ -190,7 +190,7 @@ These are implementation bounds, not load measurements. CPU, memory, replica cou
 
 <details><summary>Source</summary>
 
-Read bounds: `packages/agent-server/src/serve/mounts/metrics.ts:9-12`; `packages/agent-server/src/serve/mounts/metrics.ts:45-74`; retained and runtime branches: `packages/agent-server/src/serve/mounts/metrics.ts:138-160`. Private stats contract and route: `packages/studio-protocol/src/run-stats.ts:10-69`; `packages/studio/src/routes/runs.ts:209-216`.
+Read bounds: `packages/agent-server/src/serve/mounts/metrics.ts:9-12`; `packages/agent-server/src/serve/mounts/metrics.ts:45-74`; retained and runtime branches: `packages/agent-server/src/serve/mounts/metrics.ts:138-160`. Private stats contract and route: `packages/studio-protocol/src/run-stats.ts:10-69`; `packages/studio/src/routes/runs.ts:210-217`.
 
 </details>
 
@@ -616,7 +616,7 @@ Studio reads per-run totals newest first, eight runs at a time, and starts no fu
 
 <details><summary>Source</summary>
 
-Route: `packages/studio/src/routes/runs.ts:192-197`. Both decisions and the filter intersection: `packages/agent-server/src/serve/auth/actions.ts:241-272`; `packages/agent-server/src/serve/front-server.ts:1409-1424`; filter bounds: `packages/agent-server/src/serve/auth/actions.ts:404-414`; the `getRunAnalytics` key, which tables hold a handler, and the refusal without a filter: `packages/agent-server/src/serve/auth/actions.ts:522-530`; `packages/agent-server/src/serve/auth/actions.ts:585-645`; `packages/agent-server/src/serve/front-server.ts:1562-1578`. Query parsing and the bound format: `packages/studio-protocol/src/run-analytics.ts:105-175`; `packages/studio-protocol/src/run-analytics.ts:200-212`. Read cut, concurrency, time budget and abort: `packages/studio/src/runs/run-stats.ts:27-66`. Slices, group keys, buckets and the cut: `packages/studio-protocol/src/run-analytics-aggregate.ts:72-112`; `packages/studio-protocol/src/run-analytics-aggregate.ts:114-141`; `packages/studio-protocol/src/run-analytics-aggregate.ts:143-168`. Per-model shares: `packages/studio/src/summary/run-totals.ts:146-152`; `packages/studio/src/summary/run-totals.ts:195`.
+Route: `packages/studio/src/routes/runs.ts:193-198`. Both decisions and the filter intersection: `packages/agent-server/src/serve/auth/actions.ts:242-273`; `packages/agent-server/src/serve/front-server.ts:1413-1428`; filter bounds: `packages/agent-server/src/serve/auth/actions.ts:409-419`; the `getRunAnalytics` key, which tables hold a handler, and the refusal without a filter: `packages/agent-server/src/serve/auth/actions.ts:527-535`; `packages/agent-server/src/serve/auth/actions.ts:590-650`; `packages/agent-server/src/serve/front-server.ts:1566-1582`. Query parsing and the bound format: `packages/studio-protocol/src/run-analytics.ts:105-175`; `packages/studio-protocol/src/run-analytics.ts:200-212`. Read cut, concurrency, time budget and abort: `packages/studio/src/runs/run-stats.ts:27-66`. Slices, group keys, buckets and the cut: `packages/studio-protocol/src/run-analytics-aggregate.ts:72-112`; `packages/studio-protocol/src/run-analytics-aggregate.ts:114-141`; `packages/studio-protocol/src/run-analytics-aggregate.ts:143-168`. Per-model shares: `packages/studio/src/summary/run-totals.ts:151-157`; `packages/studio/src/summary/run-totals.ts:200`.
 
 </details>
 
@@ -626,7 +626,7 @@ Route: `packages/studio/src/routes/runs.ts:192-197`. Both decisions and the filt
 
 | Run | You see | If it fails | Source |
 | --- | --- | --- | --- |
-| `omega runs stats --since 1h` or `omega runs cost --since 1h` as a caller whose `runs:read` refuses every run in the window | No table. Stderr ends with `This caller lacks runs:read, so none of the 2 runs in the window could be read.` and a `Next:` line. Exit code 1; `--json` carries `refused`, `code`, `cause` and `next` | Allow `runs:read` for this caller in the project's [auth policy](custom-auth.md), then run the command again | `packages/cli/src/runs-cost.ts:413-421` |
+| `omega runs stats --since 1h` or `omega runs cost --since 1h` as a caller whose `runs:read` refuses every run in the window | No table. Stderr ends with `This caller lacks runs:read, so none of the 2 runs in the window could be read.` and a `Next:` line. Exit code 1; `--json` carries `refused`, `code`, `cause` and `next` | Allow `runs:read` for this caller in the project's [auth policy](custom-auth.md), then run the command again | `packages/cli/src/runs-cost.ts:428-436` |
 
 ## If something goes wrong
 
@@ -658,7 +658,7 @@ A scrape does not prove a particular run finished; use [runtime operations](conn
 
 <details><summary>Source</summary>
 
-Handler errors: `packages/agent-server/src/serve/mounts/metrics.ts:119-164`; admission errors and preflight: `packages/agent-server/src/serve/front-server.ts:499-524`; error envelope: `packages/agent-server/src/serve/front-server.ts:1539-1541`. Source-inspected cases, not executed for this guide: `packages/agent-server/src/serve/mounts/metrics.test.ts:194-227`.
+Handler errors: `packages/agent-server/src/serve/mounts/metrics.ts:119-164`; admission errors and preflight: `packages/agent-server/src/serve/front-server.ts:500-525`; error envelope: `packages/agent-server/src/serve/front-server.ts:1543-1545`. Source-inspected cases, not executed for this guide: `packages/agent-server/src/serve/mounts/metrics.test.ts:194-227`.
 
 </details>
 

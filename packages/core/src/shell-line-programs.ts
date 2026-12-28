@@ -72,6 +72,7 @@ export async function checkLauncherAssignment(host: ShellProgramHost, name: stri
 
 /** Wrappers followed from one simple command (`env nice timeout … prog`); past it the guard refuses to guess. */
 const MAX_PROGRAM_HOPS = 16;
+const NESTED_WRAPPERS = "wrappers nested too deeply to follow to the program they run";
 const EXEC_ACTIONS = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
 /** Script operands that are really the shell's input: `bash /dev/stdin <<< '…'`. */
 const STDIN_SCRIPT = /^(?:-|\/dev\/stdin|\/dev\/fd\/\d+|\/proc\/(?:self|\d+)\/fd\/\d+)$/;
@@ -92,6 +93,8 @@ export interface ShellProgramHost {
    * it from every directory the line may be in (then a writing subcommand is denied before it runs).
    */
   readonly gitTargetsProtectedRepository?: ((target: GitRepositoryTarget) => Promise<boolean>) | undefined;
+  /** A person is asked about git commands, each by itself: what git does to files in any other line is refused. */
+  readonly asksAboutGit?: boolean;
   /** Analyse a command line built from `words` (not static when any is undefined); always reported. */
   nestedText(words: readonly (string | undefined)[], positional: readonly string[] | undefined, why: string, namesAsWritten?: boolean): Promise<void>;
   /** Check the programs of a command line with a part that is decided only when the line runs, given as an empty `$()`, against the rules that refuse or ask. */
@@ -100,9 +103,12 @@ export interface ShellProgramHost {
   readonly namesAsWritten?: boolean;
   /**
    * A program the line starts, with its words from the program word on. `wrapped`: reached through a wrapper
-   * (`env`, `xargs`, `find -exec`…), so looked up as a program even when its name is a shell builtin.
+   * (`env`, `xargs`, `find -exec`…), so looked up as a program even when its name is a shell builtin. `fields`: the same words
+   * with what is known of one that has no single value.
    */
-  program?(words: readonly (string | undefined)[], wrapped: boolean): void;
+  program?(words: readonly (string | undefined)[], wrapped: boolean, fields?: readonly ShellFieldInfo[]): void;
+  /** Whether one more program that another one starts is followed, with so many words from it on. False past a bound for the whole line. */
+  mayFollow?(words: number): boolean;
 }
 
 const SIGNAL_NAME = /^(?:[A-Z][A-Z0-9]*(?:[+-]\d+)?|\d+)$/i;
@@ -142,6 +148,12 @@ export async function checkShellPrograms(
   for (; hop < MAX_PROGRAM_HOPS && !host.isDenied(); hop += 1) {
     const field = fields[i];
     if (field === undefined) return;
+    if ((wrapped || fed || hop > 0) && host.mayFollow?.(fields.length - i) === false) {
+      host.unresolve("unresolvable_shell_construct", NESTED_WRAPPERS);
+      host.program?.(UNFOLLOWED_PROGRAMS, true);
+      await denyAny(host, fields.slice(i));
+      return;
+    }
     if (field.literal === undefined) {
       if (!field.unknown) globProgram(host, field);
       host.unresolve("unresolvable_shell_construct", "the program name is decided only when the line runs");
@@ -156,7 +168,7 @@ export async function checkShellPrograms(
       await denyAny(host, fields.slice(i + 1));
       return;
     }
-    host.program?.(words.slice(i), wrapped || fed || hop > 0);
+    host.program?.(words.slice(i), wrapped || fed || hop > 0, fields.slice(i));
     if (isShellProgram(name)) { await shell(host, fields, words, i, stdin, fed); return; }
     if (stdin !== undefined && stdin.trim().length > 0 && isCodeReadingInterpreterName(name) && readsProgramFromStdin(name, words, i)) {
       host.unresolve("unresolvable_shell_construct", `${name} executes code supplied via stdin`);
@@ -194,7 +206,7 @@ export async function checkShellPrograms(
       return;
     }
     if (name === "find") { await find(host, fields, i + 1); return; }
-    if (name === "git") { await checkGitLauncher(host, words, i + 1); return; }
+    if (name === "git") { await checkGitLauncher(host, words, i + 1, fed); return; }
     if (GENERIC_LAUNCHERS.has(name)) {
       if (fed && fields.length <= i + 1) host.unresolve("unresolvable_shell_construct", `xargs runs ${name} with a program named by its input`);
       await generic(host, fields, i + 1);
@@ -228,7 +240,7 @@ export async function checkShellPrograms(
     i = scan.program;
   }
   // Out of hops with a program still unread: fail closed, never silently stop looking.
-  if (hop >= MAX_PROGRAM_HOPS && !host.isDenied()) host.unresolve("unresolvable_shell_construct", "wrappers nested too deeply to follow to the program they run");
+  if (hop >= MAX_PROGRAM_HOPS && !host.isDenied()) host.unresolve("unresolvable_shell_construct", NESTED_WRAPPERS);
 }
 
 /** `env NAME=value`: an exported function, a loader/shell hook variable or a launcher variable runs code. */
@@ -345,7 +357,7 @@ async function generic(host: ShellProgramHost, fields: readonly ShellFieldInfo[]
     seen.followed += 1;
     if (seen.followed <= MAX_PROGRAM_HOPS) await checkShellPrograms(host, fields, j, undefined, false, true);
     else if (seen.followed === MAX_PROGRAM_HOPS + 1) {
-      host.unresolve("unresolvable_shell_construct", "wrappers nested too deeply to follow to the program they run");
+      host.unresolve("unresolvable_shell_construct", NESTED_WRAPPERS);
       host.program?.(UNFOLLOWED_PROGRAMS, true);
     }
   }

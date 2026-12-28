@@ -18,11 +18,11 @@ import type { MemoryMutation, MemoryMutationResult } from "../runs/memory-write.
 import type { StudioWorkerChildStoreCall } from "./child-store-channel.js";
 import type { ServeAuthUser } from "../receipts/auth-user.js";
 import type { StudioAskHandleBinding } from "../runs/ask-handle-scope.js";
-import type { StudioCarriedAgent } from "../team/carried.js";
+import type { StudioCarriedAgent } from "../team/carried.js"; import type { StudioHostRuleQuestion } from "./host-rules.js";
 
 /** What the worker loads: a project (a directory or omega.studio.json), or one `--workflow` module. */
 export type StudioWorkerTarget =
-  | { readonly kind: "project"; readonly path: string }
+  | { readonly kind: "project"; readonly path: string; }
   | { readonly kind: "workflow"; readonly modulePath: string; readonly cwd: string };
 
 /** An entry body as the parent holds it: the declaration, and whether the worker can run it. */
@@ -67,6 +67,8 @@ export interface StudioWorkerProject {
   /** Manifest env values: never sent to a browser (the parent redacts them from every body). */
   readonly secretValues: readonly string[];
   readonly exactSecretValues?: readonly string[];
+  /** What the manifest env gives for the model providers' variables, when it gives one: never sent to a browser either. */
+  readonly keyEnv?: Readonly<Record<string, string>>;
   /** Config files found and not loaded (a langgraph.json Studio cannot run): fixed reason and fix text. */
   readonly skippedConfigs?: readonly StudioSkippedConfig[];
   /** Whether the worker, with the manifest env applied, sends traces to Future AGI. */
@@ -80,6 +82,8 @@ export interface StudioWorkerResumePoint {
   readonly checkpoint: AgentWorkflowCheckpoint;
   readonly previousSteps: readonly AgentWorkflowStepResult[];
   readonly previousCheckpoints: readonly AgentWorkflowCheckpoint[];
+  /** A long run's previous checkpoints, in place of `previousCheckpoints` (then empty): as differences (runs/checkpoint-rows.ts checkpointTexts). */
+  readonly previousCheckpointTexts?: readonly string[];
   /** The durable run containing the selected checkpoint, distinct from the worker's attempt ID. */
   readonly runId?: string;
   /** A state write: stop at the checkpoint before anything runs. */
@@ -90,6 +94,8 @@ export interface StudioWorkerResumePoint {
 
 export interface StudioWorkerRunRequest {
   readonly attempt: string;
+  /** The Studio run the attempt is of, when it has an id before the attempt's first event. */
+  readonly runId?: string;
   readonly entryId: string;
   readonly input: AgentWorkflowRunInput["input"];
   readonly context: Omit<AgentWorkflowRunInput, "input" | "signal">;
@@ -157,6 +163,7 @@ export interface StudioWorkerStoreCall {
   readonly expected?: string | null;
 }
 
+type MemoryNames = import("../names/evidence.js").MemoryNames;
 export type StudioWorkerStoreResult = WorkflowRunRecord | WorkflowRunRecord[] | null;
 
 /** Calls the parent makes to the worker: [request, reply]. */
@@ -164,11 +171,12 @@ export interface StudioParentCalls {
   load: [{ readonly target: StudioWorkerTarget; readonly typescript: StudioTypeScriptLoader }, StudioWorkerProject];
   run: [StudioWorkerRunRequest, AgentWorkflowRunOutput];
   /** Mutations share the memory RPC's actual-send serving gate and bound-generation deadline. */
-  listMemory: [{ readonly entryId: string; readonly identity: MemoryScopeIdentity; readonly mutation?: MemoryMutation; readonly search?: { readonly q?: string; readonly mode?: "semantic" | "lexical"; readonly scope?: StudioRunMemory extends { readonly available: true; readonly records: readonly (infer R)[] } ? R extends { readonly scope: infer S } ? S : never : never } }, StudioRunMemory | MemoryMutationResult];
+  /** `namesBefore`: only whom its records before that time name (names/memory-names.ts). */
+  listMemory: [{ readonly entryId: string; readonly identity: MemoryScopeIdentity; readonly namesBefore?: string; readonly mutation?: MemoryMutation; readonly search?: { readonly q?: string; readonly mode?: "semantic" | "lexical"; readonly scope?: StudioRunMemory extends { readonly available: true; readonly records: readonly (infer R)[] } ? R extends { readonly scope: infer S } ? S : never : never } }, StudioRunMemory | MemoryMutationResult | { readonly names: readonly MemoryNames[] }];
   store: [StudioWorkerStoreCall, StudioWorkerStoreResult];
   shutdown: [Record<string, never>, { readonly errors: readonly string[] }];
-  /** Model keys given this session: variables to set (a string) or remove (null) in the worker's environment. */
-  env: [{ readonly values: Readonly<Record<string, string | null>>; readonly sessionKeys?: boolean }, null];
+  /** Model keys given this session: variables to set (a string) or remove (null) in the worker's environment. `forgotten`: those that are back as they were before. */
+  env: [{ readonly values: Readonly<Record<string, string | null>>; readonly sessionKeys?: boolean; readonly forgotten?: readonly string[] }, null];
   /** Mask-only history from earlier generations; no variable names and no environment writes. */
   maskingHistory: [StudioWorkerSecrets, null];
   /** Try this call: one model call through the entry's own providers; no tool runs (call-try/try-model.ts). */
@@ -177,6 +185,8 @@ export interface StudioParentCalls {
   steer: [{ readonly runId: string; readonly message: string; readonly from?: string }, RunSteerOutcome];
   /** Apply a society control to the society registry in the worker process. */
   societyControl: [StudioSocietyControlCall, StudioSocietyControlOutcome];
+  /** Ends the chosen helpers of runs whose turn may be over, and answers the runs that still have one (subagents/running-helpers.ts). */
+  helpers: [{ readonly end: readonly string[] | "all" }, { readonly runIds: readonly string[] }];
   forgetBridgeThread: [{ readonly entryId: string; readonly threadId: string }, boolean | "ambiguous"];
   /** Deployment data erase: `stop` stops every live bridge child in the worker and refuses new starts; `allow` lifts the refusal. */
   bridgeLifecycle: [{ readonly action: "stop" | "allow" }, { readonly stopped: number }];
@@ -222,6 +232,8 @@ export interface StudioWorkerCalls {
   toolApproval: [StudioWorkerToolAsk, StudioToolAnswer];
   /** The attempt's ownership check before a tool call is dispatched in the worker; an error means the attempt no longer owns its run. */
   attemptFence: [{ readonly attempt: string }, null];
+  /** Before a tool runs, and before a page leads elsewhere, when the load said `hostRules`: why it may not, or null. */
+  hostRule: [StudioHostRuleQuestion, string | null];
 }
 
 /** One-way notices the parent sends. */
