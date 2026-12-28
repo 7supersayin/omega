@@ -1116,6 +1116,7 @@ function makeChatApproveToolBase(
     if (SHELL_LIKE_TOOL_NAMES.has(builtIn)) {
       return approveTerminalCommand(request, io, isTty, approvedCommandPrefixes, sandbox, commandAnswers, lane === undefined ? durableApprovalRules : undefined, trustAllowsAutoApprovals, {
         honorRememberedApprovals: false, asksFarActs: true, editsRun: mode === "auto-edit", allowedByPerson, managedAllow, ownChat: isChatItself(context, io),
+        ...(builtIn === "terminal_exec" && lane === undefined ? { partsFrom: allowedByPerson } : {}),
         ...SHELL_LINE_ESCALATIONS
       });
     }
@@ -1346,6 +1347,8 @@ interface TerminalCommandApprovalOptions extends TerminalCommandEscalationOption
   readonly isFlagged?: boolean;
   /** The `tools.allow` rules of the managed settings, where they may count for this call. */
   readonly managedAllow?: ManagedAllowRules | undefined;
+  /** For a line of `terminal_exec`: what the person allowed for single commands of that tool ({@link partsAllowed}). */
+  readonly partsFrom?: AllowedByPerson;
   /** The level is auto-edit: changes to files of the project run without a question. */
   readonly editsRun?: boolean; /** What was allowed in the chat. A helper has no part in it, but it is not asked about a name in such a line either. */ readonly allowedByPerson?: AllowedByPerson; /** True only when the main chat agent (`omega-chat`) itself asks, never a lane or `/delegate` helper. */ readonly ownChat?: boolean;
 }
@@ -1603,7 +1606,7 @@ async function approveTerminalCommand(
   }
   // An administrator's `tools.allow` skips the card for MODERATE risk only, and only when every command of the line is covered. Each
   // stop above that is worked out for low-rated lines alone is asked for here too, so a rule never answers for more than it says.
-  const hasNoStop = options.managedAllow !== undefined && options.isFlagged !== true && spawn !== undefined && assessment.level === "moderate" && trustedFolder && trustAllowsAutoApprovals?.() === true && !isUnderRule()
+  const hasNoStop = (options.managedAllow !== undefined || options.partsFrom !== undefined) && options.isFlagged !== true && spawn !== undefined && assessment.level === "moderate" && trustedFolder && trustAllowsAutoApprovals?.() === true && !isUnderRule()
     && !trifectaEgress && unfinished === undefined && !hiddenInput && (stdin ?? "") === "" && outsidePath === undefined && refusedOutside === undefined && (opens ?? []).length === 0 && unresolved === undefined
     && confinedDelete === undefined && git === undefined && gitStarts.length === 0 && privateFiles.length === 0 && !untrustedArtifactEscalated
     && found?.all.some(({ loses, makes }) => loses !== undefined || makes !== undefined) !== true
@@ -1616,6 +1619,15 @@ async function approveTerminalCommand(
       toolName: String(request.toolName), argv: [spawn.command, ...(spawn.args ?? [])], shellLine: evaluatedByShell, workspace: sandboxScopeFromSandbox(sandbox, true) ?? answersRoot, cwd, env: io.env
     });
     if (covering !== undefined && !(await actsFar())) { await keepSecretsOut(); return managedAllowApproval(covering, assessment.level); }
+  }
+  // `cd pkg && npm install`: each command of the line is harmless, or one that the person allowed for itself.
+  if (hasNoStop && options.partsFrom !== undefined && answersRoot !== undefined) {
+    const allowed = partsAllowed(answersRoot, command, cwd, options.partsFrom, (text) => rateByText(text) === undefined,
+      (argv, place) => answer?.forOnce !== true && commandAnswers?.allowsCommand(commandAnswerKey(String(request.toolName), argv, place, undefined), standing) === true);
+    if (allowed !== undefined && !(await actsFar(options.partsFrom))) {
+      await keepSecretsOut();
+      return { approved: true, reason: `Session approval matched ${allowed.map((one) => `'${one}'`).join(", ")} in this line (risk ${level}${factor !== undefined ? `, ${factor}` : ""}).`, reviewerId: CHAT_CONFIRM_REVIEWER };
+    }
   }
   // Directory-trust gate: outside a trusted directory (reduced, undecided, an unverified trust log, or no
   // getter handed in) the two REMEMBERED auto-approvals below are withheld — a `/approve <prefix>` session
@@ -4671,4 +4683,34 @@ function flaggedContent(reason: string): string | undefined {
   if (at < 0) return undefined;
   const from = regExpExec(/\(source ([^;()]{1,200});/u, reason.slice(at))?.[1];
   return `what Omega read${from === undefined ? "" : ` with ${from}`} holds text that tries to give it orders`;
+}
+import { followCd } from "./yes-kinds.js"; import { realPlace } from "./looking-commands.js"; import { readPlainCommandLine } from "./plain-command-line.js"; import { standsBeside } from "./managed-tool-allowance-programs.js";
+/**
+ * What the person allowed for single commands (`/approve npm install`, a saved rule, an answer for exactly this command), where a line of
+ * several is made of nothing but such commands and harmless ones. Undefined for every other line: one that is not read to its end, one
+ * that sets a variable or writes a file, and one that leaves the open folder. The stops of the whole line come before this.
+ */
+function partsAllowed(
+  root: string, line: string, cwd: string | undefined, { prefixes, rules }: AllowedByPerson,
+  isHarmless: (command: string) => boolean, isAnswered: (argv: readonly string[], place: string) => boolean
+): readonly string[] | undefined {
+  const folder = openFolder(root), commands = folder === undefined ? undefined : readPlainCommandLine(line);
+  if (folder === undefined || commands === undefined || commands.length < 2) return undefined;
+  const allowed = new Set<string>();
+  let dir = realPlace(path.resolve(folder.root, cwd ?? "."));
+  for (const command of commands) {
+    if (dir === undefined || command.variables.length > 0 || command.output !== undefined) return undefined;
+    const [program] = command.words, argv = command.words.map(({ text }) => text);
+    if (program.text === "cd") { dir = followCd(folder, command, dir); continue; }
+    // Harmless alone is not enough: `export` or `set` in front changes what the allowed command does.
+    if (standsBeside(program.text) && isHarmless(line.slice(program.start, command.words.at(-1)!.end))) continue;
+    // What the shell puts in the place of a pattern stands in no yes, and neither does what comes through a pipe.
+    if (command.afterPipe || command.words.some(({ pattern }) => pattern)) return undefined;
+    const text = commandApprovalPrefix(argv);
+    const prefix = prefixes().find((one) => commandMatchesApprovedPrefix(argv, one) && prefixNamesShapes(text, one));
+    const isSaved = !looksUnclassifiedDestructive(text) && !rateAskedLine(() => looksOpaqueOrEgressCapable(text)) && matchApprovalRule(rules(), text) !== undefined;
+    if (prefix === undefined && !isSaved && !isAnswered(argv, path.relative(folder.root, dir) || ".")) return undefined;
+    allowed.add(prefix ?? text);
+  }
+  return dir === undefined || allowed.size === 0 ? undefined : [...allowed];
 }

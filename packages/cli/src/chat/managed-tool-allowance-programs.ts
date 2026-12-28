@@ -99,6 +99,10 @@ const BESIDE: ReadonlySet<string> = new Set(
   ),
 );
 
+/** Whether a program may stand beside a command that was allowed: it does not change what the shell starts after it. */
+export const standsBeside = (program: string): boolean =>
+  BESIDE.has(program) || FILTERS.has(program);
+
 /**
  * Whether a command is one a rule can cover: a download or an install whose options are all known, a filter, `cd` to one named
  * folder, or a command of low risk by a program known to be harmless beside them or shown as a file (`./build.sh`).
