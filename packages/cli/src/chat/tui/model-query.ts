@@ -21,6 +21,7 @@ import { modelIdAfterProvider } from "../../providers/typed-model-id.js";
  *                              wins a tie)
  *   /model <shorthand>       → switch the active backend to the id the shorthand names, as line mode does
  *                              (`/model fable` on anthropic is claude-fable-5-1; connect/model-aliases.ts)
+ *   /model <any id>          → on the gateway, a switch of the gateway to it once its list has the id ({@link askGatewayFor})
  *   anything else            → a switch when the chat is on Bedrock and it is a Bedrock id or ARN; else the picker, with a note that says why; a provider not in use → its reason and the step
  */
 export type TypedModelTarget =
@@ -224,3 +225,37 @@ export function typedModelAt(option: TuiModelOption, name: string, listed: reado
   const whole = isAdded(option) ? ids.find((id) => id.toLowerCase() === name.toLowerCase()) : undefined;
   return whole ?? modelIdAfterProvider(option.vendor, name.slice(name.search(/[/:]/u) + 1), { listModelIds: () => ids });
 }
+
+/** A person waits for the answer. */
+export const GATEWAY_LIST_MS = 2_500;
+
+/** What the gateway says about an id: it has it (as `id`), it has not (`instead`: the same model under its full name), or it did not say. */
+export type GatewayHas =
+  | { readonly kind: "listed"; readonly id: string }
+  | { readonly kind: "unlisted"; readonly instead?: string }
+  | { readonly kind: "unread" };
+
+/** Whether `/model <query>` is an id alone for the gateway in use. `/model gateway <id>` and `gateway/<id>` name it: they are taken as they are. */
+export const isIdForGatewayInUse = (query: string | undefined, target: TypedModelTarget, activeVendor: string | undefined): boolean =>
+  activeVendor?.toLowerCase() === "gateway" && target.kind === "switch" && target.vendor.toLowerCase() === "gateway" &&
+  target.modelId !== undefined && /^\S+$/u.test((query ?? "").trim()) && !/^gateway[/:]/iu.test((query ?? "").trim());
+
+/** Whether the list that `read` gives has `id`. A list that is empty, cannot be read or comes after `late` says nothing about it. */
+export async function askGatewayFor(
+  id: string,
+  read: () => Promise<readonly { readonly id: string }[]>,
+  late: Promise<undefined>,
+): Promise<GatewayHas> {
+  const listed = await Promise.race([Promise.resolve().then(read).catch(() => undefined), late]);
+  if (listed === undefined || listed.length === 0) return { kind: "unread" };
+  const ids = listed.map((model) => model.id), wanted = id.toLowerCase();
+  const found = ids.find((one) => one === id) ?? ids.find((one) => one.toLowerCase() === wanted);
+  if (found !== undefined) return { kind: "listed", id: found };
+  const bare = (one: string): string => one.slice(one.lastIndexOf("/") + 1).toLowerCase();
+  const instead = ids.find((one) => bare(one) === bare(id));
+  return { kind: "unlisted", ...(instead !== undefined ? { instead } : {}) };
+}
+
+/** Said when the gateway does not list what was typed: `inUse` stays, and how the id is used all the same. */
+export const notListedLine = (id: string, inUse: string, instead?: string): string =>
+  `The model list of the gateway has no ${id}, so ${inUse} stays.${instead === undefined ? "" : ` It has ${instead}: /model gateway ${instead}.`} To use ${id} all the same: /model gateway ${id}`;

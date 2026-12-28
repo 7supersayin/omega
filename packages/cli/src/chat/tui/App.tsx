@@ -263,7 +263,7 @@ import { MARKING_DISABLE, MARKING_ENABLE, MOUSE_ENABLE, MOUSE_DISABLE, parseMous
 import { useTerminalInputGuard } from "./use-terminal-input-guard.js";
 
 import { YesNoQuestion } from "./components/YesNoQuestion.js";
-import { resolveTypedModelTarget } from "./model-query.js";
+import { askGatewayFor, GATEWAY_LIST_MS, isIdForGatewayInUse, notListedLine, resolveTypedModelTarget } from "./model-query.js";
 import { vendorForBackend } from "../../connect/vendor-metadata.js";
 import { focusMessages } from "./focus-view.js";
 import {
@@ -1476,6 +1476,8 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const wayRef = useRef<AuthMethod | undefined>(undefined);
   /** Omega took the model of now at a first start. The one that the person then chooses is their first, so their other folders use it too. */
   const isModelTakenRef = useRef(false);
+  /** Counts what was asked for with `/model` and in its list: an answer that comes late never takes the place of a newer wish. */
+  const modelAskedRef = useRef(0);
   // A key that was pasted while the chat started, before anything asked for one: it leaves the message box before that is drawn, and the
   // field for a key has it already when it opens.
   const earlyKeyRef = useRef("");
@@ -3773,6 +3775,11 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     return true;
   };
   /** The list of the models that the gateway names. `otherwise`: it does not answer. */
+  /** The gateway that this chat asks: the address in the environment goes before the sign-in, as when the chat starts. */
+  const gatewayNow = (): Pick<StoredGatewayAuth, "gatewayUrl" | "accessToken"> | undefined => {
+    const named = env ?? process.env, gatewayUrl = named["OMEGA_MODEL_BASE_URL"]?.trim();
+    return gatewayUrl ? { gatewayUrl, accessToken: named["OMEGA_MODEL_API_KEY"]?.trim() ?? "" } : loadGatewayAuth(env) ?? gatewayAuth;
+  };
   const openGatewayModels = (gateway: StoredGatewayAuth, otherwise: () => void, isAsked = false): void => {
     setGatewayModelPicker({ models: [], loading: true, isAsked });
     void loadGatewayClient().then((gw) => gw.fetchGatewayModels({ gatewayUrl: gateway.gatewayUrl, accessToken: gateway.accessToken, env: env ?? process.env }))
@@ -3966,6 +3973,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   };
   const switchModelFromPicker = (vendor: string, modelId?: string, requestedName?: string, saves = true, everywhere = state.status.keylessFallback === true || isModelTakenRef.current ? "person" as const : undefined as "person" | "same-provider" | undefined, says?: (model: string) => string, chosen?: (model: string) => string): void => {
     modelListBehindRef.current = false;
+    modelAskedRef.current += 1;
     // W1-06 — a successful live switch persists to the project chat config (next launch starts on it);
     // the receipt only claims "(saved …)" when the write actually landed.
     const action = startTuiModelSwitch(controller, vendor, modelId, saves && workspaceRoot !== undefined ? { workspaceRoot, ...(everywhere !== undefined ? { savesFor: everywhere, env: env ?? process.env, works: providerWorks, isTakenByOmega: says !== undefined } : {}) } : {}, requestedName);
@@ -5575,6 +5583,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           controller.setAutoModel(nextOn);
           return;
         }
+        modelAskedRef.current += 1;
         const activeGw = loadGatewayAuth(env) ?? gatewayAuth;
         const wantsGatewayPicker =
           activeGw !== undefined &&
@@ -5609,6 +5618,21 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           dispatch({ type: "localEcho", text: line });
           const optionOf = (vendor: string): TuiModelOption | undefined => optionsNow().find((option) => option.vendor === vendor);
           const take = (to: typeof target): void => { pickModelOrAskForKey(to.vendor, to.modelId, typedModelName(query, to.modelId)); };
+          const gateway = isIdForGatewayInUse(query, target, state.status.vendor) && target.modelId !== state.status.model ? gatewayNow() : undefined;
+          if (gateway !== undefined && target.modelId !== undefined) {
+            const id = target.modelId, asked = modelAskedRef.current, chat = controller.currentSessionId?.();
+            const askingNote = setTimeout(() => dispatch({ type: "system", text: `Asking the gateway for ${id}…` }), MODEL_SWITCH_PENDING_NOTE_MS);
+            let lateTimer: ReturnType<typeof setTimeout> | undefined;
+            const late = new Promise<undefined>((done) => { lateTimer = setTimeout(done, GATEWAY_LIST_MS, undefined); });
+            void askGatewayFor(id, async () => (await loadGatewayClient()).fetchGatewayModels({ ...gateway, env: env ?? process.env }), late).then((has) => {
+              clearTimeout(askingNote);
+              clearTimeout(lateTimer);
+              if (modelAskedRef.current !== asked || controller.currentSessionId?.() !== chat) return; // another model was asked for meanwhile, or another chat is open
+              if (has.kind === "unlisted") dispatch({ type: "system", text: notListedLine(id, modelSaid(state.status.model), has.instead) });
+              else take({ ...target, modelId: has.kind === "listed" ? has.id : id });
+            });
+            return;
+          }
           // `/model openai`, `/model openai gpt-5.5` and `/model openai/gpt-5.5` name the company; a model's name alone is asked for where the
           // person has access.
           const isNameAlone = query !== undefined && target.modelId !== undefined && !/\s/u.test(query.trim()) && !new RegExp(`^${target.vendor}[/:]`, "iu").test(query.trim());

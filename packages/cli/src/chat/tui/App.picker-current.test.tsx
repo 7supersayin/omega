@@ -13,6 +13,8 @@
  * operator state, which is what `/status` reads.
  */
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -194,6 +196,68 @@ describe("/model opens on the model in use; Enter keeps it (F31)", () => {
     stdin.write("\r");
     await vi.waitFor(() => expect(controller.switchModel).toHaveBeenCalledWith("anthropic", "claude-opus-4-8"));
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("✓ Opus 4.8 answers"));
+  });
+});
+
+describe("/model <id> on the gateway looks in the gateway's list first", () => {
+  /** A gateway whose list is `answer`, and a chat on it. `hold`: the list comes only once it is let go. */
+  async function onGateway(answer: { readonly status?: number; readonly ids: readonly string[]; readonly hold?: Promise<void> }) {
+    const asked: string[] = [];
+    const server = createServer((request, response) => {
+      asked.push(`${request.url} ${request.headers.authorization}`);
+      void (answer.hold ?? Promise.resolve()).then(() => {
+        response.writeHead(answer.status ?? 200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ data: answer.ids.map((id) => ({ id })) }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const root = mkdtempSync(path.join(tmpdir(), "omega-gateway-list-"));
+    closers.push(() => { server.closeAllConnections(); server.close(); rmSync(root, { recursive: true, force: true }); });
+    const controller = pickerController([{ vendor: "gateway", label: "gateway", defaultModel: "model-in-use", configured: true, via: "env" }]);
+    const env = { OMEGA_HOME: root, OMEGA_MODEL_BASE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, OMEGA_MODEL_API_KEY: "k-1" } as NodeJS.ProcessEnv;
+    const { lastFrame, stdin } = render(
+      <ChatApp controller={controller} columns={160} rows={40} env={env} initialStatus={{ ...STATUS, model: "model-in-use", providerId: "gateway", vendor: "gateway" }} />
+    );
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
+    return { controller, asked, stdin, lastFrame, type: (line: string) => submitSlashLine(stdin, lastFrame, line) };
+  }
+  const closers: (() => void)[] = [];
+  afterEach(() => { for (const close of closers.splice(0)) close(); });
+
+  it("an id that is not in it changes nothing, and the chat says how to use it all the same", async () => {
+    const chat = await onGateway({ ids: ["model-in-use", "other-model"] });
+    await chat.type("/model no-such-model");
+    await vi.waitFor(() => expect(chat.lastFrame() ?? "").toContain("/model gateway no-such-model"));
+    expect(chat.lastFrame() ?? "").toContain("has no no-such-model");
+    expect(chat.asked).toEqual(["/v1/models Bearer k-1"]);
+    expect(chat.controller.switchModel).not.toHaveBeenCalled();
+    await chat.type("/model gateway no-such-model");
+    await vi.waitFor(() => expect(chat.controller.switchModel).toHaveBeenCalledExactlyOnceWith("gateway", "no-such-model"));
+    expect(chat.asked).toHaveLength(1);
+  });
+
+  it("an id that is in it switches", async () => {
+    const chat = await onGateway({ ids: ["model-in-use", "other-model"] });
+    await chat.type("/model other-model");
+    await vi.waitFor(() => expect(chat.controller.switchModel).toHaveBeenCalledExactlyOnceWith("gateway", "other-model"));
+  });
+
+  it("a list that cannot be read switches as before", async () => {
+    const chat = await onGateway({ status: 404, ids: [] });
+    await chat.type("/model no-such-model");
+    await vi.waitFor(() => expect(chat.controller.switchModel).toHaveBeenCalledExactlyOnceWith("gateway", "no-such-model"));
+  });
+
+  it("an answer that comes late does not take the place of a newer choice", async () => {
+    let letGo = (): void => {};
+    const chat = await onGateway({ ids: ["first-model"], hold: new Promise((resolve) => { letGo = resolve; }) });
+    await chat.type("/model first-model");
+    await vi.waitFor(() => expect(chat.asked).toHaveLength(1));
+    await chat.type("/model gateway second-model");
+    await vi.waitFor(() => expect(chat.controller.switchModel).toHaveBeenCalledExactlyOnceWith("gateway", "second-model"));
+    letGo();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(chat.controller.switchModel).toHaveBeenCalledTimes(1);
   });
 });
 
