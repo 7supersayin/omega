@@ -21,9 +21,27 @@ import "./programs-from-path.js"; import "./quiet-sqlite-warning.js";
 import "./startup-progress.js";
 import { installBrokenPipeHandlers, isReaderGone } from "./broken-pipe.js";
 import { paintStartupProgress, shouldShowStartupProgress, stopStartupProgress } from "./startup-progress.js"; import { asChat } from "./typed-command.js"; import { markSession } from "./session-marker.js";
-import { readFileSync, realpathSync } from "node:fs"; import { formatNodeTooOldError } from "./index-node-floor.js";
+import { readFileSync, realpathSync } from "node:fs";
+import { isBuiltin } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+const MIN_NODE_MAJOR = 22;
+const MIN_NODE_MINOR = 18;
+const DEFAULT_NODE_TOO_OLD =
+  "omega requires Node.js 22.18 or later (this is {version}).\n" +
+  "It uses Node's built-in node:sqlite, available without a flag from Node 22.13, and loads\n" +
+  "TypeScript through type stripping, on by default from Node 22.18.\n\n" +
+  "  Homebrew   brew install node\n" +
+  "  nvm        nvm install 22.18 && nvm use 22.18\n" +
+  "  download   https://nodejs.org/en/download\n\n" +
+  "Then re-run: omega --version\n";
+const OLD_NODE_ERROR_CODES = new Set([
+  "ERR_UNKNOWN_BUILTIN_MODULE",
+  "ERR_UNKNOWN_FILE_EXTENSION",
+  "ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING",
+]);
+const OLD_NODE_ERROR_PATTERN =
+  /node:sqlite|does not provide an export named|Invalid flags supplied to RegExp|Unknown file extension "\.ts"|ERR_UNKNOWN_BUILTIN_MODULE|ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING/u;
 const IS_MAIN = isMainModule(); /* asked once: each answer looks at every folder above twice */ if (IS_MAIN) markSession(realpathSync(process.argv[1]!)); /* before the title hides the path */ if (IS_MAIN) process.argv.splice(2, process.argv.length, ...(asChat(process.argv.slice(2)) ?? process.argv.slice(2))); if (IS_MAIN && !process.title.startsWith("omega /")) process.title = "omega"; // ps and terminal tabs read omega, not node (a host importing this keeps its name; so does a launcher that named its folder); from here on `omega` alone at a terminal is `omega chat`, and the flags of the chat need no `chat`
 /** Loaded where a chat starts at a terminal, and only there: from here on the terminal does not write what is typed. */
 const typing =
@@ -267,7 +285,23 @@ declare const __OMEGA_NODE_TOO_OLD__: string | undefined;
  * the version first. Nothing is refused before: help, `doctor` and other commands that need no store work on such a Node, too.
  */
 function nodeTooOld(error: unknown): string | undefined {
-  return formatNodeTooOldError(error, typeof __OMEGA_NODE_TOO_OLD__ === "string" ? { template: __OMEGA_NODE_TOO_OLD__ } : undefined);
+  const version = process.versions.node;
+  const clean = version.startsWith("v") ? version.slice(1) : version;
+  const [major, minor] = clean.split(".").map(Number);
+  const belowFloor =
+    !Number.isInteger(major) ||
+    !Number.isInteger(minor) ||
+    major! < MIN_NODE_MAJOR ||
+    (major === MIN_NODE_MAJOR && minor! < MIN_NODE_MINOR);
+  if (isBuiltin("node:sqlite") && !belowFloor) return undefined;
+  if (!(error instanceof Error)) return undefined;
+  const code = Object.hasOwn(error, "code") ? (error as NodeJS.ErrnoException).code : undefined;
+  const isItsFault =
+    (typeof code === "string" && OLD_NODE_ERROR_CODES.has(code)) || OLD_NODE_ERROR_PATTERN.test(error.message);
+  if (!isItsFault) return undefined;
+  const shown = version.startsWith("v") ? version : `v${version}`;
+  const template = typeof __OMEGA_NODE_TOO_OLD__ === "string" ? __OMEGA_NODE_TOO_OLD__ : DEFAULT_NODE_TOO_OLD;
+  return template.replace("{version}", shown);
 }
 
 function endWithoutLoading(error: unknown): never {

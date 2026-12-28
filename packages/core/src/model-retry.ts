@@ -208,7 +208,7 @@ export interface ModelRetryOptions {
    */
   readonly resendStreamCutRunBudget?: number;
   /** Injected sleep (tests pass a controlled promise). Default real setTimeout. */
-  readonly sleep?: (ms: number) => Promise<void>;
+  readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   /**
    * Called for each retry, before the backoff wait, for example to trace it or show the wait in a UI.
    * `request` is the caller's own request, so a host can tell its calls from other users of the same
@@ -434,7 +434,7 @@ export function createRetryingModelProvider(given: ModelProvider, options: Model
     return additionalReplaySafety(error, attempt, gatewayGrant !== undefined && gatewayErrorGrantApplies(error, attempt, gatewayGrant), options.isAdditionalReplaySafe, cutGrant);
   };
   const resendStreamCut = options.resendStreamCutBeforeOutput === true; const gatewayGrant = gatewayErrorGrantOf(options, maxRetries, resendGatewayErrorRunBudget); const connectionBackoff = connectionBackoffOf(options); const connectCaps = connectRefusedCapsOf(maxRetries, resendGatewayErrorRunBudget, connectionBackoff?.maxResends); const connectRefusedOnly = (error: unknown, proof: Error | undefined): boolean => isModelRequestConnectRefused(error) && !isReplaySafeError(error, proof) && options.isAdditionalReplaySafe?.(error) !== true; const connectionResetOnly = (error: unknown, proof: Error | undefined, attempt: { closedBeforeResponse(error: unknown): boolean } | undefined): boolean => attempt?.closedBeforeResponse(error) === true && !isModelRequestConnectRefused(error) && !isReplaySafeError(error, proof) && options.isAdditionalReplaySafe?.(error) !== true;
-  const injectedSleep = options.sleep; const sleep: typeof defaultSleep = injectedSleep !== undefined ? (ms) => injectedSleep(ms) : defaultSleep;
+  const injectedSleep = options.sleep; const sleep: typeof defaultSleep = injectedSleep !== undefined ? (ms, signal) => injectedSleep(ms, signal) : defaultSleep;
   const onRetry = options.onRetry;
   const onRetryResume = options.onRetryResume;
 

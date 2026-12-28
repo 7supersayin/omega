@@ -660,7 +660,11 @@ export async function runsRemoteCommand(args: readonly string[], stdout: (text: 
           throw new RemoteError(`No run ${id} on the server.${action === "cancel" && !flagged ? " For a run in a local store, pass --run-store <path>." : ""}`);
         }
         if (error instanceof RemoteStatusError && error.status === 409) {
-          throw new RemoteError(error.serverMessage !== undefined && error.serverMessage !== "" ? error.serverMessage : conflict);
+          // A steer refusal is actionable at the CLI boundary; do not leak the
+          // server message when the run is executing elsewhere.
+          throw new RemoteError(action === "steer" && error.code === "run_not_steerable"
+            ? conflict
+            : error.serverMessage !== undefined && error.serverMessage !== "" ? error.serverMessage : conflict);
         }
         throw error;
       }

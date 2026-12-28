@@ -150,7 +150,7 @@ import {
   CHAT_AGENT_ID,
   type ChatOperatingEnvironment,
 } from "../agent-runtime.js";
-import { localeReplyInstruction, resolveOmegaLocale, resolveOmegaReplyLocale, type OmegaLocale } from "../locale.js";
+import { localeReplyInstruction, normalizeChatLocale, resolveOmegaLocale, resolveOmegaReplyLocale, type OmegaLocale } from "../locale.js";
 import { isTrivialChatPrompt } from "../trivial-turn.js";
 import { createChatExplorationBudget } from "../exploration-budget.js";
 import { CHAT_SESSION_USER_METADATA_KEY } from "../chat-user-id.js";
@@ -13479,7 +13479,17 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       resetNotifiedTitle(); // W1-04 — user input: a "done" notification title is stale now
       const h = handlers;
       if (h === undefined) { return; }
-      const slashToken = line.trim().split(/\s+/)[0]?.toLowerCase();
+      const slashParts = line.trim().split(/\s+/u);
+      const slashToken = slashParts[0]?.toLowerCase();
+      // Language commands are registered through a lazy surface. Apply a valid preference before
+      // dispatching that surface so a turn submitted immediately after `/language` sees the new locale.
+      if (liveOperatorState !== undefined && (slashToken === "/language" || slashToken === "/lang" || slashToken === "/locale")) {
+        const languageArgs = slashParts.slice(1).filter((arg) => arg !== "--json");
+        if (languageArgs.length === 1) {
+          const preference = normalizeChatLocale(languageArgs[0]!);
+          if (preference !== undefined) liveOperatorState.locale = preference;
+        }
+      }
       if (connectorSetup !== undefined) {
         h.onMessage({ id: `connect-busy-${createIdentifierSuffix()}`, role: "system", text: "Finish or cancel connector setup first." });
         return;

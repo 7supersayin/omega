@@ -45,6 +45,6 @@ it("holds to a width that was set before the chat, and refuses one that is none"
   for (const no of ["0", "-1", "1.5", "wide"])
     expect(() => atOnceSet({ [SET]: no }), no).toThrow(/must be an integer between 1 and 32/u);
   expect(atOnceSet({ [SET]: " " })).toBeUndefined();
-  expect(atOnceSet({ [SET]: "5000" })).toBe(MOST_AT_ONCE);
+  expect(() => atOnceSet({ [SET]: "5000" })).toThrow(/must be an integer between 1 and 32/u);
   expect(usuallyAtOnce({ [SET]: "wide" })).toEqual({ atOnce: 16, why: "usual" });
 });

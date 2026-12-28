@@ -25,12 +25,15 @@ const holdsBack = new AsyncLocalStorage<HoldsBack>();
 export const holdingBack = <T>(again: HoldsBack, step: () => T): T => holdsBack.run(again, step);
 
 /** The wait between two tries of a retry inside a provider: so long, or until {@link holdingBack} lets it go. */
-export function waitBetweenTries(ms: number): Promise<void> {
+export function waitBetweenTries(ms: number, requestSignal?: AbortSignal): Promise<void> {
   const refusal = told;
   told = undefined;
   const again = refusal === undefined ? undefined : holdsBack.getStore()?.(refusal.error);
   if (again !== undefined) return again;
-  const signal = refusal?.request.signal;
+  // Core passes the caller's request signal as the second sleep argument.
+  // Keep the refusal signal when present, and use that direct signal for the
+  // ordinary retry path so shutdown aborts a pending Retry-After wait.
+  const signal = refusal?.request.signal ?? requestSignal;
   return new Promise((resolve) => {
     const timer = setTimeout(over, ms);
     function over(): void {

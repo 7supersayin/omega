@@ -54,11 +54,11 @@ export function atOnceSet(env: Env = process.env): number | undefined {
   const raw = env[OMEGA_SOCIETY_FAN_OUT_CONCURRENCY_ENV];
   if (raw === undefined || raw.trim() === "") return undefined;
   const set = Number(raw);
-  if (!Number.isSafeInteger(set) || set < 1)
+  if (!Number.isSafeInteger(set) || set < 1 || set > MOST_AT_ONCE)
     throw new RangeError(
       `${OMEGA_SOCIETY_FAN_OUT_CONCURRENCY_ENV} must be an integer between 1 and ${MOST_AT_ONCE}, got ${raw}.`,
     );
-  return Math.min(set, MOST_AT_ONCE);
+  return set;
 }
 
 /** A team whose way has a width of its own (4), unless one was set in the environment. */
