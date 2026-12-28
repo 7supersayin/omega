@@ -119,7 +119,7 @@ import { createRefusedTeamChanges, enforceDeclinedWrites, liftDeclinedWritesForN
 import { ApprovalRulesOfOtherFolderError, loadApprovalRules, matchApprovalRule, savedApprovalRuleLine, saveApprovalRule } from "../approval-rules.js";
 import { trustChangedOutside, watchSavedTrust } from "../trust-from-outside.js"; import { letYesCoverWhatCameLater, directoryTrustAllowsRelaxations, directoryTrustAutoApprovalGate, directoryTrustWithheldFiles, directoryTrustUsedLine, directoryTrustWithheldLine, isGuardMissing, levelInFolder, shouldRunDirectoryTrustCeremony } from "../directory-trust.js";
 import { cancelElicitation, createTuiElicitationController, openElicitationQueue, type TuiElicitationController } from "../elicitation.js";
-import { handleQuickShell, resolveFileMentions, shellCommandTypedInChatNotice, UNTIL_IT_ENDS_MS } from "../input-workflow.js";
+import { handleQuickShell, needsKeyboard, type PersonsTerminal, resolveFileMentions, shellCommandTypedInChatNotice, UNTIL_IT_ENDS_MS } from "../input-workflow.js";
 import { resolveEditorSelectionMention } from "../../ide-command.js";
 import { cliVersion } from "../../cli-version.js";
 import { applyPinnedContext } from "../context-files.js";
@@ -216,7 +216,7 @@ import {
   formatQuickShellCancelNote,
   formatQuickShellCancelUnstopped,
   verifyQuickShellCancel,
-  type QuickShellNoResult } from "./quick-shell-cancel.js";
+  QUICK_SHELL_NOT_RUN, type QuickShellNoResult } from "./quick-shell-cancel.js";
 import {
   createSlashDispatchRegistry,
   formatSlashCancelNote,
@@ -3053,6 +3053,8 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   // (a `!cmd` can take seconds to die) — and its late settle, disowned, emits nothing.
   const busyPeriodCommands = (): number =>
     slashDispatches.live().filter((ticket) => ticket.holdsHud).length + quickShellCancel.liveCommands().length;
+  /** What the frame that ends a shell line says of its end; nothing when it ended well. */
+  const frameOfShellEnd = (how: string | undefined): Partial<TuiStatus> => how === undefined ? {} : how === "command failed" || QUICK_SHELL_NOT_RUN.some((one) => one === how) ? { statusLabel: how } : { commandEnd: how };
   const quickShellHudLabel = (cmd: string): string => `shell: ${cmd.split(/\s+/)[0]}`;
   // A `/goal` loop iteration whose turn settled while a command (or the fold) still held the busy
   // period: its next iteration is submitted when the period really ends, never beside that owner.
@@ -3175,7 +3177,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   let dispatchSlashImpl: ((line: string, autoCompactionSignal?: AbortSignal) => Promise<string | undefined>) | undefined;
   // T5 — the quick shell takes the cancelling signal: `sandbox.run` SIGTERMs (then SIGKILLs) the
   // spawned child's process group when it aborts, which is what makes Esc a real cancel here.
-  let runShellImpl: ((cmd: string, signal?: AbortSignal, onNoResult?: (how: QuickShellNoResult) => void, watch?: QuickShellWatch) => Promise<void>) | undefined;
+  let runShellImpl: ((cmd: string, signal?: AbortSignal, onNoResult?: (how: QuickShellNoResult) => void, watch?: QuickShellWatch, onEnd?: (how: string) => void, terminal?: PersonsTerminal) => Promise<void>) | undefined;
   /** What runs beside the chat has changed: the list of it is read anew. It is read seldom else, for that costs a `ps`. */
   let rowsRead = 0;
   const rowsChanged = (): void => { if (!stopped) handlers?.onStatus({ rowsChanged: rowsRead += 1 }); };
@@ -7619,7 +7621,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           //
           // Esc / Ctrl-C / /stop: the dispatching command's own cancel, read from its scope at call
           // time — never a global, so a `/cost` beside a `/delegate` cannot pick up the other's stop.
-          getSignal: () => commandScopes.current()?.signal,
+          getSignal: () => commandScopes.current()?.signal, ...{ onShellEnd: (how: string | undefined) => { const scope = commandScopes.current(); if (scope !== undefined) scope.commandEnd = how; } },
           commandsBeside: () => commandsForTasks(processSnapshotNow === undefined ? [] : aggregateProcesses(processSnapshotNow())),
           onBackgroundTaskFollowOutput: (text) => {
             if (text.trim().length > 0) handlers?.onMessage({ id: `bg-follow-${createIdentifierSuffix()}`, role: "system", text });
@@ -7938,7 +7940,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         // terminal mutations; this path retains only normal cleanup observation.
         mentionSandbox = wrapGovernedSandbox(toolRuntime.mentionSandbox, "operator-terminal"); for (const [name, value] of chatSecrets) giveChatSecret(mentionSandbox, name, value);
         const typedFolder = createTypedFolder(options.workspaceRoot);
-        runShellImpl = async (cmd: string, signal?: AbortSignal, onNoResult?: (how: QuickShellNoResult) => void, watch?: QuickShellWatch) => {
+        runShellImpl = async (cmd: string, signal?: AbortSignal, onNoResult?: (how: QuickShellNoResult) => void, watch?: QuickShellWatch, onEnd?: (how: string) => void, terminal?: PersonsTerminal) => {
           currentCommandOutput().length = 0;
           await handleQuickShell({
             command: cmd,
@@ -7954,7 +7956,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             // rendered as the command's output, so switching sessions mid-run left a wall of
             // "running sleep 18 15s | sandboxed" in the transcript. The `\r` cannot overwrite
             // anything inside an array of strings. The TUI already draws its own working indicator.
-            isTty: false, ...(onNoResult !== undefined ? { onNoResult } : {}), onPrinted: (line, printed, ends, cwd = ".") => (watch?.isSameChat() === false ? undefined : settledLanes.typed(line, printed, currentSessionId(), watch?.place ?? wordsOfChats.goesTo(), whatStaysHere(line, options.workspaceRoot, cwd, printed, ends?.holdsPasswords), ends)), endsOf: (printed, line, cwd) => ownOutputEnds(printed, line, watch, cwd),
+            isTty: false, ...(onNoResult !== undefined ? { onNoResult } : {}), ...(onEnd !== undefined ? { onEnd } : {}), ...(terminal !== undefined ? { terminal } : {}), onPrinted: (line, printed, ends, cwd = ".") => (watch?.isSameChat() === false ? undefined : settledLanes.typed(line, printed, currentSessionId(), watch?.place ?? wordsOfChats.goesTo(), whatStaysHere(line, options.workspaceRoot, cwd, printed, ends?.holdsPasswords), ends)), endsOf: (printed, line, cwd) => ownOutputEnds(printed, line, watch, cwd),
             ...(watch !== undefined ? { onStart: watch.onStart, onText: watch.onText } : {}), timeoutMs: UNTIL_IT_ENDS_MS,
             escalation: quickShellEscalation,
             confirm: (request) => captureIo.confirm!({ ...request, ...(signal !== undefined ? { signal } : {}) }),
@@ -13677,7 +13679,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           // lands; beside another command or the fold, the HUD goes back to that owner's label —
           // `/cost` finishing beside a running `/delegate` must not declare the session ready and
           // drain the queue into a turn under it.
-          const outcome = emitOwnerFinished(h, { workflowReceipt: lastWorkflowReceipt }); if (pendingChatRelaunch() !== undefined) { controller.stop(); return; } // /cd restarts the chat in its new folder
+          const outcome = emitOwnerFinished(h, { workflowReceipt: lastWorkflowReceipt, ...frameOfShellEnd(scope.commandEnd) }); if (pendingChatRelaunch() !== undefined) { controller.stop(); return; } // /cd restarts the chat in its new folder
           if (pendingTurnInput !== undefined && pendingTurnInput.trim().length === 0) {
             // `/load` of an empty file (or any command that produced an empty prompt): a blank model
             // turn is never what was meant — say so instead of sending nothing to the model.
@@ -13722,6 +13724,11 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         h.onMessage({ id: `sys-hold-${createIdentifierSuffix()}`, role: "system", text: held.accepted ? "still starting up — holding your shell command; it runs as soon as the session is ready." : formatTuiTurnQueueAddRefusal(held) });
         return;
       }
+      // It would take the screen away under an answer that is being written, and the questions of its steps with it.
+      if (h.terminal !== undefined && needsKeyboard(cmd) && (modelTurnActive || busyPeriodCommands() > 0 || postTurnFold.holdsHud())) {
+        h.onMessage({ id: `sys-shell-keys-${createIdentifierSuffix()}`, role: "system", text: `Not run: \`${cmd}\` needs the whole terminal. Send it again when Omega is done.` });
+        return;
+      }
       // Same command-busy separation as dispatchSlash (finding 1): a `!cmd` fired mid-turn must not
       // claim the HUD, and its completion must not emit the busy:false settle frame under the turn.
       // The fold's "compacting context" stays up too, as for a slash.
@@ -13733,15 +13740,17 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       // so Esc must actually reach it (see interrupt()). The ticket carries the abort signal the
       // sandbox turns into a process-group kill, and the epoch that DISOWNS a cancelled run: its
       // late settle must never post output, an error, or a "ready" frame over the user's next turn.
-      const ticket = quickShellCancel.begin(cmd); let noResult: QuickShellNoResult | undefined;
+      const ticket = quickShellCancel.begin(cmd); let noResult: QuickShellNoResult | undefined, howEnded: string | undefined;
       // Its own output scope: a `!cmd` beside a slash command (or another `!cmd`) keeps its output.
       // Its live ticket is also its share of the busy period (busyPeriodCommands()).
       const shellScope = newCommandScope(ticket.signal);
       let quickShellSettlement: Promise<void>;
+      // While a program has the terminal, Ctrl-C there ends that program and not the chat.
+      const own = h.terminal, terminal: PersonsTerminal | undefined = own === undefined ? undefined : { device: own.device, give: (run) => own.give(() => withKeysOfTerminal(() => { quickShellCancel.abort(ticket.id); }, run)) };
       const typedIn = chatNumber;
       let leftOut: TuiMessage["leftOut"];
       const watch: QuickShellWatch = { isSameChat: () => chatNumber === typedIn, place: wordsOfChats.goesTo(), onStart: () => { quickShellCancel.started(ticket); rowsChanged(); }, onText: (text) => { if (quickShellCancel.prints(ticket, text)) rowsChanged(); }, isRead: () => !stopped && quickShellCancel.owns(ticket) && chatNumber === typedIn, onLong: ({ top, end: _, gap: __, ...rest }) => { leftOut = { ...rest, top: top.length }; } };
-      quickShellSettlement = commandScopes.run(shellScope, () => runShellImpl!(cmd, ticket.signal, (how) => { noResult = how; }, watch))
+      quickShellSettlement = commandScopes.run(shellScope, () => runShellImpl!(cmd, ticket.signal, (how) => { noResult = how; }, watch, (how) => { howEnded = how; }, terminal))
         .then(() => {
           const out = commandScopes.settle(shellScope);
           if (stopped || !quickShellCancel.owns(ticket)) { return; }
@@ -13764,7 +13773,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           quickShellCancel.end(ticket, noResult);
           // A cancelled run was already settled by interrupt(); emitting again would clobber whatever
           // the user started next. Like a slash, only the last owner of the period ends it.
-          if (quickShellCancel.owns(ticket) && !quickShellCancel.isLetGo(ticket)) { emitOwnerFinished(h, noResult !== undefined ? { statusLabel: noResult } : {}); }
+          if (quickShellCancel.owns(ticket) && !quickShellCancel.isLetGo(ticket)) { emitOwnerFinished(h, frameOfShellEnd(noResult ?? howEnded)); }
         });
       // The settlement is the EVIDENCE a cancel actually took (interrupt() waits on it before it is
       // allowed to keep claiming the command stopped).
@@ -15853,6 +15862,18 @@ import { backgroundVerificationCommand } from "../package-scripts.js";
 import { browserProfileClearedNotice } from "../browser-surface.js";
 
 /** A line for the terminal after the full screen has closed. */
+/** Ctrl-C and Ctrl-Z of a terminal that a program of the person has reach the chat as signals too: the first one ends the program, neither ends or stops the chat. */
+async function withKeysOfTerminal<T>(stop: () => void, run: () => Promise<T>): Promise<T> {
+  const stays = (): void => {};
+  const keys = [["SIGINT", stop], ["SIGQUIT", stop], ["SIGTSTP", stays]] as const;
+  for (const [signal, act] of keys) process.on(signal, act);
+  try {
+    return await run();
+  } finally {
+    for (const [signal, act] of keys) process.off(signal, act);
+  }
+}
+
 function writeAtProcessExit(text: string | undefined): void {
   if (text !== undefined) process.once("exit", () => { process.stderr.write(`${text}\n`); });
 }

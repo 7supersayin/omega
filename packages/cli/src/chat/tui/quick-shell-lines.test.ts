@@ -12,10 +12,11 @@
  * chat sandbox. These tests drive the real controller against the real sandbox — no mocks between the
  * `!` and the spawned process — so what they see is what the operator sees.
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { InMemoryMemoryStore, type ModelProvider, type ModelStreamEvent } from "@omega/core";
 import { listGovernedShellChildren } from "../kill-tree.js";
@@ -69,7 +70,7 @@ const exists = async (p: string): Promise<boolean> => {
   try { await access(p); return true; } catch { return false; }
 };
 
-async function startController(dir: string, answer?: ApprovalAnswer) {
+async function startController(dir: string, answer?: ApprovalAnswer, terminal?: TuiEventHandlers["terminal"]) {
   const c = collector(answer);
   const controller = createLiveTuiController({
     io: { provider: new FixtureProvider(), memory: new InMemoryMemoryStore(), workspace: dir },
@@ -77,7 +78,7 @@ async function startController(dir: string, answer?: ApprovalAnswer) {
     workspaceRoot: dir
   });
   c.bind(controller);
-  await controller.start(c.handlers);
+  await controller.start({ ...c.handlers, ...(terminal === undefined ? {} : { terminal }) });
   expect(controller.runShell).toBeDefined();
   return { c, controller };
 }
@@ -417,4 +418,85 @@ describe.skipIf(process.platform === "win32")("F32 — `!` runs the whole line a
       await rm(dir, { recursive: true, force: true }).catch(() => undefined);
     }
   }, 70_000);
+});
+
+/** Opens a terminal of its own, prints the name of its device, and types `Ann` once `name?` stands there. */
+const TERMINAL = `
+import os, pty, select, sys
+master, slave = pty.openpty()
+print(os.ttyname(slave), flush=True)
+seen = b""
+while True:
+    ready, _, _ = select.select([master], [], [], 30)
+    if not ready:
+        break
+    seen += os.read(master, 4096)
+    if b"name?" in seen:
+        os.write(master, b"Ann\\n" if sys.argv[1] == "answers" else b"")
+        seen = b""
+        print("asked", flush=True)
+`;
+
+describe.skipIf(process.platform === "win32")("a `!` line that needs the keyboard", () => {
+  async function withTerminal(how: "answers" | "waits", act: (given: {
+    readonly started: Awaited<ReturnType<typeof startController>>;
+    readonly dir: string;
+    readonly steps: string[];
+    readonly asked: Promise<void>;
+  }) => Promise<void>): Promise<void> {
+    const dir = await mkdtemp(path.join(tmpdir(), "omega-keys-"));
+    const person = spawn("python3", ["-c", TERMINAL, how], { stdio: ["ignore", "pipe", "inherit"] });
+    try {
+      const lines = createInterface({ input: person.stdout })[Symbol.asyncIterator]();
+      const device = String((await lines.next()).value);
+      const steps: string[] = [];
+      const started = await startController(dir, () => "once", {
+        device: () => device,
+        give: async (run) => {
+          steps.push("given");
+          return run().finally(() => steps.push("back"));
+        }
+      });
+      await act({ started, dir, steps, asked: lines.next().then(() => undefined) });
+      await started.controller.shutdown?.();
+    } finally {
+      person.kill("SIGKILL");
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
+  it("reads what the person types, and the terminal is back when it has ended", () =>
+    withTerminal("answers", async ({ started, dir, steps }) => {
+      const out = await runBang(started, "read -p 'name? ' x; echo \"hello $x\" > said.txt", /exit \d+/);
+      expect(out).toContain("exit 0");
+      expect(await readFile(path.join(dir, "said.txt"), "utf8")).toBe("hello Ann\n");
+      expect(steps).toEqual(["given", "back"]);
+      // Another line prints into the chat, as before.
+      expect(await runBang(started, "echo hi", /exit \d+/)).toContain("│ hi");
+      expect(steps).toHaveLength(2);
+    }), 60_000);
+
+  it("Ctrl-C there ends the program, and the chat goes on", () =>
+    withTerminal("waits", async ({ started, steps, asked }) => {
+      const before = process.listeners("SIGINT");
+      const ended = runBang(started, "read -p 'name? ' x", /↳/);
+      await asked;
+      const added = process.listeners("SIGINT").filter((one) => !before.includes(one));
+      expect(added).toHaveLength(1);
+      process.emit("SIGINT", "SIGINT");
+      await ended;
+      expect(steps).toEqual(["given", "back"]);
+      expect(process.listeners("SIGINT")).not.toContain(added[0]);
+      expect(started.c.status.filter((one) => one.busy !== undefined).at(-1)).toMatchObject({ busy: false, commandEnd: "stopped" });
+      expect(await runBang(started, "echo hi", /exit \d+/)).toContain("│ hi");
+    }), 60_000);
+
+  it("is not started while something else runs: it would take the screen away", () =>
+    withTerminal("waits", async ({ started, steps }) => {
+      started.controller.runShell!("sleep 20");
+      const said = await runBang(started, "vim a.txt", /Not run/);
+      expect(said).toContain("`vim a.txt` needs the whole terminal. Send it again when Omega is done.");
+      started.controller.interrupt();
+      expect(steps).toEqual([]);
+    }), 60_000);
 });

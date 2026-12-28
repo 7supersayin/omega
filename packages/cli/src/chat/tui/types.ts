@@ -1,3 +1,4 @@
+import type { PersonsTerminal } from "../input-workflow.js";
 import type { UndoPlan } from "../undo-plan.js"; import type { RewindFiles, RewindPoint } from "../rewind-list.js"; import type { OtherFolderChat } from "../session-controls.js"; import type { StandingYes } from "../take-back-yes.js";
 import type { UnlistedService } from "../unlisted-service.js";
 import type { ChatSpeed } from "../model-effort-profile.js";
@@ -340,6 +341,11 @@ export interface TuiStatus {
    * unrelated turn settles. Kept apart from `settledTurn` because startup is not a turn.
    */
   readonly sessionReady?: boolean;
+  /**
+   * TRANSIENT, on the frame that ends the busy period of a `!` line, `/test`, `/lint` or `/run` that ran and did not end well: `exit 7`,
+   * `timed out`, `killed by SIGKILL`, `stopped`. The status line says that instead of "done".
+   */
+  readonly commandEnd?: string;
   /** The chat has no model yet, and this address of the person's own waits for the name of one. */
   readonly unlisted?: UnlistedService | undefined;
   /** A start that takes long says what it waits for; one that ended without a chat says so. Neither is known once the level is. */
@@ -1076,6 +1082,8 @@ export interface ChatTuiController {
 }
 
 export interface TuiEventHandlers {
+  /** The terminal of this screen, for a `!` line that needs the keyboard. Absent where the screen has none to give. */
+  readonly terminal?: PersonsTerminal;
   onMessage(message: TuiMessage): void;
   onStreamDelta(text: string): void;
   onStreamEnd(): void;

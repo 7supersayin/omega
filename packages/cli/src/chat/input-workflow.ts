@@ -12,7 +12,8 @@ import {
   splitWindowsCommandLine,
   terminalExecSpawnArgv,
   type LocalSandbox,
-  type OmegaCommandRiskLevel
+  type OmegaCommandRiskLevel,
+  type SandboxCommandResult
 } from "@omega/core";
 import type { ChatConfirmRequest, ChatCommandIo } from "./types.js"; import { chatShellConfined, rateLineWhereItRuns } from "./shell-confinement-posture.js";
 import type { QuickShellNoResult } from "./tui/quick-shell-cancel.js";
@@ -63,6 +64,14 @@ export interface EditorSelectionMention {
 /** For a line of the person on the full screen: it says that it runs, and Esc ends it, so no clock has to. The longest that a timer takes. */
 export const UNTIL_IT_ENDS_MS = 2_147_483_647;
 
+/** The terminal in which the chat stands, for a program of the person that needs the keyboard. */
+export interface PersonsTerminal {
+  /** Its device, such as `/dev/pts/3`; undefined when there is none to give. */
+  readonly device: () => string | undefined;
+  /** Gives all of it away until `run` has ended. Then the chat stands there again as it was. */
+  readonly give: <T>(run: () => Promise<T>) => Promise<T>;
+}
+
 export interface QuickShellInput {
   readonly command: string;
   readonly sandbox: LocalSandbox;
@@ -86,12 +95,16 @@ export interface QuickShellInput {
   readonly signal?: AbortSignal;
   /** Called when the line ends without an exit code: refused, declined, cancelled before it ran, or broken off. */
   readonly onNoResult?: (how: QuickShellNoResult) => void;
+  /** Called when the line ran and did not end well, with how it ended: `exit 7`, `timed out`, `killed by SIGKILL`, `stopped`. */
+  readonly onEnd?: (how: string) => void;
   /** Where the line runs: `cd src` alone moves it for the next ones. Without it every line runs in the open folder. */
   readonly folder?: TypedFolder;
   /** Called with what the line printed once it has run to its end. The sentence it returns is said under it. */
   readonly onPrinted?: (line: string, printed: string, ends?: OutputEnds, cwd?: string) => string | undefined;
   /** The ends of an output that is too long to be written whole; undefined for a short one. */
   readonly endsOf?: (printed: { readonly stdout: string; readonly stderr: string }, line: string, cwd: string) => Promise<OutputEnds | undefined>;
+  /** Where a line that needs the keyboard ({@link needsKeyboard}) runs. Without it such a line has no input, as every other one. */
+  readonly terminal?: PersonsTerminal;
   /** Called when the process is about to run: what had to be asked is answered. */
   readonly onStart?: () => void;
   /** Called with what it prints, as it comes. */
@@ -428,6 +441,10 @@ export async function handleQuickShell(input: QuickShellInput): Promise<void> {
   }
   const cwd = folder?.now ?? ".";
   const line = folder?.withPlace(cmd) ?? cmd; // the same for whoever stands in the open folder
+  // It is looked at and asked about as it was typed. Only its run has the terminal in the place of the pipes, in the same sandbox.
+  const own = json || input.terminal === undefined || !needsKeyboard(cmd) ? undefined : input.terminal.device();
+  const device = own !== undefined && /^\/dev\/[\w./-]+$/u.test(own) ? own : undefined; // it goes into the line
+  const [ranProgram, ...ranArgs] = device === undefined ? [program, ...args] : quickShellSpawn(`{ ${cmd}\n} <${device} >${device} 2>&1`, input.sandbox).argv as [string, ...string[]];
   // The sandbox's own verdict BEFORE any prompt: its shell-line guard checks every program the line
   // starts (after `&&` `;` `|`, in `$(…)`, through `env`/`xargs`/`find -exec`…) against the denylist
   // and every word and redirect target, after expansion, against the protected paths. A refusal is
@@ -469,7 +486,7 @@ export async function handleQuickShell(input: QuickShellInput): Promise<void> {
     const level: OmegaCommandRiskLevel = escalation !== undefined ? "high" : assessment.level;
     const factor = escalation ?? assessment.factors[0];
     let approved = false;
-    const sayYes = unfinished === undefined ? undefined : yesToUnfinishedLine(input.sandbox, { command: program, args, cwd }, input.io);
+    const sayYes = unfinished === undefined ? undefined : yesToUnfinishedLine(input.sandbox, { command: ranProgram, args: ranArgs, cwd }, input.io);
     try {
       const request = quickShellConfirmation({
         command: line,
@@ -497,7 +514,7 @@ export async function handleQuickShell(input: QuickShellInput): Promise<void> {
   // as after a yes on a card. Not for a line of a pipe, a script or another place that hands lines in.
   const { io } = input, isTyped = io.nobodyAnswers !== true && io.oneShot !== true && !json && (io.personTyped === true || input.isTty === true);
   const opens = isTyped && directoryTrustAllowsRelaxations({ workspaceRoot: sandboxScopeFromSandbox(input.sandbox) ?? ".", env: io.env ?? process.env }) ? filesToOpen(cmd, undefined, input.sandbox) : undefined;
-  if (opens !== undefined) openForNextRun(input.sandbox, { command: program, args, cwd: "." }, opens);
+  if (opens !== undefined) openForNextRun(input.sandbox, { command: ranProgram, args: ranArgs, cwd: "." }, opens);
   const activity = createChatActivityIndicator({
     io: input.io,
     enabled: !json && input.isTty === true,
@@ -510,8 +527,8 @@ export async function handleQuickShell(input: QuickShellInput): Promise<void> {
     input.onStart?.();
     const { onText } = input, startedAt = Date.now();
     const run = (more?: Readonly<Record<string, string>>) => input.sandbox.run({
-      command: program,
-      args,
+      command: ranProgram,
+      args: ranArgs,
       cwd, ...(more === undefined ? {} : { env: more }),
       ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
       ...(onText === undefined ? {} : { onStdoutChunk: (chunk: string) => onText(chunk), onStderrChunk: (chunk: string) => onText(chunk) }),
@@ -519,8 +536,9 @@ export async function handleQuickShell(input: QuickShellInput): Promise<void> {
     });
     const env = io.env ?? process.env, folderOfLine = path.resolve(sandboxScopeFromSandbox(input.sandbox) ?? process.cwd(), cwd);
     const result = isTyped && isMemoryCommand(spawn) && !isChatInsideOmega(env)
-      ? await (await import("./typed-memory-line.js")).runTypedMemoryLine({ folder: folderOfLine, words: args, env, say: (said) => aboutMemory.push(said) }, run) : await run();
-    activity.stop(); const keptFiles = keptWithTyped(line, input.io.env) ?? keptBefore;
+      ? await (await import("./typed-memory-line.js")).runTypedMemoryLine({ folder: folderOfLine, words: args, env, say: (said) => aboutMemory.push(said) }, run) : device === undefined ? await run() : await input.terminal!.give(() => run());
+    activity.stop(); const notWell = howItEnded(result); if (notWell !== undefined) input.onEnd?.(notWell);
+    const keptFiles = keptWithTyped(line, input.io.env) ?? keptBefore;
     if (json) {
       writeBesideReceipt(input.io, outputBesideReceipt(cmd, result));
       writeOut(input.io, `${JSON.stringify({ bash: cmd, exitCode: result.exitCode, timedOut: result.timedOut, ...(result.signal !== undefined ? { signal: result.signal } : {}), ...(result.cancelled === true ? { cancelled: true } : {}) })}\n`);
@@ -555,6 +573,7 @@ export async function handleQuickShell(input: QuickShellInput): Promise<void> {
     // "Stop it" on the row of a command ends the run by a signal of its own.
     const isStopped = input.signal?.aborted === true || (error instanceof Error && error.name === "AbortError");
     if (isStopped && !detail.startsWith("Sandbox ")) {
+      input.onEnd?.("stopped");
       writeOut(input.io, json ? `${JSON.stringify({ bash: cmd, cancelled: true })}\n` : `\n  \u250c\u2500 !${cwd === "." ? "" : ` ${cwd}`} $ ${cmd}\n  \u2502 \u21b3 stopped\n  \u2514\u2500\n`);
       return;
     }
@@ -562,6 +581,85 @@ export async function handleQuickShell(input: QuickShellInput): Promise<void> {
     input.onNoResult?.(detail.startsWith("Sandbox ") ? "refused" : "command failed");
     writeQuickShellBlocked(input.io, cmd, detail, json);
   }
+}
+
+/**
+ * Commands that need the keyboard, as their words begin, and the arguments with which they do not. What such a program prints does not stay in
+ * the chat, so one that only prints is in no row. `(?= |$)` stands for the end of a word.
+ */
+const NEEDS_KEYBOARD: readonly (readonly [needs: RegExp, not?: RegExp])[] = [
+  [/^(?:n?vim?|view|nano|pico|emacs|micro|helix|hx|joe|mcedit|mc|ranger|nnn|ncdu|lazygit|gitui|tig|htop|btop|watch|dialog|whiptail|passwd|read|select)(?= |$)/u, / (?:--?batch|-[eE]s)(?= |$)/u],
+  [/^(?:less|more|most|man|fzf)(?= |$)/u, / (?:-f|--filter)(?==| |$)/u],
+  [/^(?:top|glances)(?= |$)/u, / (?:-b\S*|-l\S*|--stdout)(?= |$)/u],
+  [/^(?:tmux|screen)(?: (?:a|at|attach|attach-session|new|new-session|-r|-S)(?= |$).*)?$/u, / -d(?= |$)/u],
+  // Without a command for the other computer.
+  [/^(?:ssh|sftp|ftp|telnet|mosh)(?: -(?:[bcDEeFIiJLlmOopQRSWw] \S+|\S+))* [^-\s]\S*$/u],
+  [/^ssh (?:.* )?-t+(?= |$)/u],
+  [/^ssh-keygen(?= |$)/u, / -(?:N|l|y|F|R|H)(?= |$)/u],
+  [/^ssh-add(?= |$)/u, / -[lLdDxX](?= |$)/u],
+  // Given nothing to run they talk with the person.
+  [/^(?:python[\d.]*|ipython|node|deno|bun|irb|ghci|julia|scala|iex|lua|R|bash|zsh|sh|fish|bc)$/u],
+  [/^(?:psql|mysql|mariadb|mongosh|redis-cli|sqlite3)(?: (?:-[hpUudnP] ?\S+|-p|-W|--(?:host|port|user|username|dbname|database|password)\S*|[^-\s]\S*))*$/u, /^(?:sqlite3|redis-cli) .*\S \S/u],
+  [/^git (?:-[Cc] \S+ |--?\S+ )*commit(?!.* (?:-[a-z]*[mFC]\S*|--(?:message|file|no-edit|reuse-message|fixup|dry-run)(?:=\S*)?)(?: |$))(?= |$)/u],
+  [/^git (?:-[Cc] \S+ |--?\S+ )*rebase .*(?:-i|--interactive)(?= |$)/u],
+  [/^git (?:-[Cc] \S+ |--?\S+ )*(?:add|checkout|reset|restore|stash) (?:.* )?(?:-p|-i|--patch|--interactive)(?= |$)/u],
+  [/^git (?:-[Cc] \S+ |--?\S+ )*(?:mergetool|difftool)(?= |$)/u, / (?:-y|--no-prompt)(?= |$)/u],
+  [/^(?:npm|pnpm|yarn|bun) (?:init|create|login|adduser)(?= |$)/u, / (?:-y|--yes)(?= |$)/u],
+  [/^(?:npx|bunx|pnpm dlx|yarn dlx) (?:-\S+ )*create-/u, / --(?:yes|defaults?)(?= |$)/u],
+  [/^gh auth login(?= |$)/u, / --with-token(?= |$)/u],
+  [/^(?:docker|podman|kubectl) (?:.* )?(?:run|exec) (?:.* )?(?:-it|-ti|-i -t|-t -i)(?= |$)/u],
+  [/^crontab -e(?= |$)/u],
+];
+
+/**
+ * Whether a line starts a program that needs the keyboard, or one that is known to ask something: it gets the terminal until it ends. One
+ * that is not known here runs without input, as before: that a program waits for an answer can not be seen from outside.
+ */
+export function needsKeyboard(line: string): boolean {
+  return commandsIn(line).some(({ words, readsPipe }) => {
+    const whole = words.slice(words.findIndex((word) => !/^(?:[A-Za-z_]\w*=.*|env|command|exec|time)$/u.test(word))).join(" ").replace(/^\S*\//u, "");
+    if (/ (?:--version|--help|\d?<|1?>)/u.test(whole)) return false;
+    // Behind a pipe only a pager, or a list to choose from, still reads the keys.
+    if (readsPipe && !/^(?:less|more|most|fzf)(?= |$)/u.test(whole)) return false;
+    return NEEDS_KEYBOARD.some(([needs, not]) => needs.test(whole) && not?.test(whole) !== true);
+  });
+}
+
+/** The commands of a line that do not write into a pipe, word by word. What stands in quotes is one word. */
+function commandsIn(line: string): { readonly words: string[]; readonly readsPipe: boolean }[] {
+  const commands: { readonly words: string[]; readonly readsPipe: boolean }[] = [{ words: [], readsPipe: false }];
+  let word: string | undefined;
+  let quote = "";
+  const endWord = (): void => {
+    if (word !== undefined) commands.at(-1)!.words.push(word);
+    word = undefined;
+  };
+  for (let at = 0; at < line.length; at += 1) {
+    const char = line[at]!;
+    if (quote !== "") {
+      if (char === quote) quote = "";
+      else word = `${word ?? ""}${char === "\\" && quote === '"' ? (line[(at += 1)] ?? "") : char}`;
+    } else if (char === "'" || char === '"') {
+      quote = char;
+      word ??= "";
+    } else if (char === "\\") word = `${word ?? ""}${line[(at += 1)] ?? ""}`;
+    else if (char === "#" && word === undefined) break;
+    else if (/[;&|\n]/u.test(char)) {
+      endWord();
+      const isPipe = char === "|" && line[at + 1] !== "|" && line[at - 1] !== "|";
+      if (isPipe) commands.pop();
+      commands.push({ words: [], readsPipe: isPipe });
+    } else if (/\s/u.test(char)) endWord();
+    else word = `${word ?? ""}${char}`;
+  }
+  endWord();
+  return commands.filter(({ words }) => words.length > 0);
+}
+
+/** Undefined when the line ended well. */
+function howItEnded(result: Pick<SandboxCommandResult, "exitCode" | "cancelled" | "timedOut" | "signal">): string | undefined {
+  if (result.cancelled === true) return "stopped";
+  return shellTerminationLabel(result) ?? (result.exitCode === 0 ? undefined : `exit ${result.exitCode}`);
 }
 
 /** The most characters of each stream shown beside a JSON receipt: the end, where a failure gives its reason. */
