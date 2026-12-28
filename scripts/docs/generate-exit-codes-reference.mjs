@@ -80,7 +80,7 @@ export const SECTIONS = [
         says: "omega deploy needs a target",
         note: "Choose `--local-docker` or `--control-plane <url> --token-file <path>` (`packages/cli/src/deploy-command.ts:866-869`)."
       },
-      { args: ["doctor"], expect: 0, says: "omega doctor", note: "Exits 1 only when a check fails; warnings still exit 0 (`packages/cli/src/doctor/doctor-command.ts:276`). In the scratch HOME the one warning is `credentials: none connected`." }
+      { args: ["doctor"], expect: 0, says: "omega doctor", note: "Exits 1 only when a check fails; warnings still exit 0 (`packages/cli/src/doctor/doctor-command.ts:280`). In the scratch HOME the one warning is `credentials: none connected`." }
     ]
   },
   {
@@ -351,13 +351,13 @@ export const SECTIONS = [
         args: ["login", "opneai", "--api-key", "--key", "placeholder"],
         expect: 2,
         says: /^Unsupported vendor 'opneai'\. Nothing was written; your stored credentials are unchanged\.\nClosest: openai\.$/m,
-        note: "`--provider <name>` and `--provider=<name>` name the vendor alike; `auth logout` refuses the same way, `auth login` on stdout (`packages/cli/src/auth-command.ts:757-767`, `packages/cli/src/auth-command.ts:1541-1542`, `packages/cli/src/auth-command.ts:1928-1932`)."
+        note: "`--provider <name>` and `--provider=<name>` name the vendor alike; `auth logout` refuses the same way, `auth login` on stdout (`packages/cli/src/auth-command.ts:758-769`, `packages/cli/src/auth-command.ts:1544-1545`, `packages/cli/src/auth-command.ts:1931-1935`)."
       },
       {
         args: ["connect", "--provider", "opneai"],
         expect: 2,
         says: "Unsupported vendor 'opneai'.",
-        note: "`omega connect` is `omega setup`; before anything is read or written (`packages/cli/src/setup-command.ts:201-205`, `packages/cli/src/connect/setup-provider-flag.ts:104`)."
+        note: "`omega connect` is `omega setup`; before anything is read or written (`packages/cli/src/setup-command.ts:202-206`, `packages/cli/src/connect/setup-provider-flag.ts:104`)."
       },
       {
         args: ["setup", "--provider", "openai"],
@@ -410,7 +410,7 @@ export const SECTIONS = [
         args: ["chat", "--printed", "hello"],
         expect: 1,
         says: "omega chat did not start: unknown flag --printed",
-        note: "Headless (piped) chat refuses unknown flags before any session starts (`packages/cli/src/chat-command/tui-routing.ts:223-231`)."
+        note: "Headless (piped) chat refuses unknown flags before any session starts (`packages/cli/src/chat-command/tui-routing.ts:224-232`)."
       },
       {
         args: ["chat", "--json", "hello"],

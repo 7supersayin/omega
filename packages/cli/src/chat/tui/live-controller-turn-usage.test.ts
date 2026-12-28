@@ -1184,7 +1184,7 @@ describe("a session saved with a total from an earlier version", () => {
   }, 90_000);
 
   it("drops late async speech costs captured before /new so spend never leaks across sessions", async () => {
-    const t = await chat(ANTHROPIC, ["first answer"]);
+    const t = await chat(ANTHROPIC, ["text"]);
     await t.turn("hello");
     const recordSpeechFromFirst = t.controller.speechCostScope!();
     t.controller.dispatchSlash!("/new");
