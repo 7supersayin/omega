@@ -189,7 +189,7 @@ describe("sheet generator (DeliverableGenerator)", () => {
         name: "Model",
         columns: [
           { header: "Month", type: "text" },
-          { header: "MRR", type: "currency" }
+          { header: "MRR", type: "currency", unit: "$" }
         ],
         rows: [
           ["Jan", 8000],
@@ -280,8 +280,8 @@ describe("sheet formula repair", () => {
     expect(ev.rows[2]![0]!.error).toBeUndefined();
   });
 
-  it("repairs an invalid-ref formula so no error token survives (unsupported fn, cross-sheet, dead column)", () => {
-    // A grid whose formulas hit EVERY error class: unsupported function (#NAME?), a cross-sheet ref (#ERR!),
+  it("repairs an invalid-ref formula so no error token survives (a word, a range, a dead column)", () => {
+    // A grid whose formulas hit every error class: a word or a range where a number belongs (#VALUE!),
     // a reference to a column that does not exist (dead ref), and a divide-by-zero (#DIV/0!).
     const n = normalizeSheetSpec({
       title: "Broken",
@@ -296,7 +296,7 @@ describe("sheet formula repair", () => {
           rows: [
             ["Jan", 1000, 0],
             ["Feb", 2000, "=B3/C2"], // divide by C2 = 0  → #DIV/0!
-            ["Mar", "=NPV(0.1,B2:B3)", "=Other!B2"], // unsupported fn + cross-sheet ref
+            ["Mar", "=B2:C3*2", "=A2+1"], // a range where one value belongs + a word in a sum → #VALUE!
             ["Total", "=SUM(B2:B4)", "=Z2"] // valid total kept; dead-column ref Z2 repaired
           ]
         }
@@ -310,9 +310,9 @@ describe("sheet formula repair", () => {
     expect(total.formula).toBe("SUM(B2:B4)");
     expect(total.value).toBe(3000); // 1000 + 2000; the note says that the empty Mar Rev is not in it
     // The cells that could not be calculated are empty, and the line under the table says which and why.
-    expect(n.sheets[0]!.rows.slice(1)).toEqual([["Feb", 2000, null], ["Mar", null, null], ["Total", "=SUM(B2:B4)", null]]);
+    expect(n.sheets[0]!.rows.slice(1)).toEqual([["Feb", 2000, null], ["Mar", null, "=A2+1"], ["Total", "=SUM(B2:B4)", null]]);
     expect(n.sheets[0]!.note).toBe(
-      "Empty because the formula could not be calculated: C3 (it divides by zero), B4 (it uses a function or a name that is not known here), C4 (it uses a function or a name that is not known here), C5 (it points outside the sheet). Sums without these cells: B5."
+      "Empty because the formula could not be calculated: C3 (it divides by zero), B4 (it needs one number and gets several), C5 (it points outside the sheet). Sums without these cells: B5."
     );
     // The rendered HTML is clean of every error token.
     expectNoErrorTokens(renderSheetHtml(n, { theme: "light" }));
@@ -326,7 +326,7 @@ describe("sheet formula repair", () => {
           name: "M",
           columns: [{ header: "x", type: "number" }, { header: "y", type: "number" }],
           rows: [[10, null], [20, null]],
-          formulas: { B2: "=IF(A2>0,1,0)", B3: "=SUM($A$2:$A$3)" } // B2 unsupported → drop; B3 rescued live
+          formulas: { B2: "=1/(A2-10)", B3: "=SUM($A$2:$A$3)" } // B2 divides by zero → drop; B3 rescued live
         }
       ]
     });
@@ -342,24 +342,60 @@ describe("sheet formula repair", () => {
     const tab = repairSheetFormulas({
       name: "Loan",
       columns: [{ header: "Name", type: "text" }, { header: "Rate", type: "currency" }, { header: "Year", type: "currency" }, { header: "Mean", type: "currency" }],
-      rows: [["A", "=PMT(1,2,3)", "=B2*12", "=AVERAGE(B2:B3)"], ["B", 0, "=B3*12", "=SUM(B2:B3)+C2"]],
+      rows: [["A", "=1/0", "=B2*12", "=AVERAGE(B2:B3)"], ["B", 0, "=B3*12", "=SUM(B2:B3)+C2"]],
       note: "Rates in euros."
     });
     expect(tab.rows).toEqual([["A", null, null, null], ["B", 0, "=B3*12", null]]);
     expect(tab.note).toBe(
-      "Rates in euros. Empty because the formula could not be calculated: B2 (it uses a function or a name that is not known here), C2 (it needs B2), D2 (it needs B2), D3 (it needs C2)."
+      "Rates in euros. Empty because the formula could not be calculated: B2 (it divides by zero), C2 (it needs B2), D2 (it needs B2), D3 (it needs C2)."
     );
     expect(repairSheetFormulas(tab)).toEqual(tab);
     expect(renderSheetHtml(normalizeSheetSpec({ title: "Loan", sheets: [tab] }))).toContain("C2 (it needs B2)");
   });
 
   it("names the first cells and the number of the others when many formulas fail", () => {
-    const tab = repairSheetFormulas({ name: "Many", columns: [{ header: "x", type: "number" }], rows: Array.from({ length: 20 }, () => ["=PMT(1)"]) });
+    const tab = repairSheetFormulas({ name: "Many", columns: [{ header: "x", type: "number" }], rows: Array.from({ length: 20 }, () => ["=1/0"]) });
     expect(tab.rows.flat()).toEqual(Array.from({ length: 20 }, () => null));
     expect(tab.note).toMatch(/A13 \([^)]*\) and 8 more\.$/);
     expect(repairSheetFormulas({ name: "Two", columns: tab.columns, rows: [["=1+"], ["=A3"]] }).note).toBe(
-      "Empty because the formula could not be calculated: A2 (it cannot be read as a formula), A3 (it needs its own result)."
+      "Empty because the formula could not be calculated: A3 (it needs its own result)."
+    ); // "=1+" is no formula, so it stays as text
+  });
+
+  it("empties what needs an emptied cell through a chain, a range or a sum, and keeps what does not", () => {
+    const columns = ["a", "b", "c"].map((header) => ({ header, type: "number" as const }));
+    const long = Array.from({ length: 9_999 }, (_, r) => [`=A${r + 3}+1`, r, null]);
+    const chain = repairSheetFormulas({ name: "Chain", columns, rows: [...long, ["=1/0", 1, "=SUM(B2:B10001)"]] });
+    expect(chain.rows.filter((row) => row[0] !== null)).toEqual([]);
+    expect(chain.rows.at(-1)).toEqual([null, 1, "=SUM(B2:B10001)"]);
+    expect(chain.note).toContain("A2 (it needs A3)");
+    // The sum is 0 without its only cell, so what divides by it is broken then.
+    const tab = repairSheetFormulas({
+      name: "Later",
+      columns,
+      rows: [["=1/0", "=5/SUM(A2:A2)", "=MAX(A2:A3)"], ["=PMT(A2,2,3)", "=PMT(1,2,3)", "=ROUND(SUM(A2:A3),1)"]]
+    });
+    expect(tab.rows).toEqual([[null, null, null], [null, "=PMT(1,2,3)", "=ROUND(SUM(A2:A3),1)"]]);
+    expect(tab.note).toBe(
+      "Empty because the formula could not be calculated: A2 (it divides by zero), B2 (it divides by zero), C2 (it needs A2), A3 (it needs A2). Sums without these cells: C3."
     );
+    expect(repairSheetFormulas(tab)).toEqual(tab);
+  });
+
+  it("repairs a long tab in which every sum breaks the next formula", () => {
+    const rows = Array.from({ length: 5_000 }, (_, r) => [r === 0 ? "=1/0" : `=5/SUM(B${r + 1}:B${r + 1})`, `=A${r + 2}+1`]);
+    const tab = repairSheetFormulas({ name: "Steps", columns: ["a", "b"].map((header) => ({ header, type: "number" as const })), rows });
+    expect(tab.rows.flat().filter((cell) => cell !== null)).toEqual([]);
+    expect(repairSheetFormulas(tab)).toEqual(tab);
+  }, 10_000);
+
+  it("empties the cell under an override that only names columns that are not there", () => {
+    const n = normalizeSheetSpec({
+      title: "Override",
+      sheets: [{ name: "M", columns: [{ header: "x", type: "number" }], rows: [[5], [6]], formulas: { A2: "=Z9" } }]
+    });
+    expect(n.sheets[0]!.rows).toEqual([[null], [6]]); // the override says that 5 is not the value
+    expect(n.sheets[0]!.formulas).toBeUndefined();
   });
 
   it("leaves a fully-valid model untouched (no regression) and is idempotent", () => {

@@ -463,21 +463,22 @@ describe("a limit that cuts something says so", () => {
   const rows = (n: number): number[][] => Array.from({ length: n }, (_, i) => [i]);
 
   it("sheet: rows, columns and sheets", async () => {
-    const big = {
-      name: "Big",
-      columns: Array.from({ length: 45 }, (_, i) => ({ header: `c${i}` })),
-      rows: rows(800),
-    };
+    const tab = (name: string, columns: number, count: number) => ({
+      name,
+      columns: Array.from({ length: columns }, (_, i) => ({ header: `c${i}` })),
+      rows: rows(count),
+    });
+    const small = Array.from({ length: 49 }, () => tab("Small", 1, 1));
     const { spec, html } = await make("sheet", {
       title: "Big",
-      sheets: Array.from({ length: 9 }, () => big),
+      sheets: [tab("Wide", 205, 1), tab("Long", 1, 10_300), ...small],
     });
     expect(spec.leftOut).toEqual([
-      "1 of 9 sheets (the limit is 8)",
-      '5 of 45 columns of the sheet "Big" (the limit is 40)',
-      '300 of 800 rows of the sheet "Big" (the limit is 500)',
+      "1 of 51 sheets (the limit is 50): Small",
+      '5 of 205 columns of the sheet "Wide" (the limit is 200)',
+      'the last 300 of 10300 rows of the sheet "Long", which no sum counts (the limit is 10000 rows in a sheet and 500000 cells in all)',
     ]);
-    expect(html).toContain("Left out: 1 of 9 sheets (the limit is 8); ");
+    expect(html).toContain("Left out: 1 of 51 sheets (the limit is 50): Small; ");
   });
 
   it("doc: a table of 300 rows stays whole, and a larger one names what is cut", async () => {
@@ -527,7 +528,7 @@ describe("a limit that cuts something says so", () => {
           {
             name: "T",
             columns: ["a"],
-            rows: [["first", "past", null], ["y", "=PMT(1)"], ["=PMT(1)"]],
+            rows: [["first", "past", null], ["y", "=1/0"], ["=1/0"]],
           },
         ],
       },
