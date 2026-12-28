@@ -3,16 +3,16 @@
  * before it, and what it finds is stored again, so each one is longer than all the others together. They are left out when a line starts,
  * of a search with `grep` or `rg`, of `git grep --no-index`, and of a `find` that hands its files to one. Symlink operands pointing
  * into those stores are omitted alongside other targets (keeping filename prefixes when one remains), nothing is decided here, and what
- * people keep in `.omega` themselves is found as before.
+ * people keep in `.omega` themselves is found as before. A line in `bash -c '…'` and the body of a plain loop are read like the line itself.
  */
-import { realpathSync } from "node:fs";
+import { type Dirent, existsSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { planTerminalExecCommand, type LocalSandbox, type SandboxRunCommand } from "@omega/core";
-import { regExpExec, regExpReplace, regExpTest } from "../own-fields.js";
+import { regExpExec, regExpMatchAll, regExpReplace, regExpTest } from "../own-fields.js";
 import { grepLeavesOut } from "./grep-leaves-out.js";
 import type { LineChange } from "./looking-commands.js";
 import { withReplacedParts, type PlainCommand } from "./plain-command-line.js";
-import { searchesOf, type Search } from "./searches.js";
+import { programOf, searchesOf, type Search } from "./searches.js";
 
 interface Store {
   /** What its name begins with. A line that names such a place itself is about it and searches it. */
@@ -20,7 +20,7 @@ interface Store {
   /** Where it stands, as `rg`, `git grep` and `find` take it. A name such as `chat-memory.json` can be a file of the project elsewhere. */
   readonly place: string;
   readonly isFolder: boolean;
-  /** Its last name, the only one that `grep` looks at; none where a project can well have a file or folder of that name. */
+  /** Its last name, the only one that `grep` looks at; none where a project can well have a file or folder of that name ({@link onlyOurs}). */
   readonly forGrep?: string;
   /** Parent folder under `.omega` whose name explicitly targets this store (e.g. `.omega/societies/crew`). */
   readonly parent?: string;
@@ -510,14 +510,79 @@ export function withoutOwnStores(
   const canonicalRoot = root === "" ? "" : resolver.canonical(root);
   const around = (canonicalRoot || root).split(/[\\/]/u);
   const stores = STORES.filter(({ begins }) => !around.includes(begins));
-  // `{}` of `find -exec` is a plain word, and the reader knows no brackets.
-  const { commands, searches } = searchesOf(line.replaceAll("{}", "__"));
-  const searchByCmd = new Map<PlainCommand, Search>(searches.map((one) => [one.command, one]));
-  const vars = new Map<string, string>();
-  let cwd: CwdState = {
+  const reading: Reading = { root, canonicalRoot, grepCan, resolver, stores, vars: new Map() };
+  const cwd: CwdState = {
     logical: startCwd,
     real: startCwd === "" ? "" : resolver.canonical(startCwd),
   };
+  return readLine(reading, line, cwd);
+}
+
+/** What stays the same while a line is read, and the variables it has set so far. */
+interface Reading {
+  readonly root: string;
+  readonly canonicalRoot: string;
+  readonly grepCan: boolean;
+  readonly resolver: PathResolver;
+  readonly stores: readonly Store[];
+  readonly vars: Map<string, string>;
+  /** See {@link onlyOurs}; looked up once, and only where a `grep` needs it. */
+  ours?: ReadonlySet<Store>;
+}
+interface Read {
+  readonly changes: readonly LineChange[];
+  readonly cwd: CwdState;
+}
+
+const moved = (changes: readonly LineChange[], by: number): readonly LineChange[] =>
+  changes.map(({ start, end, text }) => ({ start: start + by, end: end + by, text }));
+
+/** So many loops of a line, and so many commands in the list of one, are read; what stands behind them stays as it is written. */
+const MAX_LOOPS = 20;
+
+/** A line with its loops. Nothing is changed around a loop that the reader cannot follow up to its place. */
+function readLine(
+  reading: Reading,
+  line: string,
+  from: CwdState,
+  loopsLeft = MAX_LOOPS,
+): readonly LineChange[] {
+  const loop = loopsLeft === 0 ? undefined : loopIn(line);
+  if (loop === undefined) return readCommands(reading, line, from, false).changes;
+  // `:` stands in the place of the loop, so that what is in front of it and behind it are lines of their own.
+  const front = `${loop.before}:`;
+  const goesElsewhere = regExpTest(/\b(?:cd|pushd|popd)\b/u, loop.body);
+  if (goesElsewhere || searchesOf(front).commands.length === 0) return [];
+  const isRead = readsWhatItIsGiven(loop);
+  const { changes: before, cwd } = readCommands(reading, front, from, loop.isPiped && isRead);
+  const changes = [...before];
+  const isLeft = namesAStore(expandVars(unquote(loop.list), reading.vars, cwd.logical));
+  for (const { at, text } of loop.lists)
+    changes.push(...moved(readCommands(reading, text, cwd, isRead).changes, at));
+  reading.vars.delete(loop.name);
+  if (!isLeft)
+    changes.push(...moved(readCommands(reading, loop.plainBody, cwd, false).changes, loop.bodyAt));
+  const after = readLine(reading, `:${loop.after}`, cwd, loopsLeft - 1);
+  return [...changes, ...moved(after, loop.afterAt - 1)];
+}
+
+/** Whether the words that a loop goes through name a store, so that its searches are about that store. */
+const namesAStore = (list: string): boolean =>
+  list
+    .split(/[\s()]+/u)
+    .some(
+      (word) =>
+        word.includes(".omega") ||
+        STORES.some((store) => word.includes(store.begins) || matchesStore(word, store)),
+    );
+
+/** `namesAreRead`: what the last command prints goes to a program that reads these files. */
+function readCommands(reading: Reading, line: string, from: CwdState, namesAreRead: boolean): Read {
+  const { root, canonicalRoot, grepCan, resolver, stores, vars } = reading;
+  // `{}` of `find -exec` is a plain word, and the reader knows no brackets.
+  const { commands, searches } = searchesOf(line.replaceAll("{}", "__"));
+  const searchByCmd = new Map<PlainCommand, Search>(searches.map((one) => [one.command, one]));
+  let cwd = from;
   const changes: LineChange[] = [];
   for (let at = 0; at < commands.length; at += 1) {
     const command = commands[at]!;
@@ -525,8 +590,10 @@ export function withoutOwnStores(
     const flags = cwdStoreFlags(root, canonicalRoot, cwd, stores);
     const search = searchByCmd.get(command);
     if (search !== undefined && (search.name === "rg" || grepCan)) {
+      const isOurs = (store: Store): boolean =>
+        (reading.ours ??= onlyOurs(canonicalRoot, stores)).has(store);
       changes.push(
-        ...inSearch(line, search, stores, cwd, flags, localVars, canonicalRoot, resolver),
+        ...inSearch(line, search, stores, cwd, flags, localVars, canonicalRoot, resolver, isOurs),
       );
     }
     changes.push(
@@ -543,11 +610,257 @@ export function withoutOwnStores(
         localVars,
         canonicalRoot,
         resolver,
+        namesAreRead,
       ),
     );
+    changes.push(...inShell(reading, line, command, cwd));
     cwd = updateShellState(line, command, vars, cwd, resolver);
   }
-  return changes;
+  return { changes, cwd };
+}
+
+/** `bash -c '…'`: what stands there is a line of its own. One with something for the outer shell to fill in is not read. */
+function inShell(
+  reading: Reading,
+  line: string,
+  command: PlainCommand,
+  cwd: CwdState,
+): readonly LineChange[] {
+  const [program, ...words] = programOf(command.words);
+  if (program === undefined || !regExpTest(SHELL, program.text)) return [];
+  const at = words.findIndex(({ text }) => !regExpTest(/^-[a-z]+$/u, text) || text.endsWith("c"));
+  const script = words[at + 1];
+  if (at < 0 || script === undefined || !regExpTest(/^-[a-z]*c$/u, words[at]!.text)) return [];
+  const written = line.slice(script.start, script.end);
+  if (!regExpTest(/^(?:'[^']*'|"[^"$`\\]*")$/u, written)) return [];
+  const text = written.slice(1, -1);
+  const changes = readLine({ ...reading, vars: new Map() }, text, cwd);
+  if (changes.length === 0) return [];
+  return [
+    { start: script.start, end: script.end, text: singleQuoted(withReplacedParts(text, changes)) },
+  ];
+}
+
+interface Loop {
+  /** What stands in front of the loop, and behind it. */
+  readonly before: string;
+  readonly after: string;
+  readonly afterAt: number;
+  /** `find … | while read -r f; do`: the names come through the pipe. */
+  readonly isPiped: boolean;
+  readonly name: string;
+  readonly list: string;
+  /** Each `$(…)` of the list, and where it stands. */
+  readonly lists: readonly { readonly at: number; readonly text: string }[];
+  readonly body: string;
+  /** The body with blanks for `if`, `then` and the like. */
+  readonly plainBody: string;
+  readonly bodyAt: number;
+}
+
+/**
+ * `line` with `_` for what stands in quotes or behind a `\`, and blanks for a comment; every other sign stays in its place. Undefined
+ * where a quote stays open or has a command in it, and with a here-document: its lines are text, whatever they look like.
+ */
+function withoutQuoted(line: string): string | undefined {
+  let out = "";
+  for (let at = 0; at < line.length; at = out.length) {
+    const sign = line[at]!;
+    if (sign === "`" || line.startsWith("<<", at)) return undefined;
+    if (sign === "#" && (at === 0 || regExpTest(/[\s;&|]/u, line[at - 1]!))) {
+      const end = line.indexOf("\n", at);
+      out += " ".repeat((end < 0 ? line.length : end) - at);
+      continue;
+    }
+    if (sign === "\\") {
+      out += "_".repeat(Math.min(2, line.length - at));
+      continue;
+    }
+    const isAnsi = sign === "$" && line[at + 1] === "'";
+    if (sign !== "'" && sign !== '"' && !isAnsi) {
+      out += sign;
+      continue;
+    }
+    const opens = isAnsi ? "$'" : sign;
+    const quote = opens.at(-1)!;
+    let end = at + opens.length;
+    for (; end < line.length && line[end] !== quote; end += 1) {
+      if (line[end] === "\\" && opens !== "'") end += 1;
+      else if (quote === '"' && (line[end] === "`" || line.startsWith("$(", end))) return undefined;
+    }
+    if (end >= line.length) return undefined;
+    out += `${opens}${"_".repeat(end - at - opens.length)}${quote}`;
+  }
+  return out;
+}
+
+/** Whether a command can begin at `at`: only blanks stand between it and the end of the one before. */
+function beginsCommand(plain: string, at: number): boolean {
+  let before = at - 1;
+  while (plain[before] === " " || plain[before] === "\t") before -= 1;
+  return before < 0 || regExpTest(/[;\n&|]/u, plain[before]!);
+}
+
+const LOOP_BEGINS =
+  /^(?:for[ \t]+([A-Za-z_]\w*)[ \t]+in[ \t]|while[ \t]+(?:IFS=\S*[ \t]+)?read[ \t]+(?:-(?:r|r?d[ \t]*(?:''|""|\$'_*'))[ \t]+)*([A-Za-z_]\w*)(?=[ \t]*[;\n]))/u;
+
+/** The first loop of a line, where it is a plain one: a `for` over words, or `| while read NAME`. None with another loop in it. */
+function loopIn(line: string): Loop | undefined {
+  if (!regExpTest(/\bdone\b/u, line)) return undefined;
+  const plain = withoutQuoted(line);
+  if (plain === undefined) return undefined;
+  const index = regExpMatchAll(plain, /(?<![^\s;&|])(?:for|while|until)(?=\s)/gu).find((word) =>
+    beginsCommand(plain, word.index),
+  )?.index;
+  const head = index === undefined ? null : regExpExec(LOOP_BEGINS, plain.slice(index));
+  if (index === undefined || head === null) return undefined;
+  const listAt = index + head[0].length;
+  const listEnd = listAt + (regExpExec(/[;\n]/u, plain.slice(listAt))?.index ?? 0);
+  const opening = regExpExec(/^[;\n]\s*do(?=\s)/u, plain.slice(listEnd));
+  if (opening === null) return undefined;
+  const bodyAt = listEnd + opening[0].length;
+  const end = regExpMatchAll(plain, /(?<![\w-])done(?![\w-])/gu).find(
+    (word) => word.index >= bodyAt && beginsCommand(plain, word.index),
+  )?.index;
+  if (end === undefined) return undefined;
+  const plainBody = plain.slice(bodyAt, end);
+  if (regExpTest(/\b(?:for|while|until|case|select|function)\b/u, plainBody)) return undefined;
+  const isPiped = head[2] !== undefined;
+  if (isPiped !== regExpTest(/(?:^|[^|])\|$/u, plain.slice(0, index).trimEnd())) return undefined;
+  const lists = commandsIn(plain.slice(listAt, listEnd));
+  if (lists === undefined) return undefined;
+  return {
+    before: line.slice(0, index),
+    after: line.slice(end + "done".length),
+    afterAt: end + "done".length,
+    isPiped,
+    name: head[1] ?? head[2]!,
+    list: line.slice(listAt, listEnd),
+    lists: lists.map(([from, to]) => ({
+      at: listAt + from,
+      text: line.slice(listAt + from, listAt + to),
+    })),
+    body: line.slice(bodyAt, end),
+    plainBody: withoutGrammar(line.slice(bodyAt, end), plainBody),
+    bodyAt,
+  };
+}
+
+/** Where the text of each `$(…)` of a list begins and ends. Undefined where one stands in another, with other brackets, and with very many. */
+function commandsIn(plainList: string): readonly (readonly [number, number])[] | undefined {
+  const found: [number, number][] = [];
+  let at = 0;
+  for (;;) {
+    const opens = plainList.indexOf("(", at);
+    const isClosedFirst = plainList.slice(at, opens < 0 ? undefined : opens).includes(")");
+    if (isClosedFirst || regExpTest(/[<>]/u, plainList.slice(at, opens < 0 ? undefined : opens)))
+      return undefined;
+    if (opens < 0) return found;
+    if (found.length === MAX_LOOPS) return undefined;
+    const closes = plainList.indexOf(")", opens);
+    if (plainList[opens - 1] !== "$" || closes < 0) return undefined;
+    if (plainList.slice(opens + 1, closes).includes("(")) return undefined;
+    found.push([opens + 1, closes]);
+    at = closes + 1;
+  }
+}
+
+/** `body` with blanks for `if`, `then`, `else` and `!` where they stand in front of a command, and `:` for `fi`. */
+function withoutGrammar(body: string, plain: string): string {
+  let out = "";
+  let last: number | undefined;
+  for (const { 0: word, index } of regExpMatchAll(
+    plain,
+    /(?<![^\s;&|])(?:if|then|elif|else|fi|!)(?![^\s;&|])/gu,
+  )) {
+    // `then if`: the second one stands behind a word that is no command.
+    const isBehindOne = last !== undefined && plain.slice(last, index).trim() === "";
+    if (!isBehindOne && !beginsCommand(plain, index)) continue;
+    out += body.slice(out.length, index) + (word === "fi" ? ": " : " ".repeat(word.length));
+    last = index + word.length;
+  }
+  return out + body.slice(out.length);
+}
+
+/** Programs that do nothing with a file whose name they get. */
+const ONLY_NAMES = /^(?:echo|printf|test|\[|basename|dirname|:)$/u;
+/** Whether the loop gives its names only to programs that print what they read there, and to at least one. */
+function readsWhatItIsGiven({ name, plainBody }: Loop): boolean {
+  const names = new RegExp(`\\$(?:\\{${name}\\}|${name}(?!\\w))`, "u");
+  if (!regExpTest(names, plainBody) || regExpTest(/`|\$\(/u, plainBody)) return false;
+  const { commands } = searchesOf(plainBody);
+  let reads = false;
+  for (const command of commands) {
+    const text = ({ start, end }: { readonly start: number; readonly end: number }): string =>
+      plainBody.slice(start, end);
+    if (command.output !== undefined && regExpTest(names, text(command.output))) return false;
+    if (!command.words.some((word) => regExpTest(names, text(word)))) continue;
+    const program = programOf(command.words)[0]?.text ?? "";
+    if (isReader(program)) reads = true;
+    else if (!regExpTest(ONLY_NAMES, program)) return false;
+  }
+  return reads;
+}
+
+/** So many files and folders of a project are looked through for a name of its own. */
+const MAX_LOOKED_THROUGH = 20_000;
+/**
+ * The stores that `grep` may leave out by their last name although a project can have such a name, because this one has none: only the store
+ * itself, in `.omega`, is called so (`.git` and `node_modules` are not looked through). Nothing is looked through where Omega has not made
+ * such a store, and none is left out in a project too large to look through.
+ */
+function onlyOurs(canonicalRoot: string, stores: readonly Store[]): ReadonlySet<Store> {
+  const own = path.join(canonicalRoot, ".omega");
+  const last = ({ place }: Store): string =>
+    regExpReplace(place.slice(IN_OMEGA.length), /\*$/u, "");
+  let inStore: readonly string[] = [];
+  try {
+    if (canonicalRoot !== "" && existsSync(own)) inStore = readdirSync(own);
+  } catch {
+    // nothing is known of it, so nothing is left out
+  }
+  const left = new Set(
+    stores.filter(
+      (store) =>
+        store.forGrep === undefined &&
+        inStore.some((name) =>
+          store.isFolder ? name === last(store) : name.startsWith(last(store)),
+        ),
+    ),
+  );
+  const folders = left.size === 0 ? [] : [canonicalRoot];
+  let looked = 0;
+  for (let folder = folders.pop(); folder !== undefined && left.size > 0; folder = folders.pop()) {
+    let entries: readonly Dirent[];
+    try {
+      entries = readdirSync(folder, { withFileTypes: true });
+    } catch {
+      continue; // `grep` cannot read it either
+    }
+    looked += entries.length;
+    if (looked > MAX_LOOKED_THROUGH) return new Set();
+    for (const entry of entries) {
+      const isStore =
+        folder === own &&
+        stores.some(
+          (store) =>
+            store.place.startsWith(IN_OMEGA) &&
+            store.parent === undefined &&
+            entry.name.startsWith(last(store)),
+        );
+      if (isStore) continue;
+      for (const store of left)
+        if (
+          store.isFolder
+            ? entry.isDirectory() && entry.name === last(store)
+            : entry.name.startsWith(last(store))
+        )
+          left.delete(store);
+      if (entry.isDirectory() && ![".git", "node_modules", ".tool-output"].includes(entry.name))
+        folders.push(path.join(folder, entry.name));
+    }
+  }
+  return left;
 }
 
 const put = (at: number, words: readonly string[]): readonly LineChange[] =>
@@ -590,6 +903,7 @@ function inSearch(
   vars: ReadonlyMap<string, string>,
   canonicalRoot: string,
   resolver: PathResolver,
+  isOurs: (store: Store) => boolean,
 ): readonly LineChange[] {
   // `grep price *`: the shell names no file with a dot in front.
   if (search.isShallow) return [];
@@ -675,10 +989,19 @@ function inSearch(
   }
   const allInOmega = hasPlaces ? classified.every((one) => one.omegaTarget) : cwdFlags.inOmega;
   const args = new Set<string>();
-  for (const { forGrep, isFolder, place } of left) {
+  // What lies outside the project was not looked through.
+  const isInProject = (target: string | undefined): boolean =>
+    target !== undefined &&
+    canonicalRoot !== "" &&
+    (target === canonicalRoot || target.startsWith(canonicalRoot + path.sep));
+  const staysInProject = hasPlaces
+    ? classified.every((one) => isInProject(one.realTarget))
+    : isInProject(cwd.real);
+  for (const store of left) {
+    const { forGrep, isFolder, place } = store;
     if (forGrep !== undefined) {
       args.add(singleQuoted(`--exclude${isFolder ? "-dir" : ""}=${forGrep}`));
-    } else if (allInOmega && place.startsWith(IN_OMEGA)) {
+    } else if (place.startsWith(IN_OMEGA) && (allInOmega || (staysInProject && isOurs(store)))) {
       const sub = place.slice(IN_OMEGA.length);
       if (!sub.includes("/")) {
         args.add(singleQuoted(`--exclude${isFolder ? "-dir" : ""}=${sub}`));
@@ -782,7 +1105,7 @@ const findPrefix = (startPath: string): string => {
 
 function inFind(
   line: string,
-  { words }: PlainCommand,
+  command: PlainCommand,
   after: readonly PlainCommand[],
   stores: readonly Store[],
   cwd: CwdState,
@@ -790,8 +1113,10 @@ function inFind(
   vars: ReadonlyMap<string, string>,
   canonicalRoot: string,
   resolver: PathResolver,
+  namesAreRead: boolean,
 ): readonly LineChange[] {
-  if (words[0].text !== "find") return [];
+  const words = programOf(command.words);
+  if (words[0]?.text !== "find") return [];
   // `\(` as it stands in the line: the reader has another sign for it.
   const said = words.map(({ start, end }) => unquote(line.slice(start, end)));
   const extraStartPaths: string[] = [];
@@ -831,12 +1156,13 @@ function inFind(
   const started: string[] = [];
   const filters: string[] = [];
   let depth = 0;
+  let hasBranches = false;
   for (let i = at; i < said.length; i += 1) {
     const one = said[i]!;
     if (one === "(") depth += 1;
     else if (one === ")") depth -= 1;
-    // `-name a -o -name b`: what stands in front counts for the first of the two only.
-    else if (depth === 0 && regExpTest(/^(?:-o|-or|,)$/u, one)) return [];
+    // `-name a -o -name b`: what stands in front counts for the first of the two only, so brackets go around them.
+    else if (depth === 0 && regExpTest(/^(?:-o|-or|,)$/u, one)) hasBranches = true;
     else if (regExpTest(DOES_MORE, one)) return [];
     else if (regExpTest(FIND_FILTER, one) && said[i + 1] !== undefined) {
       filters.push(expandVars(said[i + 1]!, vars, cwd.logical));
@@ -846,7 +1172,10 @@ function inFind(
       while (said[i] !== undefined && said[i] !== ";" && said[i] !== "+") i += 1;
     }
   }
-  const reads = started.length > 0 ? started.every(isReader) : goesToReader(after);
+  const reads =
+    started.length > 0
+      ? started.every(isReader)
+      : goesToReader(after) || (namesAreRead && after.every(({ afterPipe }) => afterPipe));
   if (!reads) return [];
   const classified = classifyPlaces(startPaths, stores, cwd, cwdFlags, canonicalRoot, resolver);
   const left = leftOut(stores, classified, filters, cwdFlags);
@@ -878,7 +1207,8 @@ function inFind(
     entries.add(`! -path ${singleQuoted(maskOmega(one.place))}`);
     entries.add(`! -path ${singleQuoted(maskOmega(`${prefix}*`))}`);
   }
-  return put(words[at - 1]!.end, [...entries]);
+  if (!hasBranches || entries.size === 0) return put(words[at - 1]!.end, [...entries]);
+  return [...put(words[at - 1]!.end, [...entries, "'('"]), ...put(words.at(-1)!.end, ["')'"])];
 }
 const isReader = (program: string): boolean => regExpTest(PRINTS, program);
 
@@ -886,11 +1216,12 @@ const isReader = (program: string): boolean => regExpTest(PRINTS, program);
 function goesToReader(after: readonly PlainCommand[]): boolean {
   for (const { words, afterPipe } of after) {
     if (!afterPipe) return false;
-    if (words[0].text !== "xargs") continue;
-    let at = 1;
-    while (words[at]?.text.startsWith("-") === true)
-      at += regExpTest(/^-[nPILdsE]$/u, words[at]!.text) ? 2 : 1;
-    return isReader(words[at]?.text ?? "");
+    const [program, ...rest] = programOf(words);
+    if (program?.text !== "xargs") continue;
+    let at = 0;
+    while (rest[at]?.text.startsWith("-") === true)
+      at += regExpTest(/^-[nPILdsE]$/u, rest[at]!.text) ? 2 : 1;
+    return isReader(programOf(rest.slice(at))[0]?.text ?? "");
   }
   return false;
 }
