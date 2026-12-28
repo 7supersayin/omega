@@ -979,7 +979,9 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     if (state.status.busy) return;
     sayEnds(endsToSay.current.splice(0));
   }, [liveActivity.tray, state.status.busy]);
-  const activeApproval = state.approvals[0];
+  /** The question that was opened on the page of an agent. It comes before the others that wait; once it is answered, the first of them is next. */
+  const [openedQuestion, setOpenedQuestion] = useState<string | undefined>(undefined);
+  const activeApproval = state.approvals.find(({ id }) => id === openedQuestion) ?? state.approvals[0];
   // P0 — the decision's round-trip to the controller is bounded and escapable (see the hook).
   const approvalSubmission = useApprovalSubmission({
     resolveApproval: (id, decision, cause, words) => words !== undefined
@@ -1808,6 +1810,8 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const teamMessagesRef = useRef(state.messages);
   teamMessagesRef.current = state.messages;
   const rowsNow = useRef<TeamBoardSeams["jobs"]>(undefined);
+  /** An answer that is on its way stays on the screen until it has arrived: nothing takes its place. */
+  const questionSeam = { openQuestion: (card: string | undefined): void => { if (activeApproval === undefined || !approvalSubmission.inFlight(activeApproval.id)) setOpenedQuestion(card); } };
   const team = useTeamBoard({
     get jobs() { return rowsNow.current; }, openTask: (id) => { openJob({ task: id }); },
     chat: () => draftSessionId,
@@ -1817,6 +1821,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     say: (text) => dispatch({ type: "system", text }),
     copy: (text) => { deliverCopy(text); }, wait: state.status.societyWait,
     stopAll: () => stopTurnAndFlushHeldWork(), stopLane: (id) => controller.cancelBackgroundTask?.(id, true),
+    ...questionSeam,
   });
   // W3-02 — the open MCP elicitation, if any. Mounted like every overlay (local state, not the
   // reducer). The controller both durably queues the request and surfaces it here; answering in the
@@ -7316,12 +7321,17 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     setBottomPage(undefined);
     team.openBoard(opens);
   };
+  /** The question that has waited the longest in what a row opens. */
+  const questionIn = (opens: JobPage | "all"): string | undefined => {
+    const now = rowsNow.current?.current(), job = opens === "all" || now === undefined ? undefined : jobAt(now, opens);
+    return [...(job?.agents() ?? [])].flatMap(({ needs, end }) => (needs === undefined || end !== undefined ? [] : [needs])).sort((a, b) => a.at - b.at)[0]?.id;
+  };
   agentRows.does.current = {
     below: openBottomList,
     open: ({ opens, needsYou }) => {
       if (approvalShown) return;
       // The question waits behind what is open now. It comes up as after any other screen: with the first keys held back.
-      if (needsYou && activeApproval !== undefined) { if (team.open) team.onEffect({ kind: "question" }); else setBottomPage(undefined); return; }
+      if (needsYou && activeApproval !== undefined) { questionSeam.openQuestion(questionIn(opens)); if (team.open) team.onEffect({ kind: "question" }); else setBottomPage(undefined); return; }
       if (opens !== "all") { openJob(opens); return; }
       if (team.open) team.closeBoard();
       setBottomPage({ kind: "jobs" });
@@ -9241,7 +9251,7 @@ import { useFolderBrings, useTrustReach } from "./use-directory-trust-inventory.
 import { useFirstRunLoginMenu, usePendingLogin } from "./use-pending-login.js";
 import { useSignInCard } from "./use-sign-in-card.js";
 // The rows of the agents below the message box.
-import { FROM_ROWS } from "./page.js"; import type { JobPage } from "./agent-groups.js"; import { useAgentRows } from "./use-agent-rows.js"; import { AgentRows } from "./components/AgentRows.js"; import { RestingBox, RESTING_ROWS } from "./components/RestingBox.js"; import { stopRow } from "./team-now.js"; import type { BottomSources } from "./use-bottom-running.js";
+import { FROM_ROWS } from "./page.js"; import { jobAt, type JobPage } from "./agent-groups.js"; import { useAgentRows } from "./use-agent-rows.js"; import { AgentRows } from "./components/AgentRows.js"; import { RestingBox, RESTING_ROWS } from "./components/RestingBox.js"; import { stopRow } from "./team-now.js"; import type { BottomSources } from "./use-bottom-running.js";
 import { keyPageInstead } from "./key-page-instead.js";
 import { GATEWAY_NAME } from "./gateway-sign-in.js";
 import { defaultOpenBrowser } from "../../open-browser.js";
