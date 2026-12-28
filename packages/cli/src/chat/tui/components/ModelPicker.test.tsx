@@ -83,7 +83,13 @@ describe("the list of models", () => {
       for (const line of lines(frame())) expect(line.length).toBeLessThanOrEqual(columns);
       stdin.write("qzv42");
       await sees("Search: qzv42");
-      expect(marked(frame())).toContain("quartz-vision-42");
+      expect(frame()).toContain("Use the name qzv42");
+      expect(marked(frame())).toBe("");
+      stdin.write("\r");
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      expect(onSelectModel).not.toHaveBeenCalled();
+      stdin.write(DOWN);
+      await vi.waitFor(() => expect(marked(frame())).toContain("quartz-vision-42"));
       stdin.write("\r");
       await vi.waitFor(() => expect(onSelectModel).toHaveBeenCalledWith("shop", "quartz-vision-42"));
     } finally {

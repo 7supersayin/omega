@@ -350,6 +350,14 @@ describe("Codex catalog rows win on the ChatGPT-account backend", () => {
 });
 
 describe("fitting, memory and fallback", () => {
+  it("uses provider/model memory for known vendors and reads legacy bare keys", () => {
+    const route = { model: "claude-opus-4-8", vendor: "anthropic" };
+    const profile = chatModelEffortProfile(route);
+    expect(profile.memoryKey).toBe("anthropic/claude-opus-4-8");
+    expect(resolveChatEffort(settings({ effortByModel: { "anthropic/claude-opus-4-8": "max" } }), profile)).toMatchObject({ requested: "max", level: "max", remembered: true });
+    expect(resolveChatEffort(settings({ effortByModel: { "claude-opus-4-8": "max" } }), profile)).toMatchObject({ requested: "max", level: "max", remembered: true });
+  });
+
   it("a missing level falls back to the closest lower one, never upward", () => {
     const claude46 = chatModelEffortProfile({ model: "claude-opus-4-6" });
     expect(fitEffortToProfile("xhigh", claude46)).toEqual({ level: "high", exact: false });

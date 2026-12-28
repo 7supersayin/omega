@@ -34,6 +34,8 @@ import { isDeepStrictEqual } from "node:util";
 import { RedactedSecret } from "./connect/redacted-secret.js";
 import { isConnectVendor } from "./connect/store.js";
 import { catalogModelsForVendor } from "./chat/tui/model-catalog.js";
+import { canonicalizeModelAlias, modelAliasNames } from "./connect/model-aliases.js";
+import { catalogModelIdsForVendor } from "./connect/models-dev.js";
 import { CONNECT_VENDORS } from "./connect/backend.js";
 import { loadCustomProviders } from "./chat/custom-providers/load.js";
 import { regExpReplace, regExpTest } from "./own-fields.js";
@@ -98,6 +100,7 @@ import {
 } from "./connect/project-provider-boundary.js";
 import { omegaToolCallContext, type ProcessEntry, processAncestry } from "./chat/tool-call-ancestry.js";
 import { insideOmega } from "./connect/inside-omega.js";
+import { MODEL_LIST_FETCH_TIMEOUT_MS } from "./connect/model-list-refresh.js";
 
 export interface ModelRegistryCommandIo {
   readonly stdout?: { write(chunk: string): unknown };
@@ -106,6 +109,8 @@ export interface ModelRegistryCommandIo {
   /** The project root whose `.omega/models.json` `--project` edits (default: the current directory). */
   readonly cwd?: string;
   readonly fetch?: typeof fetch;
+  /** Injected per-request timeout for provider model discovery; defaults to the refresh timeout. */
+  readonly timeoutMs?: number;
   readonly store?: OmegaProviderStore;
   /** Injected for tests; defaults to reading stdin to EOF. */
   readonly readStdin?: () => Promise<string>;
@@ -789,6 +794,15 @@ async function addOrEdit(
   const saved = await changeOverlay(layer, io, out, (overlay) => {
     const registry = loadModelRegistry(locationOf(io));
     const { provider, id } = resolveProviderFor(raw, args, registry, env, io.sessionProvider);
+    if (sub === "pin") {
+      const valid = validateModelRegistryOverlay({ models: [{ provider, id }] });
+      const custom = registry.providers.find((entry) => entry.id === provider);
+      if (!valid.ok || !knownProviderIds(registry, env).has(provider) || isModelHidden(provider, id, registry) ||
+        (!findOverlayModel(id, provider, registry) && custom?.defaultModel !== id &&
+          (!isConnectVendor(provider) || !catalogModelsForVendor(provider, undefined, env).includes(id)))) {
+        throw new UsageError("Choose a visible provider/model from omega models list.");
+      }
+    }
     const models = [...(overlay.doc.models ?? [])];
     const index = models.findIndex(
       (model) => modelKey(model.provider, model.id) === modelKey(provider, id),
@@ -797,6 +811,8 @@ async function addOrEdit(
       throw new UsageError(
         `${provider}/${id} is already in ${overlay.path}; change it with omega models edit ${wordToCopy(id, "MODEL")} --provider ${wordToCopy(provider, "PROVIDER")}.`,
       );
+    if (sub === "unpin" && index < 0)
+      return { provider, id, index, next: undefined, path: overlay.path, noOp: true };
     const base: OverlayModel = index >= 0 ? models[index]! : { id, provider };
     const next = sub === "pin" || sub === "unpin" ? { ...base, pinned: sub === "pin" } : applyModelFlags(base, args);
     if (index >= 0) models[index] = next;
@@ -806,6 +822,12 @@ async function addOrEdit(
   });
   if (saved === undefined) return 1;
   const { provider, id, index, next } = saved;
+  if (saved.noOp === true) {
+    if (out.json) out.line(JSON.stringify({ modelRegistry: { action: sub, layer, path: saved.path, provider, id, noOp: true } }));
+    else out.line(`Unpinned ${provider}/${id}: it was not pinned in ${saved.path}`);
+    return 0;
+  }
+  if (next === undefined) return 1;
   if (out.json)
     out.line(
       JSON.stringify({ modelRegistry: { action: sub, layer, path: saved.path, model: next } }),
@@ -850,13 +872,16 @@ async function removeModel(
       const { defaultModel: _removed, ...rest } = own;
       overlay.doc = { ...overlay.doc, providers: { ...providers, [provider]: rest } };
     }
-    if (!removed) {
+    const isBareCatalogModel = isConnectVendor(provider) &&
+      (catalogModelIdsForVendor(provider).includes(id) || modelAliasNames(provider).some((name) => canonicalizeModelAlias(provider, name) === id));
+    const hideCatalog = !removed || isBareCatalogModel;
+    if (hideCatalog) {
       // Not an overlay entry here: a catalog model is hidden instead (it cannot be deleted from the catalog).
       const pattern = `${provider}/${id}`;
       const hide = overlay.doc.hide ?? [];
       if (!hide.includes(pattern)) overlay.doc = { ...overlay.doc, hide: [...hide, pattern] };
     }
-    return save(overlay, out) ? { provider, id, removed, path: overlay.path } : undefined;
+    return save(overlay, out) ? { provider, id, removed: removed && !hideCatalog, path: overlay.path } : undefined;
   });
   if (saved === undefined) return 1;
   const { provider, id } = saved;
@@ -1883,7 +1908,7 @@ export async function modelsAtAddress(
     readonly baseUrl: string;
     readonly headers: Readonly<Record<string, string>>;
   },
-  io: { readonly env: NodeJS.ProcessEnv; readonly fetch?: typeof fetch },
+  io: { readonly env: NodeJS.ProcessEnv; readonly fetch?: typeof fetch; readonly timeoutMs?: number },
 ): Promise<ModelsAtAddress> {
   const rule = companyKeyRefusal(io.env, at.id, { address: at.baseUrl, added: true });
   if (rule !== undefined) return { ok: false, error: rule, refused: true };
@@ -1891,6 +1916,7 @@ export async function modelsAtAddress(
     ...(io.fetch !== undefined ? { fetch: io.fetch } : {}),
     headers: at.headers,
     allowLoopbackHttp: true,
+    timeoutMs: io.timeoutMs ?? MODEL_LIST_FETCH_TIMEOUT_MS,
   });
   if (!read.ok) return read;
   const mapped = mapOpenAIModels(read.body, { provider: at.id });
@@ -1949,7 +1975,7 @@ export async function modelsOfProvider(
     headers.authorization = `Bearer ${material.secret.reveal()}`;
   }
   const url = `${provider.baseUrl}/models`;
-  const mapped = await modelsAtAddress({ id, baseUrl: provider.baseUrl, headers }, { env, ...(io.fetch !== undefined ? { fetch: io.fetch } : {}) });
+  const mapped = await modelsAtAddress({ id, baseUrl: provider.baseUrl, headers }, { env, ...(io.fetch !== undefined ? { fetch: io.fetch } : {}), ...(io.timeoutMs !== undefined ? { timeoutMs: io.timeoutMs } : {}) });
   if (!mapped.ok) {
     out.warn(mapped.refused === true ? `Not discovering ${id}: ${mapped.error}` : `Discover failed for ${id} (GET ${url}): ${mapped.error}`);
     return undefined;

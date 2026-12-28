@@ -431,7 +431,9 @@ export function chatModelEffortProfile(route: ChatEffortRoute): ChatModelEffortP
 /** A proxy can serve a different model under the same id. Only narrow a native provider's known ladder. */
 function registryProfile(route: ChatEffortRoute, base: ChatModelEffortProfile): ChatModelEffortProfile {
   const entry = route.overlay;
-  if (!entry) return base;
+  if (!entry) {
+    return route.vendor === undefined ? base : { ...base, memoryKey: modelKey(route.vendor, route.model) };
+  }
   const proxy = route.customProvider || route.customBaseUrl;
   const memoryKey = modelKey(entry.provider, entry.id);
   const declared = entry.capabilities?.reasoning;
@@ -605,7 +607,14 @@ export function resolveChatEffort(
   profile: ChatModelEffortProfile,
 ): ResolvedChatEffort {
   const key = profile.memoryKey ?? effortMemoryKey(profile.model);
-  const remembered = settings.effortByModel && Object.hasOwn(settings.effortByModel, key) ? settings.effortByModel[key] : undefined;
+  const legacyKey = effortMemoryKey(profile.model);
+  const remembered = settings.effortByModel === undefined
+    ? undefined
+    : Object.hasOwn(settings.effortByModel, key)
+      ? settings.effortByModel[key]
+      : Object.hasOwn(settings.effortByModel, legacyKey)
+        ? settings.effortByModel[legacyKey]
+        : undefined;
   // A launch flag overrides defaults until the first in-chat selection, which starts per-model memory.
   const preferred = settings.effortChosen && !settings.effortByModel ? undefined : profile.configuredDefault;
   // Low-effort steering wins over every model's memory; the legacy `fastMode` flag (also set by `/effort low`) only

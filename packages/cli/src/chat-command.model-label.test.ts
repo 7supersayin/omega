@@ -77,6 +77,8 @@ interface ChatSetup {
   readonly gateway?: string;
   /** The address of a provider of your own, `lite` (`~/.omega/providers.json`), that names its models as `openai/<id>`. */
   readonly own?: string;
+  /** Model registry overlay used by a custom provider test. */
+  readonly registry?: object;
   /** A folder with programs of its own, in front of PATH. */
   readonly bin?: string;
 }
@@ -97,6 +99,7 @@ async function chat(args: readonly string[], lines: readonly string[], setup: Ch
     const lite = { id: "lite", kind: "openai-compatible", baseUrl: setup.own, apiKeyEnv: "LITE_KEY", defaultModel: "openai/gpt-4o-mini" };
     writeFileSync(path.join(home, "providers.json"), JSON.stringify({ providers: [lite] }), "utf8");
   }
+  if (setup.registry !== undefined) writeFileSync(path.join(home, "models.json"), JSON.stringify(setup.registry), "utf8");
   const env = { ...setup.env, OMEGA_HOME: home, HOME: home, PATH: [...(setup.bin !== undefined ? [setup.bin] : []), process.env.PATH ?? ""].join(path.delimiter), OMEGA_MODELS_DEV_REFRESH: "0", OMEGA_NO_UPDATE_CHECK: "1" } as NodeJS.ProcessEnv;
   if (setup.chatGpt === true) {
     await profileConnectStore(env).setCredential({
@@ -439,5 +442,26 @@ else {
     efforts.length = 0;
     expect((await ask("some-new-model", "--effort", "high")).errors).not.toContain("is left out");
     expect(efforts.at(0)).toBe('"reasoning_effort":"high"');
+  }, 60_000);
+
+  it("clamps --effort on a custom registry provider and keeps --effort off disabled", async () => {
+    const efforts: unknown[] = [];
+    vi.stubGlobal("fetch", async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { reasoning_effort?: unknown; reasoning?: { effort?: unknown } };
+      efforts.push(body.reasoning_effort ?? body.reasoning?.effort);
+      return new Response(JSON.stringify({ error: { message: "scripted refusal" } }), { status: 400 });
+    });
+    const registry = {
+      version: 1,
+      providers: { own: { baseUrl: "https://own.example/v1", auth: { env: "OWN_KEY" } } },
+      models: [{ provider: "own", id: "test-m", capabilities: { reasoning: ["minimal", "low"] } }],
+    };
+    const max = await chat(["--backend", "own", "--model", "test-m", "--effort", "max", "hello"], [], { env: { OWN_KEY: "fixture" }, registry });
+    expect(max.code).not.toBe(0);
+    expect(efforts.at(0)).toBe("low");
+    efforts.length = 0;
+    const off = await chat(["--backend", "own", "--model", "test-m", "--effort", "off", "hello"], [], { env: { OWN_KEY: "fixture" }, registry });
+    expect(off.code).not.toBe(0);
+    expect(efforts.at(0)).toBeUndefined();
   }, 60_000);
 });

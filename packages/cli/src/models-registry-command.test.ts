@@ -575,6 +575,22 @@ describe("the existing commands show the overlay", () => {
 });
 
 describe("saved model choices", () => {
+  it("rejects pinning an unknown catalog id and leaves unpin of a missing entry alone", async () => {
+    const typo = await models(["pin", "openai/gpt-typo-9"]);
+    expect(typo.code).toBe(2);
+    expect(existsSync(path.join(home, "models.json"))).toBe(false);
+    const missing = await models(["unpin", "openai/gpt-typo-9"]);
+    expect(missing.code).toBe(0);
+    expect(existsSync(path.join(home, "models.json"))).toBe(false);
+  });
+
+  it("removing a pinned catalog model hides it after deleting the overlay pin", async () => {
+    expect((await models(["pin", "openai/gpt-4o"])).code).toBe(0);
+    expect((await models(["remove", "openai/gpt-4o"])).code).toBe(0);
+    expect(globalFile().models ?? []).toEqual([]);
+    expect(globalFile().hide).toContain("openai/gpt-4o");
+  });
+
   it("keeps a pin and unrelated settings on edit, then drops only matching defaults on removal", async () => {
     const file = path.join(home,"config.json");
     writeFileSync(file, JSON.stringify({chat:{thinking:"minimal"}, theme:"dark"}));
@@ -614,5 +630,20 @@ describe("saved model choices", () => {
     expect(result.err).toContain("401");
     expect(result.err).not.toContain(KEY);
     expect(globalFile().models).toEqual([{provider:"proxy",id:"alpha",pinned:true}]);
+  });
+
+  it("bounds a hung custom-provider refresh by the model-list timeout", async () => {
+    writeFileSync(path.join(home, "models.json"), JSON.stringify({
+      providers: { proxy: { baseUrl: "https://proxy.example.test/v1" } },
+    }));
+    let aborted = false;
+    const result = await models(["refresh", "proxy"], {
+      timeoutMs: 10,
+      fetch: async (_input: string | URL | Request, init?: RequestInit) => await new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => { aborted = true; reject(new Error("aborted")); }, { once: true });
+      }),
+    });
+    expect(result.code).toBe(1);
+    expect(aborted).toBe(true);
   });
 });

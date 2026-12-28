@@ -245,7 +245,7 @@ async function runRefresh(options: RefreshModelListOptions): Promise<ModelListRe
   const [custom, modelsDev, providerResults] = await Promise.all([
     trigger === "manual"
       ? import("../models-registry-command.js").then(({ refreshCustomModelProviders }) =>
-          refreshCustomModelProviders({ env, fetch: fetchImpl })).catch(() => [{ id: "custom", error: "Check models.json and try again." }])
+          refreshCustomModelProviders({ env, fetch: fetchImpl, timeoutMs })).catch(() => [{ id: "custom", error: "Check models.json and try again." }])
       : [],
     refreshModelsDev(env, dir, fetchImpl),
     Promise.all(

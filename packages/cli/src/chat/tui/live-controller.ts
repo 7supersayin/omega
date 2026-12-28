@@ -5461,7 +5461,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           writeEffortPosture(operatorState, applyExplicitEffortPosture(launchEffort));
           operatorState.effortChosen = true;
         } else if (rt.config.thinking !== undefined && !options.args.includes("--effort")) {
-          writeEffortPosture(operatorState, applyExplicitEffortPosture(rt.config.thinking)); operatorState.effortChosen = true; operatorState.effortByModel ??= {};
+          writeEffortPosture(operatorState, applyExplicitEffortPosture(rt.config.thinking));
         }
         if (
           rt.config.societyAuto !== undefined &&

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -41,7 +41,7 @@ function collector(): { handlers: TuiEventHandlers; messages: TuiMessage[]; stat
   return { handlers, messages, status, merged: () => Object.assign({}, ...status) as Partial<TuiStatus> };
 }
 
-async function startController(args: readonly string[]) {
+async function startController(args: readonly string[], thinking?: string) {
   const urls: string[] = [];
   vi.stubGlobal("fetch", async (input: string | URL | Request) => {
     urls.push(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
@@ -50,13 +50,14 @@ async function startController(args: readonly string[]) {
   const home = mkdtempSync(path.join(os.tmpdir(), "omega-tui-label-home-"));
   const workspaceRoot = mkdtempSync(path.join(os.tmpdir(), "omega-tui-label-ws-"));
   dirs.push(home, workspaceRoot);
+  if (thinking !== undefined) writeFileSync(path.join(home, "config.json"), JSON.stringify({ thinking }), "utf8");
   const c = collector();
   const controller = createLiveTuiController({
     io: {
       memory: new InMemoryMemoryStore(),
       sessionStore: new InMemoryDurableRunStore(),
       workspace: workspaceRoot,
-      env: { OMEGA_HOME: home, HOME: home, ANTHROPIC_API_KEY: FIXTURE_KEY, OMEGA_MODELS_DEV_REFRESH: "0", OMEGA_NO_UPDATE_CHECK: "1" } as NodeJS.ProcessEnv
+      env: { OMEGA_HOME: home, HOME: home, ANTHROPIC_API_KEY: FIXTURE_KEY, GOOGLE_API_KEY: FIXTURE_KEY, OPENAI_API_KEY: FIXTURE_KEY, OMEGA_MODELS_DEV_REFRESH: "0", OMEGA_NO_UPDATE_CHECK: "1" } as NodeJS.ProcessEnv
     },
     args: [...args, "--brain-dir", path.join(home, "brain")],
     workspaceRoot
@@ -122,6 +123,15 @@ describe("the full-screen controller names the resolved model with the name type
       expect(c.merged().requestedModel).toBeUndefined();
       const status = await slash(c, controller, "/status", "Model           Fable 5.1, medium effort\n  Account         Anthropic");
       expect(status).not.toContain("(from ");
+    } finally {
+      controller.stop();
+    }
+  }, 60_000);
+
+  it("config thinking does not force a model default before an explicit effort choice", async () => {
+    const { c, controller } = await startController(["--backend", "google", "--model", "gemini-3-pro-preview"], "medium");
+    try {
+      expect(c.merged()).toMatchObject({ effortLevels: ["low", "high"], effortModelDecides: true });
     } finally {
       controller.stop();
     }

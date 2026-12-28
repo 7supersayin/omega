@@ -192,7 +192,7 @@ function searchModels(rows: readonly Entry[], typed: string): readonly Entry[] {
       at++;
     }
     return true;
-  });
+  }).map((row) => ({ ...row, byArrowOnly: true }));
 }
 
 /** What the lines of the list are made of. */
@@ -272,10 +272,17 @@ function entriesOf({ options, account, listed, used = NONE_BEFORE, refused = NON
     account === undefined
       ? overAll(asModel(one), asModel(other))
       : Number(inUse(other)) - Number(inUse(one)) || Number(isEnding(one)) - Number(isEnding(other)) || Number(isSecond(one)) - Number(isSecond(other)) || ofOne(idOf(one), idOf(other));
-  // Active, pinned and recent choices stay within reach; group the remainder by service.
+  // Active, pinned and recent choices stay within reach; group the remainder by the best model under
+  // the same comparator that orders a single account. The marked group leads even when the account
+  // list was supplied in another order, and deprecated rows always come after live rows.
   const recent = new Set(used);
-  const group = new Map(accounts.map(({ vendor }, index) => [vendor, index]));
-  const rank = (entry: Entry) => inUse(entry) ? 0 : pins.has(entry.id) ? 1 : recent.has(entry.id) ? 2 : 3;
+  const candidates = all.filter((entry) => entry.works).sort(usual);
+  const marked = startOf({ accounts, isCurrent, working: candidates }, listed);
+  const group = new Map<string, number>();
+  for (const entry of [marked, ...candidates, ...all.filter((item) => !item.works).sort(usual)]) {
+    if (entry?.does === "model" && !group.has(entry.vendor)) group.set(entry.vendor, group.size);
+  }
+  const rank = (entry: Entry) => isEnding(entry) ? 4 : inUse(entry) ? 0 : pins.has(entry.id) ? 1 : recent.has(entry.id) ? 2 : 3;
   const order = (one: Entry, other: Entry): number => {
     const diff = rank(one) - rank(other);
     if (diff) return diff;
@@ -364,7 +371,7 @@ export function ModelPicker({
     /** A model that the account has and its list does not name can still be used. */
     const isName = name.length > 1 && !/\s/u.test(name);
     const named: readonly Entry[] =
-      isName && found.length === 0
+      isName && (found.length === 0 || found.every((entry) => entry.byArrowOnly === true))
         ? [...accounts]
             .filter((option) => option.ended === undefined)
             .sort((one, other) => Number(other.vendor === currentVendor) - Number(one.vendor === currentVendor))

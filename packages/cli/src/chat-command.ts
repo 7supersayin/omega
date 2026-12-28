@@ -16,6 +16,7 @@ import {
   formatAutoCompactConsentPrompt, formatAutoCompactFailedNote, formatAutoCompactForecastIntro, formatAutoCompactForecastLine
 } from "./chat/auto-compaction.js";
 import { contextWindowForModel } from "./chat/tui/context-ledger.js"; import { overlaySessionVendor } from "./connect/model-registry-overlay.js"; import { askWhereItRuns } from "./chat/free-call.js";
+import { addedEndpointOf } from "./connect/added-endpoint.js";
 import { withKnownCredentialMemoryWrites } from "./chat/known-credential-memory.js";
 import { durableTurnRunId } from "./chat/durable-turn.js"; import { runWorkspaceLifecycleHooks } from "./chat/lifecycle-hooks.js"; import { createFolderWarner, leftOutNotice } from "./chat/folder-review.js"; import { chatNobodyCanAnswer, chatReducedRunStopOption, dispatchHoldingReducedRunStop, reducedDirectoryRunStop, refusedToolNames, renderReducedRunStop, reportReducedRunRefusals, takeReducedRunRefusals } from "./chat/reduced-run-stop.js";
 import { drainDueScheduledTaskStore, ScheduledRuns, scheduledLineRefusal, scheduledPromptRefusal, scheduledWorkflowLine, waitingWorkflowNotice, waitsForItsWorkflow, type ScheduledTask } from "./chat/scheduler.js";
@@ -950,6 +951,9 @@ async function runChatCommand(
   if (launchEffort?.wire !== undefined) {
     operatorState.effort = launchEffort.wire;
     operatorState.effortChosen = true;
+  } else if (launchEffort?.raw === "off" || launchEffort?.raw === "none") {
+    operatorState.effort = "off";
+    operatorState.effortChosen = true;
   }
   let turnApprovalsAsked = 0;
   let turnApprovalsGranted = 0;
@@ -1043,10 +1047,11 @@ async function runChatCommand(
   const saidWithoutEffort = new Set<string>();
   const lineEffortRoute = (): ChatEffortRoute => {
     const authMode = openAiAuthModeFromProvider(lineInnerProvider);
+    const routeVendor = vendorInUse() ?? addedEndpointOf(lineInnerProvider);
     return chatEffortRouteFor({
       model,
       providerId: activeProviderId,
-      ...(vendorInUse() !== undefined ? { vendor: vendorInUse()! } : {}),
+      ...(routeVendor !== undefined ? { vendor: routeVendor } : {}),
       ...(authMode !== undefined ? { authMode } : {}),
       env: io.env ?? process.env
     });
