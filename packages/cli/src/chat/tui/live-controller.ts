@@ -8499,11 +8499,11 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
               const id = call.id ?? call.name; swarmsInLine.over(id, true);
               const preview = previewToolArgs(call.name, call.arguments);
               registerOutstandingForegroundToolCall(call, id, preview);
-              const outstanding = outstandingForegroundToolCalls.get(id);
+              const outstanding = outstandingForegroundToolCalls.get(id), canChange = !liveTools.some((tool) => tool.name === call.name && countsAsReadOnlyTool(tool));
               if (outstanding !== undefined && !outstanding.physicallyStarted) {
                 outstanding.physicallyStarted = true;
                 turnToolCalls += 1;
-                if (!liveTools.some((tool) => tool.name === call.name && countsAsReadOnlyTool(tool))) markScheduledRun("begun");
+                if (canChange) markScheduledRun("begun");
                 runActivityLedger.recordToolStart(id, call.name);
               }
               const detail = toolArgs.get(id);
@@ -8520,6 +8520,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
                 ...(whole.length > 0 ? { whole } : {}),
                 call: callWord(call.name, call.arguments),
               });
+              if (canChange) await unfinishedTurn.begins(stepsOfTurn); // it stands on the disk before it runs
             },
             onToolExecutionSettled: (result, { call }) => {
               const recorded = instructionFileEvents.record(instructionSessionId, result, call);
