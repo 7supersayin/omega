@@ -2325,6 +2325,8 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
     results: [...turnToolTraceResults],
     committed: [...turnWorkTrace.messages], ranAt: wordsOfChats.goesTo(),
   });
+  /** The calls of the running turn that succeeded. */
+  const finishedCallsOfTurn = (): ToolCall[] => { const ok = new Set(turnToolTraceResults.filter((result) => result.ok !== false).map((result) => result.id)); return turnToolTraceMessages.flatMap((message) => message.toolCalls ?? []).filter((call) => ok.has(call.id)); };
   const notBegunCalls = (): ReadonlySet<string> => new Set([...outstandingForegroundToolCalls].filter(([, call]) => !call.physicallyStarted).map(([id]) => id));
   /** Another model that was chosen while an answer is written: it is taken when the answer is done, before the next message goes out. */
   let waitingSwitch: { readonly go: () => Promise<unknown>; readonly drop: () => void } | undefined, takesSwitch = false;
@@ -4964,12 +4966,12 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   // a loop is active it records the just-settled iteration (honest token spend + objective/blocked/
   // failed/stall detection), prints the iteration receipt, and either submits the next real turn or prints
   // the terminal stop receipt. A no-op when no loop is running.
-  const advanceGoalLoopOnSettle = (h: TuiEventHandlers, input: { readonly assistantText: string; readonly turnFailed: boolean; readonly toolCalls: number }, runOutput?: RunOutput): void => {
+  const advanceGoalLoopOnSettle = (h: TuiEventHandlers, input: { readonly assistantText: string; readonly turnFailed: boolean; readonly toolCalls: number; readonly finishedCalls: readonly ToolCall[] }, runOutput?: RunOutput): void => {
     if (!goalLoop.isActive() || (input.turnFailed && (limitWaiting.isOffered || accessQuestion?.atLimit === true))) { return; } // the goal waits with the chat
     const news = noProgress.news(), hasNews = news > goalNews; goalNews = news;
     const result = goalLoop.recordSettledIteration({ ...(toolRepetitionGuardMode === "off" ? {} : { hasNews }),
       assistantText: input.assistantText,
-      toolCalls: input.toolCalls,
+      toolCalls: input.toolCalls, finishedCalls: input.finishedCalls,
       tokensNow: goalLoopSessionTokens(),
       runOutput,
       currentRunId: runOutput?.id, stalled: noProgress.stopped(),
@@ -13285,10 +13287,10 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             // — AFTER an auto-run fold hands the HUD back, never under a fold rewriting history.
             // The same words as in the round before are an answer too.
             const goalReply = lastAssistantMessage === replyBeforeTurn ? (goalLoop.isActive() && turnError === undefined && out ? textOf(out.content) : "") : lastAssistantMessage;
-            const turnFailedForGoal = turnError !== undefined;
+            const turnFailedForGoal = turnError !== undefined; const goalCalls = goalLoop.isActive() ? finishedCallsOfTurn() : []; // read now: the next turn empties the trace
             const advanceGoal = (): void => {
               if (!ownsTurn()) { return; }
-              advanceGoalLoopOnSettle(h, { assistantText: goalReply, turnFailed: turnFailedForGoal, toolCalls: turnToolsUsed }, out || undefined);
+              advanceGoalLoopOnSettle(h, { assistantText: goalReply, turnFailed: turnFailedForGoal, toolCalls: turnToolsUsed, finishedCalls: goalCalls }, out || undefined);
             };
             goalAdvanceAtPeriodEnd = undefined; // this newer settle carries the loop from here
             // The work is really done only when the busy period is: under the 90% fold (a model
