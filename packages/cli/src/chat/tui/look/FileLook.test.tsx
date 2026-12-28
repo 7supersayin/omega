@@ -435,6 +435,12 @@ describe("a log while one chooses", () => {
       changes: { text: "Show all changed lines, +2 −1", run: () => undefined },
     });
     await page.press(UP);
+    // The errors are counted beside the drawing, from the file itself: replaced before that pass read it, the log
+    // shown has no count to offer, and "Only the errors" is rightly missing. So the count is there first.
+    await page.enter();
+    await vi.waitFor(() => expect(page.frame()).toContain("Only the errors, 1"), 3_000);
+    await page.press(ESC);
+    expect(page.frame()).not.toContain("Only the errors");
     writeFileSync(path.join(shop, "app.log"), "2026-12-27 15:00:00 INFO anew\n");
     await vi.waitFor(() => expect(page.lines()[0]).toContain("changed just now"), 3_000);
     await page.enter();
