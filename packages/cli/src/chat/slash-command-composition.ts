@@ -800,16 +800,17 @@ export function createChatSlashComposition(
       live: liveChatSessionRef(input.sessionStore) ?? startup,
       ...(carryBrief !== undefined ? { carryBrief } : {})
     });
-    if (target.kind !== "carried") outsideTextOf(input.app)?.chatIsNew(); if (target.kind === "in-memory-only") {
-      return target;
-    }
+    const brief = target.kind === "carried" || target.kind === "in-memory-only" ? target.brief : undefined;
+    if (brief === undefined) outsideTextOf(input.app)?.chatIsNew();
     // Switch BEFORE persisting so the alias redirect cannot land the emptied history anywhere else.
     if (liveSessionId() !== target.sessionId) input.operatorState.title = undefined; /* the name belongs to the chat that is left */ switchLiveChatSession(input.sessionStore, { sessionId: target.sessionId, recordId: target.recordId });
-    if (target.kind === "carried") {
-      input.history.push({ role: "user", content: target.brief, metadata: { omegaSyntheticTurn: "new-carry" } });
+    if (brief !== undefined) {
+      input.history.push({ role: "user", content: brief, metadata: { omegaSyntheticTurn: "new-carry" } });
       historyCharCount.appendMany(input.history.slice(-1));
     }
-    await persistTranscript(input.sessionStore, target.recordId, input.history, input.getChatUsageAccounting?.()); otherChatIsOpen();
+    // A chat whose record could not be made just now is saved with its next turn, and stays out of the record before it.
+    if (target.kind !== "in-memory-only") await persistTranscript(input.sessionStore, target.recordId, input.history, input.getChatUsageAccounting?.());
+    otherChatIsOpen();
     return target;
   };
   const clearSlashCommand = createClearSlashCommand<ChatSlashContext>({
