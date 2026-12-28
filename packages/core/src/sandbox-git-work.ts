@@ -41,7 +41,7 @@ import {
 } from "./git-commands.js";
 import { hasFarRepositoryBelow, repositoryLeadsAway } from "./git-leads-away.js";
 import { type GitStore, isSame, storeOf } from "./git-store.js";
-import { regExpExec, regExpReplace, regExpTest } from "./own-fields.js";
+import { ownField, regExpExec, regExpReplace, regExpTest } from "./own-fields.js";
 import { gitInFolder, spawnSync } from "./own-programs.js";
 import { pinnedPathDirectories } from "./sandbox-allowlist-guard.js";
 import type { LocalSandboxPolicy, SandboxAntiLeakPolicy } from "./sandbox.js";
@@ -1761,7 +1761,11 @@ function movesOf(
 function foldersMade({ commands }: Step, dir: string): readonly string[] {
   return commands.flatMap(({ words }) =>
     words[0]?.text === "mkdir"
-      ? words.slice(1).flatMap((word) => (word === undefined || word.text.startsWith("-") ? [] : [path.resolve(dir, word.text)]))
+      ? words
+          .slice(1)
+          .flatMap((word) =>
+            word === undefined || word.text.startsWith("-") ? [] : [path.resolve(dir, word.text)],
+          )
       : [],
   );
 }
@@ -2182,12 +2186,14 @@ const FIXED_SETTINGS: readonly (readonly [string, string])[] = [
 
 /**
  * `policy` for the git commands of a line: the folder `.git` is open, everything else is as before. A file `.git` is for nobody to
- * change, and the repository that it names is as open or closed there as for any other command.
+ * change, and the repository that it names is as open or closed there as for any other command, but for `opens`: the folder of
+ * {@link linkedRepository}.
  */
 export function policyForGitWork(
   policy: LocalSandboxPolicy,
   root: string,
   pushes = false,
+  opens?: string,
 ): LocalSandboxPolicy {
   const {
     [GIT_WORK]: _handsOn,
@@ -2206,6 +2212,9 @@ export function policyForGitWork(
   ]);
   return {
     ...policy,
+    ...(opens === undefined
+      ? {}
+      : { extraWritablePaths: [...(ownField(policy, "extraWritablePaths") ?? []), opens] }),
     env: {
       ...env,
       PATH: programFolders(root).join(path.delimiter),
@@ -2239,8 +2248,34 @@ function protectedBy({ antiLeak }: LocalSandboxPolicy, root: string): Protected 
   };
 }
 
+/**
+ * The repository of a linked worktree, which lies outside the open folder: git has to write there for `add`, `commit`, `stash` and
+ * `switch`. It is the folder that git itself keeps, by its real path, and it has to name this worktree as its own: what only the file
+ * `.git` says opens nothing, and neither does a place in the open folder itself, where a command could have written it. Undefined for
+ * any other folder, and where the repository holds the home folder or a path that the policy protects by itself.
+ */
+export function linkedRepository(policy: LocalSandboxPolicy, root: string): string | undefined {
+  const top = real(root);
+  const store = top === undefined ? undefined : storeOf(top);
+  if (top === undefined || store?.isApart !== true || !store.isOurs) return undefined;
+  if (store.common === store.own) return undefined;
+  const own = real(store.own);
+  const common = real(store.common);
+  if (own === undefined || isIn(top, own)) return undefined;
+  if (common === undefined || isIn(common, realOf(homedir()))) return undefined;
+  const antiLeak: SandboxAntiLeakPolicy = ownField(policy, "antiLeak") ?? {};
+  const isProtected = (["forbiddenPaths", "readOnlyPaths"] as const)
+    .flatMap((key) => ownField(antiLeak, key) ?? [])
+    .filter((entry) => entry !== "")
+    .map((entry) => path.resolve(top, entry))
+    .filter((place) => !isIn(top, place) && isOnThisComputer(place))
+    .map(realOf)
+    .some((place) => isIn(common, place) || isIn(place, common));
+  return isProtected ? undefined : common;
+}
+
 const OUT_OF_REACH =
-  "Sandbox command is refused: git can only read here, because this folder is a linked worktree or a submodule, and its repository lies in another folder. The files are as they were. Say so, and that the person can run this command in a terminal of their own.";
+  "Sandbox command is refused: git can only read here, because the repository of this folder lies in another folder, where commands cannot write. The files are as they were. Say so, and that the person can run this command in a terminal of their own.";
 
 // Asking and running ------------------------------------------------------------------------------------------------
 
@@ -2315,7 +2350,20 @@ export class GitWorkRunner {
     // A question is of no use where the command fails after a yes too.
     const store = storeOf(real(host.root) ?? host.root);
     const writes = work.commands.some((name) => !/^git (?:clean|push)$/.test(name));
-    return writes && store?.isApart === true && host.isClosed(store.own) ? OUT_OF_REACH : work;
+    const isClosed = writes && store?.isApart === true && host.isClosed(store.own);
+    return isClosed && this.opens(host, work) === undefined ? OUT_OF_REACH : work;
+  }
+
+  /** What is open beside the folder for the git commands of `work`, and for nothing else: a line that only shows needs nothing. */
+  private opens(host: GitWorkHost, { commands }: GitWork): string | undefined {
+    const place = commands.length === 0 ? undefined : linkedRepository(host.policy, host.root);
+    return place !== undefined && host.isClosed(place) ? place : undefined;
+  }
+
+  private gitBox(host: GitWorkHost, work: GitWork): OneSandbox {
+    return host.sandbox(
+      policyForGitWork(host.policy, host.root, pushes(work), this.opens(host, work)),
+    );
   }
 
   async inspect(
@@ -2341,7 +2389,7 @@ export class GitWorkRunner {
       ...work.leaves.map((text) => entry(`${GIT_LEAVES}${text}`)),
       ...work.puts.map((one) => entry(`${GIT_PUTS}${JSON.stringify(one)}`)),
     ];
-    const box = host.sandbox(policyForGitWork(host.policy, host.root, pushes(work)));
+    const box = this.gitBox(host, work);
     // What only shows something is a line like any other for a person.
     if (work.commands.length === 0) found.length = 0;
     let requiresApproval: string | undefined;
@@ -2435,7 +2483,7 @@ export class GitWorkRunner {
     work: GitWork,
     act: (box: OneSandbox) => Promise<T>,
   ): Promise<T> {
-    const box = host.sandbox(policyForGitWork(host.policy, host.root, pushes(work)));
+    const box = this.gitBox(host, work);
     try {
       return await act(box);
     } finally {
