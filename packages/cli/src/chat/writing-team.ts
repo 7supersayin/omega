@@ -76,7 +76,6 @@ import { stringifyTerminalSafeJson } from "./terminal-text-sanitizer.js";
 import { isInVain, NOT_WRITTEN } from "./tui/team-words.js";
 import type { ChatConfirmRequest } from "./types.js";
 import { countLines } from "./utils.js";
-import { auditWrittenFiles } from "./writing-team-audit.js";
 import {
   PARTS_THAT_WRITE_GUIDANCE,
   POST_SWARM_INTEGRATION_GUIDANCE,
@@ -748,7 +747,9 @@ export async function startWritingTeam(
         )
         .map(({ id }) => id);
       const integrationIssues =
-        came.inFolder > 0 ? auditWrittenFiles(folder, [...came.arrived]) : [];
+        came.inFolder > 0
+          ? (await import("./writing-team-audit.js")).auditWrittenFiles(folder, [...came.arrived])
+          : [];
       const said = isObject(answer) ? answer : {};
       // Without the receipts of the engine: for two hundred parts they are a hundred kilobytes that say what stands in `files`.
       return {

@@ -251,8 +251,33 @@ const SHELL_NOOP_KEYWORDS: ReadonlySet<string> = new Set([
 ]);
 
 /** Only pure display/locale env prefixes are allowed ahead of read-only commands; fail closed on GIT_*, PATH, LD_*, etc. */
-const SAFE_READ_ONLY_ENV_ASSIGNMENT =
-  /^(?:LC_[A-Za-z0-9_]*|LANG|TZ|NO_COLOR|CLICOLOR|TERM|COLUMNS|LINES)=/u;
+const SAFE_READ_ONLY_ENV_NAMES: ReadonlySet<string> = new Set([
+  "LANG",
+  "TZ",
+  "NO_COLOR",
+  "CLICOLOR",
+  "TERM",
+  "COLUMNS",
+  "LINES",
+]);
+
+function isSafeReadOnlyEnvAssignment(token: string): boolean {
+  const eq = token.indexOf("=");
+  if (eq <= 0) return false;
+  const name = token.slice(0, eq);
+  if (SAFE_READ_ONLY_ENV_NAMES.has(name)) return true;
+  if (!name.startsWith("LC_")) return false;
+  for (let i = 3; i < name.length; i += 1) {
+    const code = name.charCodeAt(i);
+    const ok =
+      (code >= 65 && code <= 90) ||
+      (code >= 97 && code <= 122) ||
+      (code >= 48 && code <= 57) ||
+      code === 95;
+    if (!ok) return false;
+  }
+  return true;
+}
 
 /** Match GNU getopt abbreviated long options (e.g. `--in-pl` for `--in-place`, `--outp` for `--output`). */
 function matchesLongOptPrefix(arg: string, fullOpt: string, minLen = 4): boolean {
@@ -288,7 +313,7 @@ function isReadOnlyCommandSegment(tokens: readonly string[]): boolean {
       continue;
     }
     if (/^[A-Za-z_][A-Za-z0-9_]*=/u.test(token)) {
-      if (!SAFE_READ_ONLY_ENV_ASSIGNMENT.test(token)) return false;
+      if (!isSafeReadOnlyEnvAssignment(token)) return false;
       index += 1;
       continue;
     }
