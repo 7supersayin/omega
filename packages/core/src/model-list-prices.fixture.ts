@@ -523,6 +523,20 @@ export const VENDOR_PRICE_PAGES: readonly VendorPricePageSnapshot[] = [
     },
     rows: [
       {
+        row: `${ANTHROPIC_ROW}: Claude Fable 5.2`,
+        quote: ["| Claude Fable 5.2 | $8 / MTok | $10 / MTok | $16 / MTok | $0.20 / MTok<sup>1</sup> | $40 / MTok |"],
+        ids: anthropicIds("claude-fable-5-2"),
+        idSource: anthropicModelPage("fable-5-2", "| Claude API | `claude-fable-5-2` |"),
+        inputPerMillionUsd: 8, outputPerMillionUsd: 40, cacheWritePerMillionUsd: 10, cacheReadPerMillionUsd: 0.2
+      },
+      {
+        row: `${ANTHROPIC_ROW}: Claude Mythos 5.2`,
+        quote: ["| Claude Mythos 5.2 ([limited availability](https://support.claude.com/articles/14604842)) | $8 / MTok | $10 / MTok | $16 / MTok | $0.20 / MTok<sup>1</sup> | $40 / MTok |"],
+        ids: anthropicIds("claude-mythos-5-2"),
+        idSource: anthropicModelPage("mythos-5-2", "| Claude API | `claude-mythos-5-2` |"),
+        inputPerMillionUsd: 8, outputPerMillionUsd: 40, cacheWritePerMillionUsd: 10, cacheReadPerMillionUsd: 0.2
+      },
+      {
         row: `${ANTHROPIC_ROW}: Claude Opus 5.6`,
         quote: ["Claude Opus 5.6 | $4 / MTok | $5 / MTok | $8 / MTok | $0.20 / MTok<sup>2</sup> | $20 / MTok"],
         ids: anthropicIds("claude-opus-5-6"),
@@ -958,6 +972,19 @@ export const OPENAI_CALL_RATE_ROWS: { readonly long: readonly string[]; readonly
     "gpt-4o-mini | $0.25 | $1.00 | $0.125"
   ]
 };
+
+/**
+ * Anthropic's "Fast mode pricing" table: model, input, output. From the pricing page's Markdown form (the same reading as
+ * Claude Fable 5.2's row above: its time and SHA-256), which adds: "Prompt caching multipliers and the data residency
+ * multiplier apply on top of fast mode prices", "across the full context window".
+ */
+export const ANTHROPIC_FAST_MODE_ROWS: readonly string[] = [
+  "| Claude Fable 5.2 | $16 USD / MTok | $80 USD / MTok |",
+  "| Claude Mythos 5.2 | $16 USD / MTok | $80 USD / MTok |",
+  "| Claude Opus 5.6 | $8 USD / MTok | $40 USD / MTok |",
+  "| Claude Opus 5.5 | $8 USD / MTok | $40 USD / MTok |",
+  "| Claude Opus 5 | $10 USD / MTok | $50 USD / MTok |"
+];
 
 /** What each OpenRouter model page prints for prompts from `min_prompt_tokens` on, in US dollars per token. */
 export const OPENROUTER_LONG_PROMPT_OVERRIDES: readonly { readonly model: string; readonly accessedAt: string; readonly sha256: string; readonly overrides: string }[] = [

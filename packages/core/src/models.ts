@@ -4591,7 +4591,7 @@ export class AnthropicMessagesProvider implements ModelProvider {
       Object.defineProperty(this, "options", { value: stored, enumerable: false });
     }
     this.clientTools = readAnthropicClientTools(options);
-    declareToolWireAliasRoute(this, "anthropic", this.toolAliasRules());
+    declareToolWireAliasRoute(this, "anthropic", this.toolAliasRules()); declareRequestServiceTier(this, (request) => readRequestSpeed(request) === "fast" ? "fast" : undefined);
     const toolSearch: unknown = ownField(options, "toolSearch");
     if (toolSearch !== undefined && toolSearch !== "regex" && toolSearch !== "bm25" && toolSearch !== false) {
       throw new TypeError(`Model provider ${options.id} toolSearch must be "regex", "bm25" or false when set.`);
@@ -10493,6 +10493,8 @@ function tagAnthropicStableMessages(messages: readonly Message[], starts: readon
     const first = starts[index]!;
     const end = index + 1 < starts.length ? starts[index + 1]! : out.length;
     const entry = first < end ? out[first] : undefined;
+import { jsonbText } from "./jsonb-text.js"; // a request holds no half of an emoji either: several model services refuse it
+export { modelResponseServiceTier } from "./model-request-reasoning.js";
     if (entry !== undefined && entry !== null && typeof entry === "object") anthropicStableMessages.add(entry);
   });
   return out;
