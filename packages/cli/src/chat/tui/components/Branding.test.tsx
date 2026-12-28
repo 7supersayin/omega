@@ -66,6 +66,17 @@ describe("the first line when the star has left", () => {
     expect(
       lines(<Branding theme={defaultTuiTheme} cwd={homedir()} version="1.16.0" model="Opus 5.6" columns={80} />),
     ).toEqual(["    Omega 1.16.0 · Opus 5.6"]);
+    const narrowStar = lines(
+      <Branding
+        theme={defaultTuiTheme}
+        cwd={homedir()}
+        model="Model A"
+        picture={{ look: "drawing", show: "stands", phase: "rests", version: "1.16.0", rows: 24, isOwnScreen: true }}
+        columns={80}
+      />,
+    ).join("\n");
+    expect(narrowStar).toContain("Model A");
+    expect(narrowStar).not.toContain("in Model A");
   });
 });
 

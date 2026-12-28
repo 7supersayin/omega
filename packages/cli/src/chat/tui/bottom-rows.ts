@@ -111,14 +111,24 @@ export function fitBottomRow(parts: readonly BottomPart[], columns: number): rea
   // What is free in the row stands before the first part of the right end.
   const gap = " ".repeat(Math.max(0, columns - width()));
   const atRight = parts.findIndex((part, index) => part.right === true && text(index) !== undefined);
-  const shown = parts.flatMap(({ id, tone, bold, before }, index) => {
+  let first = true;
+  return parts.flatMap(({ id, tone, bold, before }, index) => {
     const words = text(index);
     if (words === undefined) return [];
+    const isFirst = first;
+    first = false;
     const between = before ?? BETWEEN;
     const isFar = index === atRight && gap !== "";
-    return [{ id, tone, bold: bold === true, before: isFar ? gap + " ".repeat(cellWidth(between)) : between, text: words }];
+    return [
+      {
+        id,
+        tone,
+        bold: bold === true,
+        before: isFar ? (isFirst ? gap : gap + " ".repeat(cellWidth(between))) : isFirst ? "" : between,
+        text: words,
+      },
+    ];
   });
-  return shown.map((part, index) => (index === 0 ? { ...part, before: "" } : part));
 }
 
 /** A permission level in plain words: with room, and in a narrow window. */

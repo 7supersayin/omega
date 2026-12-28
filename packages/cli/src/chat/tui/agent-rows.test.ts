@@ -15,6 +15,7 @@ import {
   inRoom,
   laidRow,
   agentDoes,
+  helperElapsed,
   humanAgentName,
   liveWords,
   rowsWanted,
@@ -524,5 +525,51 @@ describe("human role names, live activity, and adaptive height", () => {
     expect(rowsWanted([jobs[0]!], 6)).toBeLessThanOrEqual(6);
     expect(rowsWanted([jobs[3]!], 6)).toBe(1);
     expect(boxSays(chooseRows(asked(jobs, 5)).rows, true)).toBe("Down: agents");
+  });
+});
+
+describe("helperElapsed, humanAgentName, and narrow below-box polish", () => {
+  it("helperElapsed works with handedAt-only helpers and respects queued state", () => {
+    const { end: _end, endedAt: _endedAt, begunAt: _begunAt, queued: _queued, ...base } = [
+      ...scene("two swarms").jobs[0]!.agents(),
+    ][0]!;
+    const working = {
+      ...base,
+      id: "h1",
+      name: "physics.js",
+      task: "physics",
+      handedAt: 10_000,
+      heardAt: 55_000,
+      steps: [],
+      asking: new Map(),
+      changed: new Set<string>(),
+      teams: [],
+    };
+    expect(helperElapsed(working, 55_000)).toBe("45s");
+    expect(helperElapsed(working, undefined)).toBeUndefined();
+    expect(helperElapsed({ ...working, end: "done", endedAt: 52_000 }, undefined)).toBe("42s");
+    expect(helperElapsed({ ...working, end: "failed", endedAt: 40_000 }, undefined)).toBe("30s");
+    expect(helperElapsed({ ...working, queued: true }, 55_000)).toBeUndefined();
+    expect(humanAgentName("Write instruments")).toBe("Instruments");
+    expect(humanAgentName("Write the SQLite")).toBe("SQLite");
+    expect(humanAgentName("the session layer")).toBe("Session layer");
+    expect(humanAgentName("order ticket with")).toBe("Order ticket");
+    expect(humanAgentName("fail-closed HTTP")).toBe("Fail-closed HTTP");
+    expect(humanAgentName("HTTP/1.1")).toBe("HTTP/1.1");
+    expect(humanAgentName("server log")).toBe("server log");
+    expect(humanAgentName("polish")).toBe("polish");
+    expect(agentDoes({ ...working, name: "hash-chained", task: "Write the hash-chained ledger" })).toEqual(["Starting"]);
+  });
+
+  it("omits repeated job-name prefix in narrow below-box when child rows stand below", () => {
+    const [checkout] = scene("two swarms").jobs;
+    const repeated = {
+      ...checkout!,
+      name: "Make Neon District",
+      about: "Make Neon District realistic: every part is a module that game.js imports.",
+    };
+    const [top = ""] = draw([repeated], 120, 34);
+    expect(top).toContain("Make Neon District");
+    expect(top).not.toContain("Make Neon District realistic");
   });
 });

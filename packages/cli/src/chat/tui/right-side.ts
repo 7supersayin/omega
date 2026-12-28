@@ -7,7 +7,7 @@
  * row that one scrolls. A painted row is kept until its words change, so for a scrolled row two strings are joined.
  */
 import { stripVTControlCharacters } from "node:util";
-import { cellWidth, cutToCells, widthMayVary } from "../cell-width.js";
+import { cellWidth, cutToCells, frameSigns, widthMayVary } from "../cell-width.js";
 import { sanitizeExternalTerminalText } from "../terminal-text-sanitizer.js";
 import {
   type AgentState,
@@ -74,7 +74,7 @@ export interface SideRow {
   /** What it does now, behind the name. */
   readonly does?: Words;
   /** At the right edge. */
-  readonly right?: Words;
+  readonly right?: Words | readonly Words[];
   /** What a click on it opens. */
   readonly opens?: JobPage;
   /** True when the keyboard cursor or open page stands on this row. */
@@ -88,8 +88,10 @@ const SET_IN = 2;
 const PARTS_FROM = 25;
 
 /** How long a name may be, and in which column what the agent does begins; a longer name pushes that along. */
-const namesIn = (room: number): { readonly most: number; readonly column: number } =>
-  room >= 40 ? { most: 19, column: 16 } : { most: 14, column: 12 };
+const namesIn = (
+  room: number,
+): { readonly most: number; readonly agentMost: number; readonly column: number } =>
+  room >= 40 ? { most: 19, agentMost: 13, column: 17 } : { most: 14, agentMost: 10, column: 14 };
 
 /** Nothing here goes through Ink, which leaves such signs out: no escape sequence, no line break, no mark of the person's words. */
 const clean = (text: string): string =>
@@ -147,8 +149,8 @@ function agentRowOf(
   now: number | undefined,
   marked: boolean,
 ): SideRow {
-  const { most, column } = namesIn(room);
-  const words = fittedName(humanAgentName(helper.name), most);
+  const { agentMost, column } = namesIn(room);
+  const words = fittedName(humanAgentName(helper.name), agentMost);
   const state = agentStateOf(helper);
   const opens = pageOf(job, helper);
   const base = {
@@ -159,7 +161,15 @@ function agentRowOf(
   };
   const at = Math.max(column, SET_IN + cellWidth(words) + 2);
   const rawDoes = agentDoes(helper, now)[0];
-  const doesClean = rawDoes === undefined || rawDoes === "" ? undefined : withoutFolders(clean(rawDoes));
+  const compactRaw =
+    rawDoes === undefined || rawDoes === ""
+      ? undefined
+      : /^Waits for the model\b/u.test(rawDoes)
+        ? "Thinking"
+        : /^Waits for /u.test(rawDoes)
+          ? "Waiting"
+          : rawDoes;
+  const doesClean = compactRaw === undefined ? undefined : withoutFolders(clean(compactRaw));
   const meta = metaOf(helper, now);
 
   if (state === "working") {
@@ -184,16 +194,31 @@ function agentRowOf(
   const avail = room - at - cellWidth(state) - 2;
 
   if (state === "done") {
+    const shortDoes = doesClean?.startsWith("Wrote ") ? doesClean.slice(6) : doesClean;
     let mid: string | undefined;
     if (doesClean !== undefined && meta !== undefined) {
-      if (cellWidth(`${doesClean} · ${meta.full}`) <= avail) mid = `${doesClean} · ${meta.full}`;
-      else if (cellWidth(`${doesClean} · ${meta.compact}`) <= avail) mid = `${doesClean} · ${meta.compact}`;
-      else if (avail >= cellWidth(meta.compact) + 10)
-        mid = `${fitted(doesClean, avail - cellWidth(meta.compact) - 3)} · ${meta.compact}`;
-      else if (cellWidth(meta.compact) <= avail) mid = meta.compact;
-      else if (avail >= 4) mid = fitted(doesClean, avail);
+      const candidates = [
+        `${doesClean} · ${meta.full}`,
+        `${doesClean} · ${meta.compact}`,
+        ...(shortDoes !== undefined && shortDoes !== doesClean
+          ? [
+              `${shortDoes} · ${meta.full}`,
+              `${shortDoes} · ${meta.compact}`,
+              `${shortDoes} ${meta.compact}`,
+            ]
+          : []),
+      ];
+      mid = candidates.find((candidate) => cellWidth(candidate) <= avail);
+      if (mid === undefined && shortDoes !== undefined && avail >= cellWidth(meta.compact) + 10) {
+        const clipped = fitted(shortDoes, avail - cellWidth(meta.compact) - 3);
+        if (clipped !== "" && clipped !== "Wrote") mid = `${clipped} · ${meta.compact}`;
+      }
+      if (mid === undefined && cellWidth(meta.full) <= avail) mid = meta.full;
+      if (mid === undefined && cellWidth(meta.compact) <= avail) mid = meta.compact;
+      if (mid === undefined && shortDoes !== undefined && avail >= 4) mid = fitted(shortDoes, avail);
     } else if (doesClean !== undefined && avail >= 4) {
-      mid = fitted(doesClean, avail);
+      const preferred = cellWidth(doesClean) <= avail ? doesClean : (shortDoes ?? doesClean);
+      mid = fitted(preferred, avail);
     } else if (meta !== undefined && cellWidth(meta.full) <= avail) {
       mid = meta.full;
     } else if (meta !== undefined && cellWidth(meta.compact) <= avail) {
@@ -530,26 +555,26 @@ function progressRow(job: Job, room: number, now?: number): SideRow {
   const total = steps !== undefined ? steps.length : numbers.all;
   const failed = steps !== undefined ? steps.filter((s) => s.state === "failed").length : numbers.failed;
   const allGood = total > 0 && done === total && failed === 0;
-  let rightText =
+  let countText =
     steps !== undefined
       ? `${plainNumber(done)} of ${plainNumber(total)} steps`
       : failed > 0
         ? `${plainNumber(done)}/${plainNumber(total)} done · ${plainNumber(failed)} failed`
         : `${plainNumber(done)} of ${plainNumber(total)} done`;
-  if (room - cellWidth(rightText) - 2 < 8 && failed > 0) {
-    rightText = `${plainNumber(done)}/${plainNumber(total)} done`;
+  if (room - cellWidth(countText) - 2 < 8 && failed > 0) {
+    countText = `${plainNumber(done)}/${plainNumber(total)} done`;
   }
-  const barWidth = Math.max(8, Math.min(20, room - cellWidth(rightText) - 2));
+  const barWidth = Math.max(8, Math.min(18, room - cellWidth(countText) - 2));
   const filled =
     total > 0 ? Math.min(barWidth, Math.max(done > 0 ? 1 : 0, Math.round((done / total) * barWidth))) : 0;
   const rest = barWidth - filled;
-  const left: Words[] = [
-    ...(filled > 0 ? [{ text: "━".repeat(filled), look: (allGood ? "done" : "barDone") as Look }] : []),
-    ...(rest > 0 ? [{ text: "─".repeat(rest), look: "barRest" as const }] : []),
+  const bar: Words[] = [
+    ...(filled > 0 ? [{ text: frameSigns("━".repeat(filled)), look: (allGood ? "done" : "barDone") as Look }] : []),
+    ...(rest > 0 ? [{ text: frameSigns("━".repeat(rest)), look: "barRest" as const }] : []),
   ];
   return {
-    left,
-    right: { text: rightText, look: allGood ? "done" : "soft" },
+    left: [{ text: countText, look: allGood ? "done" : "soft" }],
+    right: bar,
     opens: open,
   };
 }
@@ -725,7 +750,7 @@ export function paintSide(
     agent: [bright],
     text: [text],
     soft: [roles.muted],
-    barDone: [roles.muted],
+    barDone: [roles.accent],
     barRest: [roles.rest],
     mark: [roles.accent, true],
     "needs you": [roles.waits, true],
@@ -770,7 +795,20 @@ export function paintSide(
       cursor = at;
     }
     if (does !== undefined) write(does, PAD + Math.max(column, at - PAD + 2));
-    if (right !== undefined) write(right, columns - PAD - cellWidth(right.text));
+    if (right !== undefined) {
+      const rightPieces: readonly Words[] = Array.isArray(right) ? right : [right];
+      const rendered = rightPieces.map((piece) =>
+        piece.look === "barRest" && !roles.hasColour
+          ? { ...piece, text: piece.text.replaceAll("━", "·").replaceAll("-", "·") }
+          : piece,
+      );
+      const rightWidth = rendered.reduce((sum, piece) => sum + cellWidth(piece.text), 0);
+      let rightAt = columns - PAD - rightWidth;
+      for (const piece of rendered) {
+        write(piece, rightAt);
+        rightAt = at;
+      }
+    }
     if (rowGround !== "") {
       painted += " ".repeat(Math.max(0, columns - at - 1));
       // The last cell of the surface is told its column too.

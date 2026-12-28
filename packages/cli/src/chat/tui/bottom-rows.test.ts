@@ -421,3 +421,20 @@ describe("runningNow", () => {
     expect(runningNow({ ...sources, cardsHidden: 2, tray: { entries: [] } }).needsYou).toBe(2);
   });
 });
+
+describe("right-aligned row when no left part is present", () => {
+  it("keeps all-right parts aligned to the right edge instead of pulling them left", () => {
+    const fitted = fitBottomRow(
+      [
+        { id: "model", tone: "strong", right: true, forms: [["Model A", STAYS]] },
+        { id: "effort", tone: "quiet", right: true, forms: [["effort max", 30]] },
+        { id: "money", tone: "quiet", right: true, forms: [["$0.12", 40]] },
+      ],
+      100,
+    );
+    const rendered = fitted.map(({ before, text }) => `${before}${text}`).join("");
+    expect(cellWidth(rendered)).toBe(100);
+    expect(rendered.endsWith("Model A · effort max · $0.12")).toBe(true);
+    expect(fitted[0]!.before.length).toBe(100 - cellWidth("Model A · effort max · $0.12"));
+  });
+});

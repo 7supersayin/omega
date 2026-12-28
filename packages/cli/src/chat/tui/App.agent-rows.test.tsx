@@ -258,7 +258,10 @@ async function open({ columns = 120, rows = 34, verbose = true, more = {} }: Ope
     done("run-1", 1, "mail");
   };
   const rowsAreThere = (): Promise<void> =>
-    vi.waitFor(() => expect(below().join("\n")).toMatch(/swarm of|working/u), ROWS_COME);
+    vi.waitFor(
+      () => expect(columns >= 200 && rows >= 30 ? frame() : below().join("\n")).toMatch(/swarm of|working/u),
+      ROWS_COME,
+    );
   return {
     screen,
     frame,

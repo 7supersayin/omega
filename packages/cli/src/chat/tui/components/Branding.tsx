@@ -116,7 +116,7 @@ export const Branding = memo(function Branding({
   if (picture !== undefined && size !== undefined) {
     const isPage = isOwnScreen && hasStartPage(columns, picture.rows);
     const width = widthBeside(size, columns, isPage);
-    const words = hasFacts(width) ? startFacts({ name: `${name} ${picture.version}`, cwd, branch, model, safety, news, width, isPage }) : startWords({ name: `${name} ${picture.version}`, place, safety, news, width });
+    const words = hasFacts(width) ? startFacts({ name: `${name} ${picture.version}`, cwd, branch, model, safety, news, width, isPage }) : startWords({ name: `${name} ${picture.version}`, place, hasFolder: folderShown !== undefined, safety, news, width });
     const isBeside = notice === undefined || noticeStandsBeside(size, columns, news, notice, isPage), later = noticeWords(isBeside ? notice : undefined, width);
     const star = (
       <StartStar
@@ -295,12 +295,12 @@ export function noticeStandsBeside(size: StarSize, columns: number, news: readon
 }
 
 /** The words beside the star, from the first picture on in their final places. */
-function startWords({ name, place, safety, news, width }: {
-  readonly name: string; readonly place: string | undefined; readonly safety: string | undefined; readonly news: readonly string[]; readonly width: number;
+function startWords({ name, place, hasFolder = true, safety, news, width }: {
+  readonly name: string; readonly place: string | undefined; readonly hasFolder?: boolean; readonly safety: string | undefined; readonly news: readonly string[]; readonly width: number;
 }): readonly StartWord[] {
   return [
     { ...word(name, "name"), lead: name.lastIndexOf(" ") },
-    ...(place === undefined ? [] : [word(place.startsWith("your home folder") ? place : `in ${place}`, "quiet")]),
+    ...(place === undefined ? [] : [word(!hasFolder || place.startsWith("your home folder") ? place : `in ${place}`, "quiet")]),
     word(safety ?? "", "quiet", 2), // it comes a moment later, and its usual sentence is 86 long
     ...(news.length === 0
       ? []

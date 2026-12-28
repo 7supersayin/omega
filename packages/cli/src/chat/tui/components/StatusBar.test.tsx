@@ -332,6 +332,16 @@ describe("StatusBar — workspace identity", () => {
   it("does not speak of lanes", () => {
     expect(workspaceStatusLabel({ workspacePath: "/work/omega", branch: "main" })).toEqual({ folder: "omega", branch: "main" });
     expect(workspaceStatusLabel({ workspacePath: process.env.HOME ?? "/Users/alice" })).toEqual({});
+    const homeFrame = plain(render(
+      <StatusBar
+        theme={defaultTuiTheme}
+        status={baseStatus({ workspacePath: process.env.HOME ?? "/Users/alice", effort: "max", effortLevels: ["low", "medium", "max"], usedUsd: 0.12 })}
+        columns={221}
+      />
+    ).lastFrame() ?? "");
+    const [, row2 = ""] = homeFrame.split("\n");
+    expect(row2.indexOf("effort max")).toBeGreaterThan(100);
+    expect(row2.indexOf("$0.12")).toBeGreaterThan(100);
     const frame = plain(render(
       <StatusBar theme={defaultTuiTheme} status={baseStatus({ workspacePath: "/work/omega", branch: "main", backgroundWorktrees: 1 })} columns={120} />
     ).lastFrame() ?? "");

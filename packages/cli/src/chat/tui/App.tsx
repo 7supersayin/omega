@@ -9074,9 +9074,9 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       {/* Nothing runs before the question about the folder is answered, so nothing stands below it. */}
       {trustCeremonyOpen && trustCommand === undefined ? null : <BottomRows
         // While the recent chats stand on the start, Down goes to them first, and they say so.
-        draftStore={composerDraft} offersList={hasList && !rowsStand && listOpened < LIST_KNOWN_AFTER && !(mayShowCard && chatsLeft !== "none")}
+        draftStore={composerDraft} offersList={hasList && !rowsStand && !agentRows.sideOwnsRows && listOpened < LIST_KNOWN_AFTER && !(mayShowCard && chatsLeft !== "none")}
         // Only where it is the first line of the list: what runs stands above it.
-        opens={hasList && noScreen === undefined && signInAgain === undefined && !rowsStand && !liveActivity.tray.entries.some(({ status }) => status === "running") && !team.boards.boards.some(({ exists, endedAt }) => exists && endedAt === undefined) ? nameToOpen : undefined}
+        opens={hasList && noScreen === undefined && signInAgain === undefined && !rowsStand && !agentRows.sideOwnsRows && !liveActivity.tray.entries.some(({ status }) => status === "running") && !team.boards.boards.some(({ exists, endedAt }) => exists && endedAt === undefined) ? nameToOpen : undefined}
         theme={theme}
         status={remoteIdentity === undefined ? effectiveStatus : withoutLocalWorkspace(effectiveStatus)} details={isRaw}
         columns={cols} rows={rows}

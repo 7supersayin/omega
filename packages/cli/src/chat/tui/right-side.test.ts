@@ -100,7 +100,7 @@ describe("what stands at the right", () => {
     const plan = madeUpJobs("plan");
     const closed = text(await shown(plan, [221, 61]));
     expect(closed).toContain("create the game");
-    expect(closed).toMatch(/━+─+ +2 of 5 steps/u);
+    expect(closed).toMatch(/2 of 5 steps +━+/u);
     expect(closed).toMatch(/Write the game +Reading map\.js/u);
     expect(closed).toMatch(/Bring it together +waiting/u);
     const opened = text(await shown(plan, [221, 61], plan.jobs[0]));
@@ -443,5 +443,55 @@ describe("world-class live right side", () => {
     expect(repaints).toEqual([2_001_000]);
     side.stop();
     expect(listeners.size).toBe(0);
+  });
+});
+
+describe("right-side agent row alignment and metadata polish", () => {
+  it("keeps elapsed time on handedAt-only agents, never clips Wrote <file> to bare Wrote, and aligns activities", async () => {
+    const [base] = madeUpJobs("two swarms").jobs;
+    const now = 60_000;
+    const mk = (id: string, name: string, extra: Record<string, unknown>) => ({
+      id,
+      name,
+      task: name,
+      handedAt: 15_000,
+      heardAt: 55_000,
+      steps: [],
+      asking: new Map(),
+      changed: new Set<string>(),
+      teams: [],
+      ...extra,
+    });
+    const agents = [
+      mk("a1", "physics.js", { asks: { is: "sent", at: 20_000 }, tokens: { input: 20_000, output: 7_000 } }),
+      mk("a2", "Write the marketing home", { asks: { is: "sent", at: 20_000 }, tokens: { input: 20_000, output: 7_000 } }),
+      mk("a3", "collision.js", { end: "done", endedAt: 58_000, changed: new Set(["neon-district/collision.js"]), tokens: { input: 20_000, output: 6_000 } }),
+      mk("a4", "police.js", { end: "failed", endedAt: 55_000, reason: "Too much for this model to read", tokens: { input: 8_000, output: 1_000 } }),
+    ];
+    const swarm: Job = {
+      ...base!,
+      name: "Make Neon District",
+      about: "Make Neon District",
+      numbers: { all: 4, working: 2, waiting: 0, done: 1, failed: 1, stopped: 0, stopping: 0, needsYou: 0 },
+      agents: () => agents as never,
+    };
+    const room = sideRoom(221, 61)!;
+    const { rows } = layOutSide(only([swarm]), { columns: room.columns, rows: 30 }, undefined, new Map(), now);
+    const painted = paintSide(rows, room, 30, defaultTuiTheme);
+    const rendered = text(await read(painted, 221));
+    expect(rendered).toMatch(/1\/4 done · 1 failed +━+/u);
+    expect(rendered).toMatch(/Physics +Thinking +45s · 27k/u);
+    expect(rendered).toMatch(/Marketing +Thinking +45s · 27k/u);
+    expect(rendered).toMatch(/Collision +collision\.js 43s 26k +done/u);
+    expect(rendered).not.toContain("Wrote · 26k");
+    expect(rendered).toMatch(/Police +40s · 9k +failed/u);
+    // Razor-straight activity column alignment between short and long names:
+    const lines = rendered.split("\n");
+    const physLine = lines.find((l) => l.includes("Physics"))!;
+    const mktLine = lines.find((l) => l.includes("Marketing"))!;
+    expect(physLine.indexOf("Thinking")).toBe(mktLine.indexOf("Thinking"));
+    // Monochrome fallback draws · for unfilled bar cells:
+    const mono = text(await read(paintSide(rows, room, 30, plainTuiTheme), 221));
+    expect(mono).toMatch(/1\/4 done · 1 failed +[━-]+·+/u);
   });
 });

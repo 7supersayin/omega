@@ -39,9 +39,23 @@ const CODE_FILE_RE =
   /^(?:.*[\\/])?([\p{L}\p{N}_-]+)(?:\.(?:test|spec|d))?\.(?:[jt]sx?|mjs|cjs|py|rs|go|rb|css|scss|html|json|yaml|yml|md|sh|sql|java|cpp|c|h|swift|kt)$/iu;
 
 /** Human role name for an agent: turns bare filenames like `physics.js` into `Physics`, leaves non-filenames as they are. */
+const FILLER_PREFIX_RE = /^(?:(?:write|build|create|implement|add|make)\s+(?:the\s+|a\s+|an\s+)?|the\s+)/iu;
+const DANGLING_END_RE = /\s+(?:with|for|of|and|the|to|in|on)$/iu;
+
 export function humanAgentName(name: string): string {
   const trimmed = name.trim();
-  if (!CODE_FILE_RE.test(trimmed)) return name;
+  if (!CODE_FILE_RE.test(trimmed)) {
+    if (!/[ -]/u.test(trimmed)) return name;
+    let cleaned = trimmed;
+    const stripped = cleaned.replace(FILLER_PREFIX_RE, "").trim();
+    if (stripped.length >= 4 && stripped !== cleaned) cleaned = stripped;
+    const trimmedEnd = cleaned.replace(DANGLING_END_RE, "").trim();
+    if (trimmedEnd.length >= 4 && trimmedEnd !== cleaned) cleaned = trimmedEnd;
+    if (cleaned !== trimmed || (/^[a-z]/u.test(cleaned) && /[A-Z]/u.test(cleaned))) {
+      return `${cleaned.charAt(0).toUpperCase()}${cleaned.slice(1)}`;
+    }
+    return name;
+  }
   const parts = trimmed.split(/[\\/]/u).filter((part) => part !== "" && part !== "." && part !== "..");
   if (parts.length === 0) return name;
   const raw = parts.at(-1)!.replace(/(?:\.(?:test|spec|d))?\.[a-z][a-z0-9]{0,7}$/iu, "");
@@ -66,10 +80,9 @@ export function helperTokens(helper: TeamHelper): string | undefined {
 
 /** Elapsed working time of one agent when at least 1s has passed (`18s`, `1m 12s`). */
 export function helperElapsed(helper: TeamHelper, now?: number): string | undefined {
-  if (helper.begunAt === undefined) return undefined;
-  const end = helper.endedAt ?? now;
-  if (end === undefined) return undefined;
-  const ms = Math.max(0, end - helper.begunAt);
+  const at = helper.end === undefined ? now : (helper.endedAt ?? helper.heardAt);
+  if (at === undefined) return undefined;
+  const ms = timeOfHelper(helper, at);
   return ms >= 1_000 ? teamClock(ms) : undefined;
 }
 
@@ -472,9 +485,14 @@ function doesOf(
   if (again !== "")
     return { does: [...(step ?? [safe(about)]).map((words) => `${again}, ${words}`), again] };
   if (step !== undefined) return { does: step };
-  // A job in few words is its own name.
-  const isSaid = safe(about).toLowerCase() === safe(job.name).toLowerCase();
-  return isSoft(about === "" || isSaid ? [] : [safe(about)]);
+  // A job in few words is its own name; avoid repeating the name prefix when child rows stand below.
+  const aboutClean = safe(about);
+  const nameLower = safe(job.name).toLowerCase();
+  const aboutLower = aboutClean.toLowerCase();
+  const isSaid =
+    aboutLower === nameLower ||
+    (hasBelow && nameLower.length > 0 && aboutLower.startsWith(nameLower));
+  return isSoft(aboutClean === "" || isSaid ? [] : [aboutClean]);
 }
 
 /** `security: Wants to open example.com/price-rules`, `security wants to open a page`. */
@@ -539,7 +557,14 @@ export function agentDoes(helper: TeamHelper, now?: number): readonly string[] {
     );
   }
   const task = safe(helper.task).split(/[.;!?](?:\s|$)/u, 1)[0]?.trim() ?? "";
-  if (task !== "") return forms(task);
+  const role = safe(humanAgentName(helper.name)).toLowerCase();
+  if (
+    task !== "" &&
+    !/^(?:write|build|create|implement|add|make)\b/iu.test(task) &&
+    (role.length < 3 || !task.toLowerCase().includes(role))
+  ) {
+    return forms(task);
+  }
   return ["Starting"];
 }
 const capital = (text: string): string => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
