@@ -6509,8 +6509,8 @@ export async function runSociety(
         const executionSettled = new Promise<void>((resolve) => {
           markExecutionSettled = resolve;
         });
-        const elapsedMs = Math.max(0, workedMs()), memberClock = new WorkClock("member", clock);
         const memberStartedAt = clock();
+        const elapsedMs = Math.max(0, workedMs(memberStartedAt)), memberClock = new WorkClock("member", clock);
         const remainingWallMs = Math.max(0, effectiveMaxWallClockMs() - elapsedMs);
         const memberTimeoutMs = Math.min(termination.perSubtaskMs, remainingWallMs);
         const maxAgentWallClockMs = Math.max(termination.perSubtaskMs, MAX_AGENT_WALL_CLOCK_MS);
@@ -6593,8 +6593,8 @@ export async function runSociety(
           let wallCeilingHit = false;
           const executionFinished = await settlesInTime(durableRenewal === undefined
             ? executionSettled : Promise.race([executionSettled, durableRenewal.lost]), [
-              [memberClock, termination.perSubtaskMs, teamPausesForModel() ? "work" : "wall"],
-              ...(teamPausesForModel() ? [[memberClock, maxAgentWallClockMs, "wall", () => { wallCeilingHit = true; }] as const] : []),
+              [memberClock, termination.perSubtaskMs, teamPausesForModel() && !teamClock.isCountingEverything() ? "work" : "wall"],
+              ...(teamPausesForModel() && !teamClock.isCountingEverything() ? [[memberClock, maxAgentWallClockMs, "wall", () => { wallCeilingHit = true; }] as const] : []),
               [teamClock, remainingWallMs, teamPausesForModel() ? "work" : "wall"],
             ]);
           if (executionFinished && !durableLeaseFailures.has(subtaskId)) {
@@ -6711,13 +6711,14 @@ export async function runSociety(
           // Ensure a team continues while at least one agent keeps making progress (not for --max-seconds or tiny explicit bounds).
           if (
             !teamClock.isCountingEverything() && memberPausesForModel() &&
-            // A late result after an event-loop stall cannot buy another full team deadline.
-            clock() - memberStartedAt - memberClock.stoodMs() <= memberTimeoutMs &&
             (wallClockIsDefault || (termination.maxWallClockMs >= termination.perSubtaskMs && termination.maxWallClockMs >= TEAM_MODEL_PAUSE_MIN_MS))
           ) {
             const grantMs = Math.max(termination.perSubtaskMs, Math.min(termination.maxWallClockMs, 30 * 60_000));
-            const needed = workedMs() + grantMs - effectiveMaxWallClockMs();
-            if (needed > 0) {
+            const endedAt = clock();
+            const needed = workedMs(endedAt) + grantMs - effectiveMaxWallClockMs();
+            // A late result after an event-loop stall cannot buy another full team deadline.
+            const inTime = endedAt - memberStartedAt - memberClock.stoodMs() <= termination.perSubtaskMs && workedMs(endedAt) <= effectiveMaxWallClockMs();
+            if (inTime && needed > 0) {
               progressExtensionMs += needed;
               teamClock.extend(grantMs);
             }
