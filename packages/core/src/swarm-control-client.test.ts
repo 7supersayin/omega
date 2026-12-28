@@ -206,4 +206,29 @@ describe("swarm hub control client", () => {
       }),
     ).rejects.toThrow("HTTP 409");
   });
+
+  it("reads the receipts again when the connection of a restarted hub was dead, and gives up when that fails too", async () => {
+    const lost = new TypeError("fetch failed");
+    const fetchImpl = vi.fn<typeof fetch>();
+    fetchImpl.mockRejectedValueOnce(lost);
+    fetchImpl.mockResolvedValueOnce(new Response(JSON.stringify({ receipts: [{ seq: 1 }] })));
+    const control = createSwarmHubControl({
+      serverUrl: "http://127.0.0.1:1",
+      swarmId: "run",
+      token: "operator",
+      fetchImpl,
+    });
+    expect(await control.receipts()).toEqual([{ seq: 1 }]);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+
+    fetchImpl.mockReset();
+    fetchImpl.mockRejectedValue(lost);
+    await expect(control.receipts()).rejects.toBe(lost);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+
+    fetchImpl.mockReset();
+    fetchImpl.mockResolvedValue(new Response("", { status: 401 }));
+    await expect(control.receipts()).rejects.toThrow("HTTP 401");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
 });

@@ -182,10 +182,16 @@ export function createSwarmHubControl(options: SwarmHubControlOptions): SwarmHub
       `/swarm/v1/swarms/${pathSegment(options.swarmId, "swarmId")}/receipts`,
       options.serverUrl,
     );
-    const response = await fetchImpl(url, {
-      method: "GET",
-      headers: { authorization: `Bearer ${options.token}` },
-      signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+    const read = (): Promise<Response> =>
+      fetchImpl(url, {
+        method: "GET",
+        headers: { authorization: `Bearer ${options.token}` },
+        signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+      });
+    // A hub that restarted leaves its old connection behind, which fails the first request. Reading twice is harmless.
+    const response = await read().catch((error: unknown) => {
+      if (error instanceof TypeError) return read();
+      throw error;
     });
     if (!response.ok)
       throw new Error(`The swarm hub refused to read receipts (HTTP ${response.status}).`);
