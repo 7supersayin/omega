@@ -50,6 +50,27 @@ function maxCommandRisk(a: OmegaCommandRiskLevel, b: OmegaCommandRiskLevel): Ome
   return RISK_RANK[a] >= RISK_RANK[b] ? a : b;
 }
 
+/** The command risk levels `omega web` runs without asking. It cannot ask, so it refuses every other level. */
+const WEB_AUTO_APPROVED_RISKS: readonly OmegaCommandRiskLevel[] = ["low"];
+
+/** What the Safety tab and `GET /api/posture` say about approvals, read from the rules {@link createWebApprovalHandler} applies. */
+export function webApprovalPosture(isTrusted: boolean): {
+  readonly policy: "fail-closed";
+  readonly autoApprove: readonly OmegaCommandRiskLevel[];
+  readonly denied: readonly OmegaCommandRiskLevel[];
+  readonly note: string;
+} {
+  const autoApprove = isTrusted ? WEB_AUTO_APPROVED_RISKS : [];
+  return {
+    policy: "fail-closed",
+    autoApprove,
+    denied: (Object.keys(RISK_RANK) as OmegaCommandRiskLevel[]).filter((level) => !autoApprove.includes(level)),
+    note: isTrusted
+      ? "Nobody can approve a command on this page, so every command above low risk is refused, and so is a low-risk one that omega chat would ask about."
+      : "This directory has reduced trust: only tools that read inside the workspace run, and commands, writes and network tools are refused."
+  };
+}
+
 export interface WebApprovalGateOptions {
   /**
    * The directory-trust posture of the workspace THIS SERVER serves, read FRESH on every call so a
@@ -182,7 +203,7 @@ export function createWebApprovalHandler(
         reason: `Denied: command requires interactive approval (${escalation}); web is non-interactive.`
       };
     }
-    if (level === "low") {
+    if (WEB_AUTO_APPROVED_RISKS.includes(level)) {
       return notOmegas ? webToolNotOmegasDecision(request) : { approved: true, reason: `Risk ${level}; auto-approved.` };
     }
     // Moderate/high/critical in a non-interactive web session → fail-closed deny.
