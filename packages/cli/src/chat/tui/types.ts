@@ -663,6 +663,8 @@ export interface ChatTuiController {
   /** False once the cost limit is used up, for a spoken reply costs money too, and under a limit when `silent` says why not. The chat says that once. */
   maySpeak?(silent?: () => string | undefined): boolean;
   /** Counts a spoken reply in `/cost` and the budgets; without `usage` its voice did not tell. Local-only; remote/managed controllers omit it. */
+  /** Captures the active session generation so late async speech costs are dropped after /new or /resume. */
+  speechCostScope?(): (speech: { readonly model: string; readonly usage?: ModelUsage }) => void;
   addSpeechCost?(speech: { readonly model: string; readonly usage?: ModelUsage }): void;
   /**
    * TUI-B08 — the directory-trust posture just changed (the trust card, `/trust`): rebuild the agent's

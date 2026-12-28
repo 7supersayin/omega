@@ -723,13 +723,17 @@ describe("saved model choices", () => {
     expect((await models(["pin", "ollama/qwen3:8b"])).code).toBe(0);
     expect((await models(["pin", "bedrock/anthropic.claude-opus-4-6-v1"])).code).toBe(0);
     expect((await models(["pin", "azure/my-gpt-deploy"])).code).toBe(0);
+    expect((await models(["pin", "vertex/gemini-2.5-pro"])).code).toBe(0);
     expect((await models(["pin", "lmstudio/my-local-model"])).code).toBe(0);
     expect(globalFile().models.map((m: { provider: string; id: string; pinned?: boolean }) => `${m.provider}/${m.id}:${m.pinned}`)).toEqual([
       "ollama/qwen3:8b:true",
       "bedrock/anthropic.claude-opus-4-6-v1:true",
       "azure/my-gpt-deploy:true",
+      "vertex/gemini-2.5-pro:true",
       "lmstudio/my-local-model:true",
     ]);
+    expect((await models(["unpin", "vertex/gemini-2.5-pro"])).code).toBe(0);
+    expect((await models(["unpin", "azure/my-gpt-deploy"])).code).toBe(0);
     expect((await models(["pin", "openai/gpt-typo-9"])).code).toBe(2);
   });
 });

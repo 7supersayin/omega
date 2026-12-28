@@ -213,6 +213,18 @@ export async function giveKey(
 ): Promise<SavedService> {
   const { askAddedProvider } = await import("../../models-registry-command.js");
   const { whyNot: whyRefused } = await import("../../connect-address-command.js");
+  const fileProvider = loadCustomProviders(host.env).find(
+    (entry) => entry.id.toLowerCase() === id.toLowerCase() && entry.source === undefined,
+  );
+  if (fileProvider !== undefined) {
+    return {
+      ok: false,
+      why:
+        fileProvider.keyless === true
+          ? `${fileProvider.id} is configured as keyless in providers.json. Edit it there.`
+          : `Its key is in the variable ${fileProvider.apiKeyEnv} (providers.json). Change it there.`,
+    };
+  }
   const server = loadModelRegistry({
     env: host.env,
     ...(host.cwd !== undefined ? { projectRoot: host.cwd } : {}),

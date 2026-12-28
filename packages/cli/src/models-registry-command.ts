@@ -392,7 +392,8 @@ function noteUntrustedProject(layer: OverlayLayer, io: ModelRegistryCommandIo, o
 }
 
 /** Every provider id a model may be filed under: built-in vendors, overlay providers, providers.json entries. */
-const BUILTIN_DYNAMIC_PROVIDERS: ReadonlySet<string> = new Set(["bedrock", "llamacpp"]);
+const BUILTIN_DYNAMIC_PROVIDERS: ReadonlySet<string> = new Set(["azure", "bedrock", "llamacpp"]);
+const PINNABLE_RESERVED_BACKENDS: ReadonlySet<string> = new Set(["vertex"]);
 
 function knownProviderIds(registry: MergedModelRegistry, env: NodeJS.ProcessEnv): Set<string> {
   const ids = new Set<string>([...CONNECT_VENDORS.map((vendor) => vendor.toLowerCase()), ...BUILTIN_DYNAMIC_PROVIDERS]);
@@ -419,18 +420,23 @@ function resolveProviderFor(
   registry: MergedModelRegistry,
   env: NodeJS.ProcessEnv,
   sessionProvider?: string,
+  allowPinnableReserved = false,
 ): { provider: string; id: string } {
+  const known = knownProviderIds(registry, env);
+  if (allowPinnableReserved) {
+    for (const backend of PINNABLE_RESERVED_BACKENDS) known.add(backend);
+  }
   const given = flagValue(args, "--provider");
   if (given !== undefined) {
     if (given === "")
       throw new UsageError("--provider needs a provider id after it, such as openai.");
     const provider = given.toLowerCase();
-    if (isReservedBackendName(provider)) {
+    if (isReservedBackendName(provider) && !(allowPinnableReserved && PINNABLE_RESERVED_BACKENDS.has(provider))) {
       throw new UsageError(
         `"${provider}" is reserved for one of Omega's own chat backends (${RESERVED_BACKEND_NAMES.join(", ")}); pick a provider with --provider.`,
       );
     }
-    if (!knownProviderIds(registry, env).has(provider)) {
+    if (!known.has(provider)) {
       throw new UsageError(
         `Unknown provider "${provider}". Built-in: ${CONNECT_VENDORS.join(", ")}; or add one: omega providers add --openai-compatible <base-url> --id ${wordToCopy(provider, "ID")}`,
       );
@@ -439,8 +445,7 @@ function resolveProviderFor(
   }
   const session = sessionProvider?.trim().toLowerCase();
   if (session !== undefined && session !== "") {
-    const known = knownProviderIds(registry, env);
-    if (known.has(session) && !isReservedBackendName(session)) {
+    if (known.has(session) && (!isReservedBackendName(session) || (allowPinnableReserved && PINNABLE_RESERVED_BACKENDS.has(session)))) {
       const own = findOverlayModel(id, session, registry);
       if (own !== undefined) return { provider: own.provider, id: own.id };
       if (!namesAnotherProvider(id, session, registry, env)) return { provider: session, id };
@@ -454,7 +459,7 @@ function resolveProviderFor(
   const entry = findOverlayModel(id, undefined, registry);
   if (entry !== undefined) return { provider: entry.provider, id: entry.id };
   const slash = id.indexOf("/");
-  if (slash > 0 && knownProviderIds(registry, env).has(id.slice(0, slash).toLowerCase())) {
+  if (slash > 0 && known.has(id.slice(0, slash).toLowerCase())) {
     return { provider: id.slice(0, slash).toLowerCase(), id: id.slice(slash + 1) };
   }
   const listing = CONNECT_VENDORS.filter((vendor) => catalogModelsForVendor(vendor).includes(id));
@@ -800,20 +805,24 @@ async function addOrEdit(
   const layer = layerOf(args);
   const saved = await changeOverlay(layer, io, out, (overlay) => {
     const registry = loadModelRegistry(locationOf(io));
-    const { provider, id } = resolveProviderFor(raw, args, registry, env, io.sessionProvider);
+    const isPinOp = sub === "pin" || sub === "unpin";
+    const { provider, id } = resolveProviderFor(raw, args, registry, env, io.sessionProvider, isPinOp);
     if (sub === "pin") {
-      const valid = validateModelRegistryOverlay({ models: [{ provider, id }] });
+      const valid = validateModelRegistryOverlay({ models: [{ provider, id, pinned: true }] });
       const custom = registry.providers.find((entry) => entry.id === provider);
       const staticCatalog = isConnectVendor(provider) ? catalogModelsForVendor(provider, undefined, env) : [];
       const allowsDynamicModelId =
         BUILTIN_DYNAMIC_PROVIDERS.has(provider) ||
+        PINNABLE_RESERVED_BACKENDS.has(provider) ||
         (isConnectVendor(provider) && (staticCatalog.length === 0 || isLocalServerVendor(provider)));
+      const knownProviders = knownProviderIds(registry, env);
+      for (const backend of PINNABLE_RESERVED_BACKENDS) knownProviders.add(backend);
       const knownModel =
         findOverlayModel(id, provider, registry) !== undefined ||
         custom?.defaultModel === id ||
         staticCatalog.includes(id) ||
         allowsDynamicModelId;
-      if (!valid.ok || !knownProviderIds(registry, env).has(provider) || isModelHidden(provider, id, registry) || !knownModel) {
+      if (!valid.ok || !knownProviders.has(provider) || isModelHidden(provider, id, registry) || !knownModel) {
         throw new UsageError("Choose a visible provider/model from omega models list.");
       }
     }
@@ -1601,7 +1610,7 @@ async function addProvider(
       const { whyNot } = await import("./connect-address-command.js");
       const { host: name } = new URL(baseUrl);
       const status = statusOf(answer);
-      const isChatUrl = /\/(?:chat\/completions|messages)$/u.test(answer.url);
+      const isChatUrl = (answer.url.endsWith("/chat/completions") || answer.url.endsWith("/messages"));
       const why =
         gaveNoList(answer) && !isChatUrl
           ? `${name} does not say which models it has (HTTP ${status}). Leave out --discover, then name one with omega models add.`
@@ -2081,6 +2090,12 @@ export async function askAddedProvider(
   // Authoritative providers.json wins over a shadowed same-ID entry in models.json.
   const fileDef = loadCustomProviders(env).find((entry) => entry.id.toLowerCase() === id.toLowerCase());
   if (fileDef !== undefined) {
+    if (io.testsKey !== true && key === undefined) {
+      return {
+        ok: false,
+        notAsked: "it is defined in providers.json; refresh it with omega models refresh instead",
+      };
+    }
     const baseUrl = fileDef.baseUrl;
     if (baseUrl === undefined || hasUnfilledPart(baseUrl)) {
       return { ok: false, notAsked: "its baseUrl in providers.json is missing or incomplete" };
@@ -2091,44 +2106,26 @@ export async function askAddedProvider(
     }
     const secret = key ?? (fileDef.keyless === true ? "" : (env[fileDef.apiKeyEnv]?.trim() ?? ""));
     if (key === undefined && fileDef.keyless !== true && secret === "") {
-      return { ok: false, notAsked: `$${fileDef.apiKeyEnv} is not set` };
+      return { ok: false, notAsked: `${fileDef.apiKeyEnv} is not set` };
     }
     const fileKind: EndpointKind = fileDef.kind === "anthropic" ? "anthropic" : "openai-compatible";
-    const headers: Record<string, string> =
-      fileKind === "anthropic"
-        ? { ...(secret !== "" ? { "x-api-key": secret } : {}), "anthropic-version": "2023-06-01" }
-        : secret !== ""
-          ? { authorization: `Bearer ${secret}` }
-          : {};
     const trimmed = withoutTrailingSlashes(baseUrl);
     const discoveryBase =
-      fileKind === "anthropic"
-        ? trimmed.endsWith("/v1")
-          ? trimmed
-          : `${trimmed}/v1`
-        : normalizeOpenAIBaseUrl(baseUrl);
-    const modelsPath = fileKind === "anthropic" ? "/models?limit=1000" : "/models";
-    const url = `${discoveryBase}${modelsPath}`;
-    const mapped = await modelsAtAddress(
-      { id: fileDef.id, baseUrl: discoveryBase, headers, modelsPath },
+      fileKind === "anthropic" ? trimmed : normalizeOpenAIBaseUrl(baseUrl);
+    return await askAddress(
+      {
+        id: fileDef.id,
+        baseUrl: discoveryBase,
+        key: secret,
+        kind: fileKind,
+        testsKey: true,
+      },
       {
         env,
         ...(io.fetch !== undefined ? { fetch: io.fetch } : {}),
         ...(io.timeoutMs !== undefined ? { timeoutMs: io.timeoutMs } : {}),
       },
     );
-    if (!mapped.ok) {
-      const mappedStatus = statusOf(mapped);
-      return {
-        ok: false,
-        url,
-        error: mapped.error,
-        ...(mappedStatus !== undefined ? { status: mappedStatus } : {}),
-        ...(mapped.refused === true ? { refused: true } : {}),
-        ...(/^could not fetch it/u.test(mapped.error) ? { isUnreachable: true as const } : {}),
-      };
-    }
-    return { ok: true, kind: fileKind, url, models: mapped.models };
   }
   const registry = loadModelRegistry(locationOf(io));
   const provider = registry.providers.find((entry) => entry.id === id);

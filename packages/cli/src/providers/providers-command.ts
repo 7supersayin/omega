@@ -877,6 +877,21 @@ async function accountOfAdded(word: string | undefined, io: ProvidersCommandIo):
 
 /** Asks an added server whether it takes this key; undefined for a provider that was not added with an address. */
 async function checkAtAdded(id: string, key: string, io: ProvidersCommandIo): Promise<VendorApiKeyVerification | undefined> {
+  const { loadCustomProviders } = await import("../chat/custom-providers/load.js");
+  const fileDef = loadCustomProviders(io.env ?? process.env).find(
+    (entry) => entry.id.toLowerCase() === id.toLowerCase(),
+  );
+  if (fileDef !== undefined) {
+    return {
+      status: "rejected",
+      httpStatus: 0,
+      reason:
+        fileDef.keyless === true
+          ? "configured as keyless in providers.json; edit it there"
+          : `configured in providers.json using ${fileDef.apiKeyEnv}; change it there`,
+      url: fileDef.baseUrl ?? id,
+    };
+  }
   const { askAddedProvider } = await import("../models-registry-command.js");
   const answer = await askAddedProvider(id, withoutUndefined({ env: io.env, fetch: io.fetch, testsKey: true }), key);
   if (answer.ok) return { status: "verified", httpStatus: 200, url: answer.url };

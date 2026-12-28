@@ -89,4 +89,9 @@ describe("what a message may read in a trusted folder before its next command as
       expect(performance.now() - started, command.slice(0, 20)).toBeLessThan(1_500);
     }
   });
+
+  it("handles 6,000 nested timeout prefixes without stack overflow and fails closed", () => {
+    const deep = `${"timeout 5 ".repeat(6_000)}grep 'process\\.env' x`;
+    expect(asksAfter(line(deep), trusted)).toBe(true);
+  });
 });

@@ -187,6 +187,28 @@ export class WorkClock {
   }
 
   /** The work is over. */
+  /** Fires any armed limit whose active duration has already elapsed (e.g. after synchronous work starved JS timers). */
+  flushDue(): boolean {
+    if (this.over) return false;
+    const now = performance.now();
+    let fired = false;
+    const check = (pool: Set<Limit>, paused: boolean): void => {
+      if (paused) return;
+      const due = [...pool].filter((limit) => now - limit.since > limit.leftMs);
+      for (const limit of due) {
+        clearTimeout(limit.timer);
+        pool.delete(limit);
+      }
+      for (const limit of due) {
+        fired = true;
+        limit.end();
+      }
+    };
+    check(this.limits, this.standsSince !== undefined);
+    check(this.wallLimits, this.wallStandsSince !== undefined);
+    return fired;
+  }
+
   stop(): void {
     if (this.over) return;
     this.over = true;
@@ -330,6 +352,9 @@ export async function settlesInTime(
   });
   try {
     await Promise.race([work, timeUp]);
+    if (inTime) {
+      for (const [clock] of limits) clock.flushDue();
+    }
   } finally {
     for (const cancel of takeBack) cancel();
   }

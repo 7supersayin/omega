@@ -245,7 +245,7 @@ export async function verifyAtOwnAddress(
   const whole = `${shownAddress(baseUrl)}/v1`;
   if (vendor === "openai" && !/\/v\d[^/]*$/u.test(shownAddress(baseUrl)) && (await ask(whole)).ok)
     return { status: "misplaced", variable: "OPENAI_BASE_URL", address: whole };
-  const isChatUrl = /\/(?:chat\/completions|messages)$/u.test(answer.url);
+  const isChatUrl = (answer.url.endsWith("/chat/completions") || answer.url.endsWith("/messages"));
   return {
     status: "unsupported",
     reason: isChatUrl

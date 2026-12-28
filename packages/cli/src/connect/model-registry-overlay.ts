@@ -698,11 +698,16 @@ function validateModel(raw: unknown, at: string, errors: string[]): OverlayModel
     errors.push(
       `${at}.id: is required (the model id the provider expects, at most 200 characters, no spaces)`,
     );
+  const isVertexPinOnly =
+    typeof provider === "string" &&
+    provider.trim().toLowerCase() === "vertex" &&
+    typeof own(raw, "pinned") === "boolean" &&
+    Object.keys(raw).every((k) => k === "id" || k === "provider" || k === "pinned");
   if (typeof provider !== "string" || !regExpTest(PROVIDER_ID_SHAPE, provider))
     errors.push(
       `${at}.provider: is required (a built-in vendor such as openai, or a provider id from "providers")`,
     );
-  else if (isReservedBackendName(provider))
+  else if (isReservedBackendName(provider) && !isVertexPinOnly)
     errors.push(
       `${at}.provider: ${reservedNameProblem(provider)}, which serve other providers' models; name the provider that serves this one`,
     );

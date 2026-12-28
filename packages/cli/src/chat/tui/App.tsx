@@ -732,9 +732,10 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       }
       return;
     }
+    const recordSpeechCost = controller.speechCostScope?.() ?? ((cost) => controller.addSpeechCost?.(cost));
     void speechOutput.speak(text, {
       may: () => controller.maySpeak?.(speechOutput.silentUnderLimit) !== false,
-      paid: (cost) => controller.addSpeechCost?.(cost),
+      paid: (cost) => recordSpeechCost(cost),
       otherWords: (asked, said) => dispatch({ type: "system", text: otherWordsLine(asked, said) }),
     }).catch((error: unknown) => {
       if (!speechNoticeShownRef.current) {

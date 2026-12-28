@@ -905,4 +905,22 @@ describe("model registry effort constraints", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("never contaminates another provider via bare-key effort fallback", () => {
+    const bareOnly = settings({ effortByModel: { "claude-opus-4-8": "max" } });
+    // Native first-party vendor still honors legacy bare key when no other scoped entry exists.
+    const nativeAnthropic = chatModelEffortProfile({ model: "claude-opus-4-8", vendor: "anthropic" });
+    expect(resolveChatEffort(bareOnly, nativeAnthropic)).toMatchObject({ requested: "max", remembered: true });
+    // Custom proxy, custom base URL, and aggregator/other vendors must NOT inherit the bare key.
+    const customProxy = chatModelEffortProfile({ model: "claude-opus-4-8", vendor: "my-proxy", customProvider: true });
+    expect(resolveChatEffort(bareOnly, customProxy)).toMatchObject({ remembered: false, modelDecides: true, level: undefined });
+    const customUrl = chatModelEffortProfile({ model: "claude-opus-4-8", vendor: "anthropic", customBaseUrl: true });
+    expect(resolveChatEffort(bareOnly, customUrl)).toMatchObject({ remembered: false, modelDecides: true, level: undefined });
+    const openrouter = chatModelEffortProfile({ model: "claude-opus-4-8", vendor: "openrouter" });
+    expect(resolveChatEffort(bareOnly, openrouter)).toMatchObject({ remembered: false });
+    // Once a scoped key exists for another provider, bare-key fallback is disabled even on native routes.
+    const mixed = settings({ effortByModel: { "claude-opus-4-8": "max", "my-proxy/claude-opus-4-8": "low" } });
+    expect(resolveChatEffort(mixed, customProxy)).toMatchObject({ requested: "low", level: "low", remembered: true });
+    expect(resolveChatEffort(mixed, nativeAnthropic)).toMatchObject({ remembered: false });
+  });
 });

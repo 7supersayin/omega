@@ -289,18 +289,26 @@ function isKnown(command: Command): boolean {
  */
 const PLAIN_ARGUMENT = /^(?!-(?:c|-call|-eval|e|p|-print|r|-require|-import|exec|toolexec|vettool)(?:=|$))[^$`(){}*?[\]~\\]*$/u;
 const RUNS_A_TOOL = /^(?:playwright|vitest|jest|mocha|eslint|prettier|tsc|biome)$/u;
+const MAX_BESIDE_TIMEOUT_WRAPPERS = 64;
 function startsBeside(words: readonly Word[]): boolean {
-  const [first, second] = [words[0]!.raw, words[1]?.raw ?? ""];
-  if (first === "timeout")
-    return words.length > 2 && regExpTest(/^\d+[smh]?$/u, second) && startsBeside(words.slice(2));
+  let current = words;
+  let depth = 0;
+  while (current.length > 0 && current[0]!.raw === "timeout") {
+    if (++depth > MAX_BESIDE_TIMEOUT_WRAPPERS) return false;
+    const duration = current[1]?.raw ?? "";
+    if (current.length <= 2 || !regExpTest(/^\d+[smh]?$/u, duration)) return false;
+    current = current.slice(2);
+  }
+  if (current.length === 0) return false;
+  const [first, second] = [current[0]!.raw, current[1]?.raw ?? ""];
   if (first === "xargs")
-    return regExpTest(/^wc(?: -[lwc])*$/u, words.slice(second === "-0" ? 2 : 1).map(({ raw }) => raw).join(" "));
+    return regExpTest(/^wc(?: -[lwc])*$/u, current.slice(second === "-0" ? 2 : 1).map(({ raw }) => raw).join(" "));
   if (first === "find")
-    return !words.some(({ raw }) => regExpTest(/^-(?:exec|ok|delete|fprint|fls|files0-from)/u, raw) || raw.includes("$"));
+    return !current.some(({ raw }) => regExpTest(/^-(?:exec|ok|delete|fprint|fls|files0-from)/u, raw) || raw.includes("$"));
   // A quoted word can hold what a plain one cannot, so there is none.
-  if (!words.slice(1).every(({ raw, inside }) => inside === undefined && regExpTest(PLAIN_ARGUMENT, raw))) return false;
+  if (!current.slice(1).every(({ raw, inside }) => inside === undefined && regExpTest(PLAIN_ARGUMENT, raw))) return false;
   if (first === "go") return regExpTest(/^(?:build|test|vet|version|list)$/u, second);
-  if (first === "node") return regExpTest(/^(?:-v|--version)$/u, second) && words.length === 2;
+  if (first === "node") return regExpTest(/^(?:-v|--version)$/u, second) && current.length === 2;
   return first === "npx" && regExpTest(RUNS_A_TOOL, second);
 }
 

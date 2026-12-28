@@ -151,6 +151,8 @@ export interface ChatModelEffortProfile {
   readonly source: "codex-catalog" | "builtin" | "registry";
   readonly configuredDefault?: ChatNativeReasoningEffort | "off";
   readonly memoryKey?: string;
+  /** True only for a first-party native vendor route matching its own model family; prevents bare-key cross-provider leakage. */
+  readonly legacyBareKeyAllowed?: boolean;
   readonly sendsNone?: boolean;
   /** The fast tier this route offers, when it offers one. */
   readonly fast?: ChatFastTier;
@@ -437,11 +439,32 @@ export function chatModelEffortProfile(route: ChatEffortRoute): ChatModelEffortP
 }
 
 /** A proxy can serve a different model under the same id. Only narrow a native provider's known ladder. */
+function isFirstPartyModelForVendor(vendor: string | undefined, model: string): boolean {
+  if (vendor === undefined) return false;
+  const v = vendor.trim().toLowerCase();
+  const m = bareModel(model).trim().toLowerCase();
+  if (v === "anthropic") return m.startsWith("claude");
+  if (v === "openai" || v === "openai-chatgpt") return /^(?:gpt-|o[134](?:$|[-.])|codex)/u.test(m);
+  if (v === "google") return m.startsWith("gemini");
+  if (v === "xai") return m.startsWith("grok");
+  if (v === "deepseek") return m.startsWith("deepseek");
+  if (v === "moonshot") return m.startsWith("kimi");
+  if (v === "qwen") return m.startsWith("qwen");
+  if (v === "zai") return m.startsWith("glm");
+  return false;
+}
+
 function registryProfile(route: ChatEffortRoute, base: ChatModelEffortProfile): ChatModelEffortProfile {
   const entry = route.overlay;
   const proxy = route.customProvider === true || route.customBaseUrl === true;
   if (!entry && !proxy) {
-    return route.vendor === undefined ? base : { ...base, memoryKey: modelKey(route.vendor, route.model) };
+    return route.vendor === undefined
+      ? base
+      : {
+          ...base,
+          memoryKey: modelKey(route.vendor, route.model),
+          ...(isFirstPartyModelForVendor(route.vendor, route.model) ? { legacyBareKeyAllowed: true } : {}),
+        };
   }
   const providerName = entry?.provider ?? route.vendor ?? "custom";
   const memoryKey = modelKey(providerName, entry?.id ?? route.model);
@@ -636,11 +659,16 @@ export function resolveChatEffort(
 ): ResolvedChatEffort {
   const key = profile.memoryKey ?? effortMemoryKey(profile.model);
   const legacyKey = effortMemoryKey(profile.model);
+  const canReadLegacyBareKey =
+    key !== legacyKey &&
+    profile.legacyBareKeyAllowed === true &&
+    settings.effortByModel !== undefined &&
+    !Object.keys(settings.effortByModel).some((existing) => existing !== key && existing.endsWith(`/${legacyKey}`));
   const remembered = settings.effortByModel === undefined
     ? undefined
     : Object.hasOwn(settings.effortByModel, key)
       ? settings.effortByModel[key]
-      : Object.hasOwn(settings.effortByModel, legacyKey)
+      : canReadLegacyBareKey && Object.hasOwn(settings.effortByModel, legacyKey)
         ? settings.effortByModel[legacyKey]
         : undefined;
   // A launch flag overrides defaults until the first in-chat selection, which starts per-model memory.

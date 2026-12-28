@@ -14189,6 +14189,14 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       return false;
     },
 
+    speechCostScope() {
+      const capturedGeneration = sessionGeneration;
+      return (speech) => {
+        if (sessionGeneration !== capturedGeneration) return;
+        this.addSpeechCost?.(speech);
+      };
+    },
+
     addSpeechCost({ model: voiceModel, usage }): void {
       const costUsd = usage?.costUsd ?? spokenCostUsd(voiceModel, usage);
       tuiHardBudget?.addSpend(costUsd);

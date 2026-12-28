@@ -15,6 +15,7 @@ import { maskedAddress, shownAddress, shownCommand } from "./connect/service-add
 import { OmegaConnectStore } from "./connect/store.js";
 import { runDoctorCommand } from "./doctor/doctor-command.js";
 import { OmegaProviderStore } from "./providers/provider-store.js";
+import { askAddedProvider } from "./models-registry-command.js";
 import { providersCommand } from "./providers/providers-command.js";
 
 /** What a server of the person's own answers, path by path, and what Omega saves, sends and says then. */
@@ -433,4 +434,56 @@ describe("explicit Anthropic discovery and non-auth chat failures never verify o
       expect(await keyOf("saved-srv")).toBe(SAVED);
     },
   );
+});
+
+describe("authoritative providers.json shadowing and authenticated chat verification", () => {
+  it("refuses overwriting a shadowed models.json credential when providers.json owns the ID, and requires chat verification for key tests", async () => {
+    answers = table({ "GET /v1/models": 200, "POST /v1/chat/completions": 400 });
+    expect((await login([url, "--id", "corp"], SAVED)).code).toBe(0);
+    expect(await keyOf("corp")).toBe(SAVED);
+
+    // Add an authoritative providers.json entry with the same ID ("corp"), preserving existing stored accounts.
+    const existingProvidersFile = existsSync(inHome("providers.json"))
+      ? JSON.parse(readFileSync(inHome("providers.json"), "utf8"))
+      : {};
+    writeFileSync(
+      inHome("providers.json"),
+      JSON.stringify({
+        ...existingProvidersFile,
+        providers: [
+          {
+            id: "corp",
+            label: "Corp Authoritative",
+            kind: "openai-compatible",
+            baseUrl: `${url}/v1`,
+            apiKeyEnv: "CORP_KEY",
+            defaultModel: "team-model",
+          },
+        ],
+      }),
+      { mode: 0o600 },
+    );
+
+    // Public /models=200 + chat 404/503/401 must fail key testing on the authoritative providers.json entry too.
+    for (const chatCode of [401, 404, 503] as const) {
+      answers = table({ "GET /v1/models": 200, "POST /v1/chat/completions": chatCode });
+      expect(
+        await askAddedProvider("corp", { env: env({ CORP_KEY: OWN }), testsKey: true }),
+      ).toMatchObject({ ok: false, status: chatCode });
+    }
+    answers = table({ "GET /v1/models": 200, "POST /v1/chat/completions": 400 });
+    expect(
+      await askAddedProvider("corp", { env: env({ CORP_KEY: OWN }), testsKey: true }),
+    ).toMatchObject({ ok: true });
+
+    // Neither TUI giveKey nor CLI provider rotate may overwrite the shadowed models.json stored credential.
+    expect(await giveKey("corp", OWN, host())).toMatchObject({
+      ok: false,
+      why: expect.stringContaining("providers.json"),
+    });
+    expect(await keyOf("corp")).toBe(SAVED);
+    const rot = await provider(["rotate", "corp", "--key-stdin"], OWN);
+    expect(rot.code).toBe(1);
+    expect(await keyOf("corp")).toBe(SAVED);
+  });
 });

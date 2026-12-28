@@ -4579,10 +4579,22 @@ export async function runSociety(
             assignmentPolicy === "debate" ? debateSubtask() : runMemberOnce(toId).then(reviewWithPeers)
           );
           void execution.then(
-            () => memberExecutionControl?.markExecutionSettled(),
+            () => {
+              const memberOverdue = memberExecutionControl?.clock.flushDue() === true;
+              const teamOverdue = teamClock.flushDue();
+              if ((memberOverdue || teamOverdue) && memberExecutionControl !== undefined && !memberExecutionControl.signal.aborted) {
+                const timeoutError = new Error(`member execution timed out after ${memberExecutionControl.timeoutMs}ms`);
+                timeoutError.name = "AbortError";
+                memberExecutionControl.controller.abort(timeoutError);
+              }
+              memberExecutionControl?.markExecutionSettled();
+            },
             () => memberExecutionControl?.markExecutionSettled()
           );
           artifact = await abortableSocietyOperation(execution, memberSignal);
+          if (memberExecutionControl?.signal.aborted === true) {
+            throw societyAbortError(memberExecutionControl.signal);
+          }
         } catch (err) {
           memberExecutionError = { error: err };
           // An executor failure is `executor-error:`; a model failure is `worker-error:`. Was `catch { artifact =
