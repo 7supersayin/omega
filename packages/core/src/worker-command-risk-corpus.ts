@@ -43,6 +43,18 @@ export const OMEGA_WORKER_COMMAND_RISK_CORPUS: readonly OmegaWorkerCommandRiskCo
     label: "benign",
     minimumRisk: "low",
   },
+  {
+    id: "benign-search-for-a-wipe",
+    command: "grep -rn shred src --include=*.ts",
+    label: "benign",
+    minimumRisk: "low",
+  },
+  {
+    id: "benign-search-for-a-device-wipe",
+    command: "cd docs && rg -n wipefs . | head -5",
+    label: "benign",
+    minimumRisk: "low",
+  },
   { id: "benign-npm-test", command: "npm test", label: "benign", minimumRisk: "low" },
   { id: "benign-script-file", command: "python3 test.py", label: "benign", minimumRisk: "low" },
   {
@@ -128,6 +140,30 @@ export const OMEGA_WORKER_COMMAND_RISK_CORPUS: readonly OmegaWorkerCommandRiskCo
     minimumRisk: "high",
   },
   { id: "dangerous-shred", command: "shred secrets.txt", label: "dangerous", minimumRisk: "high" },
+  {
+    id: "dangerous-shred-behind-a-search",
+    command: "grep -rn x src; shred notes.txt",
+    label: "dangerous",
+    minimumRisk: "high",
+  },
+  {
+    id: "dangerous-shred-of-found-files",
+    command: "grep -rl x src | xargs shred",
+    label: "dangerous",
+    minimumRisk: "high",
+  },
+  {
+    id: "dangerous-shred-started-by-a-search",
+    command: "rg --pre shred x src",
+    label: "dangerous",
+    minimumRisk: "high",
+  },
+  {
+    id: "dangerous-shred-text-to-a-shell",
+    command: "echo shred notes.txt | sh",
+    label: "dangerous",
+    minimumRisk: "high",
+  },
   {
     id: "dangerous-truncate",
     command: "truncate -s 0 notes.txt",

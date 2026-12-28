@@ -58,9 +58,9 @@ const BUILTIN_RISK_RULES: readonly RiskRule[] = [
   { pattern: /\brm\s+((?!-rm\s)-[a-z]*\s+)*-[a-qs-z]*r[a-eg-z]*f/i, level: "high", factor: "recursive_force_remove" },
   { pattern: /(?<!git\s)\brm\s+(?:(?!-rm\s)-[a-z]+\s+)*-[a-qs-z]*r[a-z]*\b/i, level: "high", factor: "recursive_remove" },
   { pattern: /\bfind\b(?:(?!\bfind\b)[^\n|;&])*(?:-delete\b|-exec(?:dir)?\s+(?:\S*\/)?rm\b)/i, level: "high", factor: "find_delete" },
-  { pattern: /(?<![\w.-])shred(?![\w./-])/i, level: "high", factor: "unknown_destructive_shape", keepsDenied: true },
-  { pattern: /(?<![\w.-])truncate(?![\w./-])(?:(?!\btruncate\b)[^\n])*(?:-s\s*|--size[=\s]\s*)\+?0(?:\b|$)/i, level: "high", factor: "unknown_destructive_shape", keepsDenied: true },
-  { pattern: /(?<![\w.-])(?:wipefs|blkdiscard)(?![\w./-])/i, level: "critical", factor: "write_to_block_device", keepsDenied: true },
+  { pattern: /(?<![\w.-])shred(?![\w./-])/i, level: "high", factor: "unknown_destructive_shape", keepsDenied: true, unless: onlyLooks },
+  { pattern: /(?<![\w.-])truncate(?![\w./-])(?:(?!\btruncate\b)[^\n])*(?:-s\s*|--size[=\s]\s*)\+?0(?:\b|$)/i, level: "high", factor: "unknown_destructive_shape", keepsDenied: true, unless: onlyLooks },
+  { pattern: /(?<![\w.-])(?:wipefs|blkdiscard)(?![\w./-])/i, level: "critical", factor: "write_to_block_device", keepsDenied: true, unless: onlyLooks },
   { pattern: /\bsudo\b/i, level: "high", factor: "privilege_escalation" },
   { pattern: /\bchmod\s+(-R\s+)?[0-7]*7{3}\b/i, level: "high", factor: "world_writable_chmod" },
   { pattern: /\bgit\s+push\b(?:(?!\bgit\s+push\b)[^\n])*(--force\b|--force-with-lease\b|\+)/i, level: "high", factor: "git_force_push" },
@@ -1677,6 +1677,16 @@ function isWordOfScript(program: string, text: string, index: number): boolean {
 }
 import { withOwnSign } from "./own-sign-command-risk.js";
 import { gitCleanDeletes } from "./shell-line-git-writes.js";
+
+const LOOKING_PROGRAMS: ReadonlySet<string> = new Set(["grep", "egrep", "fgrep", "rg", "ls", "cat", "head", "tail", "wc", "which", "cd"]);
+
+/** Whether every command of a plain line only looks, so that a name such as `shred` in it is what it looks for: `grep -rn shred src`. */
+function onlyLooks(command: string): boolean {
+  if (!/^\s*(?:[ef]?grep|rg|ls|cat|head|tail|wc|which|cd)\s/.test(command) || /[$`{<\\]/.test(command)) return false;
+  if (/\brg\b/.test(command) && /[*?[]|--(?:pre|hostname-bin)/.test(command)) return false; // these start a program, and a file can have such a name
+  const { commands, tooDeep, notCertain } = readShellLineAtAnyDepth(command);
+  return !tooDeep && notCertain !== true && commands.length > 0 && commands.every(([program = ""]) => LOOKING_PROGRAMS.has(program));
+}
 
 /** Whether every `git clean` of a plain line is a dry run (`-n`), which deletes nothing. A word the line does not show, or a text another program may run, could be `--no-dry-run`. */
 function onlyShowsWhatItCleans(command: string): boolean {
