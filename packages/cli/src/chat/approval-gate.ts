@@ -60,7 +60,7 @@ import { approvalDeclineMetadata, approvalDeclineReason, ORCHESTRATION_SCRIPT_DE
 import { declineElicitation, cancelElicitation, type ElicitationRequest, type ElicitationResult } from "./elicitation.js";
 import { browserAutonomyAutoApproveReason } from "./browser-approval-posture.js";
 import { askedOnlyForStartedNames, chatShellConfined, chatShellUnconfined, describedOnce, rateLineWhereItRuns } from "./shell-confinement-posture.js";
-import { commandApprovalPrefix, commandMatchesApprovedPrefix, DEFAULT_CHAT_BROWSER_AUTONOMY, PLAN_MODE_REFUSAL_PREFIX, type ChatBrowserAutonomy, type ChatPermissionMode } from "./operator-state.js";
+import { commandApprovalPrefix, commandMatchesApprovedPrefix, prefixCountsIn, DEFAULT_CHAT_BROWSER_AUTONOMY, PLAN_MODE_REFUSAL_PREFIX, type ChatBrowserAutonomy, type ChatPermissionMode } from "./operator-state.js";
 import type { ChatCommandIo, ChatConfirmDeclineCause, ChatConfirmRequest } from "./types.js";
 import { asksAsLane, currentLaneApprovalScope, laneAwareConfirm, laneLocalApprovalGrant } from "./lane-approval-origin.js";
 import { insideBackgroundLane } from "./reduced-run-stop.js"; import { commandAnswerKey, SessionToolApprovals } from "./session-tool-approvals.js"; import { approvalAlwaysLine, approvalRunsLines, approvalSessionLine, lastAnswer } from "./approval-runs-lines.js";
@@ -761,7 +761,8 @@ function makeChatApproveToolBase(
     const io = { ...surfaceIo, getControlPromptSignal: () => signal };
     const surfaceIsTty = lane?.isTty ?? foregroundIsTty;
     const isTty = surfaceIsTty && (!json || io.confirm !== undefined);
-    const approvedCommandPrefixes = lane === undefined ? foregroundPrefixes : () => [], allowedByPerson: AllowedByPerson = { prefixes: foregroundPrefixes, rules: () => durableApprovalRules?.() ?? [] }; // what the person typed with `/approve`
+    const prefixesHere = (): readonly string[] => { const all = foregroundPrefixes(), folder = shellResolutionTarget(sandbox) === "local" ? sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io) : undefined; return all.filter((prefix) => prefixCountsIn(all, prefix, folder)); }; // each counts in the folder it was typed in
+    const approvedCommandPrefixes = lane === undefined ? prefixesHere : () => [], allowedByPerson: AllowedByPerson = { prefixes: prefixesHere, rules: () => durableApprovalRules?.() ?? [] }; // what the person typed with `/approve`
     const commandAnswers = lane !== undefined ? lane.answers : remembersCommands ? chatToolApprovals : undefined;
     // Phase Y — named permission MODE applies BEFORE per-action prompts:
     //  - full-access → auto-approve everything (the loud opt-in posture);
@@ -1602,18 +1603,19 @@ async function approveTerminalCommand(
   }
   // An administrator's `tools.allow` skips the card for MODERATE risk only, and only when every command of the line is covered. Each
   // stop above that is worked out for low-rated lines alone is asked for here too, so a rule never answers for more than it says.
-  if (options.managedAllow !== undefined && options.isFlagged !== true && spawn !== undefined && assessment.level === "moderate" && trustedFolder && trustAllowsAutoApprovals?.() === true && !isUnderRule()
+  const hasNoStop = options.managedAllow !== undefined && options.isFlagged !== true && spawn !== undefined && assessment.level === "moderate" && trustedFolder && trustAllowsAutoApprovals?.() === true && !isUnderRule()
     && !trifectaEgress && unfinished === undefined && !hiddenInput && (stdin ?? "") === "" && outsidePath === undefined && refusedOutside === undefined && (opens ?? []).length === 0 && unresolved === undefined
     && confinedDelete === undefined && git === undefined && gitStarts.length === 0 && privateFiles.length === 0 && !untrustedArtifactEscalated
     && found?.all.some(({ loses, makes }) => loses !== undefined || makes !== undefined) !== true
-    && texts.every((text) => terminalCommandEscalation(text, { ...options, isHeld: isConfined, ...(cwd !== undefined ? { cwd } : {}) }) === undefined)) {
+    && texts.every((text) => terminalCommandEscalation(text, { ...options, isHeld: isConfined, ...(cwd !== undefined ? { cwd } : {}) }) === undefined);
+  /** What acts far away is no business of a rule or of a yes for another command, whether a person is there or not. */
+  const actsFar = async (allowed?: AllowedByPerson): Promise<boolean> => (far ?? whomItEnds(farLine) ?? (mayActFar(farLine) ? farAct(farLine, await commandsStartedByCall(request, sandbox, farRoot), isApart) : undefined)
+    ?? farActOfScripts(farLine, farFolder) ?? wordToAskAbout([farLine, behindWsl], farFolder, allowed)) !== undefined;
+  if (hasNoStop && options.managedAllow !== undefined && spawn !== undefined) {
     const covering = managedAllowRulesForCommand(options.managedAllow, {
       toolName: String(request.toolName), argv: [spawn.command, ...(spawn.args ?? [])], shellLine: evaluatedByShell, workspace: sandboxScopeFromSandbox(sandbox, true) ?? answersRoot, cwd, env: io.env
     });
-    // Whether a person is there or not: what acts far away is no business of such a rule.
-    const actsFar = covering === undefined ? undefined : far ?? whomItEnds(farLine) ?? (mayActFar(farLine) ? farAct(farLine, await commandsStartedByCall(request, sandbox, farRoot), isApart) : undefined)
-      ?? farActOfScripts(farLine, farFolder) ?? wordToAskAbout([farLine, behindWsl], farFolder, undefined);
-    if (covering !== undefined && actsFar === undefined) { await keepSecretsOut(); return managedAllowApproval(covering, assessment.level); }
+    if (covering !== undefined && !(await actsFar())) { await keepSecretsOut(); return managedAllowApproval(covering, assessment.level); }
   }
   // Directory-trust gate: outside a trusted directory (reduced, undecided, an unverified trust log, or no
   // getter handed in) the two REMEMBERED auto-approvals below are withheld — a `/approve <prefix>` session
@@ -1628,7 +1630,7 @@ async function approveTerminalCommand(
     const autoApprovalsAllowed = trustAllowsAutoApprovals?.() === true;
     // For a command that acts far away only a rule that was saved for exactly this line counts, below: a permission once given holds.
     const approvedPrefix = far !== undefined || canonicalArgv === undefined ? undefined
-      : approvedCommandPrefixes().find((prefix) => commandMatchesApprovedPrefix(canonicalArgv, prefix));
+      : approvedCommandPrefixes().find((prefix) => commandMatchesApprovedPrefix(canonicalArgv, prefix) && prefixNamesShapes(command, prefix));
     // "session" on a card: exactly the line that stood on it, also one that is asked about each time where nothing is trusted.
     if (far === undefined && answer?.forOnce !== true && autoApprovalsAllowed && unresolved === undefined && commandAnswers?.allowsCommand(answerKey, standing) === true) {
       await keepSecretsOut();
@@ -1639,7 +1641,8 @@ async function approveTerminalCommand(
       };
     }
     // A session grant, like a saved rule below, never covers a call the sandbox guard could not check in
-    // advance: `/approve nice` must not let a later structured `nice sh -c <anything>` skip the card.
+    // advance: `/approve nice` must not let a later structured `nice sh -c <anything>` skip the card. Nor a form of the
+    // command that loses files or starts other code, unless the prefix itself names it ({@link prefixNamesShapes}).
     if (autoApprovalsAllowed && approvedPrefix !== undefined && unresolved === undefined) {
       await keepSecretsOut();
       return {
@@ -2088,6 +2091,8 @@ const UNCLASSIFIED_DESTRUCTIVE_PATTERNS: readonly RegExp[] = [
   /\bgit\s+clean\b(?:(?!\bgit\s+clean\b)[\s\S])*-[a-z]*f/i, // git clean -f… (deletes untracked/ignored files)
   />\s*\/dev\/(?:sd|nvme|disk|hd)/i // redirect into a raw block device
 ];
+/** The entry of `git clean -f` above, as {@link shapesOf} names it. */
+const GIT_CLEAN_SHAPE = `destructive ${UNCLASSIFIED_DESTRUCTIVE_PATTERNS.findIndex((pattern) => pattern.test("git clean -f"))}`;
 
 const CHANGES_MEMORY = "changes_what_is_remembered";
 /** `omega memory` with a file that fills the memory of a folder, or takes its place. */
@@ -2123,6 +2128,33 @@ function savesAsAPerson(line: string): boolean {
     behind(STARTS_WITHOUT_ENVIRONMENT, SETS_A_HOOK) ||
     CHANGES_WHO_STARTED_IT(line)
   );
+}
+
+/** What `line` does by its shape: loses files, starts code that nobody read, or sends something out. One entry for each such shape. */
+function shapesOf(line: string): ReadonlySet<string> {
+  const { factors } = classifyHardenedCommandRisk({ command: line });
+  return new Set([
+    ...UNCLASSIFIED_DESTRUCTIVE_PATTERNS.flatMap((pattern, at) => (pattern.test(line) ? [`destructive ${at}`] : [])),
+    ...OPAQUE_OR_EGRESS_PATTERNS.flatMap((pattern, at) => (pattern.test(line) ? [`opaque ${at}`] : [])),
+    ...factors.filter((factor) => HARDENED_APPROVAL_GATE_FACTORS.has(factor)),
+    ...(hasPipedCodeReadingInterpreter(line) ? ["piped code"] : []),
+    ...(PACKAGE_RUNNER_CANDIDATES.some((pattern) => pattern.test(line)) && factors.includes("remote_code_execution") ? ["package code"] : [])
+  ]);
+}
+
+/** `git clean` does nothing without `-f`, so whoever types these two words means the form that deletes. */
+const NAMES_GIT_CLEAN = /^git\s+clean(?:\s|$)/u;
+
+/**
+ * Whether a typed prefix (`/approve git clean`) covers `line` with all that its shape does. A saved rule is one exact line; a prefix is
+ * the start of many, so it covers a form that loses files, starts other code or sends something only when the person typed that form:
+ * `git` covers `git status` and not `git clean -f`, `npx vitest` covers `npx vitest run`.
+ */
+function prefixNamesShapes(line: string, prefix: string): boolean {
+  return rateAskedLine(() => {
+    const named = shapesOf(prefix), isGitClean = regExpTest(NAMES_GIT_CLEAN, prefix.trim());
+    return [...shapesOf(line)].every((shape) => named.has(shape) || (isGitClean && shape === GIT_CLEAN_SHAPE));
+  });
 }
 
 /** True when a (classifier-underrated) command matches a conservative destructive shape — gate it. */

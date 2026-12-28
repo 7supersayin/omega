@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,7 +16,7 @@ import { makeChatApproveTool } from "./approval-gate.js";
 import { loadApprovalRules, saveApprovalRule } from "./approval-rules.js";
 import { asBuiltInCall } from "./built-in-request.test-helper.js";
 import { askingAsLane, type LaneApprovalScope } from "./lane-approval-origin.js";
-import { createChatOperatorState } from "./operator-state.js";
+import { createChatOperatorState, notePrefixFolder } from "./operator-state.js";
 import { createSafetyControlSlashCommands } from "./safety-controls-surface.js";
 import { copyPermissions, readPermissionCommand } from "./session-permissions.js";
 import { SessionToolApprovals } from "./session-tool-approvals.js";
@@ -432,5 +433,95 @@ describe("the lists", () => {
     expect(typed("/approve list", chat)).toContain("You have allowed nothing in this chat.");
     await run("chmod 777 left-pad");
     expect(cards).toHaveLength(2);
+  });
+});
+
+describe("a typed prefix covers a form that deletes, starts code or sends only when the person typed that form", () => {
+  const isCovered = async (typed: string, line: string): Promise<boolean> => {
+    state.typed = [typed];
+    const said = await run(line);
+    return said?.includes("Session approval matched") === true;
+  };
+
+  it.each([
+    ["git clean", "git clean -fdX dist"],
+    ["git clean -fd", "git clean -fd dist"],
+    ["git push", "git push origin main"],
+    ["npx vitest", "npx vitest run"],
+    ["npx", "npx vitest run"],
+    ["shred", "shred notes.txt"],
+    ["python3 -c", "python3 -c 1"],
+    ["ssh me@example.com", "ssh me@example.com uptime"],
+    ["npm install", "npm install left-pad"],
+    ["chmod", "chmod 777 notes.txt"],
+    ["cp", "cp notes.txt more.txt"],
+    ["curl", "curl https://example.com"],
+  ])("/approve %s covers %s", async (typed, line) => {
+    writeFileSync(path.join(folder, "notes.txt"), "x");
+    expect(await isCovered(typed, line)).toBe(true);
+    expect(cards).toEqual([]);
+  });
+
+  it.each([
+    ["git", "git clean -fd"],
+    ["git", "git push"],
+    ["python3", "python3 -c 1"],
+    ["node", "node -e 1"],
+    ["bash", "bash -c ls"],
+    ["truncate", "truncate -s 0 notes.txt"],
+    ["ssh", "ssh me@example.com uptime"],
+    ["rg", "rg --pre sh x"],
+    ["git clean", "git clean -fd --exclude=x; shred notes.txt"],
+  ])("/approve %s does not cover %s", async (typed, line) => {
+    writeFileSync(path.join(folder, "notes.txt"), "x");
+    expect(await isCovered(typed, line)).toBe(false);
+    expect(cards).toHaveLength(1);
+  });
+
+  it("holds in the folder it was typed in, also when a link to that folder leads somewhere else later", async () => {
+    const [first, second, link] = ["first", "second", "now"].map((name) => path.join(folder, name));
+    mkdirSync(first!);
+    mkdirSync(second!);
+    symlinkSync(first!, link!);
+    const typed = ["npm install"];
+    const gate = makeChatApproveTool(
+      io(),
+      true,
+      { mode: "local", root: link } as unknown as LocalSandbox,
+      false,
+      () => typed,
+      undefined,
+      true,
+      () => "default",
+      () => [],
+      () => true,
+    );
+    const install = asBuiltInCall({
+      id: "r",
+      callId: "c",
+      toolName: "terminal_exec",
+      arguments: { command: "npm", args: ["install", "left-pad"] },
+      reason: "asks",
+    } as unknown as ToolApprovalRequest);
+    notePrefixFolder(typed, "npm  install", link!);
+    expect((await gate(install)).reason).toContain("Session approval matched 'npm install'");
+    rmSync(link!);
+    symlinkSync(second!, link!);
+    expect((await gate(install)).reason).toContain("Confirmed by operator");
+    expect(cards).toHaveLength(1);
+  });
+
+  it("is noted with its folder when it is typed", async () => {
+    const operator = createChatOperatorState(undefined);
+    const [approveCommand] = createSafetyControlSlashCommands({
+      io: io(),
+      json: false,
+      state: operator,
+      workspaceRoot: path.join(folder, "other"),
+    } as never).filter(({ name }) => name === "/approve");
+    await approveCommand!.run("/approve npm install", {} as never);
+    state.typed = operator.approvedCommandPrefixes;
+    // The chat of this gate has another folder open.
+    expect(await run("npm install left-pad")).toContain("Confirmed by operator");
   });
 });

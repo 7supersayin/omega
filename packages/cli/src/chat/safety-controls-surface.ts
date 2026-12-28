@@ -18,6 +18,7 @@ import type { SessionToolApprovals } from "./session-tool-approvals.js";
 import {
   formatControlReceipt,
   normalizeWhitespace,
+  notePrefixFolder,
   pushUniqueBounded,
   type ChatOperatorState
 } from "./operator-state.js";
@@ -410,6 +411,7 @@ function runApproveCommand(input: SafetyControlSlashCommandInput, line: string):
   const command = value;
   const risk = classifyApprovalPrefixRisk(command);
   pushUniqueBounded(input.state.approvedCommandPrefixes, command, 20);
+  notePrefixFolder(input.state.approvedCommandPrefixes, command, input.workspaceRoot);
   // A script can read this text: only somebody who types it gets the sentence.
   writeOut(input.io, parsed.json || input.forPerson !== true ? formatSafetyControlReceipt("approve", {
     action: "add",
@@ -417,7 +419,7 @@ function runApproveCommand(input: SafetyControlSlashCommandInput, line: string):
     risk,
     approvals: input.state.approvedCommandPrefixes.length + input.state.approvedToolCalls.allowed.length,
     approvedCommands: [...input.state.approvedCommandPrefixes, ...input.state.approvedToolCalls.commands]
-  }, parsed.json, true, workflow) : `\n  Noted for this chat: commands that begin with "${printableName(command)}".\n  Omega still asks in a folder you do not trust, when a command runs in a shell, and before a delete or an install.\n  /approve clear ends it.\n`);
+  }, parsed.json, true, workflow) : `\n  Noted for this chat: commands that begin with "${printableName(command)}".\n  Omega still asks in a folder you do not trust, when a command runs in a shell, and about a form that deletes, starts other code or sends files unless you typed that form here.\n  /approve clear ends it.\n`);
 }
 
 /** What `/approve clear` says. Saved answers and the level of the chat still hold, so it does not promise a question before everything. */
