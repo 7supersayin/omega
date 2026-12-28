@@ -93,7 +93,9 @@ describe("omega doctor --online with an address of one's own for a company", () 
 
   it.each(ways)("%s: the key beside the address goes there, not the saved one", async (vendor, address, variable, end) => {
     await save(vendor);
-    answers = (where, key) => (where === "GET /v1/models" ? (key === OWN ? 200 : 401) : 404);
+    const chat = vendor === "anthropic" ? "POST /v1/messages" : "POST /v1/chat/completions";
+    answers = (where, key) =>
+      where === "GET /v1/models" ? (key === OWN ? 200 : 401) : where === chat ? (key === OWN ? 400 : 401) : 404;
     const { text } = await doctor(["--json", "--online"], { [address]: `${url}${end}`, [variable]: OWN });
     expect(new Set(asked.map(({ key }) => key))).toEqual(new Set([OWN]));
     expect(rowsOf(text).find(({ id }) => id === "credentials")?.measured).toContain(`verified: ${vendor}`);
@@ -144,7 +146,7 @@ describe("only the address of a server is shown", () => {
   ])("%s as a command", (typed, shown) => expect(shownCommand(typed)).toBe(shown));
 
   it("omega doctor names the missing /v1 without what follows the address, as text and as JSON", async () => {
-    answers = table({ "GET /v1/models": 200 });
+    answers = table({ "GET /v1/models": 200, "POST /v1/chat/completions": 400 });
     const more = { OPENAI_BASE_URL: `${url}?api_key=${IN_ADDRESS}`, OPENAI_API_KEY: OWN };
     for (const args of [["--online"], ["--json", "--online"]]) {
       const { text } = await doctor(args, more);
@@ -350,4 +352,85 @@ describe("an answer that begins and does not end", () => {
     answers = () => "stalls";
     expect(await testAdded("mine", env(), home, 200)).toMatch(/^127\.0\.0\.1:\d+ did not answer in time\. Start it, then try again\./u);
   });
+});
+
+describe("explicit Anthropic discovery and non-auth chat failures never verify or persist a key", () => {
+  it.each([
+    ["rejected chat (401) behind public /v1/models", { "GET /v1/models": 200, "POST /v1/messages": 401 }, 401],
+    ["missing chat path (404) behind public /v1/models", { "GET /v1/models": 200, "POST /v1/messages": 404 }, 404],
+    ["unavailable chat path (503) behind public /v1/models", { "GET /v1/models": 200, "POST /v1/messages": 503 }, 503],
+    ["rejected /v1/models (401)", { "GET /v1/models": 401 }, 401],
+  ] as const)("provider add --anthropic-compatible --discover saves neither key nor server: %s", async (_name, rows, expectedStatus) => {
+    answers = table(rows);
+    const { code, text } = await provider(
+      ["add", "--anthropic-compatible", url, "--id", "ant-mine", "--key-stdin", "--discover", "--json"],
+      OWN,
+    );
+    expect(code).toBe(1);
+    expect(text).toContain("Nothing was saved.");
+    expect(JSON.parse(text.split("\n")[0]!)).toMatchObject({
+      modelRegistry: { action: "provider-add", ok: false, status: expectedStatus },
+    });
+    expect(text).not.toContain(OWN);
+    expect(providers()).toEqual([]);
+    expect(existsSync(inHome("providers.json"))).toBe(false);
+  });
+
+  it("provider add --anthropic-compatible --discover succeeds when chat accepts the key (400)", async () => {
+    answers = table({ "GET /v1/models": 200, "POST /v1/messages": 400 });
+    const { code, text } = await provider(
+      ["add", "--anthropic-compatible", url, "--id", "ant-mine", "--key-stdin", "--discover", "--json"],
+      OWN,
+    );
+    expect(code).toBe(0);
+    expect(JSON.parse(text)).toMatchObject({
+      modelRegistry: { action: "provider-add", ok: true, discover: { ok: true } },
+    });
+    expect(await keyOf("ant-mine")).toBe(OWN);
+  });
+
+  it.each([401, 404, 503] as const)(
+    "public /v1/models=200 + chat HTTP %i never verifies, never persists on --discover, and never rotates stored key",
+    async (chatCode) => {
+      // 1. Direct askAddress with testsKey: true rejects it for both kinds and auto-detected kind.
+      answers = table({ "GET /v1/models": 200, "POST /v1/chat/completions": chatCode });
+      expect(await askAddress({ ...at(`${url}/v1`), testsKey: true }, { env: env() })).toMatchObject({
+        ok: false,
+        status: chatCode,
+      });
+      expect(
+        await askAddress({ ...at(`${url}/v1`), kind: "openai-compatible", testsKey: true }, { env: env() }),
+      ).toMatchObject({ ok: false, status: chatCode });
+
+      // 2. provider add --openai-compatible --discover persists nothing.
+      const added = await provider(
+        ["add", "--openai-compatible", `${url}/v1`, "--id", "fail-add", "--key-stdin", "--discover", "--json"],
+        OWN,
+      );
+      expect(added.code).toBe(1);
+      expect(added.text).toContain("Nothing was saved.");
+      expect(providers()).toEqual([]);
+
+      // 3. doctor --online on OPENAI_BASE_URL never marks credentials verified.
+      const envDoc = await doctor(["--json", "--online"], { OPENAI_BASE_URL: `${url}/v1`, OPENAI_API_KEY: OWN });
+      expect(rowsOf(envDoc.text).find(({ id }) => id === "credentials")?.measured).not.toContain("verified: openai");
+
+      // 4. For an already-saved server, doctor, check --live, testAdded, giveKey, and rotate all refuse to verify or replace the stored key.
+      answers = table({ "GET /v1/models": 200, "POST /v1/chat/completions": 400 });
+      expect((await login([url, "--id", "saved-srv"], SAVED)).code).toBe(0);
+
+      answers = table({ "GET /v1/models": 200, "POST /v1/chat/completions": chatCode });
+      const srvDoc = await doctor(["--json", "--online"]);
+      expect(rowsOf(srvDoc.text).find(({ id }) => id === "credentials")?.measured).not.toContain("verified");
+      expect(rowsOf(srvDoc.text).find(({ id }) => id === "model-server")?.status).not.toBe("ok");
+      expect((await provider(["check", "saved-srv", "--live"])).code).toBe(1);
+      expect(await testAdded("saved-srv", env(), home)).not.toContain("✓");
+      expect(await giveKey("saved-srv", OWN, host())).toMatchObject({ ok: false });
+      expect(await keyOf("saved-srv")).toBe(SAVED);
+      const rotated = await provider(["rotate", "saved-srv", "--key-stdin"], OWN);
+      expect(rotated.code).toBe(1);
+      expect(rotated.text).toContain("The old key is still active");
+      expect(await keyOf("saved-srv")).toBe(SAVED);
+    },
+  );
 });

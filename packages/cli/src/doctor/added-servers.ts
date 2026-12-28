@@ -240,8 +240,16 @@ export async function verifyAtOwnAddress(
   const status = statusOf(answer);
   if (status !== undefined && isKeyRefusal(status))
     return { status: "rejected", httpStatus: status, url: answer.url };
+  if (status !== undefined && (status >= 500 || status === 429))
+    return { status: "offline", reason: `${hostOf(address)} returned HTTP ${status}`, url: answer.url };
   const whole = `${shownAddress(baseUrl)}/v1`;
   if (vendor === "openai" && !/\/v\d[^/]*$/u.test(shownAddress(baseUrl)) && (await ask(whole)).ok)
     return { status: "misplaced", variable: "OPENAI_BASE_URL", address: whole };
-  return { status: "unsupported", reason: `${hostOf(address)} does not say which models it has, so the key was not tested` };
+  const isChatUrl = /\/(?:chat\/completions|messages)$/u.test(answer.url);
+  return {
+    status: "unsupported",
+    reason: isChatUrl
+      ? `${hostOf(address)} did not verify the key on its chat endpoint (HTTP ${status ?? "unknown"})`
+      : `${hostOf(address)} does not say which models it has, so the key was not tested`,
+  };
 }

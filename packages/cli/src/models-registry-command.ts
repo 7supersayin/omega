@@ -1583,8 +1583,16 @@ async function addProvider(
       ...(headers !== undefined ? { headers } : {}),
     };
     refuseMovedByModel(id, before.path, existing, key !== undefined && existing !== undefined ? undefined : asked, io);
+    const discoverKey = key ?? env[authEnv ?? ""]?.trim() ?? "";
     const answer = await askAddress(
-      { id, baseUrl: asked.baseUrl, key: key ?? env[authEnv ?? ""]?.trim() ?? "", headers: sentHeaders(headers, env), kind },
+      {
+        id,
+        baseUrl: asked.baseUrl,
+        key: discoverKey,
+        headers: sentHeaders(headers, env),
+        kind,
+        ...(discoverKey !== "" ? { testsKey: true } : {}),
+      },
       { env, ...(io.fetch !== undefined ? { fetch: io.fetch } : {}) },
     );
     answered = answer;
@@ -1593,11 +1601,15 @@ async function addProvider(
       const { whyNot } = await import("./connect-address-command.js");
       const { host: name } = new URL(baseUrl);
       const status = statusOf(answer);
-      const why = gaveNoList(answer)
-        ? `${name} does not say which models it has (HTTP ${status}). Leave out --discover, then name one with omega models add.`
-        : status !== undefined || answer.refused === true || answer.isUnreachable === true
-          ? whyNot(name, key ?? authEnv ?? "", answer)
-          : `Discover failed for ${id} (GET ${answer.url}): ${answer.error}.`;
+      const isChatUrl = /\/(?:chat\/completions|messages)$/u.test(answer.url);
+      const why =
+        gaveNoList(answer) && !isChatUrl
+          ? `${name} does not say which models it has (HTTP ${status}). Leave out --discover, then name one with omega models add.`
+          : isChatUrl && status !== undefined && !isKeyRefusal(status)
+            ? `${name} did not verify the key on its chat endpoint (HTTP ${status}).`
+            : status !== undefined || answer.refused === true || answer.isUnreachable === true
+              ? whyNot(name, key ?? authEnv ?? "", answer)
+              : `Discover failed for ${id} (GET ${answer.url}): ${answer.error}.`;
       const error = `${why} Nothing was saved.`;
       if (out.json)
         out.line(
@@ -2424,4 +2436,4 @@ export function customProvidersListJson(
   });
 }
 import { wordToCopy } from "./copy-line.js";
-import { askAddress, gaveNoList, statusOf, type AddressAnswer, type EndpointKind } from "./connect/ask-address.js";
+import { askAddress, gaveNoList, isKeyRefusal, statusOf, type AddressAnswer, type EndpointKind } from "./connect/ask-address.js";

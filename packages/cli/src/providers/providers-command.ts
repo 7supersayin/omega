@@ -493,7 +493,11 @@ async function rotateAccount(input: {
   const verification = await checkReplacementKey(account, raw, input);
   if (verification.status === "rejected") {
     const detail = verification.reason !== undefined ? `: ${maskEchoedSpan(verification.reason)}` : "";
-    input.warn(`${maskEchoedSpan(account.providerId)} ${verification.reason === NO_LIST ? "did not test the new key" : "rejected the new key"} (HTTP ${verification.httpStatus}${detail}). The old key is still active.`);
+    const verb =
+      verification.httpStatus === 401 || verification.httpStatus === 403
+        ? "rejected the new key"
+        : "did not test the new key";
+    input.warn(`${maskEchoedSpan(account.providerId)} ${verb} (HTTP ${verification.httpStatus}${detail}). The old key is still active.`);
     return 1;
   }
   const updated = await input.store.replaceSecret(accountId, { kind: "api-key", secret: new RedactedSecret(raw, `${account.providerId}-api-key`) });
@@ -874,12 +878,13 @@ async function accountOfAdded(word: string | undefined, io: ProvidersCommandIo):
 /** Asks an added server whether it takes this key; undefined for a provider that was not added with an address. */
 async function checkAtAdded(id: string, key: string, io: ProvidersCommandIo): Promise<VendorApiKeyVerification | undefined> {
   const { askAddedProvider } = await import("../models-registry-command.js");
-  const answer = await askAddedProvider(id, withoutUndefined({ env: io.env, fetch: io.fetch }), key);
+  const answer = await askAddedProvider(id, withoutUndefined({ env: io.env, fetch: io.fetch, testsKey: true }), key);
   if (answer.ok) return { status: "verified", httpStatus: 200, url: answer.url };
   if ("notAsked" in answer) return undefined;
   const status = statusOf(answer);
   if (status === 401 || status === 403) return { status: "rejected", httpStatus: status, url: answer.url };
   if (gaveNoList(answer)) return { status: "rejected", httpStatus: status!, reason: NO_LIST, url: answer.url }; // it says nothing about the key
+  if (status !== undefined) return { status: "rejected", httpStatus: status, reason: answer.error, url: answer.url };
   return { status: "offline", reason: answer.error, url: answer.url };
 }
 const NO_LIST = "it does not say which models it has";

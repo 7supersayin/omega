@@ -104,34 +104,53 @@ async function chatStatus(
   }
 }
 
-/** Whether the path is there and did not refuse the key. */
+/** Whether the chat path is there and accepted the key (2xx or an auth-accepted 400/422 payload error). */
 const takesKey = (status: number | undefined): boolean =>
-  status !== undefined && ![404, 405, 501].includes(status) && !isKeyRefusal(status);
+  status !== undefined && ((status >= 200 && status < 300) || status === 400 || status === 422);
 
 interface Chat {
   readonly kind: EndpointKind;
   /** One of the paths took the key. */
   readonly works: boolean;
-  /** No path took the key, and this one refused it. */
+  /** No path took the key, and this one refused it (401/403). */
   readonly refusal?: Extract<AddressAnswer, { readonly ok: false }>;
+  /** No path took the key; what the chat path answered (or unreachable). */
+  readonly failed?: Extract<AddressAnswer, { readonly ok: false }>;
 }
 
 const refusalAt = (url: string, status: number) =>
   ({ ok: false, url, error: `the server answered HTTP ${status}`, status }) as const;
 
+const unreachableAt = (url: string) =>
+  ({ ok: false, url, error: "could not fetch it", isUnreachable: true as const }) as const;
+
 /** The way of OpenAI, unless it surely has no path for that, or refuses the key there, and takes it the way of Anthropic. */
 async function chatOf(at: AskedAddress, io: AskIo): Promise<Chat> {
   const usual = await chatStatus("openai-compatible", at, io);
-  if (usual === undefined || takesKey(usual))
-    return { kind: "openai-compatible", works: usual !== undefined };
+  if (takesKey(usual)) return { kind: "openai-compatible", works: true };
+  if (usual === undefined) {
+    return {
+      kind: "openai-compatible",
+      works: false,
+      failed: unreachableAt(chatUrl("openai-compatible", at.baseUrl)),
+    };
+  }
   const other = await chatStatus("anthropic", at, io);
   if (takesKey(other)) return { kind: "anthropic", works: true };
-  const kind = !isKeyRefusal(usual) && isKeyRefusal(other) ? "anthropic" : "openai-compatible";
+  const kind =
+    (!isKeyRefusal(usual) && isKeyRefusal(other)) ||
+    (usual === 404 && other !== undefined && other !== 404)
+      ? "anthropic"
+      : "openai-compatible";
   const status = kind === "anthropic" ? other : usual;
+  const url = chatUrl(kind, at.baseUrl);
+  if (status !== undefined && isKeyRefusal(status)) {
+    return { kind, works: false, refusal: refusalAt(url, status) };
+  }
   return {
     kind,
     works: false,
-    ...(status !== undefined && isKeyRefusal(status) ? { refusal: refusalAt(chatUrl(kind, at.baseUrl), status) } : {}),
+    failed: status !== undefined ? refusalAt(url, status) : unreachableAt(url),
   };
 }
 
@@ -197,13 +216,25 @@ export async function askAddress(at: AskedAddress, io: AskIo): Promise<AddressAn
     };
   const first = await listOf(at.kind ?? "openai-compatible", at, io);
   if (at.kind !== undefined) {
-    if (!first.ok || at.testsKey !== true || at.key === "") return first;
+    if (!first.ok) {
+      if (at.testsKey === true && at.key !== "" && gaveNoList(first)) {
+        const status = await chatStatus(at.kind, at, io);
+        if (status !== undefined && isKeyRefusal(status))
+          return refusalAt(chatUrl(at.kind, at.baseUrl), status);
+      }
+      return first;
+    }
+    if (at.testsKey !== true || at.key === "") return first;
     const status = await chatStatus(at.kind, at, io);
-    return status !== undefined && isKeyRefusal(status) ? refusalAt(chatUrl(at.kind, at.baseUrl), status) : first;
+    if (takesKey(status)) return first;
+    const url = chatUrl(at.kind, at.baseUrl);
+    return status !== undefined ? refusalAt(url, status) : unreachableAt(url);
   }
   if (first.ok) {
-    const { kind, refusal } = await chatOf(at, io);
-    return refusal ?? { ...first, kind };
+    const { kind, works, refusal, failed } = await chatOf(at, io);
+    if (refusal !== undefined) return refusal;
+    if (at.testsKey === true && at.key !== "" && !works) return failed!;
+    return { ...first, kind };
   }
   // One that speaks only the way of Anthropic does not know a bearer token, or has its list at another path. Any other end of the first
   // request is the answer: after a redirect that is not followed, the key goes nowhere a second time.
@@ -212,7 +243,12 @@ export async function askAddress(at: AskedAddress, io: AskIo): Promise<AddressAn
     (isKeyRefusal(status) && at.key !== "") || status === 404 || status === 405;
   if (!mayBeAnthropic) return first;
   const second = await listOf("anthropic", at, io);
-  if (second.ok && takesKey(await chatStatus("anthropic", at, io))) return second;
+  if (second.ok) {
+    const secondChat = await chatStatus("anthropic", at, io);
+    if (takesKey(secondChat)) return second;
+    if (secondChat !== undefined && isKeyRefusal(secondChat))
+      return refusalAt(chatUrl("anthropic", at.baseUrl), secondChat);
+  }
   if (isKeyRefusal(status)) return first;
   const { kind, works, refusal } = await chatOf(at, io);
   if (works) return { ...first, hasNoList: true, takesChat: kind };
