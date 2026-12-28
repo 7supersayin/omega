@@ -3,12 +3,12 @@
   "about": "Written by `node scripts/check-public-docs.mjs --update-lock`. Per page, per citation string, one entry per occurrence in page order: the trimmed first cited line and the first 12 hex of sha256(trimmed cited lines joined by \\n). The citation-lock check fails when the cited text changes. Re-record only after checking the citations point at what the page means.",
   "docs": {
     "docs/public-docs/components/tools-runtime-controls.md": {
-      "packages/core/src/runtime.ts:4432-4504": [{ "text": "if (verifyGate.invokesEntryPoint(call) === true && verifyGateTestsRan(call, result)) { verifyGateQualifying += 1; verifyGateNeeded = false; }", "sha": "d19477e8bfc4" }],
-      "packages/core/src/runtime.ts:4764-4775": [{ "text": "//     without a new outcome (the stuck/fixation signal), and the turns since a NEW successful", "sha": "e5ef5ce49336" }],
-      "packages/core/src/runtime.ts:4858-4859": [{ "text": "}", "sha": "18ed9cfac43a" }],
-      "packages/core/src/runtime.ts:6608-6659": [{ "text": "if (declinedToolTurn) {", "sha": "82de65f4f94b" }],
-      "packages/core/src/runtime.ts:7454-7457": [{ "text": "// second mutating call in one assistant turn is deferred. Fixed texts, value-free events.", "sha": "6b9ab655d926" }],
-      "packages/core/src/runtime.ts:7810-7827": [{ "text": "readonly store: OmegaDurableTaskJournalStore;", "sha": "b6752f07cf81" }],
+      "packages/core/src/runtime.ts:4432-4504": [{ "text": "return;", "sha": "86eb2ce4d776" }],
+      "packages/core/src/runtime.ts:4764-4775": [{ "text": "// `this.contextManager !== undefined`; otherwise these are inert.", "sha": "ec3893b9f0a2" }],
+      "packages/core/src/runtime.ts:4858-4859": [{ "text": "if (messages[0]?.role === \"system\") messages[0] = { ...messages[0], content: systemPrompt };", "sha": "c9dba20edba8" }],
+      "packages/core/src/runtime.ts:6608-6659": [{ "text": "continue;", "sha": "9fe2e4fe8663" }],
+      "packages/core/src/runtime.ts:7454-7457": [{ "text": "}", "sha": "31f0fcdca65d" }],
+      "packages/core/src/runtime.ts:7810-7827": [{ "text": ": plannedJournalIdentity;", "sha": "b1ef52dab050" }],
       "packages/core/src/tool-guards.ts:16-27": [{ "text": "export function warnInactiveRepeatPolicy(tool: ToolDefinition): void {", "sha": "b2ba8d8d518d" }]
     }
   }

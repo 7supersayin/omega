@@ -41,7 +41,7 @@
       "packages/core/src/otel-genai-metrics.ts:40-48": [{ "text": "export function startOtelGenAiMetrics(env: Readonly<Record<string, string | undefined>>, headers: Readonly<Record<string, string>>) {", "sha": "779816035c39" }],
       "packages/core/src/otel-genai-spans.ts:432-437": [{ "text": "return {", "sha": "9c7a8974204c" }],
       "packages/core/src/otlp-wire-id.ts:26-31": [{ "text": "export function toOtlpWireId(value: string, hexChars: 16 | 32): string {", "sha": "69b5e177600a" }],
-      "packages/core/src/runtime.ts:2381-2386": [{ "text": "/** The resolved `spendBudget` option; see {@link OmegaRuntimeOptions.spendBudget}. */", "sha": "e1de74ab630b" }]
+      "packages/core/src/runtime.ts:2381-2386": [{ "text": "readonly adversarialVerify: AdversarialVerifyRuntimeOptions | undefined;", "sha": "df73d4f27195" }]
     }
   }
 }

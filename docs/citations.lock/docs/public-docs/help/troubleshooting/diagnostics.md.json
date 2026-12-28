@@ -57,8 +57,8 @@
       "packages/core/src/futureagi-tracing.ts:68-94": [{ "text": "export function resolveFutureAgiTracingConfig(env: Env = process.env): FutureAgiTracingConfig | undefined {", "sha": "ebe9b82bb1a1" }],
       "packages/core/src/models.ts:612-620": [{ "text": "async generate(request: ModelRequest): Promise<ModelResponse> {", "sha": "3110a0aa57c2" }],
       "packages/core/src/models.ts:7241-7242": [{ "text": "const wrapped = retryDisabled(options, modelSpec) ? provider : createRetryingModelProvider(provider, withRefusedRetry(typeof options.retry === \"object\" ? options.retry : {}));", "sha": "9e9785737ef7" }],
-      "packages/core/src/runtime.ts:2383-2385": [{ "text": "/** The resolved `adversarialVerify` option; see {@link OmegaRuntimeOptions.adversarialVerify}. */", "sha": "2206f93ce9e1" }],
-      "packages/core/src/runtime.ts:2383-2386": [{ "text": "/** The resolved `adversarialVerify` option; see {@link OmegaRuntimeOptions.adversarialVerify}. */", "sha": "16393b55828c" }]
+      "packages/core/src/runtime.ts:2383-2385": [{ "text": "* The resolved `executedVerifierTaskEligibility` option; see {@link", "sha": "027d9f081a9a" }],
+      "packages/core/src/runtime.ts:2383-2386": [{ "text": "* The resolved `executedVerifierTaskEligibility` option; see {@link", "sha": "3059e920f86d" }]
     }
   }
 }

@@ -3,8 +3,8 @@
   "about": "Written by `node scripts/check-public-docs.mjs --update-lock`. Per page, per citation string, one entry per occurrence in page order: the trimmed first cited line and the first 12 hex of sha256(trimmed cited lines joined by \\n). The citation-lock check fails when the cited text changes. Re-record only after checking the citations point at what the page means.",
   "docs": {
     "examples/cookbook/72-local-web-gui/README.md": {
-      "packages/cli/src/chat/omega-runtime.ts:828-838": [{ "text": "if (", "sha": "1339e18aa769" }],
-      "packages/cli/src/chat/omega-runtime.ts:861-874": [{ "text": "};", "sha": "af4adb953feb" }],
+      "packages/cli/src/chat/omega-runtime.ts:828-838": [{ "text": "return review;", "sha": "45f07a3d5ec8" }],
+      "packages/cli/src/chat/omega-runtime.ts:861-874": [{ "text": "accept: true,", "sha": "c6673fcc7def" }],
       "packages/cli/src/connect/backend.ts:377": [{ "text": "function codexTransportError(", "sha": "210083af440d" }],
       "packages/cli/src/web-agent-spec.ts:31-35": [{ "text": "export function webAgentFromSpec(base: OmegaAgent, spec: AgentSpec, model: string, toolkitNames: readonly string[]): OmegaAgent {", "sha": "8bc992dd2eea" }],
       "packages/cli/src/web-approval-gate.ts:106-130": [{ "text": "const command = commandLineFromArgs(request.arguments), notOmegas = builtIn === \"\"; // a tool that is not Omega's own: never more permissive", "sha": "4442f925a141" }],
@@ -20,7 +20,7 @@
       "packages/cli/src/web-command.ts:416": [{ "text": "const workspaceRoot = options.workspace ?? process.cwd(); letYesCoverWhatCameLater(\"asks as answered\"); // the page has no question about hooks, and runs none", "sha": "ee32232a3881" }],
       "packages/cli/src/web-command.ts:512-529": [{ "text": "const requestHandler = (req: import(\"node:http\").IncomingMessage, res: import(\"node:http\").ServerResponse): void => {", "sha": "17255d860266" }],
       "packages/cli/src/web-command.ts:531-644": [{ "text": "if (req.method === \"GET\" && url.pathname === \"/\") {", "sha": "8471be4bf084" }],
-      "packages/cli/src/web-command.ts:67-94": [{ "text": "/** Paths a web agent's tools must never touch (same anti-leak posture as the terminal chat). */", "sha": "b83834a2d06f" }],
+      "packages/cli/src/web-command.ts:67-94": [{ "text": "/** Paths a web agent's tools must never touch (same anti-leak posture as the terminal chat). */", "sha": "05306fd78355" }],
       "packages/cli/src/web-command.ts:688": [{ "text": "const sessionId = typeof parsed.sessionId === \"string\" && parsed.sessionId.length > 0 ? parsed.sessionId : \"web\";", "sha": "7bd17e6de018" }],
       "packages/core/src/framework.ts:4366-4433": [{ "text": "* `chat-completions`. Pass `baseUrl`: the default is the placeholder `https://models.example/v1`.", "sha": "f3ad36a3f6e9" }]
     }

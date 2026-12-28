@@ -11,7 +11,7 @@
       "packages/core/src/otel-egress.ts:357-360": [{ "text": "export function resolveTracesUrl(endpoint: string): string {", "sha": "25b22bac4da9" }],
       "packages/core/src/otel-egress.ts:779": [{ "text": "this.samplingDecisions.clear();", "sha": "9bbcb47a4988" }],
       "packages/core/src/otel-egress.ts:976-995": [{ "text": "export function parseOtlpHeaders(raw: string | undefined): Record<string, string> {", "sha": "26d71f82a6ac" }, { "text": "export function parseOtlpHeaders(raw: string | undefined): Record<string, string> {", "sha": "26d71f82a6ac" }],
-      "packages/core/src/runtime.ts:2383-2385": [{ "text": "/** The resolved `adversarialVerify` option; see {@link OmegaRuntimeOptions.adversarialVerify}. */", "sha": "2206f93ce9e1" }]
+      "packages/core/src/runtime.ts:2383-2385": [{ "text": "* The resolved `executedVerifierTaskEligibility` option; see {@link", "sha": "027d9f081a9a" }]
     }
   }
 }

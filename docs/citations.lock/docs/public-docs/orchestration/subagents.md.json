@@ -14,14 +14,14 @@
       "packages/cli/src/subagent-env-policy.ts:41-102": [{ "text": "// A name looks secret when one of its parts (split on anything but letters and digits) ends with one", "sha": "03bd22a85b75" }],
       "packages/core/src/agent-mailbox-policy.ts:245-251": [{ "text": "export function agentMailboxClaimOptionsWithPolicy(", "sha": "e6be35e5a627" }],
       "packages/core/src/agent-mailbox.ts:1025": [{ "text": "const leaseMs = Math.max(1, Math.floor(options.leaseMs ?? DEFAULT_AGENT_MAILBOX_CLAIM_LEASE_MS));", "sha": "bb8c90ddd0f1" }],
-      "packages/core/src/subagents.ts:1083-1090": [{ "text": "...(valueFree ? { program: subagentProgramName(input.profile.command), argCount: args.length } : { command: input.profile.command, args, cwd }),", "sha": "b6871c81db3e" }],
-      "packages/core/src/subagents.ts:1121-1201": [{ "text": "args,", "sha": "ac50177f5aa6" }],
-      "packages/core/src/subagents.ts:1226-1252": [{ "text": "}))", "sha": "74545af7a5d0" }],
-      "packages/core/src/subagents.ts:1770-1985": [{ "text": "},", "sha": "6606f6225879" }],
-      "packages/core/src/subagents.ts:2472-2509": [{ "text": "...(stringValue(object.error) !== undefined ? { error: stringValue(object.error)! } : {}),", "sha": "d7acdf8f5f36" }],
-      "packages/core/src/subagents.ts:642-800": [{ "text": "const pid = numberValue(object?.pid);", "sha": "bae6b3eb9598" }],
-      "packages/core/src/subagents.ts:735-737": [{ "text": "}", "sha": "9eea0b30acdf" }],
-      "packages/core/src/subagents.ts:997-1015": [{ "text": "", "sha": "355654d93652" }],
+      "packages/core/src/subagents.ts:1083-1090": [{ "text": "updatedAt: patch.endedAt,", "sha": "d82d8f9b9c40" }],
+      "packages/core/src/subagents.ts:1121-1201": [{ "text": "const valueFree = ownField(input, \"traceValueFree\") === true;", "sha": "e3df4dddbd24" }],
+      "packages/core/src/subagents.ts:1226-1252": [{ "text": "timedOut: result.timedOut", "sha": "f09950b452b9" }],
+      "packages/core/src/subagents.ts:1770-1985": [{ "text": "timeoutMs: result.timeoutMs,", "sha": "7a5630041765" }],
+      "packages/core/src/subagents.ts:2472-2509": [{ "text": "", "sha": "4243d7ea6d66" }],
+      "packages/core/src/subagents.ts:642-800": [{ "text": "return owner !== undefined && ownField(owner, \"token\") === token;", "sha": "cd323042e470" }],
+      "packages/core/src/subagents.ts:735-737": [{ "text": "return parsed;", "sha": "dc3850053c6f" }],
+      "packages/core/src/subagents.ts:997-1015": [{ "text": "}", "sha": "69af5a089488" }],
       "packages/core/src/worker-recovery-plan.ts:26": [{ "text": "export const OMEGA_WORKER_RECOVERY_DEFAULT_STALE_AFTER_MS = 300_000;", "sha": "8ac426757e96" }]
     }
   }

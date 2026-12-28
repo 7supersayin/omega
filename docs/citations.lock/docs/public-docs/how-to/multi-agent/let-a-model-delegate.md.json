@@ -10,16 +10,16 @@
       "packages/core/src/delegate-society-tool.ts:1445-1452": [{ "text": "const uncheckable = children.filter((child) => !societyCriterionIsMachineCheckable(child.successCriterion));", "sha": "a4c8a8301b9e" }],
       "packages/core/src/delegate-society-tool.ts:196": [{ "text": "const DEFAULT_DEPTH = 2;", "sha": "c4172ae273e9" }],
       "packages/core/src/delegate-society-tool.ts:304-317": [{ "text": "/**", "sha": "f988f8c621d6" }],
-      "packages/core/src/delegate-society-tool.ts:490-566": [{ "text": "export function createDelegateSocietyTool(", "sha": "93bc34f169bf" }],
+      "packages/core/src/delegate-society-tool.ts:490-566": [{ "text": "export function createDelegateSocietyTool(", "sha": "3794165cb931" }],
       "packages/core/src/delegate-society-tool.ts:591-594": [{ "text": ": \"Proactively delegate to an automatically bounded society when a task has 2+ independent \" +", "sha": "331b6bd9197a" }],
       "packages/core/src/delegate-society-tool.ts:665-672": [{ "text": "if (admittedDelegationId !== undefined) {", "sha": "55b41f0cef7d" }],
       "packages/core/src/delegate-society-tool.ts:796-860": [{ "text": "// ----- Forward the providers so MEMBERS actually run. -----", "sha": "087933a60075" }],
       "packages/core/src/delegate-society-tool.ts:996-1003": [{ "text": "const executionSucceeded = rootResult.succeeded &&", "sha": "61065d58ebb6" }],
       "packages/core/src/fan-out-limits.ts:48": [{ "text": "export const OMEGA_FAN_OUT_MAX_CONCURRENCY = 32;", "sha": "19ef6082e73c" }],
-      "packages/core/src/runtime.ts:9921-9923": [{ "text": "progressed,", "sha": "8beaf5ce4af1" }],
+      "packages/core/src/runtime.ts:9921-9923": [{ "text": "turn,", "sha": "a5ae8f4e01c7" }],
       "packages/core/src/society-answer-qualification.ts:389-391": [{ "text": "return \"_Verification notice — derived by the Omega runtime from this run's own receipts, not \" +", "sha": "3373ad70982a" }],
-      "packages/core/src/society-runtime.ts:3135-3139": [{ "text": "// The planner defaults to the worker model, as the bidder does: a society given a model plans with it.", "sha": "59bf136ede39" }],
-      "packages/core/src/society-runtime.ts:3434-3487": [{ "text": "// The fallback emits exactly `minimumSubtasks` lanes (at most 3), each a materially different stage", "sha": "f8074a3de976" }]
+      "packages/core/src/society-runtime.ts:3135-3139": [{ "text": "\"runSociety needs a workerProvider or a workerExecutor: without one no model runs and every member \" +", "sha": "0815f34b3f14" }],
+      "packages/core/src/society-runtime.ts:3434-3487": [{ "text": "\"society decomposition refused: this run was given a FIXED, already-admitted plan, and that plan \" +", "sha": "528067e99f72" }]
     }
   }
 }
