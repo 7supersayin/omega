@@ -1111,11 +1111,11 @@ function makeChatApproveToolBase(
       // argument to a binary the sandbox execs directly — it redirects nothing, and prompting for it
       // would be a false alarm.
       return approveTerminalCommand(request, io, isTty, approvedCommandPrefixes, sandbox, commandAnswers,
-        lane === undefined ? durableApprovalRules : undefined, trustAllowsAutoApprovals, { escalateFileWrites: true, asksFarActs: true, editsRun: mode === "auto-edit", allowedByPerson, managedAllow, ownChat: isChatItself(context, io) });
+        lane === undefined ? durableApprovalRules : undefined, trustAllowsAutoApprovals, { escalateFileWrites: true, asksFarActs: true, editsRun: mode === "auto-edit", allowedByPerson, managedAllow, search: heldSearch(context, request), ownChat: isChatItself(context, io) });
     }
     if (SHELL_LIKE_TOOL_NAMES.has(builtIn)) {
       return approveTerminalCommand(request, io, isTty, approvedCommandPrefixes, sandbox, commandAnswers, lane === undefined ? durableApprovalRules : undefined, trustAllowsAutoApprovals, {
-        honorRememberedApprovals: false, asksFarActs: true, editsRun: mode === "auto-edit", allowedByPerson, managedAllow, ownChat: isChatItself(context, io),
+        honorRememberedApprovals: false, asksFarActs: true, editsRun: mode === "auto-edit", allowedByPerson, managedAllow, search: heldSearch(context, request), ownChat: isChatItself(context, io),
         ...(builtIn === "terminal_exec" && lane === undefined ? { partsFrom: allowedByPerson } : {}),
         ...SHELL_LINE_ESCALATIONS
       });
@@ -1155,6 +1155,9 @@ function makeChatApproveToolBase(
     return said;
   };
 }
+
+/** The word that a search runs with Omega's exclusions in it ({@link heldSearch}). */
+interface HeldSearch { readonly isKeptOut: () => void }
 
 /** What {@link confirmOutcome} knows of the call it asks about. `asked` is there in a look without a card, and says whether one was needed. */
 interface SecondLook {
@@ -1349,6 +1352,8 @@ interface TerminalCommandApprovalOptions extends TerminalCommandEscalationOption
   readonly managedAllow?: ManagedAllowRules | undefined;
   /** For a line of `terminal_exec`: what the person allowed for single commands of that tool ({@link partsAllowed}). */
   readonly partsFrom?: AllowedByPerson;
+  /** The call is a search that counts as one that may have read a secret, until its run is known to leave those files out. */
+  readonly search?: HeldSearch | undefined;
   /** The level is auto-edit: changes to files of the project run without a question. */
   readonly editsRun?: boolean; /** What was allowed in the chat. A helper has no part in it, but it is not asked about a name in such a line either. */ readonly allowedByPerson?: AllowedByPerson; /** True only when the main chat agent (`omega-chat`) itself asks, never a lane or `/delegate` helper. */ readonly ownChat?: boolean;
 }
@@ -1549,7 +1554,10 @@ async function approveTerminalCommand(
     : undefined;
   /** Only its name says that something goes out: without that it would run here without a question. */ const goesOut = lineEscalation === undefined && !trifectaEgress && !hiddenInput && trustAllowsAutoApprovals?.() === true ? wordOfName : undefined; const escalation = lineEscalation ?? ((far !== undefined || goesOut !== undefined) && autoApprovable ? FAR_ACT_FACTOR : undefined) ?? (changesMemory ? CHANGES_MEMORY : undefined);
   // What runs without a question searches without the files that can hold secrets, in a trusted folder too.
-  const keepSecretsOut = () => keepSearchesFromSecrets(sandbox, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), options.shellEvaluatesCommand === true ? command : answerLine, cwd, spawn, options.shellEvaluatesCommand === true);
+  const keepSecretsOut = async (): Promise<void> => {
+    if (options.search !== undefined && await grepLeavesOut() && await runsLooking(sandbox, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), options.shellEvaluatesCommand === true ? command : answerLine, cwd, spawn, options.shellEvaluatesCommand === true, options.search.isKeptOut)) return;
+    await keepSearchesFromSecrets(sandbox, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), options.shellEvaluatesCommand === true ? command : answerLine, cwd, spawn, options.shellEvaluatesCommand === true);
+  };
   // §6.1 auto-run tiers: a low command runs without a confirmation prompt UNLESS the safety net flagged it, or
   // the directory is REDUCED, where no command runs unasked. The sandbox denylist/anti-leak still
   // governs at execution time (1B), so auto-approve is not a free pass.
@@ -1579,7 +1587,7 @@ async function approveTerminalCommand(
   };
   const answerText = evaluatedByShell ? command : answerLine; const looksHere = !isConfined || !trustedFolder || trifectaEgress || options.ownChat !== true || shellResolutionTarget(sandbox) !== "local" ? undefined : evaluatedByShell ? "signs" : "words";
   if (trifectaEgress && options.isFlagged !== true && autoApprovable && escalation === undefined && !hiddenInput && stdin === undefined && outsidePath === undefined && far === undefined && gitStarts.length === 0 && directoryTrustAllowsAutoApprovals?.refused?.() !== true && personAnswers(io, isTty)
-    && await runsLooking(sandbox, answersRoot, answerText, cwd, spawn, evaluatedByShell)) return { approved: true, reason: "This line only looks inside the open folder and sends nothing.", reviewerId: CHAT_CONFIRM_REVIEWER };
+    && await runsLooking(sandbox, answersRoot, answerText, cwd, spawn, evaluatedByShell, options.search?.isKeptOut)) return { approved: true, reason: "This line only looks inside the open folder and sends nothing.", reviewerId: CHAT_CONFIRM_REVIEWER };
   const answerToLine = commandAnswers === undefined || answersRoot === undefined || !personAnswers(io, isTty) ? undefined : answerToCommand({
     root: answersRoot, line: git?.outline ?? extractions?.line ?? answerText, writes: git?.commands, extractions: extractions?.all, leaves: git?.leaves, cwd, callId: String(request.callId), key: answerKey, answers: commandAnswers, standing, factor, ends, editsRun: options.editsRun === true, looksHere,
     stopped: far !== undefined || trifectaEgress || hiddenInput || stdin !== undefined || outsidePath !== undefined || untrustedArtifactEscalated || confinedDelete !== undefined
@@ -3677,12 +3685,12 @@ function globCanNameSensitiveFile(line: string): boolean {
   }));
 }
 
-function sensitivePathSource(given: string, key?: string, inTrusted = false): string | undefined {
-  const commandValue = key !== undefined && COMMAND_VALUE_KEYS.has(key), value = commandValue && inTrusted ? withoutEnvInSearches(given) : given;
+function sensitivePathSource(given: string, key?: string, inTrusted = false, isKeptOut = false): string | undefined {
+  const commandValue = key !== undefined && COMMAND_VALUE_KEYS.has(key), value = commandValue && inTrusted ? withoutEnvInSearches(given, isKeptOut) : given;
   const found = sensitivePathSpelling(value, key) ?? (commandValue ? sensitivePathSpelling(unquotedShellLine(value), key) : undefined);
   if (found !== undefined || !commandValue || !globCanNameSensitiveFile(unquotedShellLine(value))) return found;
   const isOneWordSensitive = (text: string): boolean => globCanNameSensitiveFile(text.replace(/[\s;&|<>()=]/gu, "_"));
-  if (!globCanNameSensitiveFile(unquotedShellLine(withoutSearchPatterns(value, isOneWordSensitive, inTrusted)))) return undefined;
+  if (!globCanNameSensitiveFile(unquotedShellLine(withoutSearchPatterns(value, isOneWordSensitive, inTrusted, isKeptOut)))) return undefined;
   return compactReadSource(value.trim());
 }
 
@@ -3751,6 +3759,32 @@ function writesIgnoreList(call: Pick<ToolCall, "name" | "arguments">): boolean {
   // A list of files to leave out names `.env` and reads nothing.
   if (writesIgnoreList(call)) return sensitivePathSource(ownField(call.arguments as Record<string, unknown>, "path") as string, "path");
   return visit(call.arguments) ?? (SHELL_LIKE_TOOL_NAMES.has(call.name) ? sensitivePathSource(commandLineFromArgs(call.arguments), "command", inTrusted) : undefined);
+}
+
+/**
+ * Whether a command of Omega's own tools counts as one that may have read a secret only because its search goes through folders and its
+ * pattern reads like the name of such a file. Asked in a trusted folder alone.
+ */
+function countsOnlyForItsSearch(call: Pick<ToolCall, "name" | "arguments">): boolean {
+  if (!SHELL_LIKE_TOOL_NAMES.has(call.name)) return false;
+  const { command, args, ...others } = call.arguments;
+  if (typeof command !== "string" || others["stdin"] !== undefined || sensitiveSourceFromCall({ name: call.name, arguments: others }) !== undefined) return false;
+  return sensitivePathSource(quotedCommandLineFromArgs(args === undefined ? { command } : { command, args }) ?? command, "command", true, true) === undefined;
+}
+
+/**
+ * The searches of {@link countsOnlyForItsSearch} between the look at the call and its run, and whether this gate has put Omega's
+ * exclusions into that run. The key is the run, the call and its arguments: an edited call is another one.
+ */
+const searchesHeld = new Map<string, boolean>();
+const keyOfSearch = (context: unknown, callId: unknown, args: unknown): string | undefined => {
+  const runId = context === null || typeof context !== "object" ? undefined : ownField(context, "runId");
+  return typeof runId === "string" && runId !== "" ? JSON.stringify([runId, String(callId), args]) : undefined;
+};
+/** For the gate: whether this call waits to hear so, and the word that it does. */
+function heldSearch(context: unknown, request: ToolApprovalRequest): HeldSearch | undefined {
+  const key = keyOfSearch(context, request.callId, request.arguments);
+  return key === undefined || !searchesHeld.has(key) ? undefined : { isKeptOut: () => { if (searchesHeld.has(key)) searchesHeld.set(key, true); } };
 }
 
 function sourceForUntrustedCall(call: Pick<ToolCall, "name" | "arguments">): string {
@@ -3876,6 +3910,8 @@ interface TurnReadState {
   readonly sensitiveRuns: Set<string>;
   readonly untrustedSources: Map<string, string>;
   readonly sensitiveSources: Map<string, string>;
+  /** Searches that count until their run is known to leave the files with secrets out; then only a second run of the call counts. */
+  readonly searches: Map<string, { readonly runs: ReadonlySet<string>; readonly source: string; isLeftOut: boolean }>;
   readonly activeRunStack: string[];
   orphanTaintedRunId: string | undefined;
   manualTaint: boolean;
@@ -3883,7 +3919,7 @@ interface TurnReadState {
   everOutside: boolean;
 }
 const noTurnReads = (): TurnReadState => ({
-  taintedRuns: new Set(), sensitiveRuns: new Set(), untrustedSources: new Map(), sensitiveSources: new Map(), activeRunStack: [],
+  taintedRuns: new Set(), sensitiveRuns: new Set(), untrustedSources: new Map(), sensitiveSources: new Map(), searches: new Map(), activeRunStack: [],
   orphanTaintedRunId: undefined, manualTaint: false, outsideText: false, everOutside: false
 });
 
@@ -3927,14 +3963,18 @@ export function createUntrustedTurnReadTracker(
     chat.sensitiveRuns.clear();
     chat.untrustedSources.clear();
     chat.sensitiveSources.clear();
+    for (const key of chat.searches.keys()) searchesHeld.delete(key);
+    chat.searches.clear();
     chat.orphanTaintedRunId = undefined;
     chat.manualTaint = false;
   };
   const isExcluded = (agentId: string): boolean => options.excludedAgentIds?.has(agentId) === true;
   const outermostRunId = (): string | undefined =>
     activeToolRootRun.getStore() ?? now().activeRunStack[0] ?? now().orphanTaintedRunId;
-  const markEvidence = (runId: string, kind: "untrusted" | "sensitive", source: string): void => {
-    const runs = new Set([runId, activeToolRootRun.getStore(), now().activeRunStack[0]].filter((id): id is string => id !== undefined));
+  const runsAbout = (runId: string): ReadonlySet<string> => new Set([runId, activeToolRootRun.getStore(), now().activeRunStack[0]].filter((id): id is string => id !== undefined));
+  /** The search that still counts for this run, if there is one. */
+  const openSearch = (runId: string): string | undefined => [...now().searches.values()].find(({ runs, isLeftOut }) => !isLeftOut && runs.has(runId))?.source;
+  const markEvidence = (runId: string, kind: "untrusted" | "sensitive", source: string, runs = runsAbout(runId)): void => {
     for (const id of runs) {
       if (kind === "untrusted") {
         now().taintedRuns.add(id);
@@ -3974,10 +4014,22 @@ export function createUntrustedTurnReadTracker(
     beforeTool(call, context) {
       if (isExcluded(context.agent.id)) return undefined;
       const tool = toolByName.get(call.name), annotations = tool === undefined ? undefined : ownField(tool, "annotations"), sensitiveSource = sensitiveSourceFromCall(call, options.isTrusted?.() === true, annotations !== undefined && builtInToolIdentity(annotations) === "grep" && ["includeHidden", "includeIgnored"].every((wider) => ownField((call.arguments ?? {}) as Record<string, unknown>, wider) !== true));
-      if (sensitiveSource !== undefined) markEvidence(context.runId, "sensitive", sensitiveSource);
+      if (sensitiveSource === undefined) return undefined;
+      const key = keyOfSearch(context, call.id, call.arguments);
+      if (key !== undefined && !now().searches.has(key) && options.isTrusted?.() === true && COMMAND_TOOLS.has(annotations === undefined ? "" : builtInToolIdentity(annotations) ?? "") && countsOnlyForItsSearch(call)) {
+        now().searches.set(key, { runs: runsAbout(context.runId), source: sensitiveSource, isLeftOut: false });
+        searchesHeld.set(key, false);
+      } else markEvidence(context.runId, "sensitive", sensitiveSource);
       return undefined;
     },
     wrapToolCall(call, next, context) {
+      const key = keyOfSearch(context, call.id, call.arguments), search = key === undefined ? undefined : now().searches.get(key);
+      if (key !== undefined && search !== undefined) {
+        // One word of the gate is for one run. A second one, and a run that the gate said nothing about, starts the line as it was written.
+        if (!search.isLeftOut && searchesHeld.get(key) === true) search.isLeftOut = true;
+        else { now().searches.delete(key); markEvidence(context.runId, "sensitive", search.source, search.runs); }
+        searchesHeld.delete(key);
+      }
       if (isExcluded(context.agent.id) || options.isFetchedPage?.(call) === true) return next();
       const rootRunId = activeToolRootRun.getStore() ?? now().activeRunStack[0] ?? context.runId;
       return activeToolRootRun.run(rootRunId, async () => {
@@ -4020,6 +4072,7 @@ export function createUntrustedTurnReadTracker(
       now().sensitiveRuns.delete(context.runId);
       now().untrustedSources.delete(context.runId);
       now().sensitiveSources.delete(context.runId);
+      for (const [key, { runs }] of now().searches) if (runs.size === 1 && runs.has(context.runId)) { now().searches.delete(key); searchesHeld.delete(key); }
       if (now().orphanTaintedRunId === context.runId) now().orphanTaintedRunId = undefined;
       if (idx > 0) now().activeRunStack.splice(idx, 1);
       if (now().activeRunStack.length === 0 && activeToolRootRun.getStore() === undefined && !inBeside()) {
@@ -4038,7 +4091,7 @@ export function createUntrustedTurnReadTracker(
     hasOutsideText: () => now().outsideText, chatIsOpened: () => { now().outsideText ||= now().everOutside; }, chatIsNew: () => { if (!now().outsideText) return; now().everOutside = true; now().outsideText = false; for (const runId of [...now().activeRunStack]) markEvidence(runId, "untrusted", "an earlier step of its chat"); },
     hasSensitiveTurnRead: () => {
       const root = outermostRunId();
-      return root !== undefined && now().sensitiveRuns.has(root);
+      return root !== undefined && (now().sensitiveRuns.has(root) || openSearch(root) !== undefined);
     },
     turnReadEvidence: () => {
       const root = outermostRunId();
@@ -4046,7 +4099,7 @@ export function createUntrustedTurnReadTracker(
         ? {}
         : {
             ...(now().untrustedSources.get(root) !== undefined ? { untrustedSource: now().untrustedSources.get(root)! } : {}),
-            ...(now().sensitiveSources.get(root) !== undefined ? { sensitiveSource: now().sensitiveSources.get(root)! } : {})
+            ...((source) => source === undefined ? {} : { sensitiveSource: source })(now().sensitiveSources.get(root) ?? openSearch(root))
           };
     },
     middleware,
@@ -4617,7 +4670,7 @@ import { hasUsualNames, withoutSigns } from "./slash-as-sign.js";
  * looks inside the open folder: with Omega's changes in it, so that a search leaves out the files with secrets. A sandbox that cannot take
  * the changes, or refuses the changed line, has the person asked.
  */
-async function runsLooking(sandbox: LocalSandbox, root: string | undefined, line: string, cwd: string | undefined, spawn: SandboxRunCommand | undefined, evaluatedByShell: boolean): Promise<boolean> {
+async function runsLooking(sandbox: LocalSandbox, root: string | undefined, line: string, cwd: string | undefined, spawn: SandboxRunCommand | undefined, evaluatedByShell: boolean, /** Told when the changes stand in the next run of this line. */ isChanged?: () => void): Promise<boolean> {
   const folder = root === undefined || !HELD.looking ? undefined : openFolder(root);
   const changes = folder === undefined || spawn === undefined ? undefined : looksAndSendsNothing(folder, line, cwd);
   if (changes === undefined || spawn === undefined) return false;
@@ -4625,7 +4678,9 @@ async function runsLooking(sandbox: LocalSandbox, root: string | undefined, line
   const changed = changedSpawn(spawn, line, changes, evaluatedByShell);
   if (changed === undefined) return false;
   const inspection = await sandbox.inspectCommand?.({ ...spawn, command: changed.command, args: [...changed.args] });
-  return inspection?.refusal === undefined && changeNextRun(sandbox, spawn, changed);
+  if (inspection?.refusal !== undefined || !changeNextRun(sandbox, spawn, changed)) return false;
+  isChanged?.();
+  return true;
 }
 /** A call whose rules cannot be read goes to the gate, which refuses it. */
 const isHeldOrUnread: typeof isHeldUnattended = (...given) => {
