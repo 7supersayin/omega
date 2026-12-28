@@ -37,10 +37,13 @@ export function createElasticExecutionBound(caller: AbortSignal | undefined, dur
   const onCallerAbort = () => stop("aborted");
   caller?.addEventListener("abort", onCallerAbort, { once: true });
   if (caller?.aborted) onCallerAbort();
+  const pausesForModel = durationMs >= 5 * 60_000;
+  const stoodMs = () => (pausesForModel ? clock.stoodMs() : (clock.wallStoodMs?.() ?? clock.stoodMs()));
   if (durationMs === 0) stop("deadline");
-  clock.after(durationMs, () => stop("deadline"));
+  if (pausesForModel) clock.after(durationMs, () => stop("deadline"));
+  else (clock.afterWall ?? clock.after).call(clock, durationMs, () => stop("deadline"));
   let progressExtensionMs = 0;
-  const timeLeftMs = () => startedAt + durationMs + progressExtensionMs + clock.stoodMs() - Date.now();
+  const timeLeftMs = () => startedAt + durationMs + progressExtensionMs + stoodMs() - Date.now();
   const check = () => {
     if (timeLeftMs() <= 0) stop("deadline");
     controller.signal.throwIfAborted();
@@ -58,7 +61,7 @@ export function createElasticExecutionBound(caller: AbortSignal | undefined, dur
     /** Runs `work` on the bound's clock: the questions asked in it, and the teams started in it, belong to it. */
     within: <T>(work: () => T): T => clock.run(work),
     /** How long the bound stood still so far. */
-    stoodMs: () => clock.stoodMs(),
+    stoodMs,
     reason: () => reason,
     async run<T>(operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
       check();

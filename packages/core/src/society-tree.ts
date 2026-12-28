@@ -2665,8 +2665,12 @@ async function runSocietyTreeImpl(
   };
   signal?.addEventListener("abort", onOuterAbort, { once: true });
   if (signal?.aborted) onOuterAbort();
-  const treeClock = new WorkClock("team", clock); treeClock.after(Math.max(0, endsAtMs - clock()), onDeadline);
-  treeExecutionBudgets.set(normalizedOptions, { get deadlineAtMs() { return endsAtMs + treeClock.stoodMs() + treeClock.extendedMs(); }, maxWallClockMs, controller: deadlineController,
+  const treePausesForModel = maxWallClockMs >= TEAM_MODEL_PAUSE_MIN_MS;
+  const treeClock = new WorkClock("team", clock);
+  const remainingTreeMs = Math.max(0, endsAtMs - clock());
+  if (treePausesForModel) treeClock.after(remainingTreeMs, onDeadline);
+  else treeClock.afterWall(remainingTreeMs, onDeadline);
+  treeExecutionBudgets.set(normalizedOptions, { get deadlineAtMs() { return endsAtMs + (treePausesForModel ? treeClock.stoodMs() : treeClock.wallStoodMs()) + treeClock.extendedMs(); }, maxWallClockMs, controller: deadlineController,
     ...(signal !== undefined ? { outerSignal: signal } : {}) });
   let execution: { node: SocietyNode; result: NodeResult };
   try {
@@ -2907,7 +2911,7 @@ import {
   hasOtherShortfall, splitUndoneParts, stoppedPartsCharterNote, stoppedPartsReason, withoutStoppedParts,
   type SocietyStoppedPart, type SocietyStoppedWork,
 } from "./society-tree-stopped-parts.js";
-import { WorkClock } from "./work-clock.js";
+import { TEAM_MODEL_PAUSE_MIN_MS, WorkClock } from "./work-clock.js";
 import { asTurn, insideTurn } from "./shell-background-jobs.js";
 
 function isStalledSubtaskFailure(reason: string | undefined): boolean {

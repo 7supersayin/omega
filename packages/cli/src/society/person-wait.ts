@@ -11,7 +11,9 @@ export const MAX_AGENT_WALL_CLOCK_MS = 2 * 60 * 60 * 1_000;
 export interface TeamClock {
   run<T>(work: () => T): T;
   stoodMs(): number;
+  wallStoodMs?(): number;
   after(ms: number, end: () => void): () => void;
+  afterWall?(ms: number, end: () => void): () => void;
   extend?(grantMs: number): void;
   extendedMs?(): number;
   isCountingEverything?(): boolean;
@@ -37,13 +39,16 @@ export function teamClock(): TeamClock {
   if (known !== undefined) return new known.WorkClock("team");
   let timer: ReturnType<typeof setTimeout> | undefined;
   const stop = (): void => clearTimeout(timer);
+  const arm = (ms: number, end: () => void): (() => void) => {
+    timer = setTimeout(end, Math.min(ms, 2_147_483_647));
+    return stop;
+  };
   return {
     run: (work) => work(),
     stoodMs: () => 0,
-    after: (ms, end) => {
-      timer = setTimeout(end, Math.min(ms, 2_147_483_647));
-      return stop;
-    },
+    wallStoodMs: () => 0,
+    after: arm,
+    afterWall: arm,
     stop,
   };
 }

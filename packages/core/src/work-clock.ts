@@ -29,6 +29,9 @@ const TOGETHER_MS = 5;
 /** Hard wall-clock ceiling per agent (2 hours), counting model thinking time. */
 export const MAX_AGENT_WALL_CLOCK_MS = 2 * 60 * 60 * 1_000;
 
+/** Minimum team wall-clock budget (5 minutes) that pauses while members wait on models; shorter explicit bounds stay on wall time. */
+export const TEAM_MODEL_PAUSE_MIN_MS = 5 * 60_000;
+
 interface Limit {
   leftMs: number;
   /** When its timer was set (`performance.now()`), while the clock runs. */

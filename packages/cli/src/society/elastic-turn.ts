@@ -489,41 +489,58 @@ async function runBoundedElasticSocietyChatTurn(input: ElasticChatTurnInput, bou
       return independentUnits;
     },
     solveMember: async (unit, ctx) => {
-      // A single member's own work-clock timeout aborts `ctx.signal` without stopping the whole team bound.
-      checkAdmission("member");
-      if (spendStop !== undefined) throw new SocietySpendBudgetError(spendStop); // a spent budget starts no further member
-      evidence.plan?.started.add(unit.id); const seat = unit.id === "whole" ? "u0" : unit.id; const agentId = memberIds.get(seat) ?? `elastic-${ctx.round}-${ctx.index}`; memberIds.set(seat, agentId); // a plan's unit i is seat i: run again, or re-planned, it is the same member, so a run never has more members than --max-agents
-      emit({ kind: "agent.start", nodeId: ROOT_ID, agentId, label: `member ${ctx.index + 1}/${ctx.total}`, task: cutForDisplay(unit.subtask, 200), at: Date.now() });
-      // The ledger counts this member's calls under its name, on either path (provider or memberRunner).
-      const participant = ctx.round === 1 ? `member ${ctx.index + 1}` : `member ${ctx.index + 1} (round ${ctx.round})`;
-      try {
-        const solved = await bound.run((signal) => solveMember(
-          provider.ledger.providerFor(input.provider, participant, "member"),
-          input.text,
-          unit,
-          input.history,
-          priorKnowledge,
-          ctx.signal === undefined ? signal : AbortSignal.any([signal, ctx.signal]),
-          input.memberRunner !== undefined ? provider.ledger.elasticMemberRunner(input.memberRunner, participant) : undefined,
-          input.splitByParts === true || ctx.index === 0 ? "primary" : "corroborator",
-          ctx.index === 0, input.splitByParts === true, agentId,
-        ));
-        // Commit the finding before projecting transient UI events. Later rounds can supersede
-        // the accepted candidate, but a stopped run must retain these earlier partial findings.
-        const completed = { unit, output: solved.text };
-        evidence.members.push({ round: ctx.round, result: completed });
-        roundOutputs.push(completed); evidence.plan?.finished.add(unit.id); if (input.deadlineMs === undefined) bound.noteProgress();
-        // ADDITIVE: surface each member tool call onto ITS node in the live tree (the ⎿ badge), so the panel shows
-        // WHAT the member is doing — the same events still flow to the transcript as `elastic:<tool>` ToolResults.
-        for (const tr of solved.toolResults) {
-          emit({ kind: "agent.tool", nodeId: ROOT_ID, agentId, toolName: tr.name, ok: tr.ok, at: Date.now() });
+      // When the engine's own round deadline fires first, mark the team bound as `"deadline"` before the
+      // member's abort listeners run. A single member's own work-clock or wall-ceiling timeout aborts
+      // `ctx.signal` with a member-timeout error and leaves siblings and the team bound running.
+      const onCtxAbort = () => {
+        if (
+          ctx.signal?.reason instanceof Error &&
+          ctx.signal.reason.message === "deadline" &&
+          bound.reason() === undefined
+        ) {
+          bound.stop("deadline");
         }
-        const concern = societyMemberOutputConcern(solved.text, solved.toolResults.filter((tr) => tr.ok).length, input.goalNeedsWorkspace === true); if (concern !== undefined) concerns.unable.set(unit.id, concern); else concerns.unable.delete(unit.id); /* its output stays, flagged; a unit run again that did its part is covered */ emit({ kind: "agent.end", nodeId: ROOT_ID, agentId, ok: concern === undefined, summary: concern !== undefined ? `member could not do its part: ${concern}` : cutForDisplay(solved.text, 200), at: Date.now() });
-        return solved.text;
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err); if (bound.reason() === undefined) evidence.plan?.errors.set(unit.id, maskCaughtErrorText(err, message)); const refusal = societyProviderRefusal(err); if (refusal !== undefined) concerns.refused.set(unit.id, maskCaughtErrorText(err, refusal));
-        emit({ kind: "agent.end", nodeId: ROOT_ID, agentId, ok: false, summary: maskCaughtErrorText(err, refusal !== undefined ? `member failed: the provider refused its content (not retried): ${refusal}` : `member failed: ${message}`), at: Date.now() });
-        throw err; // elastic captures this as MemberResult.error (a failed member is not fatal)
+      };
+      if (ctx.signal?.aborted) onCtxAbort();
+      else ctx.signal?.addEventListener("abort", onCtxAbort, { once: true });
+      try {
+        checkAdmission("member");
+        if (spendStop !== undefined) throw new SocietySpendBudgetError(spendStop); // a spent budget starts no further member
+        evidence.plan?.started.add(unit.id); const seat = unit.id === "whole" ? "u0" : unit.id; const agentId = memberIds.get(seat) ?? `elastic-${ctx.round}-${ctx.index}`; memberIds.set(seat, agentId); // a plan's unit i is seat i: run again, or re-planned, it is the same member, so a run never has more members than --max-agents
+        emit({ kind: "agent.start", nodeId: ROOT_ID, agentId, label: `member ${ctx.index + 1}/${ctx.total}`, task: cutForDisplay(unit.subtask, 200), at: Date.now() });
+        // The ledger counts this member's calls under its name, on either path (provider or memberRunner).
+        const participant = ctx.round === 1 ? `member ${ctx.index + 1}` : `member ${ctx.index + 1} (round ${ctx.round})`;
+        try {
+          const solved = await bound.run((signal) => solveMember(
+            provider.ledger.providerFor(input.provider, participant, "member"),
+            input.text,
+            unit,
+            input.history,
+            priorKnowledge,
+            ctx.signal === undefined ? signal : AbortSignal.any([signal, ctx.signal]),
+            input.memberRunner !== undefined ? provider.ledger.elasticMemberRunner(input.memberRunner, participant) : undefined,
+            input.splitByParts === true || ctx.index === 0 ? "primary" : "corroborator",
+            ctx.index === 0, input.splitByParts === true, agentId,
+          ));
+          // Commit the finding before projecting transient UI events. Later rounds can supersede
+          // the accepted candidate, but a stopped run must retain these earlier partial findings.
+          const completed = { unit, output: solved.text };
+          evidence.members.push({ round: ctx.round, result: completed });
+          roundOutputs.push(completed); evidence.plan?.finished.add(unit.id); if (input.deadlineMs === undefined) bound.noteProgress();
+          // ADDITIVE: surface each member tool call onto ITS node in the live tree (the ⎿ badge), so the panel shows
+          // WHAT the member is doing — the same events still flow to the transcript as `elastic:<tool>` ToolResults.
+          for (const tr of solved.toolResults) {
+            emit({ kind: "agent.tool", nodeId: ROOT_ID, agentId, toolName: tr.name, ok: tr.ok, at: Date.now() });
+          }
+          const concern = societyMemberOutputConcern(solved.text, solved.toolResults.filter((tr) => tr.ok).length, input.goalNeedsWorkspace === true); if (concern !== undefined) concerns.unable.set(unit.id, concern); else concerns.unable.delete(unit.id); /* its output stays, flagged; a unit run again that did its part is covered */ emit({ kind: "agent.end", nodeId: ROOT_ID, agentId, ok: concern === undefined, summary: concern !== undefined ? `member could not do its part: ${concern}` : cutForDisplay(solved.text, 200), at: Date.now() });
+          return solved.text;
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err); if (bound.reason() === undefined) evidence.plan?.errors.set(unit.id, maskCaughtErrorText(err, message)); const refusal = societyProviderRefusal(err); if (refusal !== undefined) concerns.refused.set(unit.id, maskCaughtErrorText(err, refusal));
+          emit({ kind: "agent.end", nodeId: ROOT_ID, agentId, ok: false, summary: maskCaughtErrorText(err, refusal !== undefined ? `member failed: the provider refused its content (not retried): ${refusal}` : `member failed: ${message}`), at: Date.now() });
+          throw err; // elastic captures this as MemberResult.error (a failed member is not fatal)
+        }
+      } finally {
+        ctx.signal?.removeEventListener("abort", onCtxAbort);
       }
     },
     collaborate: async (results) => {

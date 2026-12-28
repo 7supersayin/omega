@@ -3025,7 +3025,7 @@ export async function runSociety(
   const idGen = options.idGen ?? (() => randomUUID());
   let progressExtensionMs = 0;
   const startMs = clock(), teamClock = currentWorkClock();
-  const teamPausesForModel = (): boolean => wallClockIsDefault || termination.maxWallClockMs >= 5 * 60_000;
+  const teamPausesForModel = (): boolean => wallClockIsDefault || termination.maxWallClockMs >= TEAM_MODEL_PAUSE_MIN_MS;
   const teamStoodMs = (): number => teamPausesForModel() ? teamClock.stoodMs() : teamClock.wallStoodMs();
   const workedMs = (nowMs: number = clock()): number => nowMs - startMs - teamStoodMs(), effectiveMaxWallClockMs = (): number => termination.maxWallClockMs + progressExtensionMs; const runAdmissionBlockReason = (nowMs: number = clock()): string | undefined => options.getWorkBlockReason?.() ?? (workedMs(nowMs) >= effectiveMaxWallClockMs() ? `maxWallClockMs:${termination.maxWallClockMs}` : undefined); // checked right before each member starts
   const planningStartedAtMs = Date.now();
@@ -8839,7 +8839,7 @@ import {
 // Imported last (imports are hoisted) so the lines above do not move.
 import { memberForPart } from "./society-tree-stopped-parts.js";
 import { memberSteerText, SaidToMember } from "./society-member-steers.js";
-import { currentWorkClock, MAX_AGENT_WALL_CLOCK_MS, onWorkClock, pauseWorkClockForModel, settlesInTime, WorkClock } from "./work-clock.js";
+import { currentWorkClock, MAX_AGENT_WALL_CLOCK_MS, onWorkClock, pauseWorkClockForModel, settlesInTime, TEAM_MODEL_PAUSE_MIN_MS, WorkClock } from "./work-clock.js";
 import { asTurn, insideTurn } from "./shell-background-jobs.js";
 
 function isStalledSubtaskReason(reason: string | undefined): boolean {
