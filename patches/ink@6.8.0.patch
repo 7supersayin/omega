@@ -590,7 +590,7 @@ index 2324f29aa6b00acb66fb7f3a1364aac394d94898..9e742277c74e31606de651c02934d7d9
  //# sourceMappingURL=index.js.map
 \ No newline at end of file
 diff --git a/build/ink.js b/build/ink.js
-index 30019a073d38ed05dca08f6221af187c429a536b..293fc46d1f6b995a2ae8058eb2d5be071690ad45 100644
+index 30019a073d38ed05dca08f6221af187c429a536b..33ad2c925b13b9c9b4ce0f11e96c401813f8830a 100644
 --- a/build/ink.js
 +++ b/build/ink.js
 @@ -14,13 +14,22 @@ import { isDev } from './utils.js';
@@ -852,7 +852,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..293fc46d1f6b995a2ae8058eb2d5be07
          if (this.options.debug) {
              if (hasStaticOutput) {
                  this.fullStaticOutput += staticOutput;
-@@ -318,13 +470,33 @@ export default class Ink {
+@@ -318,13 +470,36 @@ export default class Ink {
          // Detect fullscreen: output fills or exceeds terminal height.
          // Only apply when writing to a real TTY — piped output always gets trailing newlines.
          const isFullscreen = this.options.stdout.isTTY && outputHeight >= this.options.stdout.rows;
@@ -866,11 +866,14 @@ index 30019a073d38ed05dca08f6221af187c429a536b..293fc46d1f6b995a2ae8058eb2d5be07
 +        }
 +        const outputToRender = isFullscreen ? (cut > 0 ? output.split('\n').slice(cut).join('\n') : output) : output + '\n';
 +        // The App draws a frame of exactly the terminal's height and no <Static> output in full-screen mode.
-+        if (this.lastOutputHeight >= this.options.stdout.rows && outputHeight === this.options.stdout.rows && this.fullStaticOutput === '') {
++        // In a window that has grown the last frame was lower: this one fills it again, and comes the same way.
++        if ((this.lastOutputHeight >= this.options.stdout.rows || this.screen !== undefined) && outputHeight === this.options.stdout.rows && this.fullStaticOutput === '') {
 +            // Omega patch: the app can show marked text in a frame, without laying anything out again.
 +            this.lastOutput = this.rootNode.onRows?.(output) ?? output;
 +            this.lastOutputToRender = this.lastOutput;
 +            this.lastOutputHeight = outputHeight;
++            // The lower frame can still wait for its turn, and would come over this one.
++            this.throttledLog.cancel?.();
 +            this.paintScreen();
 +            return;
 +        }
@@ -889,7 +892,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..293fc46d1f6b995a2ae8058eb2d5be07
              this.lastOutput = output;
              this.lastOutputToRender = outputToRender;
              this.lastOutputHeight = outputHeight;
-@@ -334,14 +506,39 @@ export default class Ink {
+@@ -334,14 +509,39 @@ export default class Ink {
              }
              return;
          }
@@ -932,7 +935,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..293fc46d1f6b995a2ae8058eb2d5be07
              this.log(outputToRender);
              if (sync) {
                  this.options.stdout.write(esu);
-@@ -351,13 +548,152 @@ export default class Ink {
+@@ -351,13 +551,152 @@ export default class Ink {
              // ThrottledLog manages its own bsu/esu at actual write time
              this.throttledLog(outputToRender);
          }
@@ -1086,7 +1089,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..293fc46d1f6b995a2ae8058eb2d5be07
          if (this.options.concurrent) {
              // Concurrent mode: use updateContainer (async scheduling)
              reconciler.updateContainer(tree, this.container, null, noop);
-@@ -372,6 +708,15 @@ export default class Ink {
+@@ -372,6 +711,15 @@ export default class Ink {
          if (this.isUnmounted) {
              return;
          }
@@ -1102,7 +1105,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..293fc46d1f6b995a2ae8058eb2d5be07
          if (this.options.debug) {
              this.options.stdout.write(data + this.fullStaticOutput + this.lastOutput);
              return;
-@@ -384,8 +729,12 @@ export default class Ink {
+@@ -384,8 +732,12 @@ export default class Ink {
          if (sync) {
              this.options.stdout.write(bsu);
          }
@@ -1117,7 +1120,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..293fc46d1f6b995a2ae8058eb2d5be07
          this.restoreLastOutput();
          if (sync) {
              this.options.stdout.write(esu);
-@@ -404,12 +753,26 @@ export default class Ink {
+@@ -404,12 +756,26 @@ export default class Ink {
              this.options.stderr.write(data);
              return;
          }
@@ -1144,7 +1147,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..293fc46d1f6b995a2ae8058eb2d5be07
          this.restoreLastOutput();
          if (sync) {
              this.options.stdout.write(esu);
-@@ -455,7 +818,10 @@ export default class Ink {
+@@ -455,7 +821,10 @@ export default class Ink {
          // Mark as unmounted after the final render but before stdout writes
          // that could re-enter exit() via synchronous write callbacks.
          this.isUnmounted = true;
@@ -1155,7 +1158,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..293fc46d1f6b995a2ae8058eb2d5be07
          if (typeof this.restoreConsole === 'function') {
              this.restoreConsole();
          }
-@@ -485,6 +851,7 @@ export default class Ink {
+@@ -485,6 +854,7 @@ export default class Ink {
                  this.options.stdout.write(this.lastOutput + '\n');
              }
              else if (!this.options.debug) {
@@ -1163,7 +1166,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..293fc46d1f6b995a2ae8058eb2d5be07
                  this.log.done();
              }
          }
-@@ -544,6 +911,9 @@ export default class Ink {
+@@ -544,6 +914,9 @@ export default class Ink {
      }
      clear() {
          if (!isInCi && !this.options.debug) {
@@ -1962,6 +1965,19 @@ index 0000000000000000000000000000000000000000..ecd7774eee7a1829ef539fdd88757548
 +    return request;
 +};
 +export default paceFrames;
+diff --git a/build/parse-keypress.js b/build/parse-keypress.js
+index c169ef4144c1e78d65730407534111a9448e60c6..ae2dd16e415ed73d7714af2070b019a65dacc0c4 100644
+--- a/build/parse-keypress.js
++++ b/build/parse-keypress.js
+@@ -482,6 +482,8 @@ const parseKeypress = (s = '') => {
+         key.ctrl = !!(modifier & 4);
+         key.meta = !!(modifier & 10);
+         key.shift = !!(modifier & 1);
++        // Omega patch: `meta` stands for Alt and for Cmd here. Only the second one sets this as well.
++        key.super = !!(modifier & 8);
+         key.code = code;
+         key.name = keyName[code];
+         key.shift = isShiftKey(code) || key.shift;
 diff --git a/build/render-border.js b/build/render-border.js
 index 4c7d023e53a2db23dc4121d693c44ba536ee43b3..e8e74b48e7b0e75061d5808643daa3f8c7486b8f 100644
 --- a/build/render-border.js

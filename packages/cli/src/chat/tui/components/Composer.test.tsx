@@ -1,6 +1,6 @@
 import { messageBoxRow, messageBoxText } from "../message-box.test-helper.js";
 import { useRef, useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "ink-testing-library";
 import { Composer, applyComposerKey, composerLineRuns, composerVisualLines, draftWindow, pasteChunkText, type ComposerKey } from "./Composer.js";
 import type { SlashMenuEntry } from "./SlashMenu.js";
@@ -497,6 +497,54 @@ describe("Composer Home / End (rendered, every common terminal encoding)", () =>
     await new Promise((r) => setTimeout(r, 60));
     stdin.write("\r");
     await vi.waitFor(() => expect(submitted).toEqual(["XabcY"]));
+  });
+});
+
+describe("Composer Cmd+Left / Cmd+Right (rendered, as the terminal sends them)", () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+  const keysIn = async (keys: readonly string[]): Promise<string> => {
+    const submitted: string[] = [];
+    const { stdin, lastFrame } = render(<Harness onSubmit={(v) => submitted.push(v)} />);
+    stdin.write("one two three");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("one two three"));
+    for (const chunk of keys) {
+      stdin.write(chunk);
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    stdin.write("\r");
+    await vi.waitFor(() => expect(submitted).toHaveLength(1));
+    return submitted[0]!;
+  };
+  const inTerminal = (program: string, lc = ""): void => {
+    vi.stubEnv("TERM_PROGRAM", program);
+    vi.stubEnv("LC_TERMINAL", lc);
+  };
+
+  it.each([
+    ["1;9", "\u001b[1;9D", "\u001b[1;9C"],
+    ["1;9 with the kind of event", "\u001b[1;9:1D", "\u001b[1;9:1C"],
+  ])("%s goes to the start and to the end of the row", async (_name, left, right) => {
+    inTerminal("ghostty");
+    expect(await keysIn([left, "X", right, "Y"])).toBe("Xone two threeY");
+  });
+
+  it("stays in its row in a message of several rows", async () => {
+    inTerminal("ghostty");
+    expect(await keysIn(["\n", "four five", "\u001b[1;9D", "X"])).toBe("one two three\nXfour five");
+  });
+
+  it.each([
+    ["Option as 1;3", "\u001b[1;3D", "\u001b[1;3C"],
+    ["Option as ESC b", "\u001bb", "\u001bf"],
+    ["Ctrl as 1;5", "\u001b[1;5D", "\u001b[1;5C"],
+  ])("%s still goes one word", async (_name, left, right) => {
+    inTerminal("ghostty");
+    expect(await keysIn([left, left, "X", right, "Y"])).toBe("one XtwoY three");
+  });
+
+  it.each([["iTerm.app", ""], ["tmux", "iTerm2"]])("in iTerm2 1;9 is Option, and goes one word (%s %s)", async (program, lc) => {
+    inTerminal(program, lc);
+    expect(await keysIn(["\u001b[1;9D", "\u001b[1;9D", "X", "\u001b[1;9C", "Y"])).toBe("one XtwoY three");
   });
 });
 

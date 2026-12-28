@@ -79,7 +79,7 @@ import {
   type PasteInsert
 } from "../paste-collapse.js";
 import { createKillRing, kill, yankLatest, type KillRing } from "../kill-ring.js";
-import { isWordDeleteChord, isWordLeftChord, isWordRightChord, wordLeft, wordRight } from "../composer-word-motion.js";
+import { isRowEndChord, isRowStartChord, isWordDeleteChord, isWordLeftChord, isWordRightChord, wordLeft, wordRight } from "../composer-word-motion.js";
 import { createComposerHistory, record, undo, redo, type ComposerHistory } from "../composer-history.js";
 import { bidiCursorLogicalOffset, bidiCursorVisualOffset, bidiLayout, moveBidiCursor, resolveTuiBidiMode } from "../bidi.js";
 import { regExpReplace, regExpTest } from "../../../own-fields.js";
@@ -1028,6 +1028,9 @@ function applyComposerKeyStep(
   // Readline cursor/edit keys (cursor-aware).
   if (key.ctrl && input === "a") { return { value, historyIndex, cursor: lineStart(value, cursor) }; }
   if (key.ctrl && input === "e") { return { value, historyIndex, cursor: lineEnd(value, cursor) }; }
+  // Cmd+← and Cmd+→ on a Mac: asked before the words, for one of their codes looks like Option as well.
+  if (isRowStartChord(key)) { return { value, historyIndex, cursor: lineStart(value, cursor) }; }
+  if (isRowEndChord(key)) { return { value, historyIndex, cursor: lineEnd(value, cursor) }; }
   // Word motion: ⌃←/⌃→, ⌥←/⌥→, and the ⌥B/⌥F macOS terminals send for Option+arrows. These used to
   // move ONE character (or nothing, for ⌥B/⌥F), unlike every shell and editor the operator knows.
   if (isWordLeftChord(input, key)) { return { value, historyIndex, cursor: wordLeft(value, cursor) }; }

@@ -57,7 +57,7 @@ class Screen extends EventEmitter {
   readonly isTTY = true;
   constructor(
     readonly columns: number,
-    readonly rows: number,
+    public rows: number,
     private readonly terminal: Terminal,
   ) {
     super();
@@ -165,7 +165,8 @@ async function open(
   { card = 0, busy = false, isLow = false } = {},
 ) {
   const terminal = new Terminal({ cols: columns, rows, allowProposedApi: true, convertEol: true });
-  const stdout = new Screen(columns, rows, terminal) as unknown as NodeJS.WriteStream;
+  const screen = new Screen(columns, rows, terminal);
+  const stdout = screen as unknown as NodeJS.WriteStream;
   const api: { now?: Transcript; drawn?: number } = {};
   const chat = (
     <Chat
@@ -187,7 +188,7 @@ async function open(
   });
   const seen = (): readonly string[] => {
     const all = Array.from(
-      { length: rows },
+      { length: terminal.rows },
       (_, at) =>
         terminal.buffer.active
           .getLine(terminal.buffer.active.baseY + at)
@@ -210,7 +211,14 @@ async function open(
         ?.getCell(barColumn(columns));
       return cell?.getChars() === "\u2590" ? `#${cell.getFgColor().toString(16)}` : "";
     });
-  return { seen, bar, api, again: () => instance.rerender(cloneElement(chat)) };
+  /** The window gets another height, and the App draws itself for it once. */
+  const heightTo = (height: number): void => {
+    terminal.resize(columns, height);
+    screen.rows = height;
+    screen.emit("resize");
+    instance.rerender(cloneElement(chat, { rows: height }));
+  };
+  return { seen, bar, api, heightTo, again: () => instance.rerender(cloneElement(chat)) };
 }
 
 describe("the upper edge of the chat", () => {
@@ -422,6 +430,27 @@ describe("the scroll bar at the right of the chat", () => {
     },
     120_000,
   );
+});
+
+describe("a window that gets taller while one reads further up", () => {
+  it.each([25, 30, 50])("keeps the bar and the own message, at %i rows", async (height) => {
+    const { seen, bar, api, heightTo } = await open(
+      [said("u1", "user", "the question"), said("a1", "assistant", PARAGRAPHS(80))],
+      80,
+      24,
+    );
+    for (let page = 0; page < 3; page += 1) {
+      api.now!.page("up");
+      await settled();
+    }
+    const { text, raised } = rolesOf(defaultTuiTheme);
+    const signs = () => [new Set(bar()), seen().join("\n").includes("the question")];
+    expect(signs()).toEqual([new Set([text, raised]), true]);
+    heightTo(height);
+    await settled();
+    expect(seen().length).toBe(height - 5);
+    expect(signs()).toEqual([new Set([text, raised]), true]);
+  });
 });
 
 describe("a place that was found", () => {
