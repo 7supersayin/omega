@@ -101,6 +101,7 @@ export function cardJoinKeyring(env: NodeJS.ProcessEnv = process.env): SwarmJoin
   };
 }
 
+/** A worker request the hub refused, with a stable `code` and the HTTP `status` to answer with. */
 export class SwarmIdentityError extends Error {
   constructor(
     readonly code: string,

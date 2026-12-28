@@ -5,6 +5,7 @@ import {
 } from "./operation-authorization.js";
 import { ownField, regExpReplace } from "./own-fields.js";
 
+/** The protocol id of a compiled channel policy. */
 export const SWARM_CHANNEL_POLICY_PROTOCOL = "omega-swarm-channel-policy/v0" as const;
 export const OMEGA_SWARM_CHANNEL_POLICY_PROTOCOL = SWARM_CHANNEL_POLICY_PROTOCOL;
 export const SWARM_CHANNEL_PUBLIC_BOARD = "board" as const;
@@ -14,8 +15,10 @@ export const SWARM_CHANNEL_DEFAULT_RATE_LIMIT = 60;
 export const SWARM_CHANNEL_DEFAULT_RATE_WINDOW_MS = 60_000;
 export const SWARM_CHANNEL_DEFAULT_MAX_FANOUT = 32;
 
+/** What part a member plays in its swarm, which decides whom it may message. */
 export type SwarmChannelMemberKind = "worker" | "coordinator" | "verifier" | "member";
 
+/** A member as a swarm plan names it. Its id is read from `id`, `memberId` or `endpoint`. */
 export interface SwarmChannelMember {
   readonly [key: string]: unknown;
   readonly id?: string;
@@ -25,6 +28,7 @@ export interface SwarmChannelMember {
   readonly kind?: string;
 }
 
+/** A direct line between two workers that a plan allows. */
 export interface SwarmChannelEdge {
   readonly [key: string]: unknown;
   readonly fromId?: string;
@@ -36,8 +40,10 @@ export interface SwarmChannelEdge {
   readonly bidirectional?: boolean;
 }
 
+/** A member of a plan, or only its id. */
 export type SwarmChannelMemberInput = SwarmChannelMember | string;
 
+/** The swarm plan that {@link compileSwarmChannelPolicy} reads: its members, who coordinates and verifies, the lines between workers, and the limits. */
 export interface SwarmChannelPlan {
   readonly [key: string]: unknown;
   readonly members?: readonly SwarmChannelMemberInput[];
@@ -77,6 +83,7 @@ export interface SwarmChannelPlan {
   };
 }
 
+/** Limits for a compiled policy: messages per sender and window, payload size and recipients per message. */
 export interface SwarmChannelPolicyOptions {
   readonly [key: string]: unknown;
   readonly maxMessagesPerWindow?: number;
@@ -85,18 +92,21 @@ export interface SwarmChannelPolicyOptions {
   readonly maxFanout?: number;
 }
 
+/** A member of a compiled policy. */
 export interface SwarmChannelPolicyMember {
   readonly id: string;
   readonly role: string;
   readonly kind: SwarmChannelMemberKind;
 }
 
+/** One direction in which direct messages are allowed. */
 export interface SwarmChannelPolicyEdge {
   readonly fromId: string;
   readonly toId: string;
   readonly channel: typeof SWARM_CHANNEL_DM;
 }
 
+/** The tenant and swarm that a policy, and every message under it, belong to. */
 export interface SwarmChannelAuthorizationScope {
   readonly tenantId?: string;
   readonly swarmId?: string;
@@ -104,6 +114,7 @@ export interface SwarmChannelAuthorizationScope {
   readonly wid?: string;
 }
 
+/** The compiled rules of a swarm plan. Whatever they do not allow is denied. */
 export interface SwarmChannelPolicy {
   readonly protocol: typeof SWARM_CHANNEL_POLICY_PROTOCOL;
   readonly members: readonly SwarmChannelPolicyMember[];
@@ -124,6 +135,7 @@ export interface SwarmChannelPolicy {
   readonly operationPolicy: OmegaAccessPolicy;
 }
 
+/** What a message is for. */
 export type SwarmChannelMessageKind =
   | "request"
   | "response"
@@ -138,6 +150,7 @@ export type SwarmChannelMessageKind =
   | "event"
   | (string & {});
 
+/** A message to check. The sender, the recipients and the content may each come under several names. */
 export interface SwarmChannelMessage {
   readonly [key: string]: unknown;
   readonly from?: string | { readonly id?: string };
@@ -164,6 +177,7 @@ export interface SwarmChannelMessage {
   readonly timestamp?: string;
 }
 
+/** Why a message was refused. */
 export type SwarmChannelDenialCode =
   | "unknown_sender"
   | "unknown_recipient"
@@ -178,6 +192,7 @@ export type SwarmChannelDenialCode =
   | "rate_limit_exceeded"
   | "authorization_denied";
 
+/** A refused message: the reason, who sent it and to whom. Its content is not kept. */
 export interface SwarmChannelDenial {
   readonly code: SwarmChannelDenialCode;
   readonly senderId: string;
@@ -187,6 +202,7 @@ export interface SwarmChannelDenial {
   readonly detail?: string;
 }
 
+/** What was measured for one message, beside the limits it was held against. */
 export interface SwarmChannelMetrics {
   readonly senderId: string;
   readonly senderMessagesInWindow: number;
@@ -200,6 +216,7 @@ export interface SwarmChannelMetrics {
   readonly denialCode?: SwarmChannelDenialCode;
 }
 
+/** An allowed message as its recipient gets it: marked untrusted, with where it came from and its secrets redacted. */
 export interface SwarmChannelEnvelope {
   readonly trust: "untrusted";
   readonly provenance: {
@@ -212,6 +229,7 @@ export interface SwarmChannelEnvelope {
   readonly payload?: unknown;
 }
 
+/** Whether a message may be sent, with the reason when it may not and the envelope to deliver when it may. */
 export interface SwarmChannelDecision {
   readonly allowed: boolean;
   readonly reason?: SwarmChannelDenialCode;
@@ -226,6 +244,7 @@ interface RateWindow {
   readonly timestamps: number[];
 }
 
+/** How many messages a policy has allowed and denied so far in this process. */
 export interface SwarmChannelPolicyMetrics {
   readonly allowed: number;
   readonly denied: number;
@@ -334,6 +353,7 @@ function recordMetric(
   aggregateMetrics.set(policy, current);
 }
 
+/** The counts of messages that `policy` has allowed and denied in this process. */
 export function getSwarmChannelPolicyMetrics(
   policy: SwarmChannelPolicy,
 ): SwarmChannelPolicyMetrics {
@@ -436,6 +456,7 @@ function buildOperationPolicy(
   });
 }
 
+/** Compiles a swarm plan into default-deny rules for who may message whom, on which channel and how often. */
 export function compileSwarmChannelPolicy(
   plan: SwarmChannelPlan,
   options: SwarmChannelPolicyOptions = {},
@@ -788,6 +809,7 @@ function policyAuthorization(
   );
 }
 
+/** Decides on one message under a compiled policy, and counts it against its sender's rate limit. */
 export function evaluateChannelMessage(
   policy: SwarmChannelPolicy,
   message: SwarmChannelMessage,
@@ -1094,6 +1116,7 @@ export function evaluateChannelMessage(
   });
 }
 
+/** The policy as a `restrict` function of a mesh bus: the reason a direct message is blocked, or undefined. It sees no content. */
 export function createSwarmChannelPolicyRestriction(
   policy: SwarmChannelPolicy,
 ): (from: string, to: string) => string | undefined {

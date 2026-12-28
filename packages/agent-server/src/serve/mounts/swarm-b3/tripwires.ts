@@ -101,6 +101,7 @@ export interface SwarmTripwireThresholds {
 
 export type SwarmTripwireThresholdMap = Readonly<Record<string, SwarmTripwireThresholds>>;
 
+/** What a person is shown when a tripwire paused a worker: which one, what was measured, and its limit. */
 export interface NeedsYouCard {
   readonly type: "needs-you";
   readonly id: string;
@@ -185,6 +186,7 @@ export interface HumanResumeActor {
   readonly principal?: string;
 }
 
+/** Settings of the tripwires: limits for all swarms or for single ones, and a hook that hears of each pause. */
 export interface SwarmTripwireOptions {
   readonly thresholds?: SwarmTripwireThresholdMap | SwarmTripwireThresholds;
   readonly thresholdsBySwarm?: SwarmTripwireThresholdMap;
@@ -332,6 +334,7 @@ const observation = (
   threshold,
 });
 
+/** Pauses a single worker that overspends, sends too many messages, is denied too often or stalls on its lease. Its state is in memory. */
 export class SwarmTripwireManager {
   private readonly states = new Map<string, MutableWorkerState>();
   private readonly thresholds: SwarmTripwireThresholdMap;

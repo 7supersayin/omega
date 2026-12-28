@@ -705,6 +705,7 @@ export interface SwarmRelayPlace extends Partial<SwarmScopePath> {
   readonly route?: string;
 }
 
+/** Calls the model for workers, so provider keys stay on the hub and each call is held against its budgets. */
 export interface SwarmModelRelay {
   /**
    * One model call of a verified worker. It throws before the first event when the call is refused. Leaving the loop or

@@ -60,6 +60,7 @@ export interface SwarmSecurityHost {
   isSecure(context: ServeMountContext): boolean;
 }
 
+/** What a guarded hub needs from the program that embeds it: its organization, the stores, and which sandboxes there are and how one is destroyed. */
 export interface SwarmSecurityOptions
   extends Pick<
     SwarmKillSwitchOptions,
@@ -84,6 +85,7 @@ export interface SwarmSecurityOptions
 /** What a worker did that a tripwire measures. */
 export type SwarmWorkerActivity = "leased" | "progress" | "heartbeat" | "message";
 
+/** The guards of one hub, wired to each other: identities, stops, secrets, tripwires and the model relay. */
 export interface SwarmSecurity {
   readonly identity: SwarmIdentityService;
   readonly kill: SwarmKillSwitch;
@@ -102,6 +104,7 @@ export interface SwarmSecurity {
   close(): Promise<void>;
 }
 
+/** Makes the guards of a swarm hub. Pass it as `security`: from then on the worker routes take signed requests only. */
 export function createSwarmSecurity(
   host: SwarmSecurityHost,
   options: SwarmSecurityOptions,

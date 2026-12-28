@@ -581,6 +581,7 @@ export interface SwarmStopped extends SwarmScopeStatus {
   readonly enforcement: Promise<SwarmEnforcement>;
 }
 
+/** One stop, pause and resume for an organization, a swarm, a squad or a worker, which holds on every hub that shares the store. */
 export interface SwarmKillSwitch {
   /** The `SwarmEpochCheck` that worker identities ask. */
   check(path: SwarmScopePath): Promise<SwarmScopeState>;
