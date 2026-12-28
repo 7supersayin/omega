@@ -859,7 +859,7 @@ async function addOrEdit(
   if (next === undefined) return 1;
   if (out.json)
     out.line(
-      JSON.stringify({ modelRegistry: { action: sub, layer, path: saved.path, model: next } }),
+      JSON.stringify({ modelRegistry: { action: sub, ok: true, layer, path: saved.path, model: next } }),
     );
   else {
     const verb = sub === "pin" ? "Pinned" : sub === "unpin" ? "Unpinned" : index >= 0 ? "Updated" : sub === "edit" ? "Saved an override for" : "Added";
@@ -1573,7 +1573,7 @@ async function addProvider(
   const label = flagValue(args, "--label");
   const defaultModel = flagValue(args, "--default-model") ?? flagValue(args, "--model");
   let credential = undefined as string | undefined;
-  // Asked before anything is saved: a key that the server refuses is not kept, and the server says how it is talked to.
+  // Asked before anything is saved: without a list, or with a key that is refused, nothing is kept. The server also says how it is talked to.
   let answered: AddressAnswer | undefined;
   if (args.includes("--discover") && layer === "global" && (authEnv === undefined || env[authEnv]?.trim())) {
     const existing = existingIn(before);
@@ -1589,10 +1589,22 @@ async function addProvider(
     );
     answered = answer;
     if (answer.ok) kind = answer.kind;
-    else if (isKeyRefusal(statusOf(answer))) {
+    else {
       const { whyNot } = await import("./connect-address-command.js");
-      const error = `${whyNot(new URL(baseUrl).host, key ?? (authEnv !== undefined ? authEnv : ""), answer)} Nothing was saved.`;
-      if (out.json) out.line(JSON.stringify({ modelRegistry: { action: "provider-add", id, ok: false, status: statusOf(answer), error } }));
+      const { host: name } = new URL(baseUrl);
+      const status = statusOf(answer);
+      const why = gaveNoList(answer)
+        ? `${name} does not say which models it has (HTTP ${status}). Leave out --discover, then name one with omega models add.`
+        : status !== undefined || answer.refused === true || answer.isUnreachable === true
+          ? whyNot(name, key ?? authEnv ?? "", answer)
+          : `Discover failed for ${id} (GET ${answer.url}): ${answer.error}.`;
+      const error = `${why} Nothing was saved.`;
+      if (out.json)
+        out.line(
+          JSON.stringify({
+            modelRegistry: { action: "provider-add", id, ok: false, ...(status !== undefined ? { status } : {}), error, discover: { ok: false } },
+          }),
+        );
       out.warn(error);
       return 1;
     }
@@ -1701,6 +1713,7 @@ async function addProvider(
           JSON.stringify({
             modelRegistry: {
               action: "provider-add",
+              ok: false,
               id,
               layer,
               path: saved.path,
@@ -1723,6 +1736,7 @@ async function addProvider(
       JSON.stringify({
         modelRegistry: {
           action: "provider-add",
+          ok: true,
           id,
           layer,
           path: saved.path,
@@ -2048,7 +2062,7 @@ export type AddedProviderAnswer =
  */
 export async function askAddedProvider(
   id: string,
-  io: ModelRegistryCommandIo & { readonly timeoutMs?: number },
+  io: ModelRegistryCommandIo & { readonly timeoutMs?: number; /** It is asked to learn whether the key works. */ readonly testsKey?: boolean },
   key?: string,
 ): Promise<AddedProviderAnswer> {
   const env = io.env ?? process.env;
@@ -2134,6 +2148,7 @@ export async function askAddedProvider(
       key: secret,
       headers: sentHeaders(provider.headers, env),
       kind: provider.kind ?? "openai-compatible",
+      testsKey: io.testsKey === true || key !== undefined,
     },
     {
       env,
@@ -2408,4 +2423,4 @@ export function customProvidersListJson(
   });
 }
 import { wordToCopy } from "./copy-line.js";
-import { askAddress, isKeyRefusal, statusOf, type AddressAnswer, type EndpointKind } from "./connect/ask-address.js";
+import { askAddress, gaveNoList, statusOf, type AddressAnswer, type EndpointKind } from "./connect/ask-address.js";

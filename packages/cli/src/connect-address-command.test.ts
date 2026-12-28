@@ -183,7 +183,7 @@ describe("another key for a server that is saved", () => {
 });
 
 describe("omega doctor --online and the rules of a company", () => {
-  it.each([[["google"], 0], [["anthropic"], 1]] as const)("with %j allowed, the server of ANTHROPIC_BASE_URL is asked %i times", async (allowedProviders, times) => {
+  it.each([[["google"], 0], [["anthropic"], 2]] as const)("with %j allowed, the server of ANTHROPIC_BASE_URL is asked %i times (its list, and whether a chat takes the key)", async (allowedProviders, times) => {
     const rules = path.join(home, "managed.json");
     writeFileSync(rules, JSON.stringify({ auth: { allowedProviders } }));
     setManagedSettingsSystemPathForTests(rules);

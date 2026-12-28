@@ -7,6 +7,7 @@
  */
 import { Box, Text, useStdout } from "ink";
 import { useEffect, useRef } from "react";
+import { maskedAddress } from "../../../connect/service-address.js";
 import { askUnlistedService, type UnlistedAnswer, type UnlistedService } from "../../unlisted-service.js";
 import { useLiveState } from "../live-state.js";
 import { isKeyNotAddress, isPastedBehindAddress, mayBeKey, useKeyPieces } from "../open-field.js";
@@ -327,7 +328,7 @@ export function OwnServiceScreen({
             : "Saving…";
   const shown =
     step === "address"
-      ? address
+      ? maskedAddress(address)
       : step === "header"
         ? header
       : step === "model"

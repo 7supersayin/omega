@@ -215,11 +215,16 @@ describe("the key file is locked or broken", () => {
     const plain = await providers(args, { store: locked });
     expect(plain.code).toBe(0);
     expect(plain.err).toContain(`(account ${key}): it is still stored, because`);
+    // Asked before it is saved, a server in trouble changes nothing. One whose variable is not set yet is saved, and asked in vain after.
     writeFileSync(ownFile(), naming(key));
-    const json = await providers([...args, "--discover", "--json"], {
-      store: locked,
-      fetch: async () => new Response("no", { status: 500 }),
-    });
+    const before = readFileSync(ownFile(), "utf8");
+    const fetch = async () => new Response("no", { status: 500 });
+    const refused = await providers([...args, "--discover", "--json"], { store: locked, fetch });
+    expect(refused.code).toBe(1);
+    expect(JSON.parse(refused.out)).toMatchObject({ modelRegistry: { ok: false, status: 500 } });
+    expect(readFileSync(ownFile(), "utf8")).toBe(before);
+    const later = args.flatMap((arg) => (arg === "--keyless" ? ["--auth-env", "MY_KEY_LATER"] : [arg]));
+    const json = await providers([...later, "--discover", "--json"], { store: locked, fetch });
     expect(json.code).toBe(1);
     expect(JSON.parse(json.out)).toMatchObject({
       modelRegistry: { keptCredential: key, credentialError: LOCKED, discover: { ok: false } },

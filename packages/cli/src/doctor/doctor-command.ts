@@ -443,7 +443,7 @@ async function applyDoctorOnlineCredentialChecks(
   const seen = new Set<string>();
   for (const vendor of CONNECT_VENDORS) {
     const stored = loaded?.credentials[vendor];
-    if (stored !== undefined && stored.authMode === "apiKey") {
+    if (stored !== undefined && stored.authMode === "apiKey" && !usesOwnAddress(vendor, env)) { // a saved key is for the company, not for the server that a variable names
       const revealed = stored.secret.reveal().trim();
       if (revealed.length > 0) {
         candidates.push({ vendor, key: revealed });
@@ -457,9 +457,9 @@ async function applyDoctorOnlineCredentialChecks(
       seen.add(vendor);
     }
   }
-  if (candidates.length === 0) return results;
+  const forbidden: string[] = [...keysThatStayHere(loaded?.credentials ?? {}, env)]; if (candidates.length === 0 && forbidden.length === 0) return results;
 
-  const verified: string[] = [], forbidden: string[] = []; let misplaced: { readonly variable: string; readonly address: string } | undefined;
+  const verified: string[] = []; let misplaced: { readonly variable: string; readonly address: string } | undefined;
   const rejected: Array<{ readonly vendor: ConnectVendor; readonly detail: string; readonly file: boolean }> = [];
   const offline: Array<{ readonly vendor: ConnectVendor; readonly reason: string }> = [];
   for (const { vendor, key, file = false } of candidates) {
@@ -689,7 +689,7 @@ function saidRepair(fix: NonNullable<DoctorCheckResult["fix"]>, outcome: ReturnT
   if (!outcome.ok) return { ok: false, said: `${fix.description} (${outcome.error ?? "unknown error"})` };
   return { ok: true, said: `new chats start with ${fix.vendor}/${outcome.model}${outcome.backupPath === undefined ? "" : `. Your settings of before: ${outcome.backupPath}`}` };
 }
-import { addedServers, askedServers, savedAccounts, verifyAtOwnAddress, withAddedServers, type AddedServer } from "./added-servers.js";
+import { usesOwnAddress } from "../connect/own-address.js"; import { addedServers, askedServers, keysThatStayHere, savedAccounts, verifyAtOwnAddress, withAddedServers, type AddedServer } from "./added-servers.js";
 
 /** `/doctor` in a chat asks the added server that the chat runs on: it can have stopped since the last answer, and its key can have been changed. */
 export async function askChatServer(

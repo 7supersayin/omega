@@ -11,7 +11,7 @@ import { savedKeyStore } from "./chat/key-stores.js";
 import { modelSaid } from "./chat/model-name.js";
 import { bestModel } from "./chat/tui/model-order.js";
 import { readAddress, serviceId } from "./chat/tui/own-service.js";
-import { findServer, isKeyRefusal, statusOf } from "./connect/ask-address.js";
+import { findServer, gaveNoList, isKeyRefusal, silenceOf, statusOf } from "./connect/ask-address.js";
 import { insideOmega } from "./connect/inside-omega.js";
 import { loadModelRegistry } from "./connect/model-registry-overlay.js";
 import { wordToCopy } from "./copy-line.js";
@@ -243,7 +243,7 @@ export function whyNot(
 ): string {
   if (answer.refused === true) return `${answer.error.replace(/\.$/u, "")}.`;
   if (answer.isUnreachable === true)
-    return `Nothing answers at ${name}. Is it running, and is the address right?`;
+    return `${silenceOf(name, answer)}. Is it running, and is the address right?`;
   const status = statusOf(answer);
   if (status === 401)
     return key === ""
@@ -289,11 +289,11 @@ export function saidOfAdded(
   }
   if ("notAsked" in answer) return { state: "unusable", words: `${name} was not asked: ${answer.notAsked}` };
   if (answer.refused === true) return { state: "unusable", words: answer.error };
-  if (answer.isUnreachable === true) return { state: "silent", words: `Nothing answers at ${name}` };
+  if (answer.isUnreachable === true) return { state: "silent", words: silenceOf(name, answer) };
   const status = statusOf(answer);
   if (isKeyRefusal(status))
     return { state: "refused", words: `${name} does not accept the key (HTTP ${status})` };
-  return status !== undefined && status < 500 && status !== 429
+  return gaveNoList(answer)
     ? { state: "answers", words: `${name} answers, but does not say which models it has, so the key was not tested` }
     : { state: "silent", words: `${name} has a problem now: ${answer.error}` };
 }
@@ -315,10 +315,9 @@ export async function checkAdded(
     line(`${id}  ${name}  (not asked; add --live to ask it)`);
     return 0;
   }
-  const { state, words } = saidOfAdded(name, await askAddedProvider(id, io));
-  const isGood = state === "works" || state === "answers";
+  const { state, words } = saidOfAdded(name, await askAddedProvider(id, { ...io, testsKey: true }));
   line(`${state === "works" ? "active" : state === "answers" ? "not checked" : state}  ${id}  ${words}.`);
   if (state === "refused") line(`Give it another key: omega provider rotate ${wordToCopy(id, "NAME")}`);
   if (state === "silent") line("Start it, or check its address with: omega provider list");
-  return isGood ? 0 : 1;
+  return state === "works" ? 0 : 1; // one that was not tested is not called good, as with a company's key
 }

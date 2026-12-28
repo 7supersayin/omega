@@ -493,7 +493,7 @@ async function rotateAccount(input: {
   const verification = await checkReplacementKey(account, raw, input);
   if (verification.status === "rejected") {
     const detail = verification.reason !== undefined ? `: ${maskEchoedSpan(verification.reason)}` : "";
-    input.warn(`${maskEchoedSpan(account.providerId)} rejected the new key (HTTP ${verification.httpStatus}${detail}). The old key is still active.`);
+    input.warn(`${maskEchoedSpan(account.providerId)} ${verification.reason === NO_LIST ? "did not test the new key" : "rejected the new key"} (HTTP ${verification.httpStatus}${detail}). The old key is still active.`);
     return 1;
   }
   const updated = await input.store.replaceSecret(accountId, { kind: "api-key", secret: new RedactedSecret(raw, `${account.providerId}-api-key`) });
@@ -856,7 +856,7 @@ import { companyKeyRefusal, ModelPolicyRefusedError, modelRuleRefusal } from "..
 import { wordToCopy } from "../copy-line.js";
 // Imported last (imports are hoisted) so the lines above keep the numbers the docs cite.
 import { withShippedModelLimits } from "@omega/core";
-import { statusOf } from "../connect/ask-address.js";
+import { gaveNoList, statusOf } from "../connect/ask-address.js";
 import { isServiceAddress } from "../connect/service-address.js";
 
 /** Without the fields that are undefined: an optional field is absent or has a value. */
@@ -879,5 +879,7 @@ async function checkAtAdded(id: string, key: string, io: ProvidersCommandIo): Pr
   if ("notAsked" in answer) return undefined;
   const status = statusOf(answer);
   if (status === 401 || status === 403) return { status: "rejected", httpStatus: status, url: answer.url };
+  if (gaveNoList(answer)) return { status: "rejected", httpStatus: status!, reason: NO_LIST, url: answer.url }; // it says nothing about the key
   return { status: "offline", reason: answer.error, url: answer.url };
 }
+const NO_LIST = "it does not say which models it has";

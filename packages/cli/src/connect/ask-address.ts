@@ -24,6 +24,8 @@ export interface AskedAddress {
   readonly headers?: Readonly<Record<string, string>>;
   /** How it is talked to, where that is known. Otherwise it is found out. */
   readonly kind?: EndpointKind | undefined;
+  /** The key itself is in question: a list alone, which everybody may read, is not enough. */
+  readonly testsKey?: boolean;
 }
 
 export interface AskIo {
@@ -48,6 +50,10 @@ export type AddressAnswer =
       /** Nothing was sent: the company's rules do not allow it. */
       readonly refused?: true;
       readonly isUnreachable?: true;
+      /** It has no list where it was asked. The refusal, if this is one, came from another path. */
+      readonly hasNoList?: true;
+      /** The way to talk to it that took the key all the same. */
+      readonly takesChat?: EndpointKind;
     };
 
 /** The key and what else goes with each request to such a server. The person's own headers win. */
@@ -77,12 +83,12 @@ const chatUrl = (kind: EndpointKind, baseUrl: string): string =>
     ? `${normalizeAnthropicBaseUrl(baseUrl)}/v1/messages`
     : `${baseUrl}/chat/completions`;
 
-/** Whether the server has the path that a chat of this kind needs. Undefined when it did not answer. */
-async function hasPath(
+/** What the path that a chat of this kind needs answers to an empty request. Undefined when nothing came. */
+async function chatStatus(
   kind: EndpointKind,
   { baseUrl, key, headers }: AskedAddress,
   io: AskIo,
-): Promise<boolean | undefined> {
+): Promise<number | undefined> {
   try {
     const answer = await (io.fetch ?? fetch)(chatUrl(kind, baseUrl), {
       method: "POST",
@@ -92,19 +98,49 @@ async function hasPath(
       signal: AbortSignal.timeout(io.timeoutMs ?? PATH_ANSWER_MS),
     });
     await answer.body?.cancel().catch(() => undefined);
-    return ![404, 405, 501].includes(answer.status);
+    return answer.status;
   } catch {
     return undefined;
   }
 }
 
-/** How a server is talked to. The way of OpenAI, unless it surely has no path for that and has the one of Anthropic. */
+/** Whether the path is there and did not refuse the key. */
+const takesKey = (status: number | undefined): boolean =>
+  status !== undefined && ![404, 405, 501].includes(status) && !isKeyRefusal(status);
+
+interface Chat {
+  readonly kind: EndpointKind;
+  /** One of the paths took the key. */
+  readonly works: boolean;
+  /** No path took the key, and this one refused it. */
+  readonly refusal?: Extract<AddressAnswer, { readonly ok: false }>;
+}
+
+const refusalAt = (url: string, status: number) =>
+  ({ ok: false, url, error: `the server answered HTTP ${status}`, status }) as const;
+
+/** The way of OpenAI, unless it surely has no path for that, or refuses the key there, and takes it the way of Anthropic. */
+async function chatOf(at: AskedAddress, io: AskIo): Promise<Chat> {
+  const usual = await chatStatus("openai-compatible", at, io);
+  if (usual === undefined || takesKey(usual))
+    return { kind: "openai-compatible", works: usual !== undefined };
+  const other = await chatStatus("anthropic", at, io);
+  if (takesKey(other)) return { kind: "anthropic", works: true };
+  const kind = !isKeyRefusal(usual) && isKeyRefusal(other) ? "anthropic" : "openai-compatible";
+  const status = kind === "anthropic" ? other : usual;
+  return {
+    kind,
+    works: false,
+    ...(status !== undefined && isKeyRefusal(status) ? { refusal: refusalAt(chatUrl(kind, at.baseUrl), status) } : {}),
+  };
+}
+
+/** How a server is talked to. */
 export async function kindOf(at: AskedAddress, io: AskIo): Promise<EndpointKind> {
   if (at.kind !== undefined) return at.kind;
   if (companyKeyRefusal(io.env, at.id, { address: at.baseUrl, added: true }) !== undefined)
     return "openai-compatible";
-  if ((await hasPath("openai-compatible", at, io)) !== false) return "openai-compatible";
-  return (await hasPath("anthropic", at, io)) === true ? "anthropic" : "openai-compatible";
+  return (await chatOf(at, io)).kind;
 }
 
 async function listOf(kind: EndpointKind, at: AskedAddress, io: AskIo): Promise<AddressAnswer> {
@@ -139,6 +175,16 @@ export function statusOf(answer: object): number | undefined {
 export const isKeyRefusal = (status: number | undefined): boolean =>
   status === 401 || status === 403;
 
+/** It answered, and neither refused the key nor has trouble: it only does not say which models it has. That tests no key. */
+export function gaveNoList(answer: object): boolean {
+  const status = statusOf(answer);
+  return status !== undefined && status < 500 && status !== 429 && !isKeyRefusal(status);
+}
+
+/** Why nothing came: nobody is there, or the answer took too long. */
+export const silenceOf = (name: string, { error }: { readonly error: string }): string =>
+  error.includes("timed out") ? `${name} did not answer in time` : `Nothing answers at ${name}`;
+
 /** Asks a server for its models. The key goes to that server and to no other, and only where the company's rules permit it. */
 export async function askAddress(at: AskedAddress, io: AskIo): Promise<AddressAnswer> {
   const rule = companyKeyRefusal(io.env, at.id, { address: at.baseUrl, added: true });
@@ -150,8 +196,15 @@ export async function askAddress(at: AskedAddress, io: AskIo): Promise<AddressAn
       refused: true,
     };
   const first = await listOf(at.kind ?? "openai-compatible", at, io);
-  if (at.kind !== undefined) return first;
-  if (first.ok) return { ...first, kind: await kindOf(at, io) };
+  if (at.kind !== undefined) {
+    if (!first.ok || at.testsKey !== true || at.key === "") return first;
+    const status = await chatStatus(at.kind, at, io);
+    return status !== undefined && isKeyRefusal(status) ? refusalAt(chatUrl(at.kind, at.baseUrl), status) : first;
+  }
+  if (first.ok) {
+    const { kind, refusal } = await chatOf(at, io);
+    return refusal ?? { ...first, kind };
+  }
   // One that speaks only the way of Anthropic does not know a bearer token, or has its list at another path. Any other end of the first
   // request is the answer: after a redirect that is not followed, the key goes nowhere a second time.
   const status = statusOf(first);
@@ -159,7 +212,12 @@ export async function askAddress(at: AskedAddress, io: AskIo): Promise<AddressAn
     (isKeyRefusal(status) && at.key !== "") || status === 404 || status === 405;
   if (!mayBeAnthropic) return first;
   const second = await listOf("anthropic", at, io);
-  return second.ok && (await hasPath("anthropic", at, io)) === true ? second : first;
+  if (second.ok && takesKey(await chatStatus("anthropic", at, io))) return second;
+  if (isKeyRefusal(status)) return first;
+  const { kind, works, refusal } = await chatOf(at, io);
+  if (works) return { ...first, hasNoList: true, takesChat: kind };
+  if (refusal !== undefined) return { ...refusal, hasNoList: true };
+  return { ...(!second.ok && isKeyRefusal(statusOf(second)) ? second : first), hasNoList: true };
 }
 
 export interface FoundServer {
@@ -179,6 +237,8 @@ function placesOf(url: string): readonly string[] {
 /** Looks for the server that is meant by an address somebody typed: where its list is, and how it is talked to. */
 export async function findServer(at: AskedAddress, io: AskIo): Promise<FoundServer> {
   const url = at.baseUrl.replace(/\/+$/u, "");
+  let withoutList: FoundServer | undefined;
+  let refused: FoundServer | undefined;
   let silent: FoundServer | undefined;
   for (const baseUrl of placesOf(url)) {
     const answer = await askAddress({ ...at, baseUrl }, io);
@@ -188,13 +248,20 @@ export async function findServer(at: AskedAddress, io: AskIo): Promise<FoundServ
       !answer.ok &&
       (answer.refused === true ||
         answer.isUnreachable === true ||
-        isKeyRefusal(statusOf(answer)) ||
+        (isKeyRefusal(statusOf(answer)) && answer.hasNoList !== true) ||
         statusOf(answer) === 429 ||
         (statusOf(answer) ?? 0) >= 500)
     )
       return { baseUrl, answer };
-    silent ??= { baseUrl, answer };
+    if (!answer.ok && answer.takesChat !== undefined)
+      withoutList ??= { baseUrl, answer, hasNoList: { kind: answer.takesChat } };
+    else if (!answer.ok && isKeyRefusal(statusOf(answer))) refused ??= { baseUrl, answer };
+    else silent ??= { baseUrl, answer };
   }
+  const said = withoutList ?? refused;
+  if (said !== undefined) return said;
   const { baseUrl, answer } = silent!;
-  return { baseUrl, answer, hasNoList: { kind: await kindOf({ ...at, baseUrl }, io) } };
+  if (answer.ok) return { baseUrl, answer, hasNoList: { kind: answer.kind } };
+  const { kind, refusal } = await chatOf({ ...at, baseUrl }, io);
+  return refusal !== undefined ? { baseUrl, answer: refusal } : { baseUrl, answer, hasNoList: { kind } };
 }

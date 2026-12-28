@@ -1,5 +1,11 @@
 /** What the list "Accounts" knows and does about a model server that the person added with its address. */
 import { loadModelRegistry } from "../../connect/model-registry-overlay.js";
+import {
+  chatConfigHome,
+  repairDefaultUserChatBackendOnLogout,
+  repairProjectChatBackendOnLogout,
+} from "../config.js";
+import { savedKeyStore } from "../key-stores.js";
 
 /** An address that the person gave before anybody asked for it, and where Esc leads back to. */
 export interface GivenAddress {
@@ -32,6 +38,7 @@ export async function testAdded(
   id: string,
   env: NodeJS.ProcessEnv,
   cwd?: string,
+  timeoutMs = 8_000,
 ): Promise<string> {
   const address = addedAddress(id, env, cwd);
   if (address === undefined) return `${id} is no server that you added.`;
@@ -39,12 +46,15 @@ export async function testAdded(
     import("../../models-registry-command.js"),
     import("../../connect-address-command.js"),
   ]);
+  const name = new URL(address).host;
   const answer = await askAddedProvider(id, {
     env,
     ...(cwd !== undefined ? { cwd } : {}),
-    timeoutMs: 8_000,
-  });
-  const { state, words } = saidOfAdded(new URL(address).host, answer);
+    timeoutMs,
+    testsKey: true,
+  }).catch(() => undefined);
+  if (answer === undefined) return `${name} could not be tested now. Try it again.`;
+  const { state, words } = saidOfAdded(name, answer);
   const next =
     state === "refused"
       ? " /login gives it another one."
@@ -67,4 +77,25 @@ export async function forgetAdded(
     ...(cwd !== undefined ? { cwd } : {}),
   });
   return find(id, env, cwd) === undefined;
+}
+
+/**
+ * Takes a server without a key of Omega's own off the list. Where it was what new chats, or this project, begin with, they do so no more.
+ * False when it stays.
+ */
+export async function removeKeyless(
+  id: string,
+  env: NodeJS.ProcessEnv,
+  cwd?: string,
+): Promise<boolean> {
+  if (!(await forgetAdded(id, env, cwd))) return false;
+  const { providers } = loadModelRegistry({
+    env,
+    ...(cwd !== undefined ? { projectRoot: cwd } : {}),
+  });
+  // The project can have one of the same name, which is meant from now on.
+  if (providers.some((provider) => provider.id === id.toLowerCase())) return true;
+  repairDefaultUserChatBackendOnLogout(chatConfigHome(savedKeyStore(env).dir, env), id);
+  if (cwd !== undefined) repairProjectChatBackendOnLogout(cwd, id);
+  return true;
 }

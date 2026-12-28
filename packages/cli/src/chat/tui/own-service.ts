@@ -10,7 +10,7 @@ import {
   loadModelRegistry,
 } from "../../connect/model-registry-overlay.js";
 import { ownField } from "../../own-fields.js";
-import { type EndpointKind, findServer, isKeyRefusal, statusOf } from "../../connect/ask-address.js";
+import { type EndpointKind, findServer, gaveNoList, silenceOf, statusOf } from "../../connect/ask-address.js";
 import { providerIdFromBaseUrl } from "../../connect/provider-id-of-address.js";
 import { loadCustomProviders } from "../custom-providers.js";
 import { runModelRegistryArgv } from "./model-registry-slash.js";
@@ -90,7 +90,7 @@ export async function askForModels(
     return { kind: "models", url: baseUrl, ids, ...spoken(answer.kind) };
   }
   if (answer.refused === true) return { kind: "address", why: answer.error };
-  if (answer.isUnreachable === true) return { kind: "address", why: `Nothing answers at ${name}.` };
+  if (answer.isUnreachable === true) return { kind: "address", why: `${silenceOf(name, answer)}.` };
   const status = statusOf(answer);
   if (status === 403 && secret !== "")
     return {
@@ -233,10 +233,11 @@ export async function giveKey(
   const answer = await askAddedProvider(id, io, secret);
   if (!answer.ok) {
     if ("notAsked" in answer) return { ok: false, why: answer.notAsked };
-    // One that gives no list took the request all the same.
-    const status = statusOf(answer);
-    if (status === undefined || isKeyRefusal(status) || status >= 500 || status === 429)
-      return { ok: false, why: whyRefused(name, secret, answer) };
+    // Only a key that was tested takes the place of the one before.
+    const why = gaveNoList(answer)
+      ? `${name} does not say which models it has, so another key cannot be tested here. Nothing was changed. /login and its address connects it again with another key.`
+      : whyRefused(name, secret, answer);
+    return { ok: false, why };
   }
   const { RedactedSecret } = await import("../../connect/redacted-secret.js");
   const { OmegaProviderStore } = await import("../../providers/provider-store.js");
@@ -292,8 +293,8 @@ function isDone(printed: string, action: string): boolean {
   return printed.split("\n").some((line) => {
     if (!line.startsWith("{")) return false;
     try {
-      const said = JSON.parse(line) as { readonly modelRegistry?: { readonly action?: string } };
-      return said.modelRegistry?.action === action;
+      const receipt = ownField(JSON.parse(line), "modelRegistry");
+      return ownField(receipt, "action") === action && ownField(receipt, "ok") === true;
     } catch {
       return false;
     }

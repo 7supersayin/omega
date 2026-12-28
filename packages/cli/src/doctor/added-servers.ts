@@ -5,13 +5,15 @@
  */
 import { loadCustomProviders } from "../chat/custom-providers.js";
 import { saidOfAdded } from "../connect-address-command.js";
-import { askAddress, isKeyRefusal, statusOf } from "../connect/ask-address.js";
+import { askAddress, isKeyRefusal, silenceOf, statusOf } from "../connect/ask-address.js";
 import { loadModelRegistry } from "../connect/model-registry-overlay.js";
 import {
   overlayProviderInactiveReason,
 } from "../connect/model-registry-providers.js";
-import { addressFor, isVendorAddress } from "../connect/own-address.js";
+import { addressFor, isVendorAddress, usesOwnAddress } from "../connect/own-address.js";
+import { shownAddress } from "../connect/service-address.js";
 import type { ConnectVendor } from "../connect/store.js";
+import { CONNECT_VENDORS, vendorEnvApiKey } from "../connect/vendor-metadata.js";
 import { askAddedProvider } from "../models-registry-command.js";
 import { wordToCopy } from "../copy-line.js";
 import { ownField } from "../own-fields.js";
@@ -29,6 +31,7 @@ export interface AddedServer {
   readonly id: string;
   /** Its host: how a person knows it. */
   readonly name: string;
+  /** As it may be shown. */
   readonly address: string;
   /** Why it cannot be used, before anybody asked it. */
   readonly unusable?: string;
@@ -58,7 +61,7 @@ export function addedServers(
     return {
       id,
       name: hostOf(baseUrl),
-      address: baseUrl,
+      address: shownAddress(baseUrl),
       isAskable: true,
       ...(unusable !== undefined ? { unusable } : {}),
     };
@@ -69,7 +72,7 @@ export function addedServers(
       ({ id, baseUrl, apiKeyEnv }): AddedServer => ({
         id,
         name: hostOf(baseUrl) || id,
-        address: baseUrl ?? "",
+        address: shownAddress(baseUrl ?? ""),
         isAskable: false,
         ...(env[apiKeyEnv]?.trim() ? {} : { unusable: `$${apiKeyEnv} is not set` }),
       }),
@@ -163,17 +166,17 @@ export async function askedServers(
         env,
         cwd: workspaceRoot,
         timeoutMs: ANSWER_MS,
+        testsKey: true,
         ...(fetch !== undefined ? { fetch } : {}),
       });
       const { state, words } = saidOfAdded(server.name, answer);
       const isNeeded =
         only !== undefined || server.id === chosen?.toLowerCase() || servers.length === 1;
-      const works = state === "works" || state === "answers";
       return {
         id: isNeeded ? DOCTOR_MODEL_SERVER_ID : DOCTOR_ADDED_SERVER_ID,
         group: "model",
         label: server.id === server.name ? server.id : `model server ${server.id}`,
-        status: works ? "ok" : isNeeded ? "fail" : "warn",
+        status: state === "works" ? "ok" : state !== "answers" && isNeeded ? "fail" : "warn",
         measured: words,
         expected: "it answers, and accepts the key",
         ...(state === "refused" ? { fixCommand: `omega provider rotate ${wordToCopy(server.id, "NAME")}` } : {}),
@@ -201,6 +204,22 @@ export type OwnAddressVerdict =
   | VendorApiKeyVerification
   | { readonly status: "misplaced"; readonly variable: string; readonly address: string };
 
+/** The saved keys that are not tried, because a variable names another server than the company's and has no key beside it. */
+export function keysThatStayHere(
+  saved: Readonly<Partial<Record<ConnectVendor, { readonly authMode: string }>>>,
+  env: NodeJS.ProcessEnv,
+): readonly string[] {
+  return CONNECT_VENDORS.filter(
+    (vendor) =>
+      saved[vendor]?.authMode === "apiKey" &&
+      usesOwnAddress(vendor, env) &&
+      vendorEnvApiKey(vendor, env) === undefined,
+  ).map((vendor) => {
+    const name = vendor === "anthropic" ? "ANTHROPIC" : "OPENAI";
+    return `the saved ${vendor} key was not sent: ${name}_BASE_URL names ${hostOf(addressFor(vendor, env)) || "another server"}, and ${name}_API_KEY has no key for it`;
+  });
+}
+
 export async function verifyAtOwnAddress(
   vendor: ConnectVendor,
   key: string,
@@ -211,17 +230,18 @@ export async function verifyAtOwnAddress(
   if (!address || isVendorAddress(address) || env.OMEGA_OFFLINE === "1") return undefined;
   const kind = vendor === "anthropic" ? "anthropic" : "openai-compatible";
   const io = { env, timeoutMs: ANSWER_MS, ...(fetch !== undefined ? { fetch } : {}) };
-  const ask = (baseUrl: string) => askAddress({ id: vendor, baseUrl, key, kind }, io);
+  const ask = (baseUrl: string) => askAddress({ id: vendor, baseUrl, key, kind, testsKey: true }, io);
   const baseUrl = address.replace(/\/+$/u, "");
   const answer = await ask(baseUrl);
   if (answer.ok) return { status: "verified", httpStatus: 200, url: answer.url };
-  if (answer.refused === true) return undefined;
+  if (answer.refused === true) return { status: "unsupported", reason: answer.error };
   if (answer.isUnreachable === true)
-    return { status: "offline", reason: `nothing answers at ${hostOf(address)}`, url: answer.url };
+    return { status: "offline", reason: silenceOf(hostOf(address), answer), url: answer.url };
   const status = statusOf(answer);
   if (status !== undefined && isKeyRefusal(status))
     return { status: "rejected", httpStatus: status, url: answer.url };
-  if (vendor === "openai" && !/\/v\d[^/]*$/u.test(baseUrl) && (await ask(`${baseUrl}/v1`)).ok)
-    return { status: "misplaced", variable: "OPENAI_BASE_URL", address: `${baseUrl}/v1` };
-  return undefined;
+  const whole = `${shownAddress(baseUrl)}/v1`;
+  if (vendor === "openai" && !/\/v\d[^/]*$/u.test(shownAddress(baseUrl)) && (await ask(whole)).ok)
+    return { status: "misplaced", variable: "OPENAI_BASE_URL", address: whole };
+  return { status: "unsupported", reason: `${hostOf(address)} does not say which models it has, so the key was not tested` };
 }

@@ -5092,12 +5092,12 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const takeAccountStep = (vendor: string, step: AccountStep): void => {
     accountsUnaskedRef.current = false; setAccountsOpen(false);
     if (step === "sign-out" && isKeylessServer(vendor, env ?? process.env, workspaceRoot)) {
-      const name = new URL(addedAddress(vendor, env ?? process.env, workspaceRoot)!).host;
-      void forgetAdded(vendor, env ?? process.env, workspaceRoot).then(async (isGone) => {
+      const name = new URL(addedAddress(vendor, env ?? process.env, workspaceRoot)!).host, stays = `${name} could not be removed. Try: omega provider remove ${wordToCopy(vendor, "NAME")}`;
+      void removeKeyless(vendor, env ?? process.env, workspaceRoot).then(async (isGone) => {
         const now = isGone ? await controller.invalidateCredentials?.([vendor]).catch(() => undefined) : undefined;
-        controller.refreshModelOptions?.();
-        dispatch({ type: "system", text: isGone ? `✓ Removed ${name}.${now?.note !== undefined ? ` ${now.note}` : " /login adds it again."}` : `${name} could not be removed. Try: omega provider remove ${wordToCopy(vendor, "NAME")}` });
-      });
+        signedOutRef.current ||= now?.invalidatedActive === true; controller.refreshModelOptions?.();
+        dispatch({ type: "system", text: isGone ? `✓ Removed ${name}.${now?.note !== undefined ? ` ${now.note}` : " /login adds it again."}` : stays });
+      }).catch(() => dispatch({ type: "system", text: stays }));
       return;
     }
     if (step === "sign-out") { isFromListRef.current = true; submitWizardCommand(`/logout ${vendor}`); return; }
@@ -5111,7 +5111,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       return;
     }
     const own = addedAddress(vendor, env ?? process.env, workspaceRoot);
-    if (step === "test") { void testAdded(vendor, env ?? process.env, workspaceRoot).then((text) => dispatch({ type: "system", text: safeTuiText(text) })); return; }
+    if (step === "test") { void testAdded(vendor, env ?? process.env, workspaceRoot).catch(() => `${vendor} could not be tested now. Try it again.`).then((text) => dispatch({ type: "system", text: safeTuiText(text) })); return; }
     if (own !== undefined) { askKeyOf({ address: own, from: "accounts", rekeyed: vendor }); return; }
     const isPlan = accountsNow().find((option) => option.configured && option.vendor === vendor)?.authMode === "oauth";
     const method = vendor === "gateway" ? "gateway" : isPlan ? vendorToOAuthMethod(vendor as ConnectVendor, env) : "apikey";
@@ -5198,7 +5198,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     // Restore the held part before any command (including synchronous /paste and exit) runs.
     const submittedDraft = composerDraft.take(text);
     const sanitizedDraft = sanitizeUserMessageText(submittedDraft);
-    const line = sanitizedDraft.text.trim(); const options = given.asMessage !== true && (beginsWithFile(line, isCommandName) || (unlistedCommandTokens !== undefined && beginsWithTopFile(line, isCommandName))) ? { ...given, asMessage: true } : given; // a file dragged in first is no command
+    const whole = sanitizedDraft.text.trim(), line = given.asMessage === true ? whole : shownCommand(whole); if (line !== whole) queueMicrotask(() => dispatch({ type: "system", text: ONLY_THE_ADDRESS })); const options = given.asMessage !== true && (beginsWithFile(line, isCommandName) || (unlistedCommandTokens !== undefined && beginsWithTopFile(line, isCommandName))) ? { ...given, asMessage: true } : given; // a file dragged in first is no command
     draftStore.clear(draftSessionIdRef.current);
     if (sanitizedDraft.changed) {
       const notice = formatUserMessageSanitizationNotice(sanitizedDraft);
@@ -9184,7 +9184,7 @@ import { GATEWAY_NAME } from "./gateway-sign-in.js";
 import { defaultOpenBrowser } from "../../open-browser.js";
 import { dotenvKeyLine } from "./first-run-login.js";
 import { NO_PENDING_LOGIN_LINE, isLoginCancelRequest } from "./pending-login.js";
-import { wordToCopy } from "../../copy-line.js"; import { isServiceAddress } from "../../connect/service-address.js"; import { addedAddress, forgetAdded, type GivenAddress, isKeylessServer, testAdded } from "./added-servers.js"; import { PendingLoginLine } from "./components/PendingLoginLine.js"; import { type AccountStep, connectedAccounts, hasAccounts, isOnlyKeys, namesOfSaved, signInName, withSavedSignIns } from "./account-rows.js"; import { SignInWait } from "./components/SignInWait.js"; import { signInWaitRows } from "./sign-in-wait-rows.js"; import { LOGIN_STOPPED } from "./pending-login.js"; import { foundLoginWords } from "./connect-rows.js"; import { accountName } from "../ended-access.js";
+import { wordToCopy } from "../../copy-line.js"; import { isServiceAddress, ONLY_THE_ADDRESS, shownCommand } from "../../connect/service-address.js"; import { addedAddress, forgetAdded, type GivenAddress, isKeylessServer, removeKeyless, testAdded } from "./added-servers.js"; import { PendingLoginLine } from "./components/PendingLoginLine.js"; import { type AccountStep, connectedAccounts, hasAccounts, isOnlyKeys, namesOfSaved, signInName, withSavedSignIns } from "./account-rows.js"; import { SignInWait } from "./components/SignInWait.js"; import { signInWaitRows } from "./sign-in-wait-rows.js"; import { LOGIN_STOPPED } from "./pending-login.js"; import { foundLoginWords } from "./connect-rows.js"; import { accountName } from "../ended-access.js";
 // Imported last for the same reason: the live activity line, its settled summary and the background tray.
 import { wantsAnotherModel } from "./model-wish.js"; import { levelChanged, levelWords, LIST_KNOWN_AFTER, TWO_ROWS_FROM } from "./bottom-rows.js"; import { signInWords } from "./use-bottom-running.js"; import { useEscAgain } from "./esc-again.js"; import { useBoxSaying } from "./box-saying.js"; import { useChangeLast } from "./change-last.js"; import { ranSinceMessage } from "./up-lines.js"; import { BottomLists, useBottomList } from "./use-bottom-list.js";
 import { useLiveActivity } from "./use-live-activity.js";
