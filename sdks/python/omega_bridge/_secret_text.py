@@ -318,6 +318,13 @@ def _user_option(match):
     return f"{option}{MARK}:" if key else f"{option}{user}:{MARK}"
 
 
+# Every form of a key in one: it finds the key that begins first, whole. A long key can hold what looks like another one, and the form of
+# that one alone would take the piece out and leave the rest readable (`hvs.…-hf_…`).
+_WHOLE_KEY = re.compile("|".join([*(form.pattern for _, form in _KEY_FORMS), *(shape.pattern for shape in _SHAPES), _BEHIND_A_WORD.pattern]), re.ASCII)
+# Inside a key a word begins only behind such a sign. Where no form fits there, no key holds another: a quick look for every ordinary text.
+_HOLDS_ANOTHER = re.compile(rf"(?<=[+/.-])(?:{_WHOLE_KEY.pattern})", re.ASCII)
+
+
 def _hide_keys(text):
     for start, form in _KEY_FORMS:  # First: the general form of `sk-` would take the beginning of some away.
         if start in text:
@@ -327,6 +334,15 @@ def _hide_keys(text):
     return text
 
 
+def _from_each_key(hide, text):
+    """``hide`` on the text up to each key behind a written sign, and from it on: there it stands at the beginning of a word."""
+    read, start = [], 0
+    for sign in _WRITTEN_SIGN.finditer(text):
+        read.append(hide(text[start:sign.end()]))
+        start = sign.end()
+    return "".join([*read, hide(text[start:])])
+
+
 def hide_secrets(text):
     """``text`` with every secret in it replaced by [REDACTED]; ordinary words, numbers and names of things stay."""
     text = _USERINFO.sub(_userinfo, text)
@@ -334,12 +350,9 @@ def hide_secrets(text):
         text = rule.sub(_named, text)
     text = _SCHEME.sub(_behind(_is_real), text)
     text = _PRIVATE_KEY.sub(MARK, text)
-    text = _hide_keys(text)
-    read, start = [], 0
-    for sign in _WRITTEN_SIGN.finditer(text):  # Once more from each key on: there it stands at the beginning of a word.
-        read.append(_hide_keys(text[start:sign.end()]))
-        start = sign.end()
-    text = "".join([*read, _hide_keys(text[start:])]) if read else text
+    if _HOLDS_ANOTHER.search(text):
+        text = _from_each_key(lambda part: _WHOLE_KEY.sub(MARK, part), text)
+    text = _from_each_key(_hide_keys, _hide_keys(text))
     text = _BEHIND_A_WORD.sub(MARK, text)  # Last: inside another key a piece can look like one.
     text = _COMMAND_LINE.sub(_assigned, _ASSIGNED.sub(_assigned, text))
     text = _NAMED_VALUE.sub(lambda match: match.group(1) + match.group(2) + MARK

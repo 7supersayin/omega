@@ -1,6 +1,6 @@
 import { isAuthUserFieldName } from "./sensitive-field-names.js";
 import { createHash } from "node:crypto";
-import { redactFindings, SECRET_AND_PII_DETECTORS, type GuardFinding } from "@omega/memory/guards"; import { KEY_BEHIND_A_WORD, KEY_START, KEY_STARTS, WRITTEN_SIGN } from "./secret-key-starts.js";
+import { redactFindings, SECRET_AND_PII_DETECTORS, type GuardFinding } from "@omega/memory/guards"; import { ANY_KEY, KEY_BEHIND_A_WORD, KEY_START, KEY_STARTS, WRITTEN_SIGN } from "./secret-key-starts.js";
 import type { JsonObject, JsonValue } from "./types.js";
 
 /**
@@ -120,7 +120,7 @@ const GLOBAL_KEY_STARTS = KEY_STARTS.map(({ start, pattern }) => ({ start, patte
  * @returns The text with each token masked, or the same text when nothing matched.
  */
 export function redactSecretValuesInText(text: string, mode: SecretRedactionMode = "placeholder"): string {
-  const out = redactKeys(text, mode);
+  const out = redactKeys(redactWholeKeys(text, WHOLE_KEYS, mode), mode);
   const signs = regExpMatchAll(out, WRITTEN_SIGN);
   if (signs.length === 0) return redactKeysBehindWords(out, mode);
   // Read once more from each key on: there it stands at the beginning of a word.
@@ -464,7 +464,7 @@ function redactByRules(text: string, options: SecretTextRedactionOptions): strin
     out = replaceLiteralSecret(out, value); // no String-separator Symbol.split/replace dispatch
   }
   for (const [pattern, replacement] of SECRET_TEXT_REDACTION_RULES) {
-    // A rule that keeps a name in front of the value keeps a value that only stands for the secret, too.
+    if (pattern === FIRST_KEY_RULE) out = redactWholeKeys(out, WHOLE_KEYS_IN_TEXT, "placeholder"); // A rule that keeps a name in front of the value keeps a value that only stands for the secret, too.
     out = pattern === URL_USERINFO_RULE ? redactUrlUserinfo(out) : replaceSecretShape(out, pattern, replacement.startsWith("$1") ? maskNamedValue : replacement);
   }
   // The shared token shapes (JWT, Slack, ASIA session keys, fine-grained GitHub tokens) the rules above lack.
@@ -591,4 +591,33 @@ const BEHIND_A_WORD = new RegExp(KEY_BEHIND_A_WORD, "g");
 /** The keys straight behind a word. Last: inside another key a piece can look like one, and all the others are masked by now. */
 function redactKeysBehindWords(text: string, mode: SecretRedactionMode): string {
   return regExpReplace(text, BEHIND_A_WORD, (key) => redactedSecretMarker(key, mode));
+}
+
+/**
+ * Every form of a key in one pattern. A long key can hold what looks like another one (`hvs.…-hf_…`, `ya29.…-sk-…`), and a rule that
+ * reads the text for that form alone takes the piece out: what is left is no longer as long as its own form asks for, and stays
+ * readable. One pattern finds the key that begins first, whole, so it runs in front of the rules that read form by form.
+ */
+const isPrivateKeyBlock = ({ source }: RegExp): boolean => source.includes("PRIVATE KEY");
+const wholeKeys = (more: readonly RegExp[]): RegExp =>
+  new RegExp([ANY_KEY, ...[...more, ...SECRET_VALUE_PATTERNS].filter((one) => !isPrivateKeyBlock(one)).map(({ source }) => source)].join("|"), "g");
+const WHOLE_KEYS = wholeKeys([]);
+/** The rules for free text that look for a key by its form; those in front of them go by the name before a value. */
+const KEY_RULES = SECRET_TEXT_REDACTION_RULES.filter(([, replacement]) => !replacement.startsWith("$1")).map(([pattern]) => pattern);
+const FIRST_KEY_RULE = KEY_RULES[0];
+const WHOLE_KEYS_IN_TEXT = wholeKeys(KEY_RULES);
+/** Inside a key a word begins only behind such a sign. Where no form fits there, no key holds another: a quick look for every ordinary text. */
+const heldKeys = ({ source }: RegExp): ((text: string) => boolean) => regExpTester(new RegExp(`(?<=[+/.-])(?:${source})`));
+const holdsAnother = new Map([WHOLE_KEYS, WHOLE_KEYS_IN_TEXT].map((keys) => [keys, heldKeys(keys)] as const));
+function redactWholeKeys(text: string, keys: RegExp, mode: SecretRedactionMode): string {
+  if (!holdsAnother.get(keys)!(text)) return text;
+  const hide = (part: string): string => regExpReplace(part, keys, (key) => redactedSecretMarker(key, mode));
+  let read = "", from = 0;
+  // From each key behind a written sign on, as redactSecretValuesInText reads: there it stands at the beginning of a word.
+  for (const sign of regExpMatchAll(text, WRITTEN_SIGN)) {
+    const end = sign.index + sign[0].length;
+    read += hide(text.slice(from, end));
+    from = end;
+  }
+  return read + hide(text.slice(from));
 }
