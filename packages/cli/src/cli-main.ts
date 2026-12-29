@@ -1354,6 +1354,17 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
     return;
   }
 
+  if (command === "accounts") {
+    const { accountsCommand } = await import("./accounts-command.js");
+    process.exitCode = await accountsCommand(args.slice(1), {
+      stdout: process.stdout,
+      stderr: process.stderr,
+      env: process.env,
+      isTty: interactive
+    });
+    return;
+  }
+
   // `omega account` signs in the PERSON to a deployment (account + org layer + memory + billing), which is
   // a different credential with a different lifetime from `omega login`'s model-vendor connection.
   if (command === "account") {
