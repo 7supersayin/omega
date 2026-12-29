@@ -448,11 +448,11 @@ Teams recall prior verified solutions and save newly verified ones. Runnable cod
 
 In `delegate_to_society`, a part that names `files` writes them. Where two or more write in a git repository, each has a git worktree of its own and sends messages to the others. It runs commands there where [the kernel keeps them inside](sandbox-and-safety-trust.md). Elsewhere they share one copy of the folder, no file belongs to two parts, and they run no commands. Where edits ask when the agents are done, one question names every file before your folder changes. In plan mode nothing comes in.
 
-In the full-screen chat such a team works beside the chat, as a team that only reads does. You go on writing, ask how it is going, or start another team; its results come in a later turn.
+In the full-screen chat such a team works beside the chat, as one that only reads does. Meanwhile you write on, ask how it goes, or start another team; its results come in a later turn.
 
 - While it works, the main agent and other teams cannot change its files.
 - It keeps the permissions it started with: a looser level that you choose later does not reach it, a stricter one does.
-- Under `--max-budget-usd` several teams work at the same time and share the limit: see [Agents under a cost limit](#agents-under-a-cost-limit). In line mode, in scripts and with `-p`, a team holds the answer until it is done.
+- In line mode, in scripts and with `-p`, a team holds the answer until it is done.
 - Tool rules apply to each file as it is read or written, by the name it has in your folder.
 - `PreToolUse` hooks run before each write in the copy, `PostToolUse` and `FileChanged` hooks once for each file that has arrived.
 - Commands in a worktree ask as in the chat. `/undo` takes all files back together, and `/undo <file>` takes back one.
@@ -465,10 +465,12 @@ In the full-screen chat such a team works beside the chat, as a team that only r
 
 Teams share the limit of `--max-budget-usd` or `/budget`. Before an agent's call goes out, Omega sets aside the most it can cost, and gives back what it did not use.
 
-- A call that does not fit now waits. One that no longer fits at all is not sent: the agent stops, and the board names the limit.
-- Near the limit agents get a shorter output limit, never below 1,024 tokens. They stop a little before it, and leave up to a quarter of the rest for the chat's own answer.
-- A call that broke off without saying what it used keeps its amount.
-- The chat's own last answer can still go over the limit, and so can one call to a service that takes no output limit.
+| When | What happens |
+| --- | --- |
+| A call does not fit now | It waits. One that no longer fits at all is not sent: the agent stops, and the board names the limit |
+| The limit is near | Agents get a shorter output limit, never below 1,024 tokens. They stop a little before it, and leave up to a quarter of the rest for the chat's own answer |
+| A call broke off without saying what it used | It keeps its amount |
+| The chat writes its last answer, or a service takes no output limit | That one call can still go over the limit |
 
 ### See who does what: `/team`
 
