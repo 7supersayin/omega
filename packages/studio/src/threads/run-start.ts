@@ -332,7 +332,7 @@ export async function startStudioV1Run(
       await omegaAgentExpectedRevision(execution, sessioned, { allowRunningTail: true });
     }
     const { afterThread, cancelled } = thread === undefined ? { afterThread: false, cancelled: [] } : await applyMultitaskStrategy(
-      state, thread.id, multitaskStrategy, () => state.controls.deploymentStop.assertRunning()
+      state, thread.id, multitaskStrategy, () => state.controls.deploymentStop.assertRunning(), studioTrustedChannelRun(context) && !omegaAgent && !bridge
     );
     if (seedAfterStrategy) sessioned = await withStudioThreadState(state, thread!.id, sessioned, {
       afterMultitask: cancelled, ...(seedPlan === undefined ? {} : seedPlan.kind === "rollback" ? { threadState: seedPlan.threadState }
@@ -416,7 +416,7 @@ export async function startStudioV1Run(
       const immediateStamp = threadId === null && bridge ? studioThreadStamp(context) : undefined;
       const started = startStudioExecution(withStudioServerAuthUser(askExecution, studioServerAuthUser(context)), { kind: "run", request: sessioned }, {
         ...(durability === undefined ? {} : { durability }),
-        threadId,
+        threadId, startedAs: { ...(rerunOf === undefined ? {} : { repeats: rerunOf }), seeded: Object.hasOwn(seedEvidence, "threadStateSeeded"), scheduled: startedBy?.kind === "schedule" },
         onRunId: (id) => {
           runId = id; place?.();
           const after = () => { recorded?.(id); release?.(); waiting?.follow(id); announce(id, "running"); };
