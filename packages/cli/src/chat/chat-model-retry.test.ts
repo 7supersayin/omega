@@ -304,6 +304,7 @@ function world(name: VendorName, replies: readonly Reply[]) {
   };
   const fullScreen = async (args: readonly string[]) => {
     const messages: string[] = [];
+    const labels: string[] = [];
     let live = "";
     let busy = false;
     const handlers: TuiEventHandlers = {
@@ -320,6 +321,7 @@ function world(name: VendorName, replies: readonly Reply[]) {
       onThinking: () => {},
       onStatus: (status) => {
         if (status.busy !== undefined) busy = status.busy;
+        if (status.statusLabel !== undefined) labels.push(status.statusLabel);
       },
       onApproval: () => {},
       onModelOptions: () => {},
@@ -336,7 +338,7 @@ function world(name: VendorName, replies: readonly Reply[]) {
     controller.submit("hello");
     await vi.waitFor(() => expect(busy).toBe(true), { timeout: 10_000 });
     await vi.waitFor(() => expect(busy).toBe(false), { timeout: 40_000 });
-    return { code: 0, out: messages.join("\n") };
+    return { code: 0, out: messages.join("\n"), labels };
   };
   /** One run of an agent on the provider `omega run` and the other commands with `--backend` resolve. */
   const command = async (args: readonly string[]) => {
@@ -748,6 +750,17 @@ describe("--max-retries is the most one request is sent again", { timeout: 60_00
       expect(second - first).toBeLessThan(1_500);
       // At least 2 s; a timer may fire a moment early.
       expect(third - second).toBeGreaterThan(1_950);
+    });
+  for (const vendor of VENDOR_NAMES)
+    it(`${vendor}, full screen: says during each wait that it tries again, and not after it`, async () => {
+      const { out, labels } = await world(vendor, ["reset", "reset", "whole"]).fullScreen([]);
+      expect(out).toContain(WHOLE);
+      const waits = labels.filter((label) => label.includes("reconnecting"));
+      expect(waits).toEqual([
+        expect.stringContaining("reconnecting 1/3"),
+        expect.stringContaining("reconnecting 2/3"),
+      ]);
+      expect(labels.at(-1)).not.toContain("reconnecting");
     });
   for (const reply of ["drop after headers", "drop after start"] as const)
     it(`openrouter, full screen: also after a ${reply}`, async () => {
