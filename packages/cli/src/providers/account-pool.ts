@@ -1,21 +1,23 @@
 import type { AccountPoolStrategy, ProviderAccount } from "./account.js";
 import type { OmegaProviderStore } from "./provider-store.js";
 
-export type PooledAccountHealth = "ok" | "cooldown" | "exhausted" | "revoked" | "expired";
+export type PooledAccountHealth = "ok" | "cooldown" | "exhausted" | "revoked";
 
+/** Secret-free status returned by account-pool list surfaces. */
 export interface PooledAccountStatus {
   readonly index: number;
   readonly id: string;
   readonly providerId: string;
   readonly label: string;
-  readonly authMode: string;
+  readonly authMethod: ProviderAccount["authMethod"];
   readonly active: boolean;
   readonly status: PooledAccountHealth;
-  readonly resetAt?: number;
-  readonly resetInMs?: number;
+  readonly cooldownUntil?: number;
+  readonly quotaExhaustedUntil?: number;
+  readonly binding?: ProviderAccount["binding"];
+  readonly meta?: ProviderAccount["meta"];
   readonly requestCount: number;
   readonly lastUsedAt?: string;
-  readonly hint?: string;
   readonly strategy: AccountPoolStrategy;
 }
 
@@ -24,6 +26,11 @@ export interface ListPooledAccountStatusOptions {
   readonly now?: number;
 }
 
+/**
+ * Return the public account-pool projection. This deliberately copies only non-secret account
+ * metadata. In particular, `hint` is not an account-pool status field: even a last-four preview is
+ * credential material and must not cross this export boundary.
+ */
 export async function listPooledAccountStatuses(
   store: OmegaProviderStore,
   options: ListPooledAccountStatusOptions = {},
@@ -33,30 +40,31 @@ export async function listPooledAccountStatuses(
   const accounts = options.providerId === undefined
     ? view.accounts
     : view.accounts.filter((account) => account.providerId === options.providerId);
-  return await Promise.all(accounts.map(async (account, index) => {
+  return accounts.map((account, index) => {
     const strategy = view.strategies[account.providerId] ?? view.strategies.default ?? "fill_first";
-    const resetAt = Math.max(account.cooldownUntil ?? 0, account.quotaExhaustedUntil ?? 0) || undefined;
     const status = healthOf(account, now);
     return {
       index,
       id: account.id,
       providerId: account.providerId,
       label: account.label,
-      authMode: account.authMethod,
+      authMethod: account.authMethod,
       active: view.defaults[account.providerId] === account.id,
       status,
-      ...(resetAt !== undefined ? { resetAt, resetInMs: Math.max(0, resetAt - now) } : {}),
+      ...(account.cooldownUntil !== undefined ? { cooldownUntil: account.cooldownUntil } : {}),
+      ...(account.quotaExhaustedUntil !== undefined ? { quotaExhaustedUntil: account.quotaExhaustedUntil } : {}),
+      ...(account.binding !== undefined ? { binding: account.binding } : {}),
+      ...(account.meta !== undefined ? { meta: account.meta } : {}),
       requestCount: account.requestCount ?? 0,
       ...(account.lastUsedAt !== undefined ? { lastUsedAt: account.lastUsedAt } : {}),
-      ...(account.hint !== undefined ? { hint: account.hint } : {}),
       strategy,
     } satisfies PooledAccountStatus;
-  }));
+  });
 }
 
 export function healthOf(account: ProviderAccount, now = Date.now()): PooledAccountHealth {
-  if (account.status === "revoked" || account.status === "dead") return "revoked";
-  if (account.status === "expired") return "expired";
+  // Expired credentials are terminal from the pool's perspective, just like revoked/dead ones.
+  if (account.status === "revoked" || account.status === "dead" || account.status === "expired") return "revoked";
   if ((account.quotaExhaustedUntil ?? 0) > now) return "exhausted";
   if ((account.cooldownUntil ?? 0) > now) return "cooldown";
   return "ok";

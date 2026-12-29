@@ -138,6 +138,80 @@ describe("multi-account pool regressions", () => {
     }
   });
 
+  it("exports the exact secret-free account status contract", async () => {
+    const { store, dir } = await fixture();
+    try {
+      const now = Date.now();
+      const ok = await store.addAccount({
+        providerId: "contract",
+        label: "ok",
+        authMethod: "oauth",
+        binding: { kind: "chatgpt-account", id: "principal-contract" },
+        meta: { subscriptionType: "plus" },
+        material: {
+          kind: "oauth",
+          access: new RedactedSecret("contract-access-secret", "test"),
+          refresh: new RedactedSecret("contract-refresh-secret", "test"),
+        },
+      });
+      const cooldown = await store.addAccount({
+        providerId: "contract",
+        label: "cooldown",
+        authMethod: "api-key",
+        material: { kind: "api-key", secret: new RedactedSecret("contract-cooldown-secret", "test") },
+      });
+      const exhausted = await store.addAccount({
+        providerId: "contract",
+        label: "exhausted",
+        authMethod: "api-key",
+        material: { kind: "api-key", secret: new RedactedSecret("contract-exhausted-secret", "test") },
+      });
+      const revoked = await store.addAccount({
+        providerId: "contract",
+        label: "revoked",
+        authMethod: "api-key",
+        material: { kind: "api-key", secret: new RedactedSecret("contract-revoked-secret", "test") },
+      });
+      await store.markRateLimited(cooldown.id, now + 10_000, "rate limited");
+      await store.markQuotaExhausted(exhausted.id, now + 20_000);
+      await store.markRevoked(revoked.id, "invalid key");
+
+      const statuses = await listPooledAccountStatuses(store, { providerId: "contract", now });
+      expect(Object.fromEntries(statuses.map((status) => [status.label, status.status]))).toEqual({
+        ok: "ok",
+        cooldown: "cooldown",
+        exhausted: "exhausted",
+        revoked: "revoked",
+      });
+      const okStatus = statuses.find((status) => status.id === ok.id);
+      expect(okStatus).toMatchObject({
+        authMethod: "oauth",
+        binding: { kind: "chatgpt-account", id: "principal-contract" },
+        meta: { subscriptionType: "plus" },
+      });
+      const cooldownStatus = statuses.find((status) => status.id === cooldown.id);
+      expect(cooldownStatus).toMatchObject({ authMethod: "api-key", cooldownUntil: now + 10_000 });
+      const exhaustedStatus = statuses.find((status) => status.id === exhausted.id);
+      expect(exhaustedStatus).toMatchObject({
+        authMethod: "api-key",
+        cooldownUntil: now + 20_000,
+        quotaExhaustedUntil: now + 20_000,
+      });
+      for (const status of statuses) {
+        expect(status).not.toHaveProperty("hint");
+        expect(status).not.toHaveProperty("authMode");
+        expect(status).not.toHaveProperty("resetAt");
+        expect(status).not.toHaveProperty("resetInMs");
+      }
+      expect(JSON.stringify(statuses)).not.toContain("contract-access-secret");
+      expect(JSON.stringify(statuses)).not.toContain("contract-cooldown-secret");
+      expect(JSON.stringify(statuses)).not.toContain("contract-exhausted-secret");
+      expect(JSON.stringify(statuses)).not.toContain("contract-revoked-secret");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("fails over on an account-level 429 quota signal and leaves OAuth/API pools independent", async () => {
     const first = {
       id: "oauth-1",
