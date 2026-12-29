@@ -2949,8 +2949,8 @@
         "@omega/core"
       ],
       "reads": [
-        "packages/cli/src/index.ts:162",
-        "packages/cli/src/index.ts:177",
+        "packages/cli/src/index.ts:180",
+        "packages/cli/src/index.ts:195",
         "packages/core/src/harden-entry-point.ts:59"
       ],
       "named": [
