@@ -15,13 +15,14 @@ const savedForceColor = vi.hoisted(() => {
 
 import { render } from "ink-testing-library";
 import { defaultTuiTheme, lightTuiTheme, neutralTuiTheme, plainTuiTheme, readableOnThisTerminal, setAutoThemeBackground } from "../theme.js";
-import { TuiCrashBoundary } from "./TuiCrashBoundary.js";
+import { crashWayBackIs, TuiCrashBoundary } from "./TuiCrashBoundary.js";
 
 const SECRET = "sk-ant-crash-boundary-secret-424242";
 const ESC = String.fromCharCode(27);
 
 const homes: string[] = [];
 afterEach(() => {
+  crashWayBackIs(() => undefined);
   setAutoThemeBackground(undefined);
   vi.restoreAllMocks();
 });
@@ -115,6 +116,20 @@ describe("TuiCrashBoundary (audit: a render crash must show a card, not vanish i
     expect(detail).not.toContain(SECRET);
   });
 
+  it("names the command for this very chat, last, and only when something of it is saved", () => {
+    const command = "To go on with this chat: omega chat --session chat-7";
+    crashWayBackIs(() => command);
+    const saved = crashFrame({ env: { NO_COLOR: "1", OMEGA_HOME: omegaHome() } }).replace(/\x1b\[[0-9;]*m/gu, "");
+    expect(saved.trimEnd().endsWith(command)).toBe(true);
+    expect(saved).not.toContain("omega -c");
+    for (const read of [() => undefined, () => { throw new Error("no answer"); }]) {
+      crashWayBackIs(read);
+      const frame = crashFrame({ env: { NO_COLOR: "1", OMEGA_HOME: omegaHome() } });
+      expect(frame).toContain("Start omega again.");
+      expect(frame).not.toMatch(/omega -c|--session/u);
+    }
+  });
+
   it("remounts the presentation once, keeps the first crash recoverable, and makes the next crash terminal", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     let allowRecovery = false;
@@ -128,6 +143,8 @@ describe("TuiCrashBoundary (audit: a render crash must show a card, not vanish i
     const onCrash = vi.fn((_detail: string, _error: unknown, recoverable?: boolean) => {
       if (recoverable) allowRecovery = true;
     });
+    const wayBack = vi.fn(() => "To go on with this chat: omega chat --session chat-7");
+    crashWayBackIs(wayBack);
     const env = { OMEGA_HOME: omegaHome() };
     const app = render(
       <TuiCrashBoundary recoverOnce onCrash={onCrash} env={env}>
@@ -139,6 +156,7 @@ describe("TuiCrashBoundary (audit: a render crash must show a card, not vanish i
     expect(app.lastFrame() ?? "").toContain("presentation recovered");
     expect(onCrash).toHaveBeenNthCalledWith(1, expect.stringContaining("first paint failed"), expect.any(Error), true);
 
+    expect(wayBack).not.toHaveBeenCalled(); // the chat goes on, and the question would close its counts
     throwAgain = true;
     app.rerender(
       <TuiCrashBoundary recoverOnce onCrash={onCrash} env={env}>
@@ -147,6 +165,7 @@ describe("TuiCrashBoundary (audit: a render crash must show a card, not vanish i
     );
     expect(app.lastFrame() ?? "").toContain("Omega broke off");
     expect(app.lastFrame() ?? "").toContain("second paint failed");
+    expect(app.lastFrame() ?? "").toContain("omega chat --session chat-7");
     expect(onCrash).toHaveBeenNthCalledWith(2, expect.stringContaining("second paint failed"), expect.any(Error), false);
     app.unmount();
   });

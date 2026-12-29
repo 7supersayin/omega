@@ -5,6 +5,23 @@ import { safeTuiErrorDetail } from "../error-safety.js";
 import { fileTuiPreferencesStore, seedTuiAppearance, tuiPreferencesFilePath } from "../preferences.js";
 import { DEFAULT_TUI_THEME_NAME, detectColorCapability, plainTuiTheme, resolveTuiTheme, type TuiTheme } from "../theme.js";
 
+/** For a chat of which nothing is saved. */
+export const START_AGAIN = "Start omega again.";
+
+let readWayBack: (() => string | undefined) | undefined;
+/** The chat says how one goes on with it; undefined while nothing of it is saved. The boundaries stand round it and cannot know. */
+export function crashWayBackIs(read: () => string | undefined): void {
+  readWayBack = read;
+}
+/** The sentence of a closing chat that says how to go on. */
+export function crashWayBack(): string {
+  try {
+    return readWayBack?.() ?? START_AGAIN;
+  } catch {
+    return START_AGAIN;
+  }
+}
+
 export interface TuiCrashBoundaryProps {
   readonly children?: ReactNode;
   /**
@@ -22,8 +39,6 @@ export interface TuiCrashBoundaryProps {
   readonly theme?: TuiTheme;
   /** Where `NO_COLOR` and the preferences file are looked up; `process.env` when omitted, as for the App. */
   readonly env?: NodeJS.ProcessEnv;
-  /** Exact resume command, only when this chat has a durable saved record. */
-  readonly resumeCommand?: string;
 }
 
 interface TuiCrashBoundaryState {
@@ -72,6 +87,7 @@ export function crashCardTheme(options: { readonly theme?: TuiTheme; readonly en
 export class TuiCrashBoundary extends Component<TuiCrashBoundaryProps, TuiCrashBoundaryState> {
   override state: TuiCrashBoundaryState = { detail: undefined, resetKey: 0 };
   private recoveryAttempted = false;
+  private wayBack: string | undefined;
 
   static getDerivedStateFromError(error: unknown): TuiCrashBoundaryState {
     return { detail: safeTuiErrorDetail(error), resetKey: 0 };
@@ -103,6 +119,8 @@ export class TuiCrashBoundary extends Component<TuiCrashBoundaryProps, TuiCrashB
         ? children
         : <Box flexDirection="column"><Text>{recoveryNotice}</Text>{children}</Box>;
     }
+    // Read once, while the chat still stands. A card that is taken away again at once does not ask: the answer closes its counts.
+    if (this.props.recoverOnce !== true || this.recoveryAttempted) this.wayBack ??= crashWayBack();
     const theme = crashCardTheme({
       ...(this.props.theme !== undefined ? { theme: this.props.theme } : {}),
       ...(this.props.env !== undefined ? { env: this.props.env } : {}),
@@ -111,7 +129,7 @@ export class TuiCrashBoundary extends Component<TuiCrashBoundaryProps, TuiCrashB
       // Drawn without the parts of the chat: one of them may be what broke.
       <Box flexDirection="column" marginY={1} paddingX={2}>
         <Text bold><Text color={theme.danger}>{"Stopped"}</Text>{"    Omega broke off"}</Text>
-        <Box paddingLeft={11}><Text>{formatTuiRenderCrash(detail, this.props.resumeCommand)}</Text></Box>
+        <Box paddingLeft={11}><Text>{formatTuiRenderCrash(detail, this.wayBack)}</Text></Box>
       </Box>
     );
   }

@@ -1,4 +1,5 @@
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { onReaderGoneShutDown } from "./broken-pipe.js";
 import { tryRunFastCommand } from "./cli-fast-dispatch.js";
 
 type ErrorListener = (error: NodeJS.ErrnoException) => void;
@@ -36,6 +37,22 @@ describe("fast commands when the reader goes away", () => {
       stdout!(failure(code));
       expect(exit, `stdout ${code}`).toHaveBeenCalledTimes(1);
       exit.mockClear();
+    }
+    // EBADF is a gone terminal only for the full-screen chat, which starts on this path too.
+    expect(() => stdout!(failure("EBADF"))).toThrow("write EBADF");
+    expect(() => stderr!(failure("EBADF"))).toThrow("write EBADF");
+    const tty = Object.getOwnPropertyDescriptor(process.stderr, "isTTY");
+    Object.defineProperty(process.stderr, "isTTY", { value: true, configurable: true });
+    const shutDown = vi.fn();
+    const takeBack = onReaderGoneShutDown(shutDown);
+    try {
+      for (const code of ["EIO", "EBADF"]) for (const fail of [stdout!, stderr!]) fail(failure(code));
+      expect(shutDown).toHaveBeenCalledTimes(4);
+      expect(exit).not.toHaveBeenCalled();
+    } finally {
+      takeBack();
+      if (tty === undefined) Reflect.deleteProperty(process.stderr, "isTTY");
+      else Object.defineProperty(process.stderr, "isTTY", tty);
     }
     expect(() => stdout!(failure("ENOSPC"))).toThrow("write ENOSPC");
     expect(() => stderr!(failure("ENOSPC"))).toThrow("write ENOSPC");

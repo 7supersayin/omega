@@ -2,7 +2,9 @@
 // afterwards? Nothing is sent: the only address is a closed port of this machine.
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -43,7 +45,7 @@ const PRIVATE_WORDS = "zebrawords /home/someone/plan.txt";
 
 const faultCode = `
 import { spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 const words = ${JSON.stringify(PRIVATE_WORDS)};
 const faults = {
   throw: () => { throw new Error(words); },
@@ -52,10 +54,13 @@ const faults = {
     setTimeout(() => child.stdin.write("x"), 1000);
   },
   ownTerminal: () => { process.stdout.destroy(Object.assign(new Error("write EIO"), { code: "EIO", errno: -5, syscall: "write" })); },
+  ownStderr: () => { process.stderr.destroy(Object.assign(new Error("write EBADF"), { code: "EBADF", errno: -9, syscall: "write" })); },
   rejections: () => { for (const n of [1, 2, 3]) void Promise.reject(new Error(words + n)); },
 };
 // Early: as soon as the chat listens for unhandled rejections, seconds before its session is ready. Late: once it runs.
+// With FAULT_AT: once the driver has seen the answer on the screen and made that file.
 const open = setInterval(() => {
+  if (process.env.FAULT_AT && !existsSync(process.env.FAULT_AT)) return;
   if (process.listenerCount("unhandledRejection") === 0) return;
   clearInterval(open);
   setTimeout(() => { writeFileSync(process.env.HOME + "/fault-sent", ""); faults[process.env.FAULT](); }, Number(process.env.FAULT_WAIT));
@@ -82,10 +87,11 @@ import errno, fcntl, json, os, pty, select, struct, subprocess, sys, termios, ti
 root, cwd, fault, wait, *command = sys.argv[1:]
 master, slave = pty.openpty()
 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 80, 0, 0))
-env = dict(PATH=os.environ.get('PATH','/usr/bin:/bin'), LANG='C.UTF-8', HOME=root, OMEGA_HOME=os.path.join(root,'omega'), OMEGA_BRAIN_DIR=os.path.join(root,'brain'), OMEGA_NO_UPDATE_CHECK='1', OMEGA_MODELS_DEV_REFRESH='0', NO_COLOR='1', TERM='xterm-256color', FAULT=fault, FAULT_WAIT=wait, OMEGA_POSTHOG_KEY='test-fixture-public-project-key', OMEGA_POSTHOG_HOST='http://127.0.0.1:9')
+env = dict(PATH=os.environ.get('PATH','/usr/bin:/bin'), LANG='C.UTF-8', HOME=root, OMEGA_HOME=os.path.join(root,'omega'), OMEGA_BRAIN_DIR=os.path.join(root,'brain'), OMEGA_NO_UPDATE_CHECK='1', OMEGA_MODELS_DEV_REFRESH='0', NO_COLOR='1', TERM='xterm-256color', FAULT=fault, FAULT_WAIT=wait, **json.loads(os.environ.get('CHAT_ENV','{}')), OMEGA_POSTHOG_KEY='test-fixture-public-project-key', OMEGA_POSTHOG_HOST='http://127.0.0.1:9')
 proc = subprocess.Popen(command, stdin=slave, stdout=slave, stderr=slave, cwd=cwd, env=env, start_new_session=True)
 os.close(slave)
 parts=[]; started=time.monotonic(); sent=None; typed=False; code=None
+ask=os.environ.get('CHAT_ASK'); answer=os.environ.get('CHAT_ANSWER',''); asked=None; entered=False; trusted=None; behind=0
 try:
   while True:
     now=time.monotonic()
@@ -98,6 +104,15 @@ try:
         raise
       if not chunk: break
       parts.append(chunk)
+    if ask:
+      seen=b''.join(parts)
+      # The folder is trusted first: Enter takes the marked Yes, and is pressed again when it came too early to count.
+      if asked is None and behind and b'What should we do?' in seen[behind:]: os.write(master,ask.encode()); asked=now
+      elif asked is None and b'Do you trust the folder' in seen and (trusted is None or now-trusted > 3):
+        if trusted is not None: os.write(master,b'\r'); behind=len(seen)
+        trusted=now
+      elif asked is not None and not entered and now-asked > 1: os.write(master,b'\r'); entered=True
+      elif entered and answer.encode() in seen: open(env['FAULT_AT'],'w').close(); ask=None
     if sent is None and os.path.exists(os.path.join(root,'fault-sent')): sent=now
     if fault=='rejections' and sent is not None and not typed and now-sent > 5 and proc.poll() is None:
       os.write(master,b'/exit\r'); typed=True
@@ -110,7 +125,14 @@ finally:
 print(json.dumps({'code':code,'sent':sent is not None,'typed':typed,'bytes':b''.join(parts).decode('utf-8','replace')}))
 `;
 
+interface SavedChat {
+  readonly metadata: {
+    readonly transcript: readonly { readonly role: string; readonly content: unknown }[];
+  };
+}
+
 interface StoredEvent {
+  readonly uuid?: string;
   readonly event: string;
   readonly properties: Readonly<Record<string, unknown>>;
 }
@@ -122,6 +144,8 @@ interface Setting {
   readonly project?: string;
   /** Start in another folder and name the project with --workspace. */
   readonly elsewhere?: boolean;
+  /** Ask this of the model at `server`; the fault comes once `answer` stands on the screen. */
+  readonly turn?: { readonly ask: string; readonly answer: string; readonly server: string };
 }
 
 async function chatWithFault(fault: string, setting: Setting = {}) {
@@ -143,17 +167,32 @@ async function chatWithFault(fault: string, setting: Setting = {}) {
         ? ["--import", file("preload.mjs"), BUILT_CLI, "chat"]
         : ["--no-warnings", "--loader", file("source-loader.mjs"), file("chat-entry.mjs")];
     const args = [
-      "--demo",
+      ...(setting.turn === undefined
+        ? ["--demo"]
+        : ["--backend", "ollama", "--model", "tower:1b"]),
       "--fullscreen",
       "--no-onboarding",
       ...(setting.elsewhere ? ["--workspace", file("project")] : []),
     ];
     const cwd = file(setting.elsewhere ? "elsewhere" : "project");
-    const wait = setting.when === "early" ? "0" : "3000";
+    const wait = setting.when === "early" || setting.turn !== undefined ? "0" : "3000";
     const { stdout } = await execute(
       "python3",
       ["-I", "-c", driver, root, cwd, fault, wait, process.execPath, ...program, ...args],
-      { timeout: 110_000, maxBuffer: 8 * 1024 * 1024 },
+      {
+        timeout: 110_000,
+        maxBuffer: 8 * 1024 * 1024,
+        ...(setting.turn === undefined
+          ? {}
+          : {
+              env: {
+                ...process.env,
+                CHAT_ASK: setting.turn.ask,
+                CHAT_ANSWER: setting.turn.answer,
+                CHAT_ENV: JSON.stringify({ OLLAMA_HOST: setting.turn.server, FAULT_AT: file("fault-now") }),
+              },
+            }),
+      },
     );
     const run = JSON.parse(stdout) as {
       code: number | null;
@@ -162,17 +201,28 @@ async function chatWithFault(fault: string, setting: Setting = {}) {
       bytes: string;
     };
     expect(run.sent, run.bytes.slice(-2000)).toBe(true);
-    const queue = await readFile(path.join(root, "omega", "telemetry-queue.json"), "utf8").catch(
-      () => "[]",
+    // Each write of the queue has a file of its own, and an event that stands in two of them has one id.
+    const written = await Promise.all(
+      (await readdir(file("omega")))
+        .filter((name) => name.startsWith("telemetry-queue.json"))
+        .map((name) => readFile(path.join(file("omega"), name), "utf8")),
     );
-    const events = (JSON.parse(queue) as StoredEvent[]).filter((item) =>
-      /crash|rejection/u.test(item.event),
+    const queue = written.join("\n");
+    const stored = written.map((text) => JSON.parse(text) as StoredEvent[]);
+    const events = [...new Map(stored.flat().map((item) => [item.uuid, item])).values()].filter(
+      (item) => /crash|rejection/u.test(item.event),
     );
     const isUntouched = (await readFile(file("omega/telemetry.json"), "utf8")) === TOLD;
     const files = (await readdir(file("omega"))).filter((name) =>
       name.startsWith("telemetry") && !(isUntouched && name === "telemetry.json"),
     );
-    return { ...run, queue, events, files };
+    const saved = (await readdir(root, { recursive: true })).filter((name) =>
+      /chat-sessions\.v2[\\/]records[\\/][^\\/]+\.json$/u.test(name),
+    );
+    const records = await Promise.all(
+      saved.map(async (name) => JSON.parse(await readFile(file(name), "utf8")) as SavedChat),
+    );
+    return { ...run, queue, events, files, records };
   } finally {
     await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
@@ -223,6 +273,60 @@ describe("a fault in the full-screen chat, started the usual way", () => {
     });
     expect(run.queue).not.toMatch(/zebrawords|someone|plan\.txt/u);
   }, 120_000);
+});
+
+describe("the terminal goes away while an answer runs", () => {
+  const QUESTION = "how tall is the tower";
+  const ANSWER = "halfway-up-the-tower";
+
+  /** A model server on this machine that says the first part of an answer and then nothing more. */
+  async function halfAnswer() {
+    const server = createServer((request, response) => {
+      let body = "";
+      request.on("data", (chunk) => (body += String(chunk)));
+      request.on("end", () => {
+        const { stream } = JSON.parse(body || "{}") as { stream?: boolean };
+        if (request.url !== "/v1/chat/completions" || stream !== true) {
+          const isTags = request.url === "/api/tags";
+          response.writeHead(isTags ? 200 : 404, { "content-type": "application/json" });
+          response.end(isTags ? JSON.stringify({ models: [{ name: "tower:1b", model: "tower:1b" }] }) : "{}");
+          return;
+        }
+        response.writeHead(200, { "content-type": "text/event-stream" });
+        const delta = { role: "assistant", content: `It is ${ANSWER} and ` };
+        response.write(`data: ${JSON.stringify({ id: "a", object: "chat.completion.chunk", model: "tower:1b", choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`);
+      });
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const close = async () => {
+      server.closeAllConnections();
+      await new Promise((done) => server.close(done));
+    };
+    return { address: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close };
+  }
+
+  it.each(["ownTerminal", "ownStderr"])(
+    "ends with 129, keeps the question and the answer so far, and reports no crash (%s)",
+    async (fault) => {
+      const model = await halfAnswer();
+      try {
+        const run = await chatWithFault(fault, {
+          turn: { ask: QUESTION, answer: ANSWER, server: model.address },
+        });
+        expect(run.code, run.bytes.slice(-2000)).toBe(129);
+        expect(run.events).toEqual([]);
+        expect(run.records).toHaveLength(1);
+        const rows = run.records[0]!.metadata.transcript;
+        const at = rows.findIndex((row) => row.role === "user" && String(row.content).includes(QUESTION));
+        expect(at).toBeGreaterThanOrEqual(0);
+        const answer = rows.slice(at + 1).find((row) => row.role === "assistant");
+        expect(JSON.stringify(answer?.content)).toContain(ANSWER);
+      } finally {
+        await model.close();
+      }
+    },
+    120_000,
+  );
 });
 
 describe("a fault in the full-screen chat, and the project's telemetry switch", () => {
