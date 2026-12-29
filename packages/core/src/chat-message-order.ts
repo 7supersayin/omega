@@ -50,9 +50,11 @@ export function inOrderOfServer(
   server: ChatServer,
   messages: JsonValue[],
   turnHints: boolean,
-  reports = false,
+  _reports = false,
 ): JsonValue[] {
-  return takesSystemAnywhere(server, turnHints) ? messages : inStrictOrder(messages, reports);
+  // Strict chat templates also reject adjacent user turns from compaction, saved plans, and other synthetic rows.
+  // Normalize every strict request; the reports flag remains part of the API for callers that describe background rows.
+  return takesSystemAnywhere(server, turnHints) ? messages : inStrictOrder(messages, true);
 }
 
 function takesSystemAnywhere(server: ChatServer, turnHints: boolean): boolean {

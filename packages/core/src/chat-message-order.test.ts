@@ -250,6 +250,17 @@ describe("who gets it", () => {
     expect(changed(baseUrl, model)).toBe(false);
   });
 
+  it("joins adjacent synthetic user turns even when they are not background reports", () => {
+    const messages = [system("RULES"), user("earlier summary"), user("saved plan step")];
+    const sent = inOrderOfServer(
+      { baseUrl: "https://api.mistral.ai/v1", model: "mistral-large-latest" },
+      messages,
+      false,
+    );
+    expect(refusal(sent)).toBeUndefined();
+    expect(sent).toEqual([system("RULES"), user("earlier summary\n\nsaved plan step")]);
+  });
+
   it("leaves Ollama alone at any address, unless a hint stands in the conversation", () => {
     expect(changed("http://192.168.1.5:9999/v1", "qwen3.5", false, { ollama: true })).toBe(false);
     expect(changed("http://192.168.1.5:9999/v1", "qwen3.5", true, { ollama: true })).toBe(true);
@@ -318,5 +329,5 @@ it("is what the provider sends, streamed or not, a picture from a tool included"
     for await (const _event of provider.stream({ ...request, messages: rows })) {
       // Read to the end.
     }
-  expect(bodies.slice(1).map((body) => roles(body.messages))).toEqual(["u", "uu"]);
+  expect(bodies.slice(1).map((body) => roles(body.messages))).toEqual(["u", "u"]);
 });
