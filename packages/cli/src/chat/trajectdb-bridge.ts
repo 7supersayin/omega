@@ -19,6 +19,8 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statS
 import path from "node:path";
 import {
   deriveTrajectTraceId,
+  PinnedStoreFile,
+  PinnedStoreDirectory,
   TrajectClient,
   type TrajectHybridSearchHit
 } from "@omega/core";
@@ -40,14 +42,42 @@ export const DEFAULT_TRAJECTDB_LOOPBACK_URL = "http://127.0.0.1:8090";
 export const TRAJECTDB_LOOPBACK_PROBE_TIMEOUT_MS = 300;
 export const MAX_PRIOR_TRAJECTORIES_K = 3;
 export const MAX_PRIOR_TRAJECTORIES_CHARS = 1_500;
-export const TRAJECTDB_TURN_INGEST_TIMEOUT_MS = 15_000;
-export const TRAJECTDB_TURN_INGEST_MAX_RETRIES = 2;
+export const TRAJECTDB_TURN_INGEST_TIMEOUT_MS = 2_500;
+export const TRAJECTDB_TURN_INGEST_MAX_RETRIES = 0;
 /** After a dropped chat-turn record, later turns skip the server for this long (still counted as dropped). */
 export const TRAJECTDB_TURN_INGEST_COOLDOWN_MS = 60_000;
 /** Once the cooldown ends, one fast attempt (no retries) checks the server before the full policy comes back. */
 export const TRAJECTDB_TURN_INGEST_RECHECK_TIMEOUT_MS = 2_500;
 const MAX_LOCAL_JSONL_READ_BYTES = 8 * 1024 * 1024;
 const MAX_IN_MEMORY_TRAJECTORY_CACHE = 200;
+
+interface PendingRemoteLine { readonly record?: ChatTrajectoryRecord; readonly done?: string; }
+function pendingRemotePath(storePath: string): string { return `${storePath}.pending.jsonl`; }
+function readPendingRemote(pathname: string): ChatTrajectoryRecord[] {
+  const rows = new Map<string, ChatTrajectoryRecord>();
+  try {
+    const file = new PinnedStoreFile(pathname);
+    const held = file.directory.hold("read");
+    let text: string;
+    try { text = readFileSync(held.entry(file.name), "utf8"); held.refuseMovedReadSync(); } finally { held.closeSync(); }
+    for (const line of text.split("\n")) {
+      try {
+        const parsed = JSON.parse(line) as PendingRemoteLine;
+        if (typeof parsed.done === "string") rows.delete(parsed.done);
+        else if (parsed.record !== undefined && typeof parsed.record.id === "string") rows.set(parsed.record.id, parsed.record);
+      } catch { /* damaged queue entries are ignored */ }
+    }
+  } catch { /* an absent queue is empty */ }
+  return [...rows.values()];
+}
+function queuePendingRemote(pathname: string, record: ChatTrajectoryRecord): Promise<void> {
+  const file = new PinnedStoreFile(pathname);
+  return file.directory.append(file.path, `${JSON.stringify({ record })}\n`);
+}
+function completePendingRemote(pathname: string, id: string): Promise<void> {
+  const file = new PinnedStoreFile(pathname);
+  return file.directory.append(file.path, `${JSON.stringify({ done: id })}\n`);
+}
 
 const STOPWORDS = new Set([
   "the", "and", "for", "that", "this", "with", "from", "have", "what", "when", "where",
@@ -819,6 +849,23 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
   // Set after a dropped send: until then later turns do not wait on the server at all, and the first
   // send after it is a single fast attempt. Cleared by any successful send or health probe.
   let remoteRetryAt: number | undefined;
+  const pendingPath = pendingRemotePath(storePath);
+  let pendingRemote = new Map(readPendingRemote(pendingPath).map((record) => [record.id, record]));
+  let pendingReplayDone = false;
+  const erasedForRemote = (id: string): boolean => {
+    const files = [storePath, legacyDefaultStorePath];
+    const erased = new Set(files.flatMap((file) => [...deletedTurnIds(file), ...erasedTurnIds(file)]));
+    return erased.has(id);
+  };
+  const rememberPending = async (record: ChatTrajectoryRecord): Promise<void> => {
+    if (pendingRemote.has(record.id) || erasedForRemote(record.id)) return;
+    pendingRemote.set(record.id, record);
+    try { await queuePendingRemote(pendingPath, record); } catch { /* local JSONL remains authoritative */ }
+  };
+  const finishPending = async (id: string): Promise<void> => {
+    if (!pendingRemote.delete(id)) return;
+    try { await completePendingRemote(pendingPath, id); } catch { /* replay state is still held in memory */ }
+  };
 
   const probeAndConnect = async (
     targetUrl?: string,
@@ -843,6 +890,16 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
       connected = true;
       lastProbeError = undefined;
       remoteRetryAt = undefined;
+      if (!pendingReplayDone) {
+        pendingReplayDone = true;
+        for (const record of [...pendingRemote.values()]) {
+          if (erasedForRemote(record.id)) { await finishPending(record.id); continue; }
+          try {
+            await transport.ingest(normalized, record, apiKey, { timeoutMs: TRAJECTDB_TURN_INGEST_TIMEOUT_MS, maxRetries: 0 });
+            await finishPending(record.id);
+          } catch { await finishPending(record.id); }
+        }
+      }
       let persisted = false;
       if ((opts?.persist ?? options.persistConfig) === true && targetUrl !== undefined) {
         persisted = persistUserChatTrajectDbConfig({ url: normalized }, env).saved;
@@ -928,6 +985,7 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
       // then recheck it with one fast attempt; the full retry policy returns after a successful send.
       if (sendUrl !== undefined && remoteRetryAt !== undefined && now() < remoteRetryAt) {
         droppedRemoteRecords += 1;
+        await rememberPending(record);
       } else if (sendUrl !== undefined) {
         const recheck = remoteRetryAt !== undefined; sentTo.add(sendUrl);
         try {
@@ -940,10 +998,12 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
           connected = true;
           lastProbeError = undefined;
           remoteRetryAt = undefined;
+          await finishPending(record.id);
         } catch (err) {
           // Keep the local JSONL store authoritative without disrupting chat, but count the loss.
           connected = false;
           droppedRemoteRecords += 1;
+          await rememberPending(record);
           remoteRetryAt = now() + TRAJECTDB_TURN_INGEST_COOLDOWN_MS;
           const reason = err instanceof Error ? err.message : String(err);
           lastRemoteError = `chat-turn record ${record.id} not sent to ${sendUrl}: ${redactSensitiveText(reason).slice(0, 160)}`;
