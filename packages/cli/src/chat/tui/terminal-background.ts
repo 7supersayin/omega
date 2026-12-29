@@ -208,7 +208,14 @@ export function queryTerminalBackground(
     let settled = false;
     let measured: MeasuredBackground | undefined;
     let detach: (() => void) | undefined;
-    const timer = setTimeout(() => finish(measured), timeoutMs);
+    // A timer that runs late ran behind a start that kept the process busy, and before the input that came meanwhile is
+    // read: the terminal's answer may be in it, so the bound settles after that input.
+    const askedAt = performance.now();
+    const timer = setTimeout(() => {
+      if (performance.now() - askedAt <= timeoutMs) return finish(measured);
+      // Kept referenced: an unreferenced immediate lets the loop wait for the next event before it runs.
+      setImmediate(() => finish(measured));
+    }, timeoutMs);
     if (typeof timer.unref === "function") timer.unref(); // a silent terminal must not keep the CLI alive
     function finish(result: MeasuredBackground | undefined): void {
       if (settled) return;
