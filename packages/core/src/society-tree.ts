@@ -170,7 +170,7 @@ export interface SocietyTreeControl {
   /** Queue a note for one member's next provider input through its steer lane. */
   readonly steer: (taskId: string, note: string) => Promise<RunSteerOutcome>;
   /** Return the admission reason while the swarm is held, if any. */
-  readonly getWorkBlockReason: () => string | undefined;
+  readonly getWorkBlockReason: () => string | undefined; /** Adds members to the running swarm, each with a part of its own: all of them or none. They begin at once where a place is free, beside those that work. */ readonly addMembers: (members: readonly SocietyAddedMember[], options?: SocietyAddMembersOptions) => SocietyAddMembersResult;
 }
 
 type SocietyTreeControlWaiter = { readonly resolve: () => void; readonly reject: (error: unknown) => void };
@@ -190,7 +190,7 @@ interface SocietyTreeControlState {
   active: boolean;
   defaultNodeId?: string;
   emit?: ((action: SocietyTreeControlAction, scope: "member" | "swarm", taskId?: string, reason?: string) => void) | undefined;
-  abortAll?: ((reason?: string) => void) | undefined;
+  abortAll?: ((reason?: string) => void) | undefined; joining?: SocietyJoining | undefined;
 }
 
 const societyTreeControlStates = new WeakMap<object, SocietyTreeControlState>();
@@ -314,7 +314,7 @@ function createSocietyTreeControlState(state: SocietyTreeControlState): SocietyT
     if (!state.held) return undefined;
     return `swarm held: ${state.holdReason ?? "held by user"}`;
   };
-  return { pause, resume, hold, release, stop, stopAll, steer, getWorkBlockReason };
+  const addMembers: SocietyTreeControl["addMembers"] = (members, options) => state.active && state.joining !== undefined ? state.joining.add(members, options) : { ok: false, reason: "no society is running" }; return { pause, resume, hold, release, stop, stopAll, steer, getWorkBlockReason, addMembers };
 }
 
 /** Create a control handle to pass as `RunSocietyTreeOptions.control`. */
@@ -384,7 +384,7 @@ function bindSocietyTreeControl(
   defaultNodeId: string,
   abortAll: (reason?: string) => void
 ): void {
-  state.active = true;
+  state.active = true; state.joining = new SocietyJoining(); state.joining.rules = joiningRulesOf(options.control!);
   state.defaultNodeId = defaultNodeId;
   state.abortAll = abortAll;
   state.emit = (action, scope, taskId, reason) => {
@@ -410,7 +410,7 @@ function bindSocietyTreeControl(
 }
 
 function unbindSocietyTreeControl(state: SocietyTreeControlState): void {
-  state.active = false;
+  state.active = false; state.joining?.close();
   state.emit = undefined;
   state.abortAll = undefined;
   for (const waiters of state.waiters.values()) {
@@ -1847,7 +1847,7 @@ async function executeNodeTree(
   let memberLifecycleFailure: { readonly error: unknown } | undefined;
   /** This node's member task ids by subtask, learned at each task's boundary (only with a control handle). */
   const controlTaskIds = new Map<string, string>(), stoppedSubtasks = new Set<string>(); // the second: whose run the person's stop ended
-  const memberTaskControl = controlState === undefined ? undefined : {
+  const memberTaskControl = controlState === undefined ? undefined : { ...(currentDepth === 0 && controlState.joining !== undefined ? { joining: controlState.joining } : {}),
     register: (input: SocietyMemberTaskLifecycleInput, abort: (reason?: unknown) => void): void => {
       controlState.tasks.set(input.taskId, input);
       const stop = (why: unknown): void => { stoppedSubtasks.add(input.subtaskId); abort(why); }; controlState.aborters.set(input.taskId, stop);
@@ -2917,3 +2917,7 @@ import { asTurn, insideTurn } from "./shell-background-jobs.js";
 function isStalledSubtaskFailure(reason: string | undefined): boolean {
   return reason !== undefined && (reason.includes("Model stream stalled") || reason.includes("MODEL_STREAM_STALLED"));
 }
+
+// Members that join a running swarm (declared here so the lines above do not move).
+import { joiningRulesOf, SocietyJoining, type SocietyAddedMember, type SocietyAddMembersOptions, type SocietyAddMembersResult } from "./society-joining.js";
+export type { SocietyAddedMember, SocietyAddMembersOptions, SocietyAddMembersResult } from "./society-joining.js";
