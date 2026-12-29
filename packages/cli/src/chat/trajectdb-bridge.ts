@@ -15,7 +15,7 @@
  */
 import { maskLinesInPlace, typedJsonLine } from "../connect/masked-lines-in-place.js";
 import { createHash, randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import path from "node:path";
 import {
   deriveTrajectTraceId,
@@ -52,6 +52,9 @@ export const TRAJECTDB_REPLAY_MAX_RECORDS = 64;
 /** A reconnect replay has a wall-clock budget even when the pending queue is very large. */
 export const TRAJECTDB_REPLAY_BUDGET_MS = 5_000;
 const MAX_LOCAL_JSONL_READ_BYTES = 8 * 1024 * 1024;
+/** Pending replay state is streamed and capped so a damaged/huge queue cannot stall bridge startup. */
+const MAX_PENDING_REMOTE_READ_BYTES = 4 * 1024 * 1024;
+const MAX_PENDING_REMOTE_ENTRIES = 4_096;
 const MAX_IN_MEMORY_TRAJECTORY_CACHE = 200;
 
 /**
@@ -65,16 +68,36 @@ function readPendingRemote(pathname: string): Map<string, string> {
   try {
     const file = new PinnedStoreFile(pathname);
     const held = file.directory.hold("read");
-    let text: string;
-    try { text = readFileSync(held.entry(file.name), "utf8"); held.refuseMovedReadSync(); } finally { held.closeSync(); }
-    for (const line of text.split("\n")) {
+    const fd = openSync(held.entry(file.name), "r");
+    let carry = "";
+    let total = 0;
+    const readLine = (line: string): void => {
       try {
         const { pending, done, to } = JSON.parse(line) as PendingRemoteLine;
         if (typeof done === "string") ids.delete(done);
-        else if (typeof pending === "string" && typeof to === "string") ids.set(pending, to);
+        else if (typeof pending === "string" && typeof to === "string" && (ids.has(pending) || ids.size < MAX_PENDING_REMOTE_ENTRIES)) {
+          ids.set(pending, to);
+        }
       } catch { /* damaged queue entries are ignored */ }
+    };
+    try {
+      const chunk = Buffer.allocUnsafe(64 * 1024);
+      while (total < MAX_PENDING_REMOTE_READ_BYTES) {
+        const count = readSync(fd, chunk, 0, Math.min(chunk.length, MAX_PENDING_REMOTE_READ_BYTES - total), total);
+        if (count === 0) break;
+        total += count;
+        carry += chunk.subarray(0, count).toString("utf8");
+        const lines = carry.split("\n");
+        carry = lines.pop() ?? "";
+        for (const line of lines) readLine(line);
+      }
+      if (total < MAX_PENDING_REMOTE_READ_BYTES && carry.length > 0) readLine(carry);
+      held.refuseMovedReadSync();
+    } finally {
+      closeSync(fd);
+      held.closeSync();
     }
-  } catch { /* an absent queue is empty */ }
+  } catch { /* an absent or unreadable queue is empty */ }
   return ids;
 }
 function queuePendingRemote(pathname: string, id: string, to: string): Promise<void> {
@@ -906,9 +929,11 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
         try {
           // Never let a reconnect storm turn a health probe into an unbounded queue drain. The
           // remainder stays durable in pendingRemote and is picked up by a later probe/restart.
-          const waiting = [...pendingRemote]
-            .flatMap(([id, to]) => (to === server ? [id] : []))
-            .slice(0, TRAJECTDB_REPLAY_MAX_RECORDS); // of this server alone
+          const waiting: string[] = [];
+          for (const [id, to] of pendingRemote) {
+            if (to === server) waiting.push(id);
+            if (waiting.length >= TRAJECTDB_REPLAY_MAX_RECORDS) break;
+          } // of this server alone
           const deadline = Date.now() + TRAJECTDB_REPLAY_BUDGET_MS;
           const isHere = recordsOfFolder(options.workspaceRoot, env);
           const held = waiting.length === 0 ? undefined : new Map(
@@ -925,15 +950,29 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
             if (erasedForRemote(id)) { await finishPending(id); continue; }
             if (record === undefined) continue;
             try {
-              sentTo.add(normalized); await transport.ingest(normalized, record, apiKey, { timeoutMs: TRAJECTDB_TURN_INGEST_RECHECK_TIMEOUT_MS, maxRetries: 0 });
-              await finishPending(record.id);
+              sentTo.add(normalized);
+              const remaining = deadline - Date.now();
+              if (remaining <= 0) { replayFailed = true; break; }
+              let timer: ReturnType<typeof setTimeout> | undefined;
+              try {
+                await Promise.race([
+                  transport.ingest(normalized, record, apiKey, { timeoutMs: Math.min(TRAJECTDB_TURN_INGEST_RECHECK_TIMEOUT_MS, remaining), maxRetries: 0 }),
+                  new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("replay deadline exceeded")), remaining); })
+                ]);
+                await finishPending(record.id);
+              } finally {
+                if (timer !== undefined) clearTimeout(timer);
+              }
             } catch {
               // Keep the ID queued: a healthy probe does not guarantee that this ingest succeeded.
               // A later probe or process restart must be able to retry the turn.
               replayFailed = true;
             }
           }
-          const hasMore = [...pendingRemote.values()].some((to) => to === server);
+          let hasMore = false;
+          for (const to of pendingRemote.values()) {
+            if (to === server) { hasMore = true; break; }
+          }
           if (!replayFailed && !hasMore) replayedTo.add(normalized);
         } finally {
           replayInFlight.delete(normalized);
