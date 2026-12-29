@@ -452,7 +452,7 @@ In the full-screen chat such a team works beside the chat, as a team that only r
 
 - While it works, the main agent and other teams cannot change its files.
 - It keeps the permissions it started with: a looser level that you choose later does not reach it, a stricter one does.
-- Under `--max-budget-usd` several teams work at the same time and share the limit: see [how the limit holds](../production/cost-and-budgets.md#agents-under-a-cost-limit). In line mode, in scripts and with `-p`, a team holds the answer until it is done.
+- Under `--max-budget-usd` several teams work at the same time and share the limit: see [Agents under a cost limit](#agents-under-a-cost-limit). In line mode, in scripts and with `-p`, a team holds the answer until it is done.
 - Tool rules apply to each file as it is read or written, by the name it has in your folder.
 - `PreToolUse` hooks run before each write in the copy, `PostToolUse` and `FileChanged` hooks once for each file that has arrived.
 - Commands in a worktree ask as in the chat. `/undo` takes all files back together, and `/undo <file>` takes back one.
@@ -460,6 +460,16 @@ In the full-screen chat such a team works beside the chat, as a team that only r
 - More agents can join while the team works: ask for them, or type `/swarm add build the mail page files: src/mail.js`. Their files come in with those of the others.
 - Files that you do not take are kept in `.omega/society-copies`, also after a stop or a crash. Write "bring them in" to see them again: no agent starts.
 - In a chat started in your home folder, such a team works in one folder below it: the one you name, or a new one such as `~/space-game`. Before it uses a folder of yours that you did not name, Omega asks, and the answer then waits for the team. Nothing else there is touched.
+
+### Agents under a cost limit
+
+All teams of a chat share the limit of `--max-budget-usd` or `/budget`, and several can work at the same time. Before a call of an agent goes out, Omega sets aside the most that the call can cost, and gives back what it did not use.
+
+- A call that does not fit now waits until another one has ended. One that no longer fits at all is not sent: that agent stops, and the board says that the cost limit is reached.
+- Near the limit an agent gets a shorter output limit, never below 1,024 tokens.
+- Agents stop a little before the limit, because the most that a call can cost is more than it usually does. They also leave room for the next answer of the chat itself, up to a quarter of what is left.
+- A call that broke off without saying what it used keeps the amount that was set aside for it.
+- Two kinds of calls can still go over the limit, each by one call: the chat's own last answer, and a call to a service that takes no output limit. Where such a call might not fit, it goes out alone.
 
 ### See who does what: `/team`
 
