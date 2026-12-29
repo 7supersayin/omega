@@ -199,13 +199,9 @@ export class SwarmInHand {
       return typeof value === "string" ? value : undefined;
     };
     const [part, taskId, memberId] = [text("subtaskId"), text("taskId"), text("memberId")];
-    if (event.kind === "agent.task.delegated" && part !== undefined) {
-      const known = {
-        ...(memberId === undefined ? {} : { memberId }),
-        ...(taskId === undefined ? {} : { taskId }),
-      };
-      this.swarm.begins(part, known);
-    }
+    // Without a member it only says that a team got its order.
+    if (event.kind === "agent.task.delegated" && part !== undefined && memberId !== undefined)
+      this.swarm.begins(part, { memberId, ...(taskId === undefined ? {} : { taskId }) });
     // One that never came to its runner, or was given up, has ended for the engine only.
     if (event.kind === "agent.task.completed" && part !== undefined)
       this.swarm.ends(part, ownField(event.metadata ?? {}, "ok") === true ? "done" : "failed");

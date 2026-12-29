@@ -340,6 +340,36 @@ describe("a swarm that works", () => {
     expect(chat!.jobs()[0]!.numbers).toMatchObject({ all: 4, stopped: 4 });
   }, 60_000);
 
+  it("spends no more than the limit of money allows, also with agents that joined", async () => {
+    // Each request costs 0.0045 dollars with this model: the limit is reached after a few.
+    const usage = { inputTokens: 30_000, outputTokens: 0 };
+    let requests = 0;
+    await openWith([{ text: "The limit is reached." }, { text: "The limit is reached." }], {
+      hasMoneyLimit: true,
+      args: ["--max-budget-usd", "0.03"],
+      onCard: () => "once",
+      member: (_, goal) => {
+        if (!goal.startsWith("test level")) return undefined;
+        requests += 1;
+        return { content: `${goal} works`, usage };
+      },
+    });
+    await chat!.until(() => work(...CHECKOUT));
+    type("/swarm add 60 test level by level");
+    await chat!.until(() =>
+      said().includes("60 agents join swarm-1. It has 62 agents now, and 4 can work"),
+    );
+    await chat!.until(
+      () => chat!.jobs()[0]!.numbers.waiting === 0 && chat!.jobs()[0]!.numbers.working <= 2,
+    );
+    // Those that were out when it was reached are the most that can go beyond it.
+    expect(requests).toBeLessThanOrEqual(7 + 4);
+    expect(
+      chat!.jobs()[0]!.numbers.failed + chat!.jobs()[0]!.numbers.stopped,
+    ).toBeGreaterThanOrEqual(45);
+    chat!.release(...CHECKOUT);
+  }, 60_000);
+
   it("asks before the model adds many, and nobody joins after a no", async () => {
     await openWith(
       [

@@ -736,7 +736,7 @@ function swarmInHand(of: SwarmOfCall): SwarmInHand | undefined {
     bus: live,
     swarm,
     reader: of.reader,
-    writers: writersThatJoin(swarm, of),
+    writers: writersThatJoin(swarm, wiring, binding, of.helpers),
     tell: of.tell,
     watch: of.watch,
     told: partsTold(input),
@@ -750,7 +750,9 @@ function swarmInHand(of: SwarmOfCall): SwarmInHand | undefined {
 /** Agents that join and write are a writing team of their own: one copy of the folder, one arrival, the same rules. */
 function writersThatJoin(
   swarm: LiveSwarm,
-  { wiring, binding, helpers }: SwarmOfCall,
+  wiring: ChatDelegateSocietyWiring,
+  binding: DelegateSocietyMemberBinding,
+  helpers: CreateToolCapableSocietyMemberRunnerOptions,
 ): (call: JsonObject) => Promise<WritersInHand | { readonly why: string }> {
   let times = 0;
   return async (call) => {
@@ -782,7 +784,7 @@ function writersThatJoin(
     if (team === undefined) return { why: "These agents name no file in the open folder." };
     if ("refused" in team)
       return { why: wordsAt(team.refused, "error") ?? "Agents that write cannot join this swarm." };
-    const toolResultSink = wiring?.memberToolResultSink();
+    const toolResultSink = wiring.memberToolResultSink();
     const runner = createToolCapableSocietyMemberRunner({
       ...helpers,
       memberCopies: team.copyTools,
