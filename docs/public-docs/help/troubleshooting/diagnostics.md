@@ -212,7 +212,7 @@ It runs the same resolver as `omega chat --model <provider>/<model>`, without se
 
 <details><summary>Source</summary>
 
-`packages/cli/src/providers/providers-command.ts:686-780`, `packages/cli/src/providers/resolve-selection.ts:68`. `omega chat --model` calls the same `resolveModelSelection`: `packages/cli/src/chat/backend-resolution.ts:679-688`.
+`packages/cli/src/providers/providers-command.ts:686-780`, `packages/cli/src/providers/resolve-selection.ts:68`. `omega chat --model` calls the same `resolveModelSelection`: `packages/cli/src/chat/backend-resolution.ts:681-690`.
 
 </details>
 

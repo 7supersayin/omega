@@ -42813,9 +42813,6 @@ export function isNonNegativeFinite(value: unknown): value is number;
 export function isNonNegativeSafeInteger(value: unknown): value is number;
 
 // @public
-export function isNonPublicHostname(hostname: string): boolean;
-
-// @public
 export function isObservationExpired(observation: ModelCapabilityObservation, now: number, ttlMs?: number): boolean;
 
 // @public

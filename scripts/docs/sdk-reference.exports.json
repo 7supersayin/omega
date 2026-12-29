@@ -394,7 +394,7 @@
       "source": "packages/core/src/index.ts",
       "summary": "The package root.",
       "summaryKind": "value names",
-      "valueCount": 6833,
+      "valueCount": 6832,
       "values": [
         "A2AClientError",
         "A2AHttpClient",
@@ -4993,7 +4993,6 @@
         "isNodeAlive",
         "isNonNegativeFinite",
         "isNonNegativeSafeInteger",
-        "isNonPublicHostname",
         "isObservationExpired",
         "isOmegaAccessPolicy",
         "isOmegaAdaptationPromotionGate",

@@ -19,7 +19,7 @@
       "packages/core/src/model-provider-http-error.ts:90": [{ "text": "this.refused = isRetryableHttpStatus(status) && !(status === 429 && isSpentQuota(message, retryAfterMs));", "sha": "b2223405cae3" }],
       "packages/core/src/model-retry.ts:109-110": [{ "text": "// The words of a message that say to ask again, or not to, are in model-error-words.ts: an error that quotes nothing of", "sha": "ed323e530ccf" }],
       "packages/core/src/model-retry.ts:334-356": [{ "text": "export function isTransientModelError(err: unknown): boolean {", "sha": "1dd2fab8dfda" }],
-      "packages/core/src/models.ts:10327-10373": [{ "text": "// A catalog model that reads images gets a tool's screenshot through the user-message bridge.", "sha": "6ab3073846f8" }],
+      "packages/core/src/models.ts:10313-10359": [{ "text": "// A catalog model that reads images gets a tool's screenshot through the user-message bridge.", "sha": "6ab3073846f8" }],
       "packages/core/src/models.ts:1142-1147": [{ "text": "export class ChatCompletionsCompatibleProvider implements ModelProvider {", "sha": "ff6f224edf1e" }],
       "packages/core/src/models.ts:1263-1266": [{ "text": "? CHAT_COMPLETIONS_BRIDGED_TOOL_RESULT_MEDIA", "sha": "ba7ceb73ec80" }],
       "packages/core/src/models.ts:1306-1308": [{ "text": "headers,", "sha": "11dd1b2137c3" }, { "text": "headers,", "sha": "11dd1b2137c3" }],

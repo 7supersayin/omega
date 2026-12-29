@@ -150,7 +150,7 @@ A tool name may hold only letters, digits, `_` and `-` on this API. The provider
 
 <details><summary>Source</summary>
 
-The route and its key variable: `packages/core/src/models.ts:6974-6975`, `packages/core/src/models.ts:7241-7242`. The request body and `stream_options`: `packages/core/src/models.ts:1654-1722`. Captured signatures, and sent back: `packages/core/src/models.ts:1345-1347`, `packages/core/src/models.ts:9230-9243`, `packages/core/src/models.ts:8232-8241`. Tool names: `packages/core/src/models.ts:8293-8313`.
+The route and its key variable: `packages/core/src/models.ts:6974-6975`, `packages/core/src/models.ts:7241-7242`. The request body and `stream_options`: `packages/core/src/models.ts:1654-1722`. Captured signatures, and sent back: `packages/core/src/models.ts:1345-1347`, `packages/core/src/models.ts:9216-9229`, `packages/core/src/models.ts:8232-8241`. Tool names: `packages/core/src/models.ts:8293-8313`.
 
 </details>
 
@@ -287,7 +287,7 @@ The prefix sets none of these. Build the provider with `chatCompletionsModel({ b
 
 <details><summary>Source</summary>
 
-The prefix route and where the key is read: `packages/core/src/models.ts:7225-7242`. The Chat Completions options: `packages/core/src/models.ts:696-959`. `oneKey` and the gateway provider: `packages/core/src/models.ts:10327-10373`. Gateway selection and validation: `packages/core/src/one-key-gateway.ts:518-560`. Catalogue ids and the missing-model error: `packages/core/src/one-key-gateway.ts:390-398`, `packages/core/src/one-key-gateway.ts:1018-1034`.
+The prefix route and where the key is read: `packages/core/src/models.ts:7225-7242`. The Chat Completions options: `packages/core/src/models.ts:696-959`. `oneKey` and the gateway provider: `packages/core/src/models.ts:10313-10359`. Gateway selection and validation: `packages/core/src/one-key-gateway.ts:518-560`. Catalogue ids and the missing-model error: `packages/core/src/one-key-gateway.ts:390-398`, `packages/core/src/one-key-gateway.ts:1018-1034`.
 
 </details>
 

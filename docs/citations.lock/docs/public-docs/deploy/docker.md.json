@@ -11,7 +11,7 @@
       "examples/docs/deploy/docker/image.docker.test.ts:35": [{ "text": "const openai = process.env.OMEGA_DOCS_LIVE === \"1\" && (process.env.OPENAI_API_KEY ?? \"\") !== \"\";", "sha": "748efa5526c1" }],
       "examples/docs/deploy/docker/image.docker.test.ts:65-72": [{ "text": "/** The page's state command with this test's substitutions, so it can run here. */", "sha": "c17079d6dda4" }],
       "packages/cli/src/chat-command/update-notice.ts:12-47": [{ "text": "export async function maybeShowChatUpdateNotice(", "sha": "982f22664c5a" }],
-      "packages/cli/src/chat/backend-resolution.ts:494-502": [{ "text": "//", "sha": "58dbcb30440a" }],
+      "packages/cli/src/chat/backend-resolution.ts:496-504": [{ "text": "//", "sha": "58dbcb30440a" }],
       "packages/cli/src/chat/config.ts:570": [{ "text": "return path.join(connectHomeDir(env), \"config.json\");", "sha": "0cf327496e75" }],
       "packages/cli/src/chat/custom-providers/path.ts:9": [{ "text": "return path.join(connectHomeDir(env), \"providers.json\");", "sha": "f3f08f6f9ae7" }],
       "packages/cli/src/chat/tui/App.tsx:2146-2150": [{ "text": ".catch(() => dispatch({ type: \"system\", text: safeTuiError(\"TUI-SESSION-002\", \"Session resume\") }));", "sha": "52b58bd12ea0" }],

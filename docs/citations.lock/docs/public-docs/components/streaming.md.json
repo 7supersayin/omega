@@ -23,7 +23,7 @@
       "packages/core/src/models.ts:4770-4773": [{ "text": "", "sha": "1ae0b100169a" }],
       "packages/core/src/models.ts:4840-4945": [{ "text": "async *stream(unmaskedRequest: ModelRequest): AsyncIterable<ModelStreamEvent> { const request = maskRequestWithReasoning(unmaskedRequest, 1024);", "sha": "f02db1d6eced" }],
       "packages/core/src/models.ts:6438-6447": [{ "text": "*/", "sha": "9442eb1cfe72" }],
-      "packages/core/src/models.ts:9213-9226": [{ "text": "// One reasoning event per delta: some servers mirror `reasoning` beside `reasoning_content`.", "sha": "19eaa0a7ed39" }],
+      "packages/core/src/models.ts:9217-9227": [{ "text": "const reasoning = chatCompletionsReasoningDelta(delta);", "sha": "a6ca067a9594" }],
       "packages/core/src/named-team-tools.ts:216-226": [{ "text": "/** When the calling run listens to nested model streams, hands a team run an `onModelStreamEvent` that forwards each member's events to it. */", "sha": "3105712bcbd8" }],
       "packages/core/src/named-team.ts:376-384": [{ "text": "/** What a team run's `onModelStreamEvent` hears: a member's event with its model turn, model and namespace (`[\"member:<memberId>\", ...inner]`). */", "sha": "0abea011799b" }],
       "packages/core/src/ollama-chat.ts:302": [{ "text": "if (!done) throw new ModelStreamInterruptedError(this.id, \"ollama.api.chat\", \"a line with done: true\");", "sha": "64afcc3a9e5a" }],
