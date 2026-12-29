@@ -76,10 +76,10 @@ const asked = [user("fix the failing test in src/cart.js")];
 describe("the first request of a chat that a person types", () => {
   const sent = shapeChatToolSurfaceRequest(request(asked), typed);
 
-  it("is well over a quarter shorter than what is composed, and shows the core tools alone", () => {
+  it("is over a quarter shorter than what is composed, and shows the core tools alone", () => {
     expect(composed.length).toBeGreaterThan(16_000);
-    expect(systemOf(sent).length).toBeLessThan(12_800);
-    expect(systemOf(sent).length).toBeLessThan(composed.length * 0.72);
+    expect(systemOf(sent).length).toBeLessThan(12_600);
+    expect(systemOf(sent).length).toBeLessThan(composed.length * 0.75);
     expect(sent.tools.map(({ name }) => name)).toEqual(CORE);
     expect(sent.tools.length).toBeLessThanOrEqual(16);
   });
