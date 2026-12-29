@@ -434,7 +434,7 @@ Omega does:
 | --- |
 | It finds `claude` on your `PATH`, or takes the file `--claude-bin <path>` names. Without it, the command stops before running anything, saying to install Claude Code or run `omega login claude` for an API key. |
 | It starts `claude -p --output-format json --permission-mode <mode>` in the sandbox root (`--sandbox-root` or `--cwd`; by default the current directory) and writes the task to its standard input. `--model` and `--max-turns` are passed to Claude Code. |
-| It removes `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` from Claude Code's environment, so it uses your sign-in, not a key. |
+| It removes `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` from Claude Code's environment, so it uses your sign-in, not a key. With `ANTHROPIC_BASE_URL` set to a proxy of yours, they stay. |
 | It prints the result Claude Code reports. `--json` prints the whole run (`omega-claude-code-worker-run/v0`), with its `status`: `success`, `refused` or `failed`. `--out <file>` also writes it. The exit code is 0 for `success` and 1 otherwise, with Claude Code's own message. |
 
 Claude Code asks before using some tools, and in this run nobody answers. `--permission-mode` sets what it may do without asking; the descriptions are Claude Code's own:

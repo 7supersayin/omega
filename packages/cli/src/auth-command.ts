@@ -580,7 +580,7 @@ export function promptInterruptedExit(io: Pick<AuthCommandIo, "stdout">, error: 
 const LOGIN_BOOL_FLAGS = new Set([
   "--api-key",
   "--key-stdin",
-  "--reuse",
+  "--reuse", "--from-claude", "--from-codex",
   "--oauth",
   "--yes",
   "--pair",
@@ -724,7 +724,7 @@ export async function loginCommand(typed: readonly string[], io: AuthCommandIo):
     return 0;
   }
 
-  if (args[0] !== undefined && isServiceAddress(args[0])) return await loginAtAddress(args[0], args.slice(1), io); // it has flags of its own
+  if (args[0] !== undefined && isServiceAddress(args[0])) return await loginAtAddress(args[0], args.slice(1), io); if (hasFlag(args, "--from-claude") || hasFlag(args, "--from-codex")) return await loginFromTool(args, io); // both have flags of their own
   const badLoginFlag = unknownLoginFlag(args, io.env ?? process.env);
   if (badLoginFlag !== undefined) {
     writeErr(io, `Unknown login option: ${formatUnknownFlagForError(badLoginFlag)}. Run \`omega login --help\` for supported flags.\n`);
@@ -989,7 +989,7 @@ function loginHelp(): string {
     "  omega login [--device | --api-key <key>] [--gateway-url <url>]  sign in to Future AGI AI Gateway (stores in ~/.omega/auth.json; default: device-code)\n  omega login --provider <id> [--api-key <k> | --oauth | --device] [--base-url <url>]  multi-provider keyring login",
     "  omega login claude        open the Anthropic Console's API-keys page, then paste the key (hidden prompt)",
     "  omega login claude --oauth\n  omega login chatgpt       your ChatGPT account (the same as omega login openai --oauth); omega login openai --api-key stores an API key",
-    "  omega login --reuse",
+    "  omega login --reuse", "  omega login --from-claude | --from-codex",
     "                            Claude subscription via your own local Claude Code (`claude auth status` / `claude auth login`);",
     "                            reads and stores no Claude token; ready for `omega chat --backend claude-code`",
     "  omega login <vendor> --oauth [--device|--headless|--browser] [--accept-subscription-terms]",
@@ -1983,7 +1983,7 @@ async function authLogin(
     return await afterAccountSignIn(io, store, env, vendor, rest, await reuseForeignCredential(io, store, env, vendor, {
       ...(valueAfter(rest, "--resource") !== undefined ? { resourceName: valueAfter(rest, "--resource") } : {})
     }));
-  }
+  } const proxied = hasFlag(rest, "--reuse") ? await reusedProxyLogin(vendor, rest, io) : undefined; if (proxied !== undefined) return proxied;
   if (hasFlag(rest, "--reuse")) {
     return await afterAccountSignIn(io, store, env, vendor, rest, await reuseForeignCredential(io, store, env, vendor, {
       acceptSubscriptionTerms: hasFlag(rest, "--accept-subscription-terms"),
@@ -3223,4 +3223,38 @@ async function loginAtAddress(address: string, args: readonly string[], io: Auth
     ...(prompt !== undefined ? { prompt } : {}),
     ...(isTty !== undefined ? { isTty } : {})
   });
+}
+import { reusedTool } from "./connect/reuse-sync.js";
+import type { ProxyTool } from "./connect/proxy-discover.js";
+
+/** The proxy that Claude Code or Codex goes through, connected with the key that the tool has. Undefined when it goes through none. */
+async function toolProxyLogin(tool: ProxyTool, args: readonly string[], io: AuthCommandIo): Promise<number | undefined> {
+  const { stdout, stderr, env, fetch: fetchImpl, prompt, isTty } = io;
+  return await (await import("./connect-address-command.js")).connectToolProxy(tool, args, {
+    stdout,
+    ...(stderr !== undefined ? { stderr } : {}),
+    ...(env !== undefined ? { env } : {}),
+    ...(fetchImpl !== undefined ? { fetch: fetchImpl } : {}),
+    ...(prompt !== undefined ? { prompt } : {}),
+    ...(isTty !== undefined ? { isTty } : {})
+  });
+}
+
+/** `--reuse` where the tool goes through a proxy: its sign-in is then not the one in use. Undefined when it goes through none. */
+async function reusedProxyLogin(vendor: ConnectVendor, args: readonly string[], io: AuthCommandIo): Promise<number | undefined> {
+  const tool = reusedTool(vendor);
+  if (tool === undefined) return undefined;
+  const code = await toolProxyLogin(tool, hasFlag(args, "--default") || hasFlag(args, "--set-default") ? ["--default"] : [], io);
+  if (code !== undefined && code !== 0) writeErr(io, `To sign in to ${vendor} without that proxy: omega login ${vendor} --oauth\n`);
+  return code;
+}
+
+/** `omega login --from-claude` and `omega login --from-codex`. */
+async function loginFromTool(args: readonly string[], io: AuthCommandIo): Promise<number> {
+  const tool: ProxyTool = hasFlag(args, "--from-codex") ? "codex" : "claude-code";
+  const code = await toolProxyLogin(tool, args.filter((arg) => arg !== "--from-claude" && arg !== "--from-codex"), io);
+  if (code !== undefined) return code;
+  const [name, vendor] = tool === "codex" ? ["Codex", "openai"] : ["Claude Code", "anthropic"];
+  writeErr(io, `${name} goes through no proxy here. To take over its sign-in: omega login ${vendor} --reuse. Nothing was saved.\n`);
+  return 1;
 }

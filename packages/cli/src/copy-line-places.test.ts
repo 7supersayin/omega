@@ -25,7 +25,7 @@ const OTHER_VALUES: Readonly<Record<string, string>> = {
   "approvals-command.ts": "1 own text",
   "assistants-command.ts": "3 own",
   "auth-claude-routes.ts": "1 own",
-  "auth-command.ts": "11 own typed",
+  "auth-command.ts": "13 own typed",
   "auth/cli-commands.ts": "5 own",
   "auth/keyring.ts": "1 own",
   "bench-docker-command.ts": "1 own",
