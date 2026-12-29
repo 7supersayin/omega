@@ -95,6 +95,8 @@ export interface WebApprovalQueue {
   ask(request: ToolApprovalRequest, why: string): Promise<ToolApprovalDecision> | undefined; /** Whether {@link ask} can put this call to somebody. */ canAsk(request: ToolApprovalRequest): boolean;
   /** Answers `GET /api/web-asks` and `POST /api/web-yes` for a login. False: the request is for another route. */
   answer(req: IncomingMessage, url: URL, res: ServerResponse, owner: () => object): boolean;
+  /** Ends questions owned by a login that was replaced. */
+  closeOwner(owner: object): void;
   /** The server stops: nothing waits any longer. */
   close(): void;
 }
@@ -164,6 +166,11 @@ export function createWebApprovalQueue(): WebApprovalQueue {
         send(res, isAnswered ? 202 : 404, isAnswered ? { answered: true } : { error: "this question is no longer waiting" });
       });
       return true;
+    },
+    closeOwner(owner) {
+      for (const { owner: questionOwner, settle } of [...pending.values()]) {
+        if (questionOwner === owner) settle(false, "The login ended before the person answered.");
+      }
     },
     close() {
       for (const { settle } of [...pending.values()]) settle(false, "omega web stopped before the person answered.");

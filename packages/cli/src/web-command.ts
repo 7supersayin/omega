@@ -518,7 +518,7 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
   let server!: Server | HttpsServer;
   const turns = createWebTurns(); const conversations = createWebConversations({ work: turns.detached, failure: webFailureText, isSignedIn: (req) => gate.holds(req), loginOf: (req) => views.of(gate.ownerOf(req)), run: (request) => approvalQueue.within({ owner: request.login, signal: request.signal }, () => webPageTurn(app, agent, request.login.runs, workspaceRoot, request)) });
 
-  const gate = webSessionGate(() => (server.address() as AddressInfo).port, () => conversations.recheck());
+  const gate = webSessionGate(() => (server.address() as AddressInfo).port, (endedOwner) => { if (endedOwner !== undefined) approvalQueue.closeOwner(endedOwner); conversations.recheck(); });
   const requestHandler = (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse): void => {
     const url = URL.parse(req.url ?? "/", "http://127.0.0.1"); if (url === null) return refuseAddress(req, res);
     const origin = req.headers.origin;
@@ -2098,7 +2098,7 @@ const WEB_SESSION_BEFORE_HEADER = "x-omega-web-before";
 /** Custom header the web chat page sets from its fragment session token. */
 const WEB_SESSION_HEADER = "x-omega-web-session";
 
-function webSessionGate(portOf: () => number, onNewLogin: () => void) {
+function webSessionGate(portOf: () => number, onNewLogin: (endedOwner?: object) => void) {
   const name = () => `omega_web_session_${String(portOf())}`;
   const handleSession = randomBytes(32).toString("base64url");
   // One browser at a time: opening a new address ends the login before it. `owner` stands for the person behind a login.
@@ -2161,10 +2161,11 @@ function webSessionGate(portOf: () => number, onNewLogin: () => void) {
         if (launch.used || Date.now() - launch.issuedAt > LAUNCH_ADDRESS_TTL_MS) return dead(req, res, spent);
         launch.used = true;
         const minted = randomBytes(32).toString("base64url");
+        const endedOwner = login?.owner;
         if (login !== undefined) ended.push(login);
         if (ended.length > ENDED_MAX) ended.shift();
         login = { value: minted, expiresAt: Date.now() + BROWSER_SESSION_TTL_MS, owner: login === undefined ? handleOwner : {} };
-        onNewLogin();
+        onNewLogin(endedOwner);
         // Deliver the minted session only via URL fragment (never Set-Cookie): fragments are origin/page-scoped
         // and never transmitted to sibling 127.0.0.1 ports or over HTTP requests.
         res.writeHead(303, {
