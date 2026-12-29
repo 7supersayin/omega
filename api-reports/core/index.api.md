@@ -28782,7 +28782,7 @@ export interface DelegateSocietyOptions {
     readonly maxConcurrentSubtasks?: number;
     readonly maxPeerRounds?: number;
     readonly memberApproval?: SocietyMemberApproval;
-    readonly memberWorkspaceIsolation?: "shared-workspace" | "read-only-lanes";
+    readonly memberWorkspaceIsolation?: MemberWorkspaceIsolation;
     readonly mesh?: RunSocietyTreeOptions["mesh"];
     readonly minimumMemberResults?: number;
     readonly onSocietyEvent?: (event: SocietyTreeStreamEvent) => void;
@@ -49998,6 +49998,9 @@ export interface MemberSpec {
     readonly id: string;
     readonly role: string;
 }
+
+// @public
+export type MemberWorkspaceIsolation = "shared-workspace" | "read-only-lanes" | "own-worktrees";
 
 // @public
 export class MemberWriteRefusedError extends Error {
@@ -91100,6 +91103,32 @@ export const SOCIETY_TRACE_MAX_BYTES: number;
 // @public
 export const SOCIETY_WORK_KIND = "society-work";
 
+// @public
+export interface SocietyAddedMember {
+    readonly dependsOn?: readonly string[];
+    readonly goal: string;
+    readonly id: string;
+    // (undocumented)
+    readonly role: SubtaskRole;
+    readonly scope?: readonly string[];
+    readonly successCriterion?: string;
+}
+
+// @public (undocumented)
+export interface SocietyAddMembersOptions {
+    readonly atOnce?: number;
+}
+
+// @public
+export type SocietyAddMembersResult = {
+    readonly ok: true;
+    readonly ids: readonly string[];
+} | {
+    readonly ok: false;
+    readonly reason: string;
+    readonly isOver?: true;
+};
+
 // @public (undocumented)
 export type SocietyAgentStatusCode = 0 | 1 | 2 | 3 | 4;
 
@@ -92360,6 +92389,30 @@ export interface SocietyIntegratorWiring {
 }
 
 // @public
+class SocietyJoining {
+    // (undocumented)
+    add(members: readonly SocietyAddedMember[], options?: SocietyAddMembersOptions): SocietyAddMembersResult;
+    arrival(): Promise<void>;
+    // (undocumented)
+    close(): void;
+    // (undocumented)
+    get isOpen(): boolean;
+    left(): readonly OrderedSubtask[];
+    open(ids: Iterable<string>): void;
+    ready(isSettled: (id: string) => boolean): readonly OrderedSubtask[];
+    // (undocumented)
+    rules: SocietyJoiningRules;
+    widthFrom(width: number): number;
+}
+
+// @public
+interface SocietyJoiningRules {
+    // (undocumented)
+    readonly objectiveOf?: (member: SocietyAddedMember) => string;
+    readonly raisesLimits?: boolean;
+}
+
+// @public
 export interface SocietyLearningRuntimeOptions {
     readonly applyRoleOptimization?: boolean;
     readonly applySpecialization?: boolean;
@@ -93062,6 +93115,11 @@ export interface SocietyRuntimeMemberTaskControl {
 }
 
 // @public
+export interface SocietyRuntimeMemberTaskControl {
+    readonly joining?: SocietyJoining;
+}
+
+// @public
 export interface SocietyRuntimeMemberTaskLifecycle {
     readonly afterTask?: (input: SocietyMemberTaskTerminalLifecycleInput) => void | Promise<void>;
     readonly beforeTask?: (input: SocietyMemberTaskLifecycleInput) => void | Promise<void>;
@@ -93566,6 +93624,8 @@ export type SocietyTreeChildPolicy = "all" | "best-effort";
 
 // @public
 export interface SocietyTreeControl {
+    // (undocumented)
+    readonly addMembers: (members: readonly SocietyAddedMember[], options?: SocietyAddMembersOptions) => SocietyAddMembersResult;
     readonly getWorkBlockReason: () => string | undefined;
     readonly hold: (reason?: string) => void;
     readonly pause: (taskId: string, reason?: string) => boolean;

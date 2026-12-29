@@ -63,7 +63,7 @@
       "packages/cli/src/chat/tui/slash-menu-enter.ts:75-79": [{ "text": "export const SLASH_ENTER_GUARDED: ReadonlySet<string> = new Set([", "sha": "e4894cea5c2c" }],
       "packages/cli/src/chat/tui/slash-menu-state.ts:105-113": [{ "text": "export function slashTabPieces(input: string, draft: string): readonly string[] | undefined {", "sha": "c1fdc6e4b746" }],
       "packages/cli/src/chat/tui/slash-menu-state.ts:53-97": [{ "text": "export function computeSlashMenus(input: SlashMenuInputs): SlashMenus {", "sha": "a230e9f1e4b7" }],
-      "packages/cli/src/chat/tui/slash-menu-words.ts:16-251": [{ "text": "export const SLASH_MENU_TABS = [", "sha": "24269fc42486" }],
+      "packages/cli/src/chat/tui/slash-menu-words.ts:16-251": [{ "text": "export const SLASH_MENU_TABS = [", "sha": "b111f77ee02f" }],
       "packages/cli/src/chat/tui/slash-menu-words.ts:325-331": [{ "text": "export function slashMenuOrder<T extends MenuCommand>(entries: readonly T[]): readonly T[] {", "sha": "f66020195930" }],
       "packages/cli/src/chat/tui/slash.ts:148": [{ "text": "export const TUI_NATIVE_COMMANDS: readonly TuiSlashCommandInfo[] = [", "sha": "2bd6e666423c" }],
       "packages/cli/src/chat/tui/slash.ts:168": [{ "text": "{ name: \"/stop\", summary: \"stop the current response\", aliases: [\"/cancel\"] },", "sha": "4d9a2ddb2fd7" }],

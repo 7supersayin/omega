@@ -11,7 +11,7 @@
       "packages/cli/src/chat/backend-resolution.ts:629-638": [{ "text": "endpointIds: (providerId) => registry.endpointIds(providerId),", "sha": "de8870d24002" }],
       "packages/cli/src/cli-main.ts:1042-1059": [{ "text": "return;", "sha": "e42442c0989b" }],
       "packages/cli/src/cli-main.ts:1573-1576": [{ "text": "}", "sha": "756d4bf22e7d" }],
-      "packages/cli/src/connect/backend.ts:1087-1123": [{ "text": "// Tier 1: stored OAUTH (see the precedence note on the docstring above).", "sha": "a5205d69cda2" }],
+      "packages/cli/src/connect/backend.ts:1087-1123": [{ "text": "// Tier 1: stored OAUTH (see the precedence note on the docstring above).", "sha": "5cc4455eb79c" }],
       "packages/cli/src/connect/models-dev.ts:177": [{ "text": "const cachePath = path.join(dir, CACHE_FILE);", "sha": "a4ab9219981e" }],
       "packages/cli/src/connect/redacted-secret.ts:63-69": [{ "text": "* Build the redacted preview for a secret: the label plus the last 4 chars (or `…` alone when the value is shorter than", "sha": "eb7173f4b41b" }],
       "packages/cli/src/connect/store.ts:53-91": [{ "text": "const CONNECT_VENDOR_IDS = [", "sha": "fb56574adf6a" }],

@@ -93,7 +93,7 @@
       "packages/cli/src/chat/task-tree-tool.ts:30-60": [{ "text": "export type ChatTaskPlanRole =", "sha": "2ce01b7cda57" }],
       "packages/cli/src/chat/task-tree-tool.ts:414-426": [{ "text": "export async function planChatTaskTree(input: PlanChatTaskTreeInput): Promise<ChatTaskPlan> {", "sha": "fa7f85bd8507" }],
       "packages/cli/src/chat/task-tree-tool.ts:91": [{ "text": "export const DEFAULT_MAX_NODES = 8;", "sha": "d98120fdb367" }],
-      "packages/cli/src/chat/tool-surface.ts:118-141": [{ "text": "export const CHAT_LANE_WITHHELD_TOOL_NAMES: readonly string[] = Object.freeze([", "sha": "9231fe20ce41" }],
+      "packages/cli/src/chat/tool-surface.ts:118-141": [{ "text": "export const CHAT_LANE_WITHHELD_TOOL_NAMES: readonly string[] = Object.freeze([", "sha": "c30edae43b6f" }],
       "packages/cli/src/chat/tui/App.tsx:5933-5937": [{ "text": "transcriptRewrite: (command) => {", "sha": "4e741644705f" }],
       "packages/cli/src/chat/tui/App.tsx:5992-6029": [{ "text": "setTheme(resolveTuiTheme(lc));", "sha": "10273b65a743" }],
       "packages/cli/src/chat/tui/components/TodoPanel.tsx:2-6": [{ "text": "/**", "sha": "74b2e0b2c0f7" }],
