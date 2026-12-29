@@ -114,12 +114,6 @@ export interface AgentProcessKernelPostgresQueryClient {
 }
 
 /**
- * `saveSnapshot` of the built-in stores: they turn the records into text and keep none, so they get the table's own.
- * Every other function, also one around these, gets copies made at the save, which it can keep, edit or freeze.
- */
-const sharesRecords = new WeakSet<AgentProcessKernelSnapshotStore["saveSnapshot"]>();
-
-/**
  * Wrap a process kernel so every mutating call persists a fresh snapshot to
  * durable storage synchronously. Reads pass through untouched. The returned value
  * is a drop-in `AgentProcessKernel` (same synchronous signatures).
@@ -525,7 +519,6 @@ class AgentProcessKernelSqliteSnapshotStore implements AgentProcessKernelSnapsho
     this.db.close();
   }
 }
-sharesRecords.add(AgentProcessKernelSqliteSnapshotStore.prototype.saveSnapshot);
 
 class AgentProcessKernelPostgresSnapshotStore implements AgentProcessKernelSnapshotStore {
   private readonly client: AgentProcessKernelPostgresQueryClient;
@@ -803,7 +796,17 @@ class AgentProcessKernelPostgresSnapshotStore implements AgentProcessKernelSnaps
     `);
   }
 }
-sharesRecords.add(AgentProcessKernelPostgresSnapshotStore.prototype.saveSnapshot);
+
+/**
+ * `saveSnapshot` of the built-in stores: they turn the records into text and keep none, so they get the table's own.
+ * Every other function, also one around these, gets copies made at the save, which it can keep, edit or freeze.
+ * Marked as pure: a statement of its own here would load this module, and Postgres, with every chat.
+ */
+const sharesRecords = /* @__PURE__ */ (() =>
+  new WeakSet<AgentProcessKernelSnapshotStore["saveSnapshot"]>([
+    AgentProcessKernelSqliteSnapshotStore.prototype.saveSnapshot,
+    AgentProcessKernelPostgresSnapshotStore.prototype.saveSnapshot
+  ]))();
 
 function setupProcessKernelSchema(db: AgentProcessSqliteDatabase): void {
   db.exec(`
