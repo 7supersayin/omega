@@ -164,7 +164,7 @@ test("a part of the bundle is taken from beside the others without a look by Nod
     const { stdout } = await run(process.execPath, [path.join(cli, "probe.cjs")], { cwd: dir, env: { PATH: process.env.PATH } });
     // Not for the three parts. Once for the file in the folder below, once for the file beside the guard, and once for the link.
     assert.deepEqual(JSON.parse(stdout), {
-      asked: ["./shared.mjs", "./shared.mjs", "./linked.mjs"],
+      asked: ["./shared.mjs", "./shared.mjs", "./shared.mjs", "./linked.mjs"],
       out: ["part", "part", "part", "deep", "beside", "beside"],
       gone: "ERR_MODULE_NOT_FOUND"
     });
@@ -172,3 +172,28 @@ test("a part of the bundle is taken from beside the others without a look by Nod
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+for (const [label, extra] of [
+  ["Node's in-thread hooks (module.registerHooks)", {}],
+  ["the Node 22.13/22.14 fallback (module.register)", { NO_REGISTER_HOOKS: "1" }],
+]) {
+  test(`a relative symlink outside the shipped package is refused with ${label}`, async () => {
+    await withPlants(async ({ dir, guard }) => {
+      const outside = path.join(dir, "outside.mjs");
+      await writeFile(outside, 'export default "outside";\n');
+      await symlink(outside, path.join(dir, "cli", "escape.mjs"));
+      await writeFile(path.join(dir, "cli", "entry.mjs"), 'export { default } from "./escape.mjs";\n');
+      await writeFile(path.join(dir, "probe-relative.mjs"), [
+        'const { createRequire } = await import("node:module");',
+        'const require = createRequire(import.meta.url);',
+        'if (process.env.NO_REGISTER_HOOKS) delete require("node:module").registerHooks;',
+        'require(process.env.GUARD);',
+        'try { await import("./cli/entry.mjs"); process.stdout.write("loaded"); } catch (error) { process.stdout.write(JSON.stringify({ code: error.code, message: error.message })); }',
+      ].join("\n"));
+      const result = await run(process.execPath, [path.join(dir, "probe-relative.mjs")], { cwd: dir, env: { PATH: process.env.PATH, GUARD: guard, ...extra } });
+      const out = JSON.parse(result.stdout);
+      assert.equal(out.code, "ERR_OMEGA_OUTSIDE_PACKAGE", result.stderr);
+      assert.match(out.message, /outside it/);
+    });
+  });
+}

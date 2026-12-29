@@ -58,6 +58,8 @@ const PACKAGE_URL = pathToFileURL(PACKAGE_DIR).href + '/';
 /** Where the bundle's parts lie, how one names another, and where each name led. */
 const PARTS_URL = PACKAGE_URL + 'chunks/';
 const PART = /^\.\/[A-Za-z0-9_-]+\.mjs$/;
+const ROOT_PART = /^\.\/chunks\/([A-Za-z0-9_-]+\.mjs)$/;
+const RELATIVE = /^(?:\.{1,2})(?:\/|$)/;
 const foundParts = new Map();
 const PARTS_DIR = path.join(PACKAGE_DIR, 'chunks');
 let isOwnFolder;
@@ -77,6 +79,19 @@ function isOwnPart(specifier) {
 }
 
 /** A bare package name: not relative, absolute, a URL, or a builtin. */
+function isRelative(specifier) {
+  return typeof specifier === 'string' && RELATIVE.test(specifier);
+}
+
+function isPackageRootUrl(url) {
+  return typeof url === 'string' && url.startsWith(PACKAGE_URL) && !url.includes('/', PACKAGE_URL.length);
+}
+
+function isRootChunk(specifier, parentURL) {
+  const match = isPackageRootUrl(parentURL) ? ROOT_PART.exec(specifier) : undefined;
+  return match === null || match === undefined ? undefined : `./${match[1]}`;
+}
+
 function isBare(specifier) {
   return (
     typeof specifier === 'string' &&
@@ -184,19 +199,22 @@ function install() {
       resolve(specifier, context, nextResolve) {
         // The parts of omega name each other about 20,000 times, and Node looks for the file each time. They all lie in one
         // folder under names of their own, so what one name led to once holds for every part.
-        const isPart = PART.test(specifier) && typeof context.parentURL === 'string' && context.parentURL.startsWith(PARTS_URL) &&
+        const nestedPart = PART.test(specifier) && typeof context.parentURL === 'string' && context.parentURL.startsWith(PARTS_URL) &&
           !context.parentURL.includes('/', PARTS_URL.length);
-        const known = isPart ? foundParts.get(specifier) : undefined;
+        const rootPart = isRootChunk(specifier, context.parentURL);
+        const part = nestedPart || rootPart;
+        const known = part === undefined ? undefined : foundParts.get(specifier);
         if (known !== undefined) return known;
-        if (isPart && isOwnPart(specifier)) {
-          const found = { url: PARTS_URL + specifier.slice(2), format: 'module', shortCircuit: true };
+        if (part !== undefined && isOwnPart(part)) {
+          const found = { url: PARTS_URL + part.slice(2), format: 'module', shortCircuit: true };
           foundParts.set(specifier, found);
           return found;
         }
         if (HELD.test(specifier)) throw refusal(specifier);
         const result = nextResolve(specifier, context);
-        if (isBare(specifier) && !peer(specifier) && insideUrl(context.parentURL) && !insideUrl(result.url)) throw outside(specifier, result.url);
-        if (isPart && result.url === PARTS_URL + specifier.slice(2)) foundParts.set(specifier, { ...result, shortCircuit: true });
+        if (rootPart !== undefined) throw outside(specifier, result.url);
+        if ((isBare(specifier) && !peer(specifier) || isRelative(specifier)) && insideUrl(context.parentURL) && !insideUrl(result.url)) throw outside(specifier, result.url);
+        if (nestedPart && typeof result.url === 'string' && result.url.endsWith(`/chunks/${specifier.slice(2)}`)) foundParts.set(specifier, { ...result, shortCircuit: true });
         return result;
       },
     });
@@ -207,6 +225,8 @@ function install() {
   // self-contained; it reads the same message from the main thread through `data`.
   const hook =
     'import { isBuiltin } from "node:module";' +
+    'import { realpathSync } from "node:fs";' +
+    'import { fileURLToPath } from "node:url";' +
     'let message = {};' +
     'export async function initialize(data) { message = data ?? {}; }' +
     'export async function resolve(specifier, context, nextResolve) {' +
@@ -218,12 +238,25 @@ function install() {
     `    error.code = ${JSON.stringify(CODE)};` +
     '    throw error;' +
     '  }' +
+    '  const relative = specifier === "." || specifier === ".." || specifier.startsWith("./") || specifier.startsWith("../");' +
+    '  const rootName = context.parentURL && context.parentURL.startsWith(message.packageUrl) && !context.parentURL.includes("/", message.packageUrl.length) && specifier.startsWith("./chunks/") ? specifier.slice("./chunks/".length) : undefined;' +
+    '  const rootPart = rootName !== undefined && rootName.endsWith(".mjs") && /^[A-Za-z0-9_-]+$/.test(rootName.slice(0, -4)) ? `./${rootName}` : undefined;' +
+    '  const nestedName = context.parentURL && context.parentURL.startsWith(message.packageUrl + "chunks/") && !context.parentURL.includes("/", (message.packageUrl + "chunks/").length) && specifier.startsWith("./") ? specifier.slice(2) : undefined;' +
+    '  const nestedPart = nestedName !== undefined && nestedName.endsWith(".mjs") && /^[A-Za-z0-9_-]+$/.test(nestedName.slice(0, -4)) ? `./${nestedName}` : undefined;' +
+    '  const part = rootPart ?? nestedPart;' +
+    '  const ownPart = (name) => { if (name === undefined) return false; try { return realpathSync(message.packagePath + "/chunks/" + name.slice(2)) === message.packagePath + "/chunks/" + name.slice(2); } catch { return false; } };' +
+    '  if (part !== undefined && ownPart(part)) return { url: message.packageUrl + "chunks/" + part.slice(2), format: "module", shortCircuit: true };' +
     '  const result = await nextResolve(specifier, context);' +
+    '  if (rootPart !== undefined) {' +
+    '    const error = new Error(`omega refused to load "${specifier}": the shipped chunk manifest does not allow this target. Reinstall omega.`);' +
+    `    error.code = ${JSON.stringify(OUTSIDE_CODE)};` +
+    '    throw error;' +
+    '  }' +
     '  const bare = !/^(?:\\.{1,2}(?:\\/|$)|\\/|[A-Za-z][A-Za-z0-9+.-]*:)/.test(specifier) && !isBuiltin(specifier);' +
     '  const parts = specifier.split("/");' +
     '  const isPeer = message.peers.includes(specifier.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]);' +
-    '  const within = (url) => typeof url === "string" && (url.startsWith("node:") || url.startsWith(message.packageUrl));' +
-    '  if (bare && !isPeer && within(context.parentURL) && !within(result.url)) {' +
+    '  const within = (url) => { if (typeof url !== "string") return false; if (url.startsWith("node:")) return true; if (!url.startsWith("file:")) return false; try { const real = realpathSync(fileURLToPath(url)); return real === message.packagePath || real.startsWith(message.packagePath + message.packageSep); } catch { return false; } };' +
+    '  if ((bare && !isPeer || relative) && within(context.parentURL) && !within(result.url)) {' +
     '    const error = new Error(`omega refused to load "${specifier}": omega\'s own code loads only what its package ships, and this resolved to ${result.url}, outside it. Reinstall omega.`);' +
     `    error.code = ${JSON.stringify(OUTSIDE_CODE)};` +
     '    throw error;' +
@@ -231,7 +264,7 @@ function install() {
     '  return result;' +
     '}';
   Module.register(`data:text/javascript,${encodeURIComponent(hook)}`, {
-    data: { published: publishedNames(), packageUrl: PACKAGE_URL, peers: OPTIONAL_PEERS },
+    data: { published: publishedNames(), packageUrl: PACKAGE_URL, packagePath: PACKAGE_DIR, packageSep: path.sep, peers: OPTIONAL_PEERS },
   });
   globalThis[MARK] = 'register';
   return globalThis[MARK];
@@ -246,7 +279,7 @@ function guardRequireResolution() {
   Module._resolveFilename = function resolveFilename(request, parent, ...rest) {
     if (typeof request === 'string' && HELD.test(request)) throw refusal(request);
     const resolved = original.call(this, request, parent, ...rest);
-    if (isBare(request) && !peer(request) && !Module.isBuiltin(resolved)) {
+    if ((isBare(request) && !peer(request) || isRelative(request)) && !Module.isBuiltin(resolved)) {
       // Real paths are read only for a name that has to be checked: on Windows each one takes time.
       const from = parent && typeof parent.filename === 'string' ? realDir(parent.filename) : undefined;
       if (insideFile(from) && !insideFile(realDir(resolved))) throw outside(request, resolved);
