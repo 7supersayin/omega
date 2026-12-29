@@ -91,7 +91,7 @@ export const KNOWN_TOOLS = words(`
   plan_task_tree dispatch_task_tree run_task_tree drive_task_tree advance_task_tree inspect_task_tree task_tree_receipts
   continue_task_tree run_task_tree_direct run_task_tree_elastic run_task_tree_society
   start_background_task continue_background_task inspect_background_tasks request_background_merge
-  delegate_to_society schedule_task organism_status workflow_status society_status framework_status harness_status
+  delegate_to_society steer_swarm add_swarm_agents send_message read_messages schedule_task organism_status workflow_status society_status framework_status harness_status
   realtime_status safety_status tooling_status component_status
   subagent_spawn subagent_result subagent_session_start subagent_session_status subagent_session_cancel
   subagent_session_replay team_create team_delete team_get team_list team_revisions team_run team_update
@@ -130,7 +130,7 @@ export const KNOWN_CHAT_COMMANDS: ReadonlySet<string> = new Set(
   run-skill-generator run-summary safety sandbox sandbox-add-read-dir save schedule schedules scripts scroll-speed search secret
   security-review send-held sessions settings setup setup-bedrock setup-vertex share shell-setup ship shortcuts side signin
   signout simplify skills skin society society-config society-mode society-settings society_mode societyconfig societymode
-  spinner start start-here state stats status statusline steer steps stickers stop stop-task style subscribe summary talk task task-tree team
+  spinner start start-here state stats status statusline steer steps stickers stop stop-task style subscribe summary swarm swarms talk task task-tree team
   tasks team-onboarding teleport terminal-setup test theme think title today todo todos token tokens tools tour tp traces
   trajectdb transcript trust tty-check tui turn-queue ultraplan ultrareview unarchive undo unpin upgrade usage usage-credits
   verbose verbosity verify vim voice web-setup webhooks whatsnew why wiring workflow workflow-approve workflow-mode workflows
