@@ -39,7 +39,7 @@
       "packages/cli/src/providers/resolve-selection.ts:68": [{ "text": "readonly credentialSource: \"account\" | \"env\" | \"key-file\" | \"keyless\";", "sha": "491505204366" }],
       "packages/cli/src/run-spec-file.ts:141-162": [{ "text": "* error ends with the command that works here. Empty otherwise, and for the default spec itself, which is then missing.", "sha": "f9c2f207d042" }],
       "packages/cli/src/startup-fast-path.ts:572-619": [{ "text": "export function formatFastAuthStatus(report: FastAuthStatusReport, foundNotUsedYet: readonly string[] = []): string {", "sha": "7b3f9368b839" }],
-      "packages/cli/src/web-command.ts:172-207": [{ "text": "async function resolveWebProvider(", "sha": "25c70daffce7" }],
+      "packages/cli/src/web-command.ts:172-207": [{ "text": "async function resolveWebProvider(", "sha": "2e85d9041b96" }],
       "packages/cli/src/web-command.ts:1823-1880": [{ "text": "if (backendIndex >= 0 && backend === undefined) {", "sha": "8b049a1be45d" }],
       "packages/cli/src/web-command.ts:358-397": [{ "text": "export function webRequestForbiddenReason(input: {", "sha": "fe80cf698d97" }],
       "packages/cli/src/web-command.ts:570-574": [{ "text": "if (req.method === \"GET\" && url.pathname === \"/api/traces\") {", "sha": "b5de260f6124" }],

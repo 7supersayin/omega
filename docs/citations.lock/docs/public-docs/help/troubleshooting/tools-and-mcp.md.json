@@ -24,7 +24,7 @@
       "packages/cli/src/chat/status-formatters.ts:955-977": [{ "text": "export function buildMcpInventory(input: Omit<ChatMcpInventoryInput, \"json\"> & { readonly json?: boolean }): ChatMcpInventory {", "sha": "464243d10686" }],
       "packages/cli/src/chat/tui/App.tsx:2595": [{ "text": "};", "sha": "df3982fd6101" }],
       "packages/cli/src/chat/tui/error-safety.ts:88-91": [{ "text": "export function safeTuiError(code: string, action: string, cause?: unknown): string {", "sha": "94ea414dfebe" }],
-      "packages/cli/src/chat/tui/live-controller.ts:15694-15708": [{ "text": "// A persistent shell job belongs to this chat session and can outlive the turn that started it.", "sha": "626e69143d71" }],
+      "packages/cli/src/chat/tui/live-controller.ts:15704-15718": [{ "text": "// A persistent shell job belongs to this chat session and can outlive the turn that started it.", "sha": "626e69143d71" }],
       "packages/cli/src/chat/tui/live-controller.ts:5054-5071": [{ "text": "const onStartupTimeout = (): void => {", "sha": "9a6780772039" }],
       "packages/cli/src/chat/tui/live-controller.ts:5080-5091": [{ "text": "const loadStartupMcpTools: typeof loadChatMcpTools = async (servers, io, bridgeOptions) => {", "sha": "55bcb7546bb4" }],
       "packages/cli/src/chat/tui/live-controller.ts:6060": [{ "text": "fromLocalGate: approvalFromLocalGate(request),", "sha": "8bc785ac4c40" }],
