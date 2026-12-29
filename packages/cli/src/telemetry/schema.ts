@@ -236,6 +236,8 @@ export const KNOWN_CLI_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "connect",
   "whoami",
   "credits",
+  "usage",
+  "limits",
   "theme",
   "migrate",
   "features",

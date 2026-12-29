@@ -3089,16 +3089,34 @@ function resetLabel(value: string | number | undefined): string {
   return ` · resets in ${waitInWords(remaining)} (${atMoment(at)})`;
 }
 
+function formatAccountCreditsValue(credits: NonNullable<ChatUsageAccountStatus["credits"]>): string {
+  const suffix = credits.currency ? ` ${credits.currency}` : "";
+  if (credits.unlimited) return "unlimited";
+  if (credits.balance !== undefined) {
+    const detail = credits.used !== undefined && credits.limit !== undefined ? ` (${credits.used}/${credits.limit} used)` : "";
+    return `${credits.balance}${suffix}${detail}`;
+  }
+  if (credits.used !== undefined && credits.limit !== undefined) return `${credits.used}/${credits.limit}${suffix} used`;
+  return "unavailable";
+}
+
 function formatAccountUsageLines(account: ChatUsageAccountStatus): readonly string[] {
   const title = `    provider           : ${[account.provider, account.plan].filter(Boolean).join(" · ") || "unavailable"}${account.source ? ` via ${account.source}` : ""}`;
   const rows = (account.windows ?? []).map((window) => `    ${window.name.padEnd(18)} ${progressBar(window.usedPercent ?? 0)} ${window.usedPercent === undefined ? "?" : `${Math.round(window.usedPercent)}%`} used${resetLabel(window.resetAt)}`);
-  const credits = account.credits === undefined ? [] : [`    credits           : ${account.credits.unlimited ? "unlimited" : account.credits.balance === undefined ? "unavailable" : `${account.credits.balance}${account.credits.currency ? ` ${account.credits.currency}` : ""}`}`];
+  const credits = account.credits === undefined ? [] : [`    credits           : ${formatAccountCreditsValue(account.credits)}`];
   const unavailable = account.unavailableReason === undefined ? [] : [`    account status    : ${account.unavailableReason}`];
   return ["    account/plan limits:", title, ...rows, ...credits, ...unavailable];
 }
 
 function formatRateLimitLines(rateLimits: ChatUsageRateLimitsStatus): readonly string[] {
-  const rows = rateLimits.buckets.map((bucket) => `    ${bucket.name.padEnd(18)} ${bucket.remaining === undefined ? "?" : bucket.remaining}${bucket.limit === undefined ? "" : `/${bucket.limit}`}${bucket.unit ? ` ${bucket.unit}` : ""}${bucket.resetAt === undefined ? "" : resetLabel(bucket.resetAt)}`);
+  const rows = rateLimits.buckets.map((bucket) => {
+    const summary = bucket.remaining !== undefined || bucket.limit !== undefined
+      ? `${bucket.remaining === undefined ? "?" : bucket.remaining}${bucket.limit === undefined ? "" : `/${bucket.limit}`}${bucket.unit ? ` ${bucket.unit}` : ""}`
+      : bucket.usedPercent !== undefined
+        ? `${Math.round(bucket.usedPercent)}% used`
+        : "?";
+    return `    ${bucket.name.padEnd(18)} ${summary}${bucket.resetAt === undefined ? "" : resetLabel(bucket.resetAt)}`;
+  });
   const cooldown = rateLimits.cooldownUntil === undefined ? [] : [`    cooldown          : ${resetLabel(rateLimits.cooldownUntil).replace(" ·", "").replace("resets in ", "active for ")}`];
   return ["    live rate limits:", ...rows, ...cooldown];
 }

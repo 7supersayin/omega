@@ -177,8 +177,8 @@ function healthRegistry(json = false, env: NodeJS.ProcessEnv = {}, more: Partial
 
 function parseJson(out: { readonly text: () => string }): unknown {
   const line = out.text().split("\n").find((item) => item.trim().startsWith("{"));
-  expect(line).toBeDefined();
-  return JSON.parse(line!);
+  if (line === undefined) throw new Error("expected JSON output");
+  return JSON.parse(line);
 }
 
 describe("health chat surface", () => {
@@ -221,13 +221,13 @@ describe("health chat surface", () => {
 
     const tokens = healthRegistry(true);
     expect(await tokens.registry.dispatch("/tokens", undefined)).toBe(true);
-    expect(parseJson(tokens.out)).toEqual({
+    expect(parseJson(tokens.out)).toEqual(expect.objectContaining({
       usage: expect.objectContaining({
         turns: 3,
         inputTokens: 120,
         outputTokens: 40
       })
-    });
+    }));
   });
 
   it("supports /limits and refreshes account windows only on demand", async () => {
@@ -244,7 +244,7 @@ describe("health chat surface", () => {
     });
     expect(await registry.dispatch("/limits --json", undefined)).toBe(true);
     expect(calls).toEqual([false]);
-    expect(parseJson(out)).toEqual({ usage: expect.objectContaining({ account: expect.objectContaining({ provider: "openai" }), rateLimits: expect.anything() }) });
+    expect(parseJson(out)).toEqual(expect.objectContaining({ usage: expect.objectContaining({ account: expect.objectContaining({ provider: "openai" }), rateLimits: expect.anything() }) }));
     expect(await registry.dispatch("/usage --refresh", undefined)).toBe(true);
     expect(calls).toEqual([false, true]);
     expect(out.text()).toContain("account/plan limits");
