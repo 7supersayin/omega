@@ -9,7 +9,7 @@
  * 2. {@link SandboxSnapshotStateMachine}: Immutable SHA-256 checksum-verified CoW snapshot/restore/fork
  *    lineage state machine with atomic multi-fork rollback on partial failure.
  * 3. {@link SandboxMeteringLedger}: Exact per-second resource metering while active
- *    (`$0.048/vCPU-h`, `$0.015/GiB-h` RAM, `$0.16/GB` egress >1GB free,
+ *    (`$0.03/vCPU-h`, `$0.015/GiB-h` RAM, `$0.16/GB` egress >1GB free,
  *    `$0.13/GB-mo` storage >5GB free, `$0.00/h` paused compute, canonical GPU rates), with guaranteed
  *    $0.00 billing on failed boot, $0.00 post-terminate, and 0 double-billing overlap violations.
  */
@@ -23,7 +23,7 @@ import { HostedSandboxError } from "./errors.js";
 
 /** Hosted sandbox resource metering rates, matching the published sandbox price (vCPU + RAM while active; $0 while paused). */
 export const SEALED_SANDBOX_PRICING = Object.freeze({
-  cpuPerVcpuHourUsd: 0.048,
+  cpuPerVcpuHourUsd: 0.03,
   ramPerGibHourUsd: 0.015,
   egressPerGbUsd: 0.16,
   egressFreeAllowanceGb: 1,
@@ -77,7 +77,7 @@ export interface SandboxMeteringSummary {
   readonly segments: readonly SandboxMeteringSegment[];
 }
 
-/** Exact hourly compute rate for a resource profile while active (`$0.048/vCPU-h + $0.015/GiB-h RAM + GPU`). */
+/** Exact hourly compute rate for a resource profile while active (`$0.03/vCPU-h + $0.015/GiB-h RAM + GPU`). */
 export function hourlyComputeRateUsd(profile: SandboxMeteringProfile): number {
   const cpu = Math.max(0, profile.vcpu) * SEALED_SANDBOX_PRICING.cpuPerVcpuHourUsd;
   const ram = Math.max(0, profile.memoryGib) * SEALED_SANDBOX_PRICING.ramPerGibHourUsd;
