@@ -1973,7 +1973,7 @@ interface ModelRetryOptions {
     readonly resendStreamCutAfterOutput?: boolean;
     readonly resendStreamCutBeforeOutput?: boolean;
     readonly resendStreamCutRunBudget?: number;
-    readonly sleep?: (ms: number) => Promise<void>;
+    readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
     readonly totalRetryBudgetMs?: number;
 }
 

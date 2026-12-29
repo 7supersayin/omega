@@ -7,6 +7,7 @@ import {
 } from "@omega/core";
 import { ownField } from "../own-fields.js";
 import { editRequestsFromArguments } from "./approval-edit-preview.js";
+import { whyNobodyStarts } from "./why-nobody-starts.js";
 
 /** What the tool ends with: an error that it throws, or a value with the error in it that it returns. */
 export interface CallError {
@@ -20,7 +21,7 @@ const returned = (value: JsonObject & { readonly error: string }): CallError => 
 });
 
 /**
- * The error that one of Omega's own file tools ends with, whatever anybody answers: the file is not there, the text to
+ * The error that one of Omega's own file tools, or a team that starts nobody, ends with, whatever anybody answers: the file is not there, the text to
  * replace is not in it, and the like. The gate looks before it asks, and the model gets the tool's own words at once. Undefined
  * when the call may work, and when that is not certain. Nothing is changed. It is asked only about places in the open
  * folder: the gate has refused the others before.
@@ -43,6 +44,10 @@ type Look = (
 ) => Promise<CallError | undefined>;
 
 const LOOKS: Readonly<Record<string, Look>> = {
+  delegate_to_society: async (_field, _sandbox, args) => {
+    const error = whyNobodyStarts(args);
+    return error === undefined ? undefined : returned({ ok: false, error });
+  },
   file_delete: async (field, sandbox) => {
     const file = nameOf(field("path"));
     if (file === undefined) return undefined;

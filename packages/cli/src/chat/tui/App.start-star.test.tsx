@@ -56,11 +56,13 @@ class Window extends EventEmitter {
     return true;
   };
   private unseen: { readonly columns: number; readonly rows: number } | undefined;
-  /** The window has another size, and the program has not heard of it yet. */
+  /** The window has another size, and the program has not heard of it yet. What was written before stands in it by then. */
   resize(columns: number, rows: number): void {
-    this.terminal.resize(columns, rows);
-    this.unseen = { columns, rows };
-    setTimeout(() => this._refreshSize(), 300);
+    this.terminal.write("", () => {
+      this.terminal.resize(columns, rows);
+      this.unseen = { columns, rows };
+      setTimeout(() => this._refreshSize(), 300);
+    });
   }
   _refreshSize(): void {
     if (this.unseen === undefined) return;

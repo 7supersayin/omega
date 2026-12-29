@@ -1,5 +1,7 @@
 import type { ExecutePort, ExecuteResult } from "./executed-reality-gate.js";
-import { shq } from "./spec-grounded-verify.js";
+function shq(value: string): string {
+  return /^[A-Za-z0-9_./:=@%+,-]+$/.test(value) ? value : `'${String(value).replace(/'/g, "'\\''")}'`;
+}
 
 export interface ShellCommandRequest {
   readonly command: string;

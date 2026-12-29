@@ -1,8 +1,9 @@
 import { stripVTControlCharacters } from "node:util";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { cellWidth } from "../cell-width.js";
+import { surfaceEdge, surfaceWidth } from "./page.js";
 import {
-  drawNewer,
+  drawNews,
   hasBarColumn,
   drawOmegasName,
   drawOwnMessage,
@@ -11,9 +12,7 @@ import {
   thumbOf,
   withBar,
   withOmegasName,
-  type NewerRow,
   type OwnMessageRow,
-  type WaysDown,
 } from "./scroll-rows.js";
 import {
   defaultTuiTheme,
@@ -44,26 +43,6 @@ const paint = (hex: string, text = ""): string =>
 
 const own = (text: string, columns: number, more: Partial<OwnMessageRow> = {}): string =>
   drawOwnMessage({ text, columns, theme, hasMouse: true, ...more });
-const ways: WaysDown = {
-  hasKeys: true,
-  escGoesDown: true,
-  escStops: false,
-  hasMouse: true,
-  findKey: undefined,
-};
-const newer = (columns: number, more: Partial<NewerRow> = {}): string =>
-  drawNewer({
-    rows: 33,
-    isAbout: false,
-    messages: 0,
-    isWriting: false,
-    hasCome: false,
-    ways,
-    columns,
-    theme,
-    isRead: false,
-    ...more,
-  });
 const plain = stripVTControlCharacters;
 
 describe("the own message at the top", () => {
@@ -80,42 +59,30 @@ describe("the own message at the top", () => {
         }
   });
 
-  it("says who, the first words, and at the right how to go there", () => {
+  it("says who and the first words cleanly without click/Shift+Up or line-count clutter", () => {
     const words = "why is the checkout so slow?";
-    expect(plain(own(words, 100))).toMatch(
-      /^ {5}You {5}why is the checkout so slow\? {2,}click or Shift\+Up: go to it {4}$/u,
-    );
-    expect(plain(own(words, 100, { hasMouse: false }))).toMatch(
-      /slow\? {2,}Shift\+Up: go to it {4}$/u,
-    );
-    expect(plain(own(words, 60))).toMatch(
-      /^ {3}You {2}why is the checkout so slow\? {2,}click or Shift\+Up {3}$/u,
-    );
-    expect(plain(own(words, 50))).toMatch(
-      /^ {2}You {2}why is the checkout so slow\? +click(?: or Shift\+Up)? {2}$/u,
-    );
-    expect(plain(own(words, 42))).toMatch(/^ {2}You {2}why is the checkout so slow\? *$/u);
-    expect(plain(own("a message\n\nof some\nlines", 100))).toMatch(
-      /You {5}a message {2}and 2 more lines {2,}click or/u,
-    );
-    expect(plain(own("a message\n\nof some lines", 60))).toMatch(
-      /You {2}a message … {2,}click or Shift\+Up {3}$/u,
-    );
-    expect(plain(own(words.repeat(20), 100))).toMatch(/… {2}click or Shift\+Up: go to it {4}$/u);
+    for (const columns of WIDTHS) {
+      expect(plain(own(words, columns))).not.toMatch(/click|Shift\+Up|more line/u);
+    }
+    expect(plain(own(words, 100))).toMatch(/^ {5}You {5}why is the checkout so slow\? +$/u);
+    expect(plain(own(words, 60))).toMatch(/^ {3}You {2}why is the checkout so slow\? +$/u);
+    expect(plain(own("a message\n\nof some\nlines", 100))).toMatch(/^ {5}You {5}a message … +$/u);
+    expect(plain(own("a message\n\nof some lines", 60))).toMatch(/^ {3}You {2}a message … +$/u);
+    expect(plain(own(words.repeat(20), 100))).toMatch(/^ {5}You {5}why is .*… +$/u);
     expect(plain(own(words, 30))).toMatch(/^ *You {2}why is the checkout.*…/u);
   });
 
-  it("names no way there while a list or a question has the keys, and its hint is quiet all through", () => {
+  it("never shows click/Shift hints or line counts while a list or question has keys", () => {
     const words = "why is the checkout so slow?";
     for (const columns of WIDTHS)
-      expect(plain(own(words, columns, { hasKeys: false }))).not.toMatch(/click|Shift/u);
+      expect(plain(own(words, columns, { hasKeys: false }))).not.toMatch(/click|Shift|more line/u);
     expect(plain(own("a message\nof two lines", 100, { hasKeys: false }))).toMatch(
-      /You {5}a message {2}and 1 more line +$/u,
+      /You {5}a message … +$/u,
     );
-    const { dim, bright } = rolesOf(theme);
+    const { bright } = rolesOf(theme);
     const ink = (hex: string): string => paint(hex).replace("[48;", "[38;");
     const row = own(words, 100);
-    expect(row).toContain(`${ink(dim)}click or Shift+Up: go to it`);
+    expect(row).not.toContain("Shift+Up");
     expect(row.split(ink(bright))).toHaveLength(2 + (rolesOf(theme).you === bright ? 1 : 0));
   });
 
@@ -157,7 +124,7 @@ describe("the own message at the top", () => {
       expect(row.replace(/\u001b\[[\d;]*m/gu, "")).not.toMatch(
         /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u,
       );
-      expect(plain(row)).toMatch(/^ +You {2,}gone helloevil world {2,}click or/u);
+      expect(plain(row)).toMatch(/^ +You {2,}gone helloevil world +$/u);
     }
   });
 });
@@ -201,102 +168,20 @@ describe("the name of Omega at the first words that one sees", () => {
   });
 });
 
-describe("the row about newer text", () => {
-  it("is one row, exactly as wide as the window", () => {
-    for (const columns of WIDTHS)
-      for (const more of [
-        {},
-        { rows: 1_234_567, isAbout: true, messages: 12 },
-        { isWriting: true },
-        { theme: plainTuiTheme },
-      ])
-        for (const escStops of [true, false]) {
-          const row = newer(columns, { ...more, ways: { ...ways, escStops, findKey: "Ctrl+F" } });
-          expect(cellWidth(plain(row)), JSON.stringify({ columns, more })).toBe(columns);
-        }
+describe("the line about a new message", () => {
+  it("is these two words in the middle, in a row as wide as the window", () => {
+    for (const columns of WIDTHS) {
+      const row = plain(drawNews(columns, theme));
+      expect(cellWidth(row)).toBe(columns);
+      expect(row.trim()).toBe("New message");
+      const [left, right] = [row.indexOf("New"), row.trimEnd().length].map((at) => at - surfaceEdge(columns));
+      expect(Math.abs(left! - (surfaceWidth(columns) - right!))).toBeLessThanOrEqual(1);
+    }
   });
 
-  it("says how much there is and how to get there; the words at its ends give way", () => {
-    expect(plain(newer(100))).toMatch(
-      /^ {13}Scrolled up · 33 lines below {2,}click or Esc: go to the newest line {4}$/u,
-    );
-    expect(plain(newer(100, { rows: 1 }))).toContain(" · 1 line below ");
-    expect(plain(newer(120, { messages: 2, ways: { ...ways, findKey: "Ctrl+F" } }))).toMatch(
-      /33 lines below · 2 new messages {2,}Ctrl\+F: find words · click or Esc: go to/u,
-    );
-    expect(plain(newer(120, { ways: { ...ways, findKey: "Ctrl+F" } }))).toMatch(
-      /33 lines below {2,}Ctrl\+F: find words · click or Esc: go to/u,
-    );
-    expect(plain(newer(100, { messages: 1, ways: { ...ways, findKey: "Ctrl+F" } }))).toMatch(
-      /Scrolled up · 33 lines below · 1 new message {2,}click or Esc: go to the newest line {4}$/u,
-    );
-    expect(plain(newer(60))).toMatch(
-      /^ {3}Scrolled up · 33 lines below {2,}Esc: newest line {3}$/u,
-    );
-    expect(plain(newer(80, { messages: 1 }))).toMatch(
-      /^ {4}Scrolled up · 33 lines below · 1 new message {2,}click or Esc: newest line {4}$/u,
-    );
-    expect(plain(newer(60, { messages: 1 }))).toMatch(
-      /^ {3}33 lines below · 1 new message {2,}Esc: newest line {3}$/u,
-    );
-    expect(plain(newer(50))).toMatch(
-      /^ {2}Scrolled up · 33 lines below {2,}Esc: newest line {2}$/u,
-    );
-    expect(plain(newer(40))).toMatch(/^ {2}33 lines below {2,}Esc: newest line {2}$/u);
-  });
-
-  it("a guess is not said to the row", () => {
-    const said = (rows: number): string =>
-      plain(newer(100, { rows, isAbout: true }))
-        .split(" · ")[1]!
-        .split("  ")[0]!;
-    expect([4, 37, 123, 2_345, 61_234].map(said)).toEqual([
-      "about 10 lines below",
-      "about 40 lines below",
-      "about 120 lines below",
-      "about 2,300 lines below",
-      "about 61,000 lines below",
-    ]);
-  });
-
-  it("while Omega writes there is no number, and the row says what the next Esc does", () => {
-    const working = {
-      isWriting: true,
-      hasCome: true,
-      messages: 2,
-      ways: { ...ways, escStops: true },
-    };
-    expect(plain(newer(100, working))).toMatch(
-      /^ {13}Scrolled up · new text below {2,}click or Esc: go to the newest line · Esc again: stop {4}$/u,
-    );
-    expect(plain(newer(60, working))).toMatch(
-      /^ {3}new text below {2,}Esc: newest line · Esc again: stop {3}$/u,
-    );
-    // Nothing came since the end was left: then nothing is called new.
-    expect(plain(newer(100, { ...working, hasCome: false }))).toContain(" · newer text below ");
-    // Something runs, but nothing is written: the number stands still.
-    expect(plain(newer(100, { ways: { ...ways, escStops: true } }))).toContain("33 lines");
-  });
-
-  it("names no key while a question has them, and none that does something else", () => {
-    expect(plain(newer(100, { ways: { ...ways, hasKeys: false, findKey: "Ctrl+F" } }))).toMatch(
-      /below {2,}click: go to the newest line {4}$/u,
-    );
-    expect(plain(newer(100, { ways: { ...ways, hasKeys: false, hasMouse: false } })).trim()).toBe(
-      "Scrolled up · 33 lines below",
-    );
-    // The message box has the Esc key in its vim mode.
-    expect(plain(newer(100, { ways: { ...ways, escGoesDown: false, escStops: true } }))).toMatch(
-      / click or End: go to the newest line {4}$/u,
-    );
-  });
-
-  it("is the same row in every place for a reader that says each row that changes", () => {
-    const rows = [1, 50, 900].map((count) =>
-      newer(100, { rows: count, messages: count, isRead: true }),
-    );
-    expect(new Set(rows).size).toBe(1);
-    expect(rows[0]).toBe("             Newer text below · click or Esc: go to the newest line");
+  it("has no band and one colour, and bold letters where there is none", () => {
+    expect(drawNews(100, theme)).not.toContain("\u001b[48;");
+    expect(drawNews(100, plainTuiTheme)).toContain("\u001b[1mNew message");
   });
 });
 

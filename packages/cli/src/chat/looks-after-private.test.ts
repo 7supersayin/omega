@@ -27,7 +27,7 @@ beforeAll(() => {
     "notes.md": "one\ntwo\nthree\n",
     "src/a.ts": "export const a = 1;\n",
     ".env": "KEY=x\n",
-    "package.json": '{"name":"shop","scripts":{"test":"node t.js"}}',
+    "package.json": '{"name":"shop","scripts":{"test":"node t.js","deploy":"node t.js"}}',
   }))
     writeFileSync(path.join(root, name), text);
   symlinkSync(tmpdir(), path.join(root, "out"));
@@ -45,12 +45,14 @@ async function ask(
     refused = false,
     reason = BOTH_READ,
     nobody = false,
+    allowed = new SessionToolApprovals(),
     ...more
   }: {
     trusted?: boolean;
     refused?: boolean;
     reason?: string;
     nobody?: boolean;
+    allowed?: SessionToolApprovals;
     stdin?: string;
     cwd?: string;
   } = {},
@@ -63,13 +65,14 @@ async function ask(
   const approve = makeChatApproveTool(
     {
       stdout: { write: () => true },
-      sessionToolApprovals: new SessionToolApprovals(),
+      sessionToolApprovals: allowed,
       env: {},
       ...(nobody
         ? {}
         : {
             confirm: async (card) => {
               cards.push(card);
+              if (card.grants?.includes("session")) await card.onApprovalScope?.("session");
               return true;
             },
           }),
@@ -97,6 +100,38 @@ async function ask(
   await sandbox.dispose();
   return { asked: cards.length > 0, approved, runs: run.args.join(" ") };
 }
+describe("a search that runs without a question in a trusted folder", () => {
+  it.each([
+    "grep -rn two .",
+    "grep -rn two . --include='*.ts' | head -20",
+    "grep -R two src .",
+    "rg -n two",
+    "cat package.json; ls; grep -rn two . --exclude-dir=node_modules",
+    "cd src && grep -rn a .",
+    "node --version && grep -rn two .",
+  ])("leaves out the files with secrets: %s", async (line) => {
+    for (const nobody of [false, true]) {
+      const { asked, approved, runs } = await ask(line, { reason: "asks", nobody });
+      expect([asked, approved], `nobody ${nobody}`).toEqual([false, true]);
+      expect(runs).toMatch(
+        line.includes("rg ") ? /-g '!\.(?:e|\[eE\])/u : /'--exclude=\.(?:e|\[eE\])/u,
+      );
+    }
+  });
+  it("leaves them out too when the line was allowed for this chat", async () => {
+    const allowed = new SessionToolApprovals();
+    const line = "npm run deploy && grep -rn two .";
+    expect((await ask(line, { reason: "asks", allowed })).asked).toBe(true);
+    const again = await ask(line, { reason: "asks", allowed });
+    expect([again.asked, again.approved]).toEqual([false, true]);
+    expect(again.runs).toMatch(/'--exclude=\.(?:e|\[eE\])/u);
+  });
+  it.each(["grep -n two notes.md", "cat notes.md | grep two", "ls -la", "node --version"])(
+    "runs as it was written when it is none through folders: %s",
+    async (line) => expect((await ask(line, { reason: "asks" })).runs).toBe(`-lc ${line}`),
+  );
+});
+
 const kindOf = (line: string, cwd?: string) =>
   looksAndSendsNothing(openFolder(root, { PATH: "/usr/bin:/bin" })!, line, cwd);
 
@@ -250,16 +285,48 @@ describe("after private data and text from outside", () => {
   it("a search through folders leaves out the files with secrets, and rg reads no settings", async () => {
     const { asked, runs } = await ask("grep -rn KEY .");
     expect(asked).toBe(false);
-    expect(runs).toContain("'--exclude=.env*'");
+    expect(runs).toContain("'--exclude=.[eE][nN][vV]'");
     const ripgrep = await ask("rg -n KEY");
     expect(ripgrep.asked).toBe(false);
     expect(ripgrep.runs).toContain("rg --no-config");
-    expect(ripgrep.runs).toContain("-g '!.env*'");
+    expect(ripgrep.runs).toContain("-g '!.[eE][nN][vV]*'");
     expect((await ask("cat notes.md | rg two")).runs).toContain("rg --no-config");
   });
 
   it("without both the line runs as it did", async () => {
     expect((await ask("ls", { reason: "x" })).asked).toBe(false);
     expect((await ask("curl https://a.example", { reason: "x" })).asked).toBe(true);
+  });
+});
+
+describe("after private data and text from outside (read-only search patterns & strict exclusions)", () => {
+  it("allows grep with quoted shutdown/reboot pattern without false power-control prompt", async () => {
+    const res = await ask("grep -niE 'shutdown|reboot|crash' notes.md");
+    expect(res.asked).toBe(false);
+    expect(res.approved).toBe(true);
+  });
+
+  it("always excludes nested secret/secrets dirs and home secret stores", () => {
+    const folder = openFolder(root, { PATH: "/usr/bin:/bin" })!;
+    const grepChanges = looksAndSendsNothing(folder, "grep -rn two .");
+    expect(grepChanges).toBeDefined();
+    const joinedGrep = grepChanges!.map((c) => c.text).join(" ");
+    expect(joinedGrep).toContain("--exclude-dir=[sS][eE][cC][rR][eE][tT]");
+    expect(joinedGrep).toContain("--exclude-dir=[sS][eE][cC][rR][eE][tT][sS]");
+    expect(joinedGrep).toContain("--exclude-dir=.[cC][oO][dD][eE][xX]");
+    expect(joinedGrep).toContain("--exclude-dir=.[cC][lL][aA][uU][dD][eE]");
+    const rgChanges = looksAndSendsNothing(folder, "rg -n two");
+    expect(rgChanges).toBeDefined();
+    const joinedRg = rgChanges!.map((c) => c.text).join(" ");
+    expect(joinedRg).toContain("![sS][eE][cC][rR][eE][tT]/");
+    expect(joinedRg).toContain("![sS][eE][cC][rR][eE][tT][sS]/");
+    expect(looksAndSendsNothing(folder, "cat .config/anthropic/key")).toBeUndefined();
+    expect(looksAndSendsNothing(folder, "cat .config/rclone/rclone.conf")).toBeUndefined();
+    expect(looksAndSendsNothing(folder, "cat .codex/auth.json")).toBeUndefined();
+    expect(looksAndSendsNothing(folder, "cat .claude/.credentials.json")).toBeUndefined();
+    expect(looksAndSendsNothing(folder, "cat .cargo/credentials.toml")).toBeUndefined();
+    expect(looksAndSendsNothing(folder, "cat Library/Keychains/login.keychain-db")).toBeUndefined();
+    expect(looksAndSendsNothing(folder, "find . -name a -exec wc -l {} +")).toBeUndefined();
+    expect(looksAndSendsNothing(folder, "awk '{print $1}' notes.md")).toBeUndefined();
   });
 });

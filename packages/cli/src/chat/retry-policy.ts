@@ -63,7 +63,7 @@ export interface ModelRetryOption {
  */
 export function modelRetryOption(maxRetries: number | undefined, env: NodeJS.ProcessEnv, waits: Pick<ModelRetryOptions, "onRetry" | "onRetryResume"> = {}): ModelRetryOption {
   if (maxRetries === 0 || !modelRetryEnabled(env.OMEGA_MODEL_RETRY, true)) return maxRetries === undefined ? {} : { retry: false };
-  return { retry: exceptUsedUpPlan({ ...waits, ...(maxRetries === undefined ? { rateLimitBackoff: RATE_LIMIT_BACKOFF } : namedModelRetries(maxRetries)) }) };
+  return { retry: exceptUsedUpPlan({ sleep: waitBetweenTries, ...waits, ...(maxRetries === undefined ? { rateLimitBackoff: RATE_LIMIT_BACKOFF } : namedModelRetries(maxRetries)) }) };
 }
 
 export function retryDelayMs(attempt: number): number {
@@ -183,7 +183,7 @@ export function exceptUsedUpPlan(options: ModelRetryOptions): ModelRetryOptions 
 }
 
 // Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.
-import { modelErrorHttpStatus, type ModelRetryOptions } from "@omega/core";
+import { modelErrorHttpStatus, type ModelRetryOptions } from "@omega/core"; import { waitBetweenTries } from "./inner-waits.js";
 import { isSpentAccount } from "../providers/quota-failover.js"; import { isHeldOpen } from "./held-open-words.js";
 import { countsByTheMinute, isNotInPlan, isUsageLimitError, namedWaitMs, RATE_LIMIT_WAIT_MS, usedUpMs } from "./usage-limit-error.js"; // not from auth-error-hint.ts, which would load the full screen into every command
 

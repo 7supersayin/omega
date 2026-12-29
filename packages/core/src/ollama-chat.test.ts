@@ -228,14 +228,14 @@ describe("OllamaChatProvider.generate", () => {
 });
 
 describe("OllamaChatProvider.stream", () => {
-  it("uses the longer first-byte default for self-hosted Ollama and the hosted default for Ollama Cloud", async () => {
+  it("uses the local first-byte default for self-hosted Ollama and the hosted default for Ollama Cloud", async () => {
     vi.useFakeTimers();
     try {
       const silentFetch = (async () => new Response(new ReadableStream<Uint8Array>({ start() {} }), {
         status: 200,
         headers: { "content-type": "application/x-ndjson" }
       })) as typeof fetch;
-      for (const [baseUrl, expected] of [["http://127.0.0.1:11434", 300_000], ["https://ollama.com", 60_000]] as const) {
+      for (const [baseUrl, expected] of [["http://127.0.0.1:11434", 300_000], ["https://ollama.com", 540_000]] as const) {
         const provider = new OllamaChatProvider({ model: "m", baseUrl, fetch: silentFetch });
         const pending = (async () => {
           for await (const _event of provider.stream(request())) {

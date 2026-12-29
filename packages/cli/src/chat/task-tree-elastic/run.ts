@@ -56,6 +56,7 @@ export async function runTaskTreeElastic(input: {
   });
   const elasticResult = await input.runElastic({
     text: elasticTask,
+    nodeId: selected.id,
     ...(request.maxMembers !== undefined ? { maxMembers: request.maxMembers } : {}),
     ...(request.maxConcurrent !== undefined ? { maxConcurrent: request.maxConcurrent } : {}),
   });

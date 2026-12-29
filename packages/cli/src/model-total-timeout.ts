@@ -38,3 +38,10 @@ export function endingOnlySilence<T extends object>(provider: T): T {
     configurable: true,
   });
 }
+
+/**
+ * How long the full-screen chat waits while nothing comes from a provider on the internet, 20 minutes: a model may think for
+ * 9 minutes before it sends anything, and a call that stalled is sent once more inside this limit. The release policy calls
+ * the ordinary chat's limit `300000ms`; that name only tells it from a run without one.
+ */
+export const CHAT_SILENCE_LIMIT_MS = 1_200_000;

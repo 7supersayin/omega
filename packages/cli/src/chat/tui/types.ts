@@ -83,6 +83,9 @@ export interface ChangedNow {
   readonly hasNumbers?: boolean;
 }
 
+/** Lifecycle of a user message echoed while Omega is busy: updated in place by `echoId`, never appended twice. */
+export type TuiDeliveryState = "waiting" | "steering" | "delivered" | "restored" | "refused";
+
 export interface TuiMessage {
   /** The line of a chat that was opened again and does not show all of it: the reader has the rest. */
   readonly hasEarlier?: true;
@@ -104,6 +107,14 @@ export interface TuiMessage {
   readonly at?: number;
   /** A message that a person sent into a running turn, saved or on the screen: `text` is what they typed. With "/" in front it is no command. */
   readonly steered?: true;
+  /** Correlates an immediately echoed busy user message across queue/steer/drain/Esc transitions without duplicate rows. */
+  readonly echoId?: string;
+  /** Quiet inline delivery state for a message sent while Omega was busy. */
+  readonly delivery?: TuiDeliveryState;
+  /** Links a transient steer status/delivery receipt to its busy user echo (`echoId`). */
+  readonly steerEchoId?: string;
+  /** True while a busy-time echo (queued or mid-turn steer) belongs chronologically BELOW the active turn's live block. */
+  readonly pendingTurn?: true;
   /** The provider's bounded reasoning stream, retained after an assistant turn settles. */
   readonly reasoning?: string;
   /** How long the provider spent emitting retained reasoning, when known. */
@@ -191,6 +202,8 @@ export interface TuiToolWriting {
   readonly file?: string;
   /** Characters so far of what the call holds, such as the text of the file or the command. */
   readonly chars: number;
+  /** The parts of a team whose job is written: one agent for each. */
+  readonly parts?: number;
 }
 
 export type TuiWorkflowMode = ChatWorkflowMode;
@@ -248,6 +261,7 @@ export interface TuiStatus {
   readonly effortLevels?: readonly string[] | undefined;
   /** True when `/effort off` is available; it suppresses provider reasoning even on models with no native ladder. */
   readonly effortOff?: boolean | undefined;
+  readonly effortSendsNone?: boolean | undefined;
   /** True when no level is sent and the model runs on its own default until one is picked. */
   readonly effortModelDecides?: boolean | undefined;
   /**
@@ -638,6 +652,8 @@ export interface ChatTuiController {
    *  Returns true when there was cancelled work to resume; false so the caller can fall back (e.g. to
    *  the session picker). Local-only; remote/managed controllers omit it. */
   resumeInterrupted?(): boolean;
+  /** Explicit `/continue` continuation for a paused long-horizon goal checkpoint (never auto-invoked). */
+  resumeGoalCheckpoint?(): boolean;
   /** Another window works on the last message of this chat, and for how long. */
   workElsewhere?(): { readonly lasts?: string; readonly waits?: true } | undefined;
   /** RESUME-AFTER-CANCEL: whether a cancelled turn is available for `/continue` to pick up. */
@@ -647,6 +663,8 @@ export interface ChatTuiController {
   /** False once the cost limit is used up, for a spoken reply costs money too, and under a limit when `silent` says why not. The chat says that once. */
   maySpeak?(silent?: () => string | undefined): boolean;
   /** Counts a spoken reply in `/cost` and the budgets; without `usage` its voice did not tell. Local-only; remote/managed controllers omit it. */
+  /** Captures the active session generation so late async speech costs are dropped after /new or /resume. */
+  speechCostScope?(): (speech: { readonly model: string; readonly usage?: ModelUsage }) => void;
   addSpeechCost?(speech: { readonly model: string; readonly usage?: ModelUsage }): void;
   /**
    * TUI-B08 — the directory-trust posture just changed (the trust card, `/trust`): rebuild the agent's
@@ -812,6 +830,12 @@ export interface ChatTuiController {
   undoPlan?(): UndoPlan | undefined;
   /** UI-G1 — `/undo`: takes back the file changes of the last message. `plan`: what the person said yes to; when it is no longer so, nothing changes. */
   undoEdits?(force?: boolean, plan?: UndoPlan): void;
+  /** Selectively undo a single changed file while keeping all other edited files intact. */
+  undoFile?(filePath: string, force?: boolean): { readonly ok: boolean; readonly note: string; readonly needsForce?: boolean };
+  /** Re-apply a single previously undone file. */
+  redoFile?(filePath: string): { readonly ok: boolean; readonly note: string };
+  /** Whether a file currently has an entry to undo or redo in this chat's edit history. */
+  canUndoFile?(filePath: string): "undo" | "redo" | undefined;
   /** UI-G1 — `/redo`: re-apply the last undone turn's file edits. */
   redoEdits?(force?: boolean): void;
   /**
@@ -906,6 +930,8 @@ export interface ChatTuiController {
   /** The deliberate facts Omega remembers about the user in this workspace (R14, `/memory`) — inspectable
    *  governed memory. Resolves to the stored `user-fact` contents (newest-ish first), or [] if none / no store. */
   recallUserFacts?(): Promise<readonly string[]>;
+  /** Those among them that no chat uses, each with why (who-saved-a-fact.ts). */
+  unusedFacts?(): Promise<ReadonlyMap<string, string>>;
   /** The rules that go along with every message of this chat, and taking one of them away. */
   readonly keptRules?: ChatRules;
   /** Facts saved before there were rules that are rules: looked for once in a project (old-rules.ts). Undefined: no model could say yet. */
@@ -1093,6 +1119,8 @@ export interface TuiEventHandlers {
   isWriting?(): boolean;
   /** The provider in use does not have this model, or not for this account: the models it has are listed, and the message is back in the box. */
   onModelRefused?(refused: { readonly vendor: string; readonly model: string }): void;
+  /** Transition an immediately echoed user message in place when it is delivered, deferred, restored, or refused. */
+  onLocalEchoUpdate?(echoId: string, delivery: TuiDeliveryState, text?: string): void;
   /**
    * The sign-in, key or plan of this chat ended: the ways on. No message is sent until one is chosen. Undefined when the
    * chat goes on with another connection.

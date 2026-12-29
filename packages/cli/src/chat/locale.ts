@@ -128,7 +128,7 @@ const RETIRED_COMMAND_MESSAGES_ES: Readonly<Record<string, string>> = {
   "/focus":
     "no existe una vista de enfoque; /verbose cambia cuánto detalle muestran las respuestas",
   "/scroll-speed":
-    'en el chat a pantalla completa, "scrollSpeed" en ~/.omega/tui-preferences.json: de 1 a 10 filas por paso de la rueda, desde el próximo inicio; sin pantalla completa decide tu terminal',
+    "en el chat a pantalla completa: de 1 a 10 filas por paso de la rueda; en los demás casos decide tu terminal",
   "/experimental":
     "no hay indicadores de funciones para cambiar en el chat; /config muestra los ajustes",
   "/enable": "no hay indicadores de funciones para cambiar en el chat; /config muestra los ajustes",

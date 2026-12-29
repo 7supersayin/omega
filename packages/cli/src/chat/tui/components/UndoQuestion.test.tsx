@@ -185,6 +185,7 @@ describe("the question before /undo", () => {
     expect(frame()).toContain("too early, this had only just opened: press Enter again");
     await pause(READABLE_MS + ALONE_MS);
     await press("\r");
+    await pause(ALONE_MS);
     expect(onAnswer.mock.calls).toEqual([["take"]]);
   });
 
@@ -194,6 +195,7 @@ describe("the question before /undo", () => {
     expect(onAnswer).not.toHaveBeenCalled();
     await pause(1_100);
     await press("\r");
+    await pause(ALONE_MS);
     expect(onAnswer.mock.calls).toEqual([["take"]]);
   });
 

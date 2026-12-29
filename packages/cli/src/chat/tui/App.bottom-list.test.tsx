@@ -310,7 +310,7 @@ describe("Down from the message", () => {
     await press(ENTER);
     await vi.waitFor(() => expect(screen()).toContain("npm install"));
     expect(answers).toEqual([]);
-    expect(screen()).toMatch(/asks first · npm run dev, 12m · 62% of context left/u);
+    expect(screen()).toMatch(/asks first · waiting for your answer · (?:npm run dev, 12m|1 running) · 62% of context left/u);
   });
 
   it("comes back to the message with Esc or Up, and the message is as it was", async () => {

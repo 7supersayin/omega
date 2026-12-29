@@ -63,7 +63,7 @@ describe("/effort with the model known", () => {
       "claude-opus-4-6 has no xhigh: using high, its closest lower level (it offers low, medium, high, max).",
     );
     expect(h.state.effort).toBe("xhigh");
-    expect(h.state.effortByModel).toEqual({ "claude-opus-4-6": "high" });
+    expect(h.state.effortByModel).toEqual({ "anthropic/claude-opus-4-6": "high" });
     // On a model that takes xhigh, the session level carries as asked.
     h.switchTo(opus55);
     expect(h.run("/effort")).toContain("[xhigh]");
@@ -105,7 +105,7 @@ describe("/effort with the model known", () => {
     const h = harness(opus55);
     expect(h.run("/effort off")).toContain("reasoning off on claude-opus-5-5 (no effort is sent).");
     expect(h.state.effort).toBe("off");
-    expect(h.state.effortByModel).toEqual({ "claude-opus-5-5": "off" });
+    expect(h.state.effortByModel).toEqual({ "anthropic/claude-opus-5-5": "off" });
     expect(h.run("/effort")).toContain("reasoning off: no effort is sent to claude-opus-5-5");
   });
 

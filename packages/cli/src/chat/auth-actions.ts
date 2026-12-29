@@ -296,7 +296,7 @@ export async function modelsOfKey(vendor: string, key: string, env: NodeJS.Proce
   const v = vendor.trim().toLowerCase();
   // Under a test runner only a service that the test itself brings is asked.
   if (!isApiKeyVendor(v) || (fetchImpl === fetch && env.VITEST !== undefined)) return undefined;
-  const { modelsForKey } = await import("../connect/model-list-refresh.js");
+  const { modelsForKey } = await import("../connect/provider-model-list.js");
   const listed = await modelsForKey({ vendor: v, baseUrl: VENDOR_PROFILES[v].baseUrl ?? "", key }, env, fetchImpl).catch(() => undefined);
   return listed !== undefined && listed.length > 0 ? listed : undefined;
 }

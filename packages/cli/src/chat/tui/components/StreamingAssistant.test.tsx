@@ -233,7 +233,7 @@ describe("StreamingAssistant JSON hold + fence hold (no dumps, no flicker)", () 
     const frame = lastFrame() ?? "";
     expect(frame).toContain("Here is the fix:");
     expect(frame).not.toContain("```");
-    expect(frame).toMatch(/Here is the fix:\n\n *▄+\n +const x = 1 *\n *▀+$/u); // as in the finished answer, and no row for a line that has not begun
+    expect(frame).toMatch(/Here is the fix:\n\n *▄+\n +TypeScript *\n\n +const x = 1 *\n *▀+$/u); // as in the finished answer, and no row for a line that has not begun
     unmount();
   });
 
@@ -495,5 +495,38 @@ describe("the answer while it is written", () => {
   it("waits with a formula of its own rows until it is whole", () => {
     expect(shown("In short:\n\n$$\na^2 +\n", 60).join("")).not.toMatch(/\$|\^/u);
     expect(shown("In short:\n\n$$\na^2 + b\n$$\n", 60).join("")).toContain("a² + b");
+  });
+});
+
+describe("fullscreen calm defaults", () => {
+  it("omits the grey-square shimmer placeholder in fullscreen before the first token", () => {
+    const { lastFrame, unmount } = render(
+      <StreamingAssistant theme={defaultTuiTheme} streamingText="" tools={[]} fullscreen />,
+    );
+    const frame = lastFrame() ?? "";
+    expect(frame).not.toMatch(/[░▒▓]/u);
+    expect(frame).not.toContain("thinking…");
+    unmount();
+  });
+
+  it("hides internal tool_search and load_skill plumbing rows from settledRun in fullscreen", () => {
+    const { lastFrame, unmount } = render(
+      <StreamingAssistant
+        theme={defaultTuiTheme}
+        streamingText=""
+        tools={[]}
+        fullscreen
+        settledRun={[
+          { name: "tool_search", state: "ok", detail: "weather" },
+          { name: "load_skill", state: "ok", detail: "design" },
+          { name: "file_read", state: "ok", detail: "src/main.ts" },
+        ]}
+      />,
+    );
+    const frame = lastFrame() ?? "";
+    expect(frame).not.toContain("tool_search");
+    expect(frame).not.toContain("load_skill");
+    expect(frame).toContain("src/main.ts");
+    unmount();
   });
 });

@@ -204,8 +204,8 @@ export interface ChatConfig {
   readonly trajectdb?: ChatTrajectDbConfig;
   /** Default local telemetry/diagnostics & update checks (true when omitted). */
   readonly telemetry?: boolean;
-  /** Default reasoning/thinking effort ("off" | "low" | "medium" | "high" | "xhigh"). */
-  readonly thinking?: "off" | "low" | "medium" | "high" | "xhigh";
+  /** Default reasoning/thinking effort ("off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"). */
+  readonly thinking?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
   /** Default permission mode ("default" | "auto-edit" | "plan" | "full-access"). */
   readonly permissionMode?: "default" | "auto-edit" | "plan" | "full-access";
   /** Default automatic multi-agent society delegation. */
@@ -449,9 +449,11 @@ export function pickChatConfig(raw: Record<string, unknown> | undefined): ChatCo
   }
   if (
     Object.hasOwn(chat, "thinking") &&
-    (chat.thinking === "off" || chat.thinking === "low" || chat.thinking === "medium" || chat.thinking === "high" || chat.thinking === "xhigh")
+    (chat.thinking === "off" || chat.thinking === "minimal" || chat.thinking === "max" || chat.thinking === "low" || chat.thinking === "medium" || chat.thinking === "high" || chat.thinking === "xhigh")
   ) {
     out.thinking = chat.thinking;
+  } else if (Object.hasOwn(chat, "thinking") && chat.thinking === "none") {
+    out.thinking = "off";
   } else if (Object.hasOwn(chat, "thinking") && typeof chat.thinking === "boolean") {
     out.thinking = chat.thinking ? "medium" : "off";
   }
@@ -1400,6 +1402,21 @@ export function setProjectChatModelChoice(workspaceRoot: string, backend: string
     writeChatConfigFileAtomicallyWhileLocked(file, raw);
     // W3-09 — attribute the provider/model pick in the config history (fail-soft, only if changed).
     recordConfigWrite(workspaceRoot, { before, after: { ...before, backend, model }, actor: "model-pick" });
+  });
+}
+
+/** Forget only a matching explicit model choice, preserving other settings and other providers. */
+export function forgetChatModelChoice(file: string, provider: string, id: string): void {
+  if (!existsSync(file)) return;
+  withChatConfigFileLock(file, () => {
+    const raw = readChatConfigFileForWrite(file);
+    const target = Object.hasOwn(raw, "chat") && raw.chat !== null && typeof raw.chat === "object" && !Array.isArray(raw.chat)
+      ? raw.chat as Record<string, unknown> : raw;
+    if (!Object.hasOwn(target, "backend") || !Object.hasOwn(target, "model") ||
+      typeof target.backend !== "string" || target.backend.toLowerCase() !== provider || target.model !== id) return;
+    delete target.model;
+    delete target.backend;
+    writeChatConfigFileAtomicallyWhileLocked(file, raw);
   });
 }
 

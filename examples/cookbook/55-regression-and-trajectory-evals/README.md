@@ -79,7 +79,7 @@ It evaluates only `status-question`, with `maxTurns: 1` and a three-call cap. It
 
 <details><summary>Source</summary>
 
-The source dependencies and local tools (`examples/cookbook/55-regression-and-trajectory-evals/index.mjs:15-74`); live selection (`packages/core/src/testing/live-model.ts:42-57`) and call cap (`packages/core/src/testing/live-model.ts:185-190`); tracing opt-out (`packages/core/src/futureagi-tracing.ts:61-72`, `packages/core/src/default-trace-sink.ts:271-274`). Final-response turns refuse tools (`packages/core/src/runtime.ts:6227-6314`).
+The source dependencies and local tools (`examples/cookbook/55-regression-and-trajectory-evals/index.mjs:15-74`); live selection (`packages/core/src/testing/live-model.ts:42-57`) and call cap (`packages/core/src/testing/live-model.ts:185-190`); tracing opt-out (`packages/core/src/futureagi-tracing.ts:61-72`, `packages/core/src/default-trace-sink.ts:271-274`). Final-response turns refuse tools (`packages/core/src/runtime.ts:6229-6316`).
 
 </details>
 
@@ -287,7 +287,7 @@ The scripted demo intentionally prints failed verdicts and exits zero. Neither i
 
 <details><summary>Source</summary>
 
-The demo branches (`examples/cookbook/55-regression-and-trajectory-evals/index.mjs:153-183`); the test runner selects tests in keyless mode and clears live-model and Future AGI tracing variables (`examples/cookbook/run-all.mjs:65-89`, `examples/cookbook/run-all.mjs:113-128`).
+The demo branches (`examples/cookbook/55-regression-and-trajectory-evals/index.mjs:153-183`); the test runner selects tests in keyless mode and clears live-model and Future AGI tracing variables (`examples/cookbook/run-all.mjs:77-103`, `examples/cookbook/run-all.mjs:128-143`).
 
 </details>
 

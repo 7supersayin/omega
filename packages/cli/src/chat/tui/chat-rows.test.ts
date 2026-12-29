@@ -76,3 +76,44 @@ it("the thumb of the scroll bar goes with the hand, a press beside it brings it 
   expect(rows.mouse(event("press", 14, "right"))).toBe(false);
   expect(went).toEqual([]);
 });
+
+it("guards against NaN when the thumb fills the entire bar and clears held state on resize", () => {
+  const parts: number[] = [];
+  const bar: PaintedBar = { column: 8, top: 2, rows: 2, from: 0, to: 2 };
+  const rows = new ChatRows({
+    ownMessage: () => undefined,
+    below: () => undefined,
+    goToOwnMessage: () => {},
+    goToEnd: () => {},
+    bar: () => bar,
+    goToPart: (part) => parts.push(part),
+  });
+  expect(rows.mouse(event("press", 3))).toBe(true);
+  expect(rows.mouse(event("drag", 4))).toBe(true);
+  expect(parts).toEqual([0]);
+  expect(Number.isNaN(parts[0])).toBe(false);
+  rows.clear();
+  expect(rows.mouse(event("drag", 4))).toBe(false);
+});
+
+it("keeps a held scrollbar drag when bar height shifts (e.g. agent row appears) and drops it on clear() after resize", () => {
+  const parts: number[] = [];
+  let bar: PaintedBar = { column: 171, top: 0, rows: 30, from: 0, to: 10 };
+  const rows = new ChatRows({
+    ownMessage: () => undefined,
+    below: () => undefined,
+    goToOwnMessage: () => {},
+    goToEnd: () => {},
+    bar: () => bar,
+    goToPart: (part) => parts.push(part),
+  });
+  expect(rows.mouse({ kind: "press", button: "left", col: 172, row: 2 })).toBe(true);
+  // An agent row or sticky header appears while dragging: drag continues smoothly
+  bar = { column: 171, top: 1, rows: 28, from: 0, to: 10 };
+  expect(rows.mouse({ kind: "drag", button: "left", col: 172, row: 12 })).toBe(true);
+  expect(parts).toEqual([0.5]);
+  // Actual terminal resize clears active drag cleanly
+  rows.clear();
+  expect(rows.mouse({ kind: "drag", button: "left", col: 120, row: 15 })).toBe(false);
+  expect(parts).toEqual([0.5]);
+});

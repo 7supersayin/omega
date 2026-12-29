@@ -1,4 +1,4 @@
-import { modelOnScreen } from "./StatusBar.js";
+import { modelLabel, modelOnScreen } from "./StatusBar.js";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 // Ink emits colour only when chalk detects a colour terminal, and chalk reads FORCE_COLOR once at
@@ -186,8 +186,8 @@ describe("StatusBar — two rows, always there", () => {
     expect(frame).not.toContain("tok");
     const used = (more: Partial<TuiStatus>): string => plain(render(<StatusBar theme={defaultTuiTheme} status={{ ...priced, ...more }} columns={120} />).lastFrame() ?? "");
     expect(used({ usedTokens: 90_000, usedUsd: 0.42 })).toContain("Opus 4.8 · $0.42");
-    expect(used({ usedTokens: 90_000, usedUsd: undefined, contextUsed: 9_000, contextMax: 200_000 })).toContain("Opus 4.8 · 90k tokens in all");
-    expect(used({ usedTokens: 90_000, usedUsd: undefined })).toContain("Opus 4.8 · 90k tokens");
+    expect(used({ usedTokens: 90_000, usedUsd: undefined, contextUsed: 9_000, contextMax: 200_000 })).not.toContain("tokens in all");
+    expect(used({ usedTokens: 90_000, usedUsd: undefined })).not.toContain("90k tokens");
     expect(used({ usedTokens: 90_000, usedUsd: 0.42, voiceNotCounted: true })).toContain("$0.42, voice not counted");
     // One model had no price: what is known stays there.
     expect(used({ usedTokens: 90_000, usedUsd: 0.17, usedUsdIsPart: true })).toContain("Opus 4.8 · at least $0.17");
@@ -331,6 +331,17 @@ describe("StatusBar — workspace identity", () => {
 
   it("does not speak of lanes", () => {
     expect(workspaceStatusLabel({ workspacePath: "/work/omega", branch: "main" })).toEqual({ folder: "omega", branch: "main" });
+    expect(workspaceStatusLabel({ workspacePath: process.env.HOME ?? "/Users/alice" })).toEqual({});
+    const homeFrame = plain(render(
+      <StatusBar
+        theme={defaultTuiTheme}
+        status={baseStatus({ workspacePath: process.env.HOME ?? "/Users/alice", effort: "max", effortLevels: ["low", "medium", "max"], usedUsd: 0.12 })}
+        columns={221}
+      />
+    ).lastFrame() ?? "");
+    const [, row2 = ""] = homeFrame.split("\n");
+    expect(row2.indexOf("effort max")).toBeGreaterThan(100);
+    expect(row2.indexOf("$0.12")).toBeGreaterThan(100);
     const frame = plain(render(
       <StatusBar theme={defaultTuiTheme} status={baseStatus({ workspacePath: "/work/omega", branch: "main", backgroundWorktrees: 1 })} columns={120} />
     ).lastFrame() ?? "");
@@ -356,6 +367,8 @@ describe("StatusBar — workspace identity", () => {
     expect(workspaceStatusLabel({ workspacePath: `${home}/.omega/worktrees/fix-auth`, branch: "omega/worktree/fix-auth" }))
       .toEqual({ folder: "fix-auth", branch: "omega/worktree/fix-auth" });
     expect(shortWorkspacePath("/Users/alice/a-very-long-project-name-that-needs-clipping", "/Users/alice")).toBe("…ct-name-that-needs-clipping");
+    expect(shortWorkspacePath("/home/alice/projects/app", "/home/alice/")).toBe("~/projects/app");
+    expect(shortWorkspacePath("/home/user/projects/app", "/home/u/")).toBe("/home/user/projects/app");
   });
 });
 
@@ -578,5 +591,14 @@ describe("the name of a model in the bottom line", () => {
   it("says whose free model it is", () => {
     expect(modelOnScreen({ model: "openrouter/free" })).toBe("OpenRouter free");
     expect(modelOnScreen({ model: "openai/gpt-6-luna" })).toBe("GPT 6 Luna");
+  });
+
+  it("keeps claude- prefix on custom proxy model ids while shortening known Claude families", () => {
+    expect(modelLabel("claude-proxy-opus")).toBe("claude-proxy-opus");
+    expect(modelOnScreen({ model: "claude-proxy-opus" })).toBe("claude-proxy-opus");
+    expect(modelLabel("claude-custom-1")).toBe("claude-custom-1");
+    expect(modelLabel("claude-opus-5-6")).toBe("opus-5-6");
+    expect(modelOnScreen({ model: "claude-opus-5-6" })).toBe("Opus 5.6");
+    expect(modelLabel("claude-3-5-sonnet-20241022")).toBe("3-5-sonnet-20241022");
   });
 });

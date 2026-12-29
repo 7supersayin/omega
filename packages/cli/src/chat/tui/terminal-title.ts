@@ -34,6 +34,7 @@ import { redactSensitiveText } from "../local-diagnostics.js";
 import {
   replaceControlCharsWithSpaces,
   sanitizeExternalTerminalText,
+  sanitizeOscPayloadText,
 } from "../terminal-text-sanitizer.js";
 import { withoutPrivateWords } from "./private-words.js";
 import { namesNothing } from "../session-first-message.js";
@@ -155,12 +156,12 @@ const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
 const LINE_SEPARATORS = /[\u2028\u2029]/gu;
 
 /**
- * `text` made safe for a title: escape sequences (with their payloads), control, bidi and Unicode
- * line-separator characters removed or turned into spaces, whitespace runs collapsed, ends trimmed.
+ * `text` made safe for a title: escape sequences (with their payloads), control, bidi, zero-width
+ * and Unicode line-separator characters removed or turned into spaces, whitespace runs collapsed, ends trimmed.
  */
 export function sanitizeTitleText(text: string): string {
   // Through the RegExp methods captured at load (own-fields.ts): code in the process cannot answer this cleanup.
-  const cleaned = replaceControlCharsWithSpaces(
+  const cleaned = sanitizeOscPayloadText(
     sanitizeExternalTerminalText(regExpReplace(text, LINE_SEPARATORS, " ")),
   );
   return regExpReplace(cleaned, /\s+/gu, " ").trim();

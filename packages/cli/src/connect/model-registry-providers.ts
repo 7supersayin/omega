@@ -183,7 +183,7 @@ export function overlayCustomProviders(
     out.push({
       id: provider.id,
       label: provider.label ?? provider.id,
-      kind: "openai-compatible",
+      kind: provider.kind ?? "openai-compatible",
       baseUrl: provider.baseUrl,
       apiKeyEnv: auth !== undefined && "env" in auth ? auth.env : "",
       defaultModel,

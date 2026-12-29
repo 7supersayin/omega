@@ -33,7 +33,19 @@ export type TeamEffect =
   | { readonly kind: "hold" | "release" }
   | { readonly kind: "write"; readonly helper: TeamHelper; readonly text: string }
   | { readonly kind: "copy"; readonly text: string }
-  | { readonly kind: "other team" };
+  | { readonly kind: "other team" }
+  /** One job of several, all of whose agents work beside the chat. */
+  | {
+      readonly kind: "stop job";
+      readonly agents: readonly TeamHelper[];
+      readonly lanes: readonly string[];
+    }
+  /** Words for the message box. */
+  | { readonly kind: "again"; readonly text: string }
+  /** What a command has printed. */
+  | { readonly kind: "task"; readonly id: string }
+  /** Another page has the place of the chat now. */
+  | { readonly kind: "page" };
 
 export interface TeamPress {
   readonly view: TeamView;
@@ -67,9 +79,9 @@ export type TeamKey = Partial<
 /** What happened before is over with the next key, and so is a question about somebody who has ended meanwhile. */
 function atRest({ board, view }: TeamScreen): TeamView {
   const { notice: _, stopping: _stopping, question, ...rest } = view;
-  return question !== undefined && stillWorks(board, question.helper)
-    ? { ...rest, question }
-    : rest;
+  const isOpen =
+    question?.stops === undefined ? stillWorks(board, question?.helper) : question.stops.goesOn();
+  return question !== undefined && isOpen ? { ...rest, question } : rest;
 }
 
 export function pressTeam(before: TeamScreen, ch: string, key: TeamKey): TeamPress {
@@ -131,8 +143,8 @@ function back(screen: TeamScreen, close: boolean): TeamPress {
       const { message: _message, top: _top, ...list } = rest;
       return { view: toHalf(list, "team") };
     }
-    if (view.search !== "" || view.filter !== undefined)
-      return { view: { ...rest, search: "", filter: undefined } };
+    if (view.search !== "" || view.filter !== undefined || view.sort !== TEAM_SORTS[0])
+      return { view: { ...rest, search: "", filter: undefined, sort: TEAM_SORTS[0] } };
   }
   return {
     view: { ...rest, ...(reader !== undefined ? { reader } : {}), ...closedView(view) },
@@ -431,7 +443,8 @@ function pressLetter(screen: TeamScreen, ch: string): TeamPress {
   return { view: askToStop(screen, helper) };
 }
 
-function askToStop({ view, board, now }: TeamScreen, helper: TeamHelper): TeamView {
+/** The question before `helper` is stopped, and with it the other tasks it has. */
+export function askToStop({ view, board, now }: TeamScreen, helper: TeamHelper): TeamView {
   if (isBackgroundTask(helper)) return { ...view, question: { helper: helper.id, at: now } };
   // A stop ends every task of the same helper, and each task has a row of its own.
   const others = [...board.current()].filter(
@@ -471,6 +484,15 @@ function pressAtQuestion(screen: TeamScreen, ch: string, key: TeamKey): TeamPres
       : { view: { ...rest, notice: "Nothing was stopped." } };
   if (screen.now - question.at < QUESTION_READ_MS)
     return { view: { ...view, notice: "Too quick to have read it: once more" } };
+  if (question.stops !== undefined)
+    return {
+      view: rest,
+      effect: {
+        kind: "stop job",
+        agents: question.stops.agents,
+        lanes: question.stops.lanes,
+      },
+    };
   if (question.helper === undefined)
     return { view: { ...rest, stopping: "all" }, effect: { kind: "stop all" } };
   const helper = board.helper(question.helper);
@@ -500,7 +522,7 @@ function pressInInput(screen: TeamScreen, ch: string, key: TeamKey): TeamPress {
     if (helper.end !== undefined)
       return { view: { ...rest, notice: `${helper.name} has ended, your words were not sent.` } };
     return {
-      view: { ...rest, notice: `Sent to ${helper.name}` },
+      view: { ...rest, notice: `${helper.name} reads this after its step` },
       effect: { kind: "write", helper, text },
     };
   }
@@ -594,34 +616,5 @@ export function wheelTeam(screen: TeamScreen, by: 1 | -1): TeamPress {
   return { view: move(screen, by) };
 }
 
-/** The view a board opens with: on the one that needs you, the one that failed, or the first helper. */
-export function openedView(view: TeamView, screen: Pick<TeamScreen, "board">): TeamView {
-  const { board } = screen;
-  const all = [...board.current()];
-  const known =
-    view.chosen !== "" &&
-    (view.chosen === "omega" ||
-      board.helper(view.chosen) !== undefined ||
-      view.open.has(view.chosen) ||
-      view.chosen.startsWith("act ") ||
-      board.group(view.chosen) !== undefined);
-  const chosen = known
-    ? view.chosen
-    : board.endedAt !== undefined || all.length === 0
-      ? "omega"
-      : ((
-          all.find((helper) => helper.needs !== undefined) ??
-          (view.shows === "both" ? undefined : all.find((helper) => helper.end === undefined)) ??
-          all[0]
-        )?.id ?? "omega");
-  const [only] = all.length === 1 ? all : [];
-  return {
-    ...view,
-    chosen,
-    ...(only !== undefined && view.reader === undefined && board.endedAt === undefined
-      ? { chosen: only.id, reader: { kind: "helper" as const, id: only.id } }
-      : {}),
-  };
-}
-
+export { openedView } from "./job-view.js";
 export { teamRow };

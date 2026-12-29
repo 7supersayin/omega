@@ -28,9 +28,8 @@ const DOWN = `${ESC}[B`;
 const WAIT_MS = 600;
 /** The cards take keys from here on, and answer a moment later. */
 const NEW_MS = 300;
-/** So long after the last key of the message an Enter can still be for that, but not once the card has stood there for the second time. */
-const AFTER_MESSAGE_MS = 3_000;
-const SEEN_MS = 1_200;
+/** An Enter this soon behind the one before it can be its second tap. */
+const TAP_MS = 500;
 /** And on a yes that covers more, which its key has only marked, once the mark has stood there so long. */
 const MARKED_MS = 1_000;
 /** What a card for a change says when that key has counted. */
@@ -560,9 +559,7 @@ it("asks the terminal for its size before the prompt's own handler takes a key",
 
 describe("five approvals in a row, answered at a steady pace", () => {
   it.each([
-    // The Enter that answered a card can be pressed twice, so on the next one it counts only after 800 ms: two presses for each card but the first.
-    { everyMs: 400, presses: 9 },
-    { everyMs: 700, presses: 9 },
+    { everyMs: 700, presses: 5 },
     { everyMs: 1_100, presses: 5 },
     { everyMs: 2_000, presses: 5 },
   ])("one press every $everyMs ms takes $presses presses", async ({ everyMs, presses }) => {
@@ -677,71 +674,65 @@ async function yesesAfterMessage(card: number, ...keys: readonly (readonly [at: 
   return yeses;
 }
 
+/** The Enter that sent the message stays down and comes again at these times (ms). How many yeses that gives, also after it is let go. */
+async function heldAfterMessage(card: number, again: readonly number[]): Promise<number> {
+  noAnswerBefore();
+  const granted = vi.fn();
+  const view = render(<Chat />);
+  await settle();
+  for (const key of ["h", "i", ENTER]) {
+    vi.advanceTimersByTime(100);
+    view.stdin.write(key);
+    await settle();
+  }
+  const sent = Date.now();
+  let isThere = false;
+  for (const at of again) {
+    if (!isThere && at >= card) {
+      vi.advanceTimersByTime(sent + card - Date.now());
+      view.rerender(<Chat>{edit(granted)}</Chat>);
+      await settle();
+      isThere = true;
+    }
+    vi.advanceTimersByTime(sent + at - Date.now());
+    view.stdin.write(ENTER);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  await rest();
+  return granted.mock.calls.length;
+}
+
 // The last tests here: the time of a key for the message stays known for the tests behind them.
 describe("an Enter behind the one that sent the message, on the yes that the card has marked itself", () => {
-  // Somebody who sees nothing happen presses it once more. Who looks at the screen stops within 0.7 s of seeing the card.
-  it.each([100, 1_500].flatMap((card) => [NEW_MS, 700, SEEN_MS - 1].map((after) => [after, card])))(
-    "is no yes %i ms after a card that came %i ms after it, says so, and the next one is",
-    async (after, card) => {
-      expect(
-        await yesesAfterMessage(card, [card + after, ENTER], [card + SEEN_MS + 600, ENTER]),
-      ).toEqual([0, 1]);
-    },
-  );
-
-  it.each([100, 1_500])(
-    "is a yes once the card was there to be read, however short the message is ago: %i ms",
-    async (card) => {
-      expect(await yesesAfterMessage(card, [card + SEEN_MS, ENTER])).toEqual([1]);
-    },
-  );
-
-  it("is a yes on a new card too when the message is long ago", async () => {
-    const card = AFTER_MESSAGE_MS - 500;
-    expect(await yesesAfterMessage(card, [AFTER_MESSAGE_MS - 1, ENTER])).toEqual([0]);
-    expect(await yesesAfterMessage(card, [AFTER_MESSAGE_MS, ENTER])).toEqual([1]);
+  it.each([
+    [10, 320],
+    [100, 320],
+    [100, TAP_MS - 101],
+  ])("is no yes as the second tap of it, says so, and the next one is: a card %i ms behind the message, the Enter %i ms behind the card", async (card, after) => {
+    expect(await yesesAfterMessage(card, [card + after, ENTER], [card + after + 700, ENTER])).toEqual([0, 1]);
   });
+
+  it.each([100, 700, 1_500, 4_000].flatMap((card) => [NEW_MS + 1, 450, 700, 1_200].map((after) => [card, after] as const)).filter(([card, after]) => card + after >= TAP_MS))(
+    "is a yes as soon as the card can be read, however short the message is ago: a card %i ms behind it, the Enter %i ms behind the card",
+    async (card, after) => {
+      expect(await yesesAfterMessage(card, [card + after, ENTER])).toEqual([1]);
+    },
+  );
+
+  it.each([225, 500, 1_020, 1_800].flatMap((first) => [30, 180].map((every) => [first, every] as const)))(
+    "is no yes when that Enter is held down: again after %i ms, then every %i ms",
+    async (first, every) => {
+      for (const card of [100, first - 100, first + 300]) {
+        const again = Array.from({ length: 40 }, (_, at) => first + at * every);
+        const yeses = await heldAfterMessage(card, again);
+        expect(yeses, `the card ${card} ms behind the message`).toBe(0);
+      }
+    },
+  );
 
   it("is a yes at once behind an arrow, and a digit needs no wait", async () => {
     const keys = [[500, DOWN], [600, UP], [700, ENTER]] as const;
     expect((await yesesAfterMessage(100, ...keys)).at(-1)).toBe(1);
     expect(await yesesAfterMessage(100, [500, "1"])).toEqual([1]);
-  });
-
-  it("waits anew when the window has another size", async () => {
-    noAnswerBefore();
-    const granted = vi.fn();
-    const view = render(<Chat />);
-    await settle();
-    // A message of its own: an Enter in the same moment as an answer is dropped, and then none was sent.
-    for (const key of ["h", "i", ENTER]) {
-      vi.advanceTimersByTime(100);
-      view.stdin.write(key);
-      await settle();
-    }
-    view.rerender(
-      <Chat>
-        <AsWideAsTheWindow card={EDIT} granted={granted} />
-      </Chat>,
-    );
-    await settle();
-    /** In 30 columns the name of the file has no room behind these words. */
-    const isNarrow = (): boolean => /^ *(?:[│◆] )?Omega wants to change *│?$/mu.test(view.lastFrame() ?? "");
-    expect(isNarrow()).toBe(false);
-    vi.advanceTimersByTime(SEEN_MS - 100);
-    Object.defineProperty(view.stdout, "columns", { value: 30, configurable: true });
-    view.stdout.emit("resize");
-    // Until it is drawn, however long that takes. The clock of the card stands still meanwhile.
-    for (let turn = 0; turn < 500 && !isNarrow(); turn += 1)
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(isNarrow(), view.lastFrame()).toBe(true);
-    vi.advanceTimersByTime(200);
-    view.stdin.write(ENTER);
-    await rest();
-    expect(granted).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(SEEN_MS);
-    view.stdin.write(ENTER);
-    await rest();
-    expect(granted).toHaveBeenCalledTimes(1);
   });
 });

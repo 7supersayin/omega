@@ -7,6 +7,9 @@ import {
 import { noteLocalModelWait } from "../connect/local-model-wait.js";
 import { answerCheckWait, noteAnswerCheck } from "./answer-check-wait.js";
 
+/** A terminal that can redraw a line, whatever terminal the tests run in: TERM=dumb gets no activity line. */
+const TERMINAL = { ...process.env, TERM: "xterm-256color" };
+
 function capture(): { readonly stdout: { write(value: string): boolean }; readonly text: () => string } {
   const chunks: string[] = [];
   return {
@@ -81,7 +84,7 @@ describe("active turn activity helper", () => {
     const idle = queueSnapshot();
     const queued = queueSnapshot({ nextTurnInputs: 1, afterTurnCommands: 1 });
     const activity = createChatActiveTurnActivity({
-      io: { stdout: out.stdout },
+      io: { stdout: out.stdout, env: TERMINAL },
       enabled: true,
       turn: 1,
       model: "fixture",
@@ -105,7 +108,7 @@ describe("active turn activity helper", () => {
   it("says what a local server does while the call waits on it, not while a tool runs", () => {
     const out = capture();
     const activity = createChatActiveTurnActivity({
-      io: { stdout: out.stdout },
+      io: { stdout: out.stdout, env: TERMINAL },
       enabled: true,
       turn: 3,
       model: "fixture-local",
@@ -133,7 +136,7 @@ describe("active turn activity helper", () => {
   it("keeps tool and composing transitions on the same indicator", () => {
     const out = capture();
     const activity = createChatActiveTurnActivity({
-      io: { stdout: out.stdout },
+      io: { stdout: out.stdout, env: TERMINAL },
       enabled: true,
       turn: 2,
       model: "fixture-tools",
@@ -157,7 +160,7 @@ describe("active turn activity helper", () => {
   it("renders retrying and blocked active-turn states with recovery details", () => {
     const out = capture();
     const activity = createChatActiveTurnActivity({
-      io: { stdout: out.stdout },
+      io: { stdout: out.stdout, env: TERMINAL },
       enabled: true,
       turn: 4,
       model: "fixture-retry",
@@ -183,7 +186,7 @@ describe("active turn activity helper", () => {
   it("does not write when disabled", () => {
     const out = capture();
     const activity = createChatActiveTurnActivity({
-      io: { stdout: out.stdout },
+      io: { stdout: out.stdout, env: TERMINAL },
       enabled: false,
       turn: 1,
       model: "fixture",

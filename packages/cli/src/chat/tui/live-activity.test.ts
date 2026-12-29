@@ -707,6 +707,29 @@ describe("the words about the model in the detailed line", () => {
     }
   });
 
+  it("shows a readable thought also in the second try, and one time where the words have their own", () => {
+    const thinkingText = "**Planning the migration**\nfirst I will";
+    const thinks = { aboutModel: "Opus 5.6 is thinking, try 2", awaitsFirstWord: true, thinkingText, thinkingStreaming: true };
+    expect(lineText({ ...thinks, now: T0 + 65_000, lastDataAt: T0 + 64_000 })).toBe(
+      "Opus 5.6 is thinking, try 2 · Planning the migration  1m 05s · esc to interrupt",
+    );
+    const aboutModel = "Opus 5.6 is thinking, no sign for 1m 05s";
+    expect(lineText({ aboutModel, awaitsFirstWord: true, now: T0 + 66_000 })).toBe(`${aboutModel} · esc to interrupt`);
+  });
+
+  it("gives no advice to stop a healthy think in the second try, whatever the label of the first one says", () => {
+    const aboutModel = "Opus 5.6 is thinking, try 2, no sign for 1m 05s";
+    for (const statusLabel of ["Model stream stalled; retrying", "recovering after provider error", "thinking"]) {
+      const about = { statusLabel, now: T0 + 130_000 };
+      const view = describeLiveActivity(input({ ...about, aboutModel, awaitsFirstWord: true }));
+      expect(view, statusLabel).toMatchObject({ rests: true, phase: aboutModel, hint: "esc to interrupt" });
+      expect(view.tone, statusLabel).not.toBe("stalled");
+      // Nobody answers the second one either: that is still said.
+      const dead = describeLiveActivity(input({ ...about, aboutModel: "No answer from Opus 5.6 for 1m 05s, try 2" }));
+      expect(dead, statusLabel).toMatchObject({ tone: "stalled", hint: "esc to stop, then ↑ to resend" });
+    }
+  });
+
   it("does not hide other work of Omega behind a second try", () => {
     const statusLabel = "compacting the chat";
     expect(describeLiveActivity(input({ ...again, statusLabel })).phase).toBe(statusLabel);

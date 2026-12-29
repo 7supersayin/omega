@@ -4,6 +4,8 @@
  * quotation marks, a path without a space stands bare.
  */
 import type { StepWords } from "../../society/member-watch.js";
+import { isContextWindowFullError } from "../context-window-full.js";
+import { answerBody, isUsageLimitError, limitEndIn } from "../usage-limit-error.js";
 
 /** Who works for Omega in this chat, alone or in a team: the word stands here and nowhere else. */
 export const AGENT = "agent";
@@ -80,6 +82,33 @@ function minutesWords(ms: number): string {
 
 const GAVE_NOTHING = "it gave no result";
 
+/** The model was given more than it can read at once. */
+const TOO_MUCH = "too much for this model to read";
+/** Omega's own refusal of a request that it had cut as far as it could. */
+const REQUEST_TOO_LARGE = /\bModel request to \S+ is too large: /u;
+/** The model sent nothing for so long that Omega gave up. */
+const STALLED =
+  /sent no first byte of its streamed answer|sent nothing for \S+ in the middle of its/iu;
+/** A key, not a sign-in: what a provider says about one that is wrong. */
+const WRONG_KEY =
+  /\b(?:invalid|incorrect|wrong|missing|expired|revoked|no)[ _](?:x-)?api[-_ ]?key\b|\bapi[-_ ]?key (?:is )?(?:not valid|invalid|expired|was not)\b|\binvalid_api_key\b/iu;
+
+/** `your plan is used up, it resets at 14:30`. Only a moment that the provider named itself: a wait would be counted from the wrong moment later on. */
+function planUsedUp(summary: string): string {
+  const now = Date.now();
+  const named =
+    limitEndIn(answerBody(summary), now) ??
+    Number(/"(?:resets?_at)"\s*:\s*"?(\d{10})\b/u.exec(summary)?.[1] ?? Number.NaN) * 1_000;
+  const isRelative = /resets?_in_seconds|retry_after|retryDelay/iu.test(summary);
+  if (!Number.isFinite(named) || named <= now || isRelative) return "your plan is used up";
+  const day = new Date(named);
+  const on =
+    day.toDateString() === new Date(now).toDateString()
+      ? ""
+      : `on ${day.toLocaleDateString("en-GB", { day: "numeric", month: "short" })} `;
+  return `your plan is used up, it resets ${on}at ${timeOfDay(named)}`;
+}
+
 /** What a fault says, and how a person says it. The first that fits counts. */
 const FAULT_WORDS: readonly (readonly [RegExp, string])[] = [
   [
@@ -150,7 +179,14 @@ export function teamEndOf(
       ? { kind: "failed", reason: GAVE_NOTHING }
       : { kind: "unconfirmed", reason: "not confirmed" };
   if (/^(?:empty|echo)-artifact:/u.test(begins)) return { kind: "failed", reason: GAVE_NOTHING };
-  const fault = FAULT_WORDS.find(([said]) => said.test(summary))?.[1];
+  if (isContextWindowFullError(summary) || REQUEST_TOO_LARGE.test(summary))
+    return { kind: "failed", reason: TOO_MUCH };
+  // Nobody did anything wrong, and all others end for the same reason: that is a stop, not so many failures.
+  if (isUsageLimitError(summary)) return { kind: "stopped", reason: planUsedUp(summary) };
+  if (STALLED.test(summary)) return { kind: "failed", reason: "no answer from the model" };
+  if (regExpTest(WRONG_KEY, summary))
+    return { kind: "failed", reason: "the provider did not accept the key" };
+  const fault = notWritten(summary) ?? FAULT_WORDS.find(([said]) => said.test(summary))?.[1];
   // Work that was cut off did not fail.
   return fault === undefined && /abort|cancel/iu.test(summary)
     ? { kind: "stopped", reason: IT_WAS_STOPPED }
@@ -272,3 +308,20 @@ export function withoutSigns(text: string): string {
 export function lineCount(text: string): number {
   return text === "" ? 0 : text.split("\n").filter((line) => line.trim() !== "").length;
 }
+
+/** How the error of an agent begins that ended without its file (writing-team.ts): its own words say more than any of the list. */
+export const NOT_WRITTEN = "Not written: ";
+function notWritten(summary: string): string | undefined {
+  const at = summary.indexOf(NOT_WRITTEN);
+  return at < 0 ? undefined : `not written: ${summary.slice(at + NOT_WRITTEN.length).split("\n", 1)[0]!}`;
+}
+
+/** What a second try of the same work cannot heal: the sign-in, an empty account, a request that the provider does not take. */
+export function isInVain(error: string): boolean {
+  const [signIn, tooMany, usedUp, , refused] = FAULT_WORDS;
+  return (
+    !regExpTest(tooMany![0], error) &&
+    [signIn!, usedUp!, refused!].some(([said]) => regExpTest(said, error))
+  );
+}
+import { regExpTest } from "../../own-fields.js";

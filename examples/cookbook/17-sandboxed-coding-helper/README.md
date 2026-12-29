@@ -66,7 +66,7 @@ The live run gives the model up to five tool turns (`maxTurns: 5`), in which it 
 
 <details><summary>Source</summary>
 
-Seatbelt (macOS) and Landlock (Linux) are the kernel confinement mechanisms, and elsewhere the report says `none` (`packages/core/src/sandbox-shell-confinement.ts:487`). Three calls cover a tool turn, the answer turn with tools off, and the one extra no-tool turn the runtime allows when a model still asks for a tool on the answer turn (`packages/core/src/runtime.ts:5744-5760`).
+Seatbelt (macOS) and Landlock (Linux) are the kernel confinement mechanisms, and elsewhere the report says `none` (`packages/core/src/sandbox-shell-confinement.ts:487`). Three calls cover a tool turn, the answer turn with tools off, and the one extra no-tool turn the runtime allows when a model still asks for a tool on the answer turn (`packages/core/src/runtime.ts:5746-5762`).
 
 </details>
 
@@ -253,7 +253,7 @@ The order matters. The approver is asked first, with the model's arguments, so i
 
 <details><summary>Source</summary>
 
-The default factory: `packages/core/src/runtime.ts:2398-2402`. `SandboxPolicy`: `packages/core/src/types.ts:1356`.
+The default factory: `packages/core/src/runtime.ts:2395-2399`. `SandboxPolicy`: `packages/core/src/types.ts:1356`.
 
 </details>
 
@@ -282,7 +282,7 @@ The default factory: `packages/core/src/runtime.ts:2398-2402`. `SandboxPolicy`: 
 
 <details><summary>Source</summary>
 
-Seatbelt's writable roots hold the sandbox's own temp directory, not the shared ones: `packages/core/src/sandbox.ts:778-790`. The denylist check: `packages/core/src/sandbox.ts:6973`. Rule matching: `matchesCommandRule`, `packages/core/src/worker-command-approval.ts:948`.
+Seatbelt's writable roots hold the sandbox's own temp directory, not the shared ones: `packages/core/src/sandbox.ts:778-790`. The denylist check: `packages/core/src/sandbox.ts:6973`. Rule matching: `matchesCommandRule`, `packages/core/src/worker-command-approval.ts:1124`.
 
 </details>
 

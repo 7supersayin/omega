@@ -26,8 +26,8 @@ export const REDUCED_DIRECTORY_STOPPED_CODE = "OMEGA_REDUCED_DIRECTORY_STOPPED";
 /** Why a reduced directory sends a call to the gate: it runs a command, it reaches the network, or it is the forge's. */
 export type ReducedRoutedCallKind = "command" | "network" | "forge" | /** Only where the person asked to be asked first (asked-first.ts). */ "change";
 
-/** The command tools: chat's shell-like tools and `omega code-worker`'s `terminal.exec`. */
-const COMMAND_TOOL_NAMES: ReadonlySet<string> = new Set([...SHELL_LIKE_TOOL_NAMES, "terminal.exec"]);
+/** The command tools: chat's shell-like tools and `omega code-worker`'s `terminal.exec` (checked lazily so ESM cycles stay safe). */
+const isCommandToolName = (name: string): boolean => name === "terminal.exec" || SHELL_LIKE_TOOL_NAMES.has(name);
 
 const KIND_PHRASE: Readonly<Record<ReducedRoutedCallKind, string>> = {
   command: "runs a command",
@@ -78,7 +78,7 @@ export function reducedRoutedCallKind(
   isForgeCall?: (toolName: string) => boolean
 ): ReducedRoutedCallKind | undefined {
   const name = String(request.toolName);
-  if (COMMAND_TOOL_NAMES.has(name)) return "command";
+  if (isCommandToolName(name)) return "command";
   if (isForgeCall?.(name) === true) return "forge";
   return toolReachesNetwork(request.annotations) ? "network" : undefined;
 }

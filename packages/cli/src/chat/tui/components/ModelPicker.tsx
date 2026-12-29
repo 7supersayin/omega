@@ -1,9 +1,11 @@
 import { useMemo, useRef, useState } from "react";
 import type { ChatSpeed } from "../../model-effort-profile.js";
+import { loadModelRegistry } from "../../../connect/model-registry-overlay.js";
 import { listedAs } from "../../../connect/models-dev.js";
 import { modelSaid } from "../../model-name.js";
 import { needsPaidPlan } from "../../../connect/paid-plan-models.js";
 import { asksOwnServer } from "../../config.js";
+import { loadCustomProviders } from "../../custom-providers/with-overlay.js";
 import { isCustomModelEntry, modelRowsForVendor, modelsForVendor, ratesForVendor, type ModelCatalogRow } from "../model-catalog.js";
 import { bestModel, canChat, compareAt, compareNewest, familyOf, isDatedTwin, isTwin, newestFor, orderOverAccounts, type ModelOfAccount } from "../model-order.js";
 import type { PickerKeyOutcome } from "../picker-input.js";
@@ -177,11 +179,40 @@ const companyRow = (option: TuiModelOption): Entry => ({
   vendor: option.vendor,
 });
 
+/** Prefer literal matches. Abbreviations can skip punctuation or letters within one model name. */
+function searchModels(rows: readonly Entry[], typed: string): readonly Entry[] {
+  const exact = searchRows(rows, typed) as readonly Entry[];
+  const query = typed.trim().toLowerCase();
+  if (exact.length || query.length < 3 || /\s/u.test(query)) return exact;
+  return rows.filter(row => {
+    const name = idOf(row).toLowerCase();
+    let at = 0;
+    for (const char of query) {
+      at = name.indexOf(char, at);
+      if (at === -1) return false;
+      at++;
+    }
+    return true;
+  }).map((row) => ({ ...row, byArrowOnly: true }));
+}
+
 /** What the lines of the list are made of. */
 type ListedModels = Pick<ModelPickerProps, "options" | "account" | "listed" | "used" | "refused" | "currentVendor" | "currentModel" | "env" | "openedItself">;
 type ModelEntry = Entry & { readonly works: boolean };
 
 function entriesOf({ options, account, listed, used = NONE_BEFORE, refused = NONE_BEFORE, currentVendor, currentModel, env, openedItself = false }: ListedModels) {
+  const effectiveEnv = env ?? process.env;
+  const registry = loadModelRegistry({ env: effectiveEnv });
+  const customVendors = new Set([
+    ...registry.providers.map((provider) => provider.id.toLowerCase()),
+    ...loadCustomProviders(effectiveEnv).map((provider) => provider.id.toLowerCase()),
+  ]);
+  const pins = new Set(registry.models.filter((model) => model.pinned).map((model) => `${model.provider}:${model.id}`));
+  const userAdded = new Set(
+    registry.models
+      .filter((model) => model.hidden !== true && model.pinned !== false)
+      .map((model) => `${model.provider}:${model.id}`),
+  );
   const accounts = options.filter(
     (option) => isAccount(option) && (account === undefined || option.vendor === account),
   );
@@ -200,6 +231,10 @@ function entriesOf({ options, account, listed, used = NONE_BEFORE, refused = NON
   let priced = false;
   const all = accounts.flatMap((option) => {
     const priceAt = pricesOf(option, env ?? process.env);
+    const auth = option.authMode === "oauth" ? "subscription"
+      : customVendors.has(option.vendor.toLowerCase()) || asksOwnServer(option.vendor, effectiveEnv) ? "proxy"
+      : option.via === "local" || option.credential === "local-cli" ? "local"
+      : option.authMode === "apiKey" || option.via === "env" ? "key" : undefined;
     const rows = rowsAt(option);
     const nameOf = namesOfModels(rows.map(({ id }) => id));
     return rows
@@ -211,6 +246,8 @@ function entriesOf({ options, account, listed, used = NONE_BEFORE, refused = NON
         const price = works ? priceAt(row.id) : undefined;
         priced ||= price !== undefined;
         const notes = [
+          ...(pins.has(`${option.vendor}:${row.id}`) ? ["★ pinned"] : []),
+          ...(auth && works && !openedItself && (inUse || namesAccounts || !price) ? [`[${auth}]`] : []),
           ...(option.ended !== undefined ? [option.ended] : []),
           ...modelRowNotes(row),
           ...(needsPaidPlan(option.vendor, row.id) ? ["needs a paid plan"] : []),
@@ -242,10 +279,32 @@ function entriesOf({ options, account, listed, used = NONE_BEFORE, refused = NON
   const ofOne = compareAt(familyOf(accounts[0]?.defaultModel ?? ""));
   const ids = new Set(all.map(idOf));
   const isSecond = (entry: Entry): boolean => isTwin(idOf(entry), (id) => ids.has(id));
-  const order = (one: Entry, other: Entry): number =>
+  const usual = (one: Entry, other: Entry): number =>
     account === undefined
       ? overAll(asModel(one), asModel(other))
       : Number(inUse(other)) - Number(inUse(one)) || Number(isEnding(one)) - Number(isEnding(other)) || Number(isSecond(one)) - Number(isSecond(other)) || ofOne(idOf(one), idOf(other));
+  // Active, pinned, recent, and user-added/custom-proxy choices stay near the top; group remaining
+  // choices by the best model under the same comparator that orders a single account. The marked
+  // group leads even when the account list was supplied in another order, and deprecated rows always
+  // come after live rows.
+  const recent = new Set(used);
+  const candidates = all.filter((entry) => entry.works).sort(usual);
+  const marked = startOf({ accounts, isCurrent, working: candidates }, listed);
+  const group = new Map<string, number>();
+  for (const entry of [marked, ...candidates, ...all.filter((item) => !item.works).sort(usual)]) {
+    if (entry?.does === "model" && !group.has(entry.vendor)) group.set(entry.vendor, group.size);
+  }
+  const isCustomChoice = (entry: Entry): boolean =>
+    entry.does === "model" && (customVendors.has(entry.vendor.toLowerCase()) || userAdded.has(entry.id));
+  const rank = (entry: Entry): number =>
+    inUse(entry) ? 0 : isEnding(entry) ? 5 : pins.has(entry.id) ? 1 : recent.has(entry.id) ? 2 : isCustomChoice(entry) ? 3 : 4;
+  const order = (one: Entry, other: Entry): number => {
+    const diff = rank(one) - rank(other);
+    if (diff) return diff;
+    if ((rank(one) === 3 || rank(one) === 4) && one.does === "model" && other.does === "model" && one.vendor !== other.vendor)
+      return (group.get(one.vendor) ?? 0) - (group.get(other.vendor) ?? 0);
+    return usual(one, other);
+  };
   return {
     accounts,
     isCurrent,
@@ -320,14 +379,14 @@ export function ModelPicker({
   const search = (typed: string): readonly Entry[] => {
     // The models of companies that are not connected stand below, so each line says whose it is.
     const whose = accounts.length === 1 && account === undefined ? accounts[0]!.label : undefined;
-    const found = (searchRows([...working, ...notListed], typed) as readonly Entry[]).map((entry) =>
+    const found = searchModels([...working, ...notListed], typed).map((entry) =>
       whose === undefined ? entry : { ...entry, more: [whose, ...(entry.more === undefined ? [] : [entry.more])].join("  ") },
     );
     const name = typed.trim();
     /** A model that the account has and its list does not name can still be used. */
     const isName = name.length > 1 && !/\s/u.test(name);
     const named: readonly Entry[] =
-      isName && found.length === 0
+      isName && (found.length === 0 || found.every((entry) => entry.byArrowOnly === true))
         ? [...accounts]
             .filter((option) => option.ended === undefined)
             .sort((one, other) => Number(other.vendor === currentVendor) - Number(one.vendor === currentVendor))
@@ -342,10 +401,10 @@ export function ModelPicker({
               model: name,
             }))
         : [];
-    if (account !== undefined) return [...found, ...named];
+    if (account !== undefined) return [...named, ...found];
     modelsOfOthers.current ??= others
       .flatMap((option) =>
-        modelsForVendor(option.vendor, option.defaultModel, option.authMode)
+        modelsForVendor(option.vendor, option.defaultModel, option.authMode, env)
           .filter((model) => !isCustomModelEntry(model) && canChat(model))
           .map(
             (model): Entry => ({
@@ -367,7 +426,7 @@ export function ModelPicker({
       modelsOfOthers.current.map((entry) => ({ ...entry, found: `${entry.words} ${idOf(entry)}` })),
       typed,
     ) as readonly Entry[];
-    return [...found, ...companies, ...elsewhere.slice(0, OTHER_MODELS_MAX), ...named];
+    return [...named, ...found, ...companies, ...elsewhere.slice(0, OTHER_MODELS_MAX)];
   };
 
   const lastRows: readonly Entry[] =
@@ -406,7 +465,12 @@ export function ModelPicker({
     refreshing.current = true;
     setNote("Looking for new models…");
     void onRefresh()
-      .then((text) => setNote(text.split("\n")[0] ?? text))
+      .then((text) => {
+        const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
+        const [first, ...rest] = lines;
+        const loaded = rest.filter((line) => line.startsWith("Loaded "));
+        setNote(loaded.length > 0 && first?.includes("+0 new") ? loaded.join(" · ") : (first ?? text));
+      })
       .catch(() => setNote("That did not work. The list is the one from before."))
       .finally(() => {
         refreshing.current = false;

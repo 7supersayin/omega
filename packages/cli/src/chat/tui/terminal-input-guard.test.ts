@@ -187,6 +187,21 @@ describe("createTerminalInputGuard", () => {
     expect(onArmed).toHaveBeenCalledTimes(2);
   });
 
+  it("an Esc that was read together with a turn of the wheel is one Esc, and the wheel turns once", () => {
+    const report = `${ESC}[<64;5;7M`;
+    for (const reads of [[`${ESC}${report}`], [report, `${ESC}${report.slice(0, 6)}`, report.slice(6)], [report, `${ESC}${ESC}[`, report.slice(2)]]) {
+      const emitter = new EventEmitter();
+      const keys: string[] = [];
+      const turns: string[] = [];
+      emitter.on("input", (value: string) => { keys.push(value); });
+      const guard = createTerminalInputGuard({ exitWindowMs: 1_500, onExit: vi.fn(), onMouse: (event) => { turns.push(event); return true; } });
+      installTerminalInputGuard(emitter, guard, () => {});
+      for (const read of reads) emitter.emit("input", read);
+      expect(keys).toEqual([ESC]);
+      expect(turns).toEqual(reads.length === 1 ? [report] : [report, report]);
+    }
+  });
+
   it("offers mouse reports to onMouse; a consumed report reaches no handler, an unclaimed one passes", () => {
     const seen: string[] = [];
     let claim = true;
@@ -739,6 +754,21 @@ describe("installTerminalInputGuard", () => {
     expect(onExit).not.toHaveBeenCalled();
     emitter.emit("input", "y"); // alone it is a key like any other
     expect(seen.at(-1)).toBe("y");
+  });
+
+  it.each([
+    ["behind text", true, "abc\u0004", ["abc", "\u0004"]],
+    ["behind text where a letter is an answer", false, "abc\u0004", ["abc\u0004"]],
+    ["behind an Esc", true, `${ESC}\u0004`, [ESC, "\u0004"]],
+    ["in a paste", true, `${ESC}[200~abc\u0004${ESC}[201~`, [`${ESC}[200~`, "abc\u0004", `${ESC}[201~`]],
+  ])("gives a Ctrl-D of one read as a key of its own: %s", (_where, takesText, read, delivered) => {
+    const emitter = new EventEmitter();
+    const seen: string[] = [];
+    emitter.on("input", (value: string) => { seen.push(value); });
+    installTerminalInputGuard(emitter, guardAt({ t: 1 }, undefined, undefined, takesText).guard, () => {});
+
+    for (const event of read.match(/\u001b\[20[01]~|(?:(?!\u001b\[20[01]~)[^])+/gu) ?? []) emitter.emit("input", event);
+    expect(seen).toEqual(delivered);
   });
 
   it.each(["\r", "\n", "\t", "\u007f", "\r\r"])("drops a control key read together with a Ctrl-C (%j)", (key) => {

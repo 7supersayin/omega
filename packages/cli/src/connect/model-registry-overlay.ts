@@ -127,7 +127,7 @@ export type OverlayHeaderValue = string | { readonly env: string };
 
 export interface OverlayProvider {
   readonly label?: string;
-  readonly kind?: "openai-compatible";
+  readonly kind?: "openai-compatible" | "anthropic";
   readonly baseUrl: string;
   /** Absent: the endpoint is keyless (a local server). */
   readonly auth?: OverlayAuth;
@@ -177,6 +177,7 @@ export interface OverlayModel {
   readonly pricing?: OverlayPricing;
   readonly capabilities?: OverlayCapabilities;
   readonly defaultEffort?: ReasoningEffort;
+  readonly pinned?: boolean;
   readonly hidden?: boolean;
   readonly compaction?: CompactionSettings;
 }
@@ -525,8 +526,8 @@ function validateProvider(
   }
   unknownKeys(raw, ["label", "kind", "baseUrl", "auth", "headers", "capabilities", "defaultModel"], at, errors);
   const kind = own(raw, "kind");
-  if (kind !== undefined && kind !== "openai-compatible")
-    errors.push(`${at}.kind: only "openai-compatible" is supported`);
+  if (kind !== undefined && kind !== "openai-compatible" && kind !== "anthropic")
+    errors.push(`${at}.kind: must be "openai-compatible" or "anthropic"`);
   const baseUrl = own(raw, "baseUrl");
   let base: string | undefined;
   if (typeof baseUrl !== "string" || baseUrl.trim() === "") {
@@ -556,7 +557,7 @@ function validateProvider(
   if (base === undefined) return undefined;
   return {
     ...(typeof label === "string" ? { label: plainNameText(label.trim()) } : {}),
-    ...(kind !== undefined ? { kind: "openai-compatible" as const } : {}),
+    ...(kind !== undefined ? { kind: kind === "anthropic" ? ("anthropic" as const) : ("openai-compatible" as const) } : {}),
     baseUrl: base,
     ...(auth !== undefined ? { auth } : {}),
     ...(headers !== undefined ? { headers } : {}),
@@ -683,6 +684,7 @@ function validateModel(raw: unknown, at: string, errors: string[]): OverlayModel
       "pricing",
       "capabilities",
       "defaultEffort",
+      "pinned",
       "hidden",
       "compaction",
     ],
@@ -696,11 +698,16 @@ function validateModel(raw: unknown, at: string, errors: string[]): OverlayModel
     errors.push(
       `${at}.id: is required (the model id the provider expects, at most 200 characters, no spaces)`,
     );
+  const isVertexPinOnly =
+    typeof provider === "string" &&
+    provider.trim().toLowerCase() === "vertex" &&
+    typeof own(raw, "pinned") === "boolean" &&
+    Object.keys(raw).every((k) => k === "id" || k === "provider" || k === "pinned");
   if (typeof provider !== "string" || !regExpTest(PROVIDER_ID_SHAPE, provider))
     errors.push(
       `${at}.provider: is required (a built-in vendor such as openai, or a provider id from "providers")`,
     );
-  else if (isReservedBackendName(provider))
+  else if (isReservedBackendName(provider) && !isVertexPinOnly)
     errors.push(
       `${at}.provider: ${reservedNameProblem(provider)}, which serve other providers' models; name the provider that serves this one`,
     );
@@ -730,6 +737,9 @@ function validateModel(raw: unknown, at: string, errors: string[]): OverlayModel
   ) {
     errors.push(`${at}.defaultEffort: must be one of ${REASONING_EFFORTS.join(", ")}`);
   }
+  const pinned = own(raw, "pinned");
+  if (pinned !== undefined && typeof pinned !== "boolean")
+    errors.push(`${at}.pinned: must be true or false`);
   const hidden = own(raw, "hidden");
   if (hidden !== undefined && typeof hidden !== "boolean")
     errors.push(`${at}.hidden: must be true or false`);
@@ -746,6 +756,7 @@ function validateModel(raw: unknown, at: string, errors: string[]): OverlayModel
     ...(typeof defaultEffort === "string"
       ? { defaultEffort: defaultEffort as ReasoningEffort }
       : {}),
+    ...(typeof pinned === "boolean" ? { pinned } : {}),
     ...(typeof hidden === "boolean" ? { hidden } : {}),
     ...(compaction !== undefined ? { compaction } : {}),
   };
@@ -891,7 +902,7 @@ export function overlayDirectory(
 function statKey(file: string): string {
   try {
     const stat = statSync(file);
-    return `${stat.ino}:${stat.size}:${stat.mtimeMs}`;
+    return `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
   } catch {
     return "-";
   }

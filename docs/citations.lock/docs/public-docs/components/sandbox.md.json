@@ -3,7 +3,7 @@
   "about": "Written by `node scripts/check-public-docs.mjs --update-lock`. Per page, per citation string, one entry per occurrence in page order: the trimmed first cited line and the first 12 hex of sha256(trimmed cited lines joined by \\n). The citation-lock check fails when the cited text changes. Re-record only after checking the citations point at what the page means.",
   "docs": {
     "docs/public-docs/components/sandbox.md": {
-      "packages/cli/src/chat/sandbox-policy.ts:225-273": [{ "text": "export function chatSandboxPolicy(root: string, options: ChatSandboxPolicyOptions = {}): LocalSandboxPolicy {", "sha": "73f39d3de22f" }],
+      "packages/cli/src/chat/sandbox-policy.ts:225-273": [{ "text": "export function chatSandboxPolicy(root: string, options: ChatSandboxPolicyOptions = {}): LocalSandboxPolicy {", "sha": "c73813330883" }],
       "packages/core/src/baseline-bash-tools.ts:220": [{ "text": "* `options` whose prototype is neither `Object.prototype` nor `null` throws a `TypeError` rather than lose its fields. */", "sha": "2b82562bc374" }],
       "packages/core/src/framework.ts:7668": [{ "text": "hash = BigInt.asUintN(64, hash * 0x100000001b3n);", "sha": "9bb9b6dcf1e2" }],
       "packages/core/src/harness-os/sandbox-docker/provider.ts:295-358": [{ "text": "/**", "sha": "67db49dfa206" }],
@@ -13,9 +13,9 @@
       "packages/core/src/harness-os/sandbox/types.ts:338-352": [{ "text": "/** One decoded slice of a command's live output, observed WHILE the process runs. */", "sha": "9c80c19bcfe3" }],
       "packages/core/src/harness-os/sandbox/types.ts:394-417": [{ "text": "export interface SandboxProvider {", "sha": "37bc0f110708" }],
       "packages/core/src/harness-os/sdk/types.ts:139-160": [{ "text": "/**", "sha": "c9273f843a9e" }],
-      "packages/core/src/runtime.ts:10082-10108": [{ "text": "// A `{ jumpTo: \"end\" }` answer settles like a final answer: its claims pass the completion contract and the verifier.", "sha": "bd6b16bce951" }],
-      "packages/core/src/runtime.ts:1747-1751": [{ "text": "* `run.checkpointed` event for it.", "sha": "bba863ad4028" }],
-      "packages/core/src/runtime.ts:2398-2402": [{ "text": "private readonly availabilityExemptForgeTools = new Map<string, ToolDefinition>();", "sha": "7a0b16769a9b" }],
+      "packages/core/src/runtime.ts:10084-10110": [{ "text": "// A `{ jumpTo: \"end\" }` answer settles like a final answer: its claims pass the completion contract and the verifier.", "sha": "bd6b16bce951" }],
+      "packages/core/src/runtime.ts:1744-1748": [{ "text": "* `run.checkpointed` event for it.", "sha": "bba863ad4028" }],
+      "packages/core/src/runtime.ts:2395-2399": [{ "text": "private readonly availabilityExemptForgeTools = new Map<string, ToolDefinition>();", "sha": "7a0b16769a9b" }],
       "packages/core/src/sandbox-docker-preflight.ts:134-170": [{ "text": "export async function probeDockerWorkspaceMount(", "sha": "08bc11053de3" }],
       "packages/core/src/sandbox-docker-preflight.ts:173-182": [{ "text": "export function unsharedDockerRootMessage(hostRoot: string, containerRoot: string): string {", "sha": "6bb5edaf3d84" }],
       "packages/core/src/sandbox-kernel-rules.test.ts:196-205": [{ "text": "it(\"the workspace root cannot be renamed or removed, whatever the destination\", () => {", "sha": "d27004968c03" }],
@@ -35,7 +35,7 @@
       "packages/core/src/sandbox-shell-confinement.ts:823-830": [{ "text": "export function sandboxShellConfinementUnavailableError(", "sha": "e3c9fbe27bfa" }],
       "packages/core/src/sandbox.ts:1-58": [{ "text": "/**", "sha": "8465197a3920" }],
       "packages/core/src/sandbox.ts:1122": [{ "text": "* disagree with the sandbox. Violations found here are not reported to `onViolation`: nothing ran.", "sha": "2e06157fa984" }],
-      "packages/core/src/sandbox.ts:1133-1207": [{ "text": "/**", "sha": "e6453aa16cc5" }],
+      "packages/core/src/sandbox.ts:1133-1207": [{ "text": "/**", "sha": "adfaa8c3ad3a" }],
       "packages/core/src/sandbox.ts:1604-1893": [{ "text": "}", "sha": "c641e1017a6d" }],
       "packages/core/src/sandbox.ts:1895-1936": [{ "text": "private resolveInsideRoot(inputPath: string): string {", "sha": "ce2d962c713e" }],
       "packages/core/src/sandbox.ts:1952-1980": [{ "text": "if (!this.antiLeak) {", "sha": "5a05a36493d5" }],
@@ -65,7 +65,7 @@
       "packages/core/src/types.ts:2150-2154": [{ "text": "/**", "sha": "0120ab11b568" }],
       "packages/core/src/types.ts:2458-2537": [{ "text": "export interface Sandbox {", "sha": "0554e7f29ba8" }],
       "packages/core/src/worker-command-approval.ts:498": [{ "text": "* Strip literal quoted heredoc bodies fed strictly into plain file writers (`cat` / `tee` without", "sha": "3228a3e3a45b" }],
-      "packages/core/src/worker-command-approval.ts:727-735": [{ "text": "*/", "sha": "6bf020a76e4d" }]
+      "packages/core/src/worker-command-approval.ts:903-911": [{ "text": "*/", "sha": "6bf020a76e4d" }]
     }
   }
 }

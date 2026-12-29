@@ -7,10 +7,12 @@ import type { ReactElement } from "react";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { contrastRatio, fixedColourHex } from "../../readable-palette.js";
 
-const savedForceColor = vi.hoisted(() => {
+const savedColours = vi.hoisted(() => {
   // chalk looks once, when it is loaded, whether colours are wanted.
-  const saved = process.env.FORCE_COLOR;
+  const saved = { FORCE_COLOR: process.env.FORCE_COLOR, COLORTERM: process.env.COLORTERM };
   process.env.FORCE_COLOR = "3";
+  // With TERM=xterm-256color it draws 24-bit colours only when this says so, whatever FORCE_COLOR is.
+  process.env.COLORTERM = "truecolor";
   return saved;
 });
 const { Box, renderToString, Text } = await import("ink");
@@ -47,8 +49,9 @@ const {
 } = await import("../../page.js");
 
 beforeAll(() => {
-  if (savedForceColor === undefined) delete process.env.FORCE_COLOR;
-  else process.env.FORCE_COLOR = savedForceColor;
+  for (const [name, value] of Object.entries(savedColours))
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
 });
 afterEach(() => {
   theme.setAutoThemeBackground(undefined);
@@ -125,12 +128,12 @@ function tooFaint(screen: Screen): readonly string[] {
 }
 
 /** Where surfaces begin and where words begin, as in the drawings. */
-const EDGES = { 200: [40, 43], 100: [10, 13], 60: [0, 3], 40: [0, 2] } as const;
+const EDGES = { 200: [12, 15], 100: [10, 13], 60: [0, 3], 40: [0, 2] } as const;
 /** Where frames stand for surfaces no name hangs, and in a narrow window the words stand one column further in, with as much room. */
 const FRAMED = { ...EDGES, 200: [40, 43], 100: [1, 4], 40: [0, 3] } as const;
 const WIDTHS = [200, 100, 60, 40] as const;
 /** The column behind a surface, and the one behind the words on it. At 100 columns the margin with the names is wider than the other one. */
-const ENDS = { 200: [160, 157], 100: [99, 96], 60: [60, 57], 40: [40, 38] } as const;
+const ENDS = { 200: [148, 145], 100: [99, 96], 60: [60, 57], 40: [40, 38] } as const;
 const endOf = (columns: (typeof WIDTHS)[number], from: number): number =>
   ENDS[columns][from === EDGES[columns][0] ? 0 : 1];
 /** Only half of the row is filled: the upper or the lower edge of a surface. */
@@ -150,7 +153,7 @@ const PASTE =
   "now I get this, what does it mean?\n\nError: 429\n    at getPrice (src/cart.js:5:42)\nstopped after item 6";
 
 describe("the page", () => {
-  it("is never wider than one measure, stands in the middle of a wide window, and has a margin for the names from 100 columns on", () => {
+  it("has one measure and from 200 columns on a wider one beside the list at the right, stands in the middle of a wide window, and has a margin for the names from 100 columns on", () => {
     expect(
       [300, 200, 141, 132, 131, 100, 99, 80, 79, 60, 59, 40, 39].map((columns) => [
         surfaceEdge(columns),
@@ -159,8 +162,8 @@ describe("the page", () => {
         insideMargins(columns),
       ]),
     ).toEqual([
-      [90, 120, 93, 114],
-      [40, 120, 43, 114],
+      [50, 148, 53, 142],
+      [12, 136, 15, 130],
       [10, 120, 13, 114],
       [10, 120, 13, 114],
       [10, 120, 13, 114],

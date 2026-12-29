@@ -1057,7 +1057,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
   }
 
   if (command === "model" || command === "models") {
-    const modelArgs = args.slice(1); if (["add", "edit", "remove", "rm", "import", "hide", "unhide", "show", "validate", "compaction"].includes(String(modelArgs[0]))) { const { modelsRegistryCommand } = await import("./models-registry-command.js"); process.exitCode = await modelsRegistryCommand(modelArgs, { stdout: process.stdout, stderr: process.stderr }); return; } // the model registry overlay (~/.omega/models.json)
+    const modelArgs = args.slice(1); if (["add", "edit", "remove", "rm", "import", "hide", "unhide", "show", "validate", "compaction", "pin", "unpin", "default"].includes(String(modelArgs[0]))) { const { modelsRegistryCommand } = await import("./models-registry-command.js"); process.exitCode = await modelsRegistryCommand(modelArgs, { stdout: process.stdout, stderr: process.stderr }); return; } // the model registry overlay (~/.omega/models.json)
     const wantsCatalog =
       command === "models"
         ? modelArgs[0] === undefined ||
@@ -1066,7 +1066,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
             modelArgs[0] !== "-h") ||
           modelArgs[0] === "list" || modelArgs[0] === "refresh" ||
           modelArgs[0] === "catalog"
-        : modelArgs[0] === "list" || modelArgs[0] === "catalog";
+        : modelArgs[0] === "list" || modelArgs[0] === "refresh" || modelArgs[0] === "catalog";
     if (wantsCatalog) {
       // `UNKNOWN_MODEL_FIX` sends stuck operators here by name; this is the listing it promises.
       ({ modelCatalogList } = await import("./model-catalog-list.js")); process.exitCode = await modelCatalogList(
@@ -10242,7 +10242,7 @@ ${renderFamilyReference(FRAMEWORK_COMMANDS)}
   omega first-run evidence [--dir .] [--secret OMEGA_MODEL_API_KEY] [--workflow-run trace_id] [--eval-result eval_id] [--simulation-result sim_id] [--release release_id] [--json]
 ${renderFamilyReference(MODEL_COMMANDS).replace(/^ {2}omega model smoke \[.*$/mu, (smoke) => // its exit codes go under it, not under the family's last line
   [smoke, ...modelSmokeExitCodeHelp().map((line) => `    ${line}`)].join("\n"))}
-  omega models [list|catalog] [--provider <id>] [--grep <text>] [--json]   list the model catalog, by provider; omega models refresh [--json] re-fetches it now
+  omega models [list|catalog] [--provider <id>] [--grep <text>] [--json]   list the model catalog, by provider; omega models refresh [provider] [--json] re-fetches it now; pin, unpin, default, add, edit, remove <provider/model>
   omega speech-provider check --speech-provider audio-compatible --speech-base-url url [--live-smoke] [--sample-audio audio.wav] [--out .omega/speech-provider-conformance.json] [--check] [--json]
   omega trace communication-review --trace-file .omega/traces.json [--trace-id trace] [--check] [--json]
   omega trace list --trace-file <path> [--limit <n>] [--offset <n>] [--json]

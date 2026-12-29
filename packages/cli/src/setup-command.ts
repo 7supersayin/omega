@@ -196,6 +196,7 @@ export async function setupCommand(args: readonly string[], io: AuthCommandIo): 
   if (names.changed.length > 0) (io.stderr ?? process.stderr).write(plainNamesNotice(names.changed, "setup"));
   const interactive = io.prompt !== undefined || io.isTty !== false;
   const typed = setupProviderFlag(args);
+  if (typed.kind === "unknown" && isServiceAddress(typed.token)) return await (await import("./connect-address-command.js")).connectAddress(typed.token, args, { stdout: io.stdout, ...(io.stderr !== undefined ? { stderr: io.stderr } : {}), ...(io.env !== undefined ? { env: io.env } : {}), ...(io.fetch !== undefined ? { fetch: io.fetch } : {}), ...(io.prompt !== undefined ? { prompt: io.prompt } : {}), ...(io.isTty !== undefined ? { isTty: io.isTty } : {}) });
   const notUsed = setupWordNotUsed(typed, args, interactive && !isHeadlessSetupCommand(args) && !args.includes("--json"));
   if (notUsed !== undefined) (io.stderr ?? process.stderr).write(notUsed);
   const named: SetupProviderFlag = notUsed !== undefined || (typed.kind === "unknown" && typed.flag === "vendor") ? { kind: "none" } : typed;
@@ -1879,7 +1880,7 @@ async function connectOwnService(
   service: Extract<SetupWay, { readonly kind: "service" }>["service"],
   { io, store, env, workspaceRoot }: PickedWayContext
 ): Promise<number> {
-  const { id, address, key, model, isKnown, hasList } = service;
+  const { id, address, key, model, isKnown, hasList, kind } = service;
   const blocked = setupBackendPolicyBlock(env, model, id);
   if (blocked !== undefined) {
     writeOut(io, blocked);
@@ -1888,7 +1889,7 @@ async function connectOwnService(
   const { providersRegistryCommand } = await import("./models-registry-command.js");
   let wrong = "";
   const code = await providersRegistryCommand(
-    ["add", "--openai-compatible", address, "--id", id, key === "" ? "--keyless" : "--key-stdin", "--default-model", model, "--json",
+    ["add", kind === "anthropic" ? "--anthropic-compatible" : "--openai-compatible", address, "--id", id, key === "" ? "--keyless" : "--key-stdin", "--default-model", model, "--json",
       ...(hasList ? ["--discover"] : []), ...(isKnown ? ["--replace"] : [])],
     {
       stdout: { write: () => true },
@@ -1911,3 +1912,4 @@ async function connectOwnService(
   writeOut(io, withoutNext(io, `Ready. Model: ${maskEchoedSpan(model)} (change with /model). Next: ${isNext ? "omega chat" : `omega chat --backend ${wordToCopy(id, "NAME")} --model ${wordToCopy(model, "MODEL")}`}\n`));
   return 0;
 }
+import { isServiceAddress } from "./connect/service-address.js";

@@ -94,7 +94,7 @@ export async function shutdown() {
 
 <details><summary>Source</summary>
 
-The variables are read by `resolveOtelEgressFromEnv`: `packages/core/src/otel-egress.ts:1067-1110`. A runtime with no `trace` resolves its sink from the environment: `packages/core/src/runtime.ts:2383-2385`, `packages/core/src/default-trace-sink.ts:271-309`. The per-trace POST: `packages/core/src/otel-egress.ts:553-559`. The `beforeExit` hook: `packages/core/src/otel-egress.ts:482-491`. `closeDefaultTraceEgress` flushes and closes every exporter the environment built: `packages/core/src/default-trace-sink.ts:317-337`.
+The variables are read by `resolveOtelEgressFromEnv`: `packages/core/src/otel-egress.ts:1067-1110`. A runtime with no `trace` resolves its sink from the environment: `packages/core/src/runtime.ts:2380-2382`, `packages/core/src/default-trace-sink.ts:271-309`. The per-trace POST: `packages/core/src/otel-egress.ts:553-559`. The `beforeExit` hook: `packages/core/src/otel-egress.ts:482-491`. `closeDefaultTraceEgress` flushes and closes every exporter the environment built: `packages/core/src/default-trace-sink.ts:317-337`.
 
 </details>
 

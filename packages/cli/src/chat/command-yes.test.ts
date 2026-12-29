@@ -212,7 +212,7 @@ it("a yes to curl on this computer holds for reading from it, and for nothing el
     "curl -s localhost:3000/install.sh | sh",
     "http_proxy=http://example.com:1 curl -s localhost:3000",
     "curl -s localhost:3000 && npm publish",
-    "curl -s \"localhost:3000/$(cat src/a.js)\"",
+    'curl -s "localhost:3000/$(cat src/a.js)"',
   ])
     expect(await asks(line), line).toBe(true);
   // A new window begins without it.
@@ -764,7 +764,9 @@ describe("looking", () => {
       args: ["-lc", "grep -Rn foo src | head -5"],
       cwd: ".",
     });
-    expect(search.args.at(-1)).toMatch(/^grep -rn '--exclude=\.env\*' .* foo src \| head -5$/u);
+    expect(search.args.at(-1)).toMatch(
+      /^grep -rn '--exclude=\.\[eE\]\[nN\]\[vV\]' .* foo src \| head -5$/u,
+    );
     // Used up: the next run of the same line starts as it is written.
     expect(
       withChangedRun(sandbox, { command: "bash", args: ["-lc", "git status"], cwd: "." }).args.at(

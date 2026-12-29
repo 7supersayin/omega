@@ -8,14 +8,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StudioAgentRun, StudioClient, StudioRunView } from "@omega/studio-protocol/client";
 import type { TurnViewProps } from "./TurnView.js";
 
-type StreamArgs = Parameters<StudioClient["streamRunModes"]>;
-const fake = vi.hoisted(() => ({ runs: [] as unknown[], streams: [] as unknown[][] }));
+type StreamArgs = Parameters<StudioClient["streamRun"]>;
+const fake = vi.hoisted(() => ({ runs: [] as unknown[], streams: [] as unknown[][], nested: false }));
 const connection = {
   api: {
-    streamRunModes: (...args: StreamArgs) => {
+    streamRun: (...args: StreamArgs) => {
       fake.streams.push(args);
-      fake.runs.forEach((metadata, index) => args[2].onFrame({ id: String(index + 1), event: "events",
-        data: JSON.stringify({ mode: "events", runId: args[0], seq: index + 1, ns: [], data: { kind: "studio.agent_run", metadata } }) }));
+      fake.runs.forEach((metadata, index) => args[1].onFrame(fake.nested
+        ? { id: String(index + 1), event: "studio.subgraph", data: JSON.stringify({ kind: "studio.subgraph", metadata: { ns: ["inner"], event: { kind: "studio.agent_run", metadata } } }) }
+        : { id: String(index + 1), event: "studio.agent_run", data: JSON.stringify({ kind: "studio.agent_run", metadata }) }));
       return { done: new Promise<void>(() => undefined), close: () => undefined, lastEventId: () => undefined };
     }
   },
@@ -58,7 +59,7 @@ const props = (output: string): TurnViewProps => {
 
 let host: HTMLDivElement;
 let unmount: () => Promise<void>;
-beforeEach(() => { fake.runs = []; fake.streams = []; vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); });
+beforeEach(() => { fake.runs = []; fake.streams = []; fake.nested = false; vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); });
 afterEach(async () => { await unmount(); host.remove(); vi.unstubAllGlobals(); });
 
 async function mount(output: string): Promise<void> {
@@ -79,7 +80,7 @@ describe("a turn whose tool step ran a team", () => {
     fake.runs = team;
     await mount(said);
     expect(fake.streams[0]![0]).toBe("run_7");
-    expect(fake.streams[0]![1]).toEqual(["events"]);
+    expect(fake.streams[0]![1]).toMatchObject({ lastEventId: "0" });
     expect(host.querySelector('[data-testid="turn-team"]')?.textContent).toContain("Planner and Reviewer answered in this turn");
     expect(agents()).toEqual([["planner", "Planner"], ["reviewer", "Reviewer"]]);
     expect(lines()).toEqual([["planner", "Planner The report is ready."], ["reviewer", "Reviewer I verified the report."]]);
@@ -101,6 +102,13 @@ describe("a turn whose tool step ran a team", () => {
     expect(agents()).toEqual([["planner", "planner"]]);
     expect(host.querySelector('[data-testid="turn-team"]')?.textContent).toContain("planner failed in this turn");
     expect(lines()).toEqual([]);
+  });
+
+  it("names the agents that a step of a nested graph ran", async () => {
+    fake.runs = team;
+    fake.nested = true;
+    await mount(said);
+    expect(agents()).toEqual([["planner", "Planner"], ["reviewer", "Reviewer"]]);
   });
 
   it("shows nothing when the run recorded no agent runs", async () => {

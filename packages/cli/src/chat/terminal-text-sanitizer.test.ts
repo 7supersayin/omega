@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  plainNameText,
   replaceControlCharsWithSpaces,
   sanitizeExternalTerminalText,
+  sanitizeOscPayloadText,
   stringifyTerminalSafeJson
 } from "./terminal-text-sanitizer.js";
 
@@ -84,6 +86,29 @@ describe("replaceControlCharsWithSpaces (shared notifier core)", () => {
     const unsafe = `${c0}${DEL}${c1}${BIDI_CONTROLS}`;
 
     expect(replaceControlCharsWithSpaces(unsafe)).toBe(" ".repeat(unsafe.length));
+  });
+
+  it("preserves Persian ZWNJ/ZWJ joiners in general sanitizer and plainNameText", () => {
+    const zwnjModel = "می\u200cخواهم";
+    const zwjModel = "می\u200dخواهم";
+    expect(replaceControlCharsWithSpaces(zwnjModel)).toBe(zwnjModel);
+    expect(replaceControlCharsWithSpaces(zwjModel)).toBe(zwjModel);
+    expect(plainNameText(zwnjModel)).toBe(zwnjModel);
+    expect(plainNameText(zwjModel)).toBe(zwjModel);
+  });
+});
+
+describe("sanitizeOscPayloadText (OSC-9 / OSC-0 payloads)", () => {
+  it("replaces control, DEL, C1, bidi, and line-separator chars with spaces", () => {
+    const unsafe = `a${NUL}\n\t${DEL}${C1_ST}${C1_CSI}${C1_OSC}${BIDI_OVERRIDE}${LINE_SEPARATOR}${PARAGRAPH_SEPARATOR}b`;
+    expect(sanitizeOscPayloadText(`x${ESC}]0;pwned${BEL}y`)).toBe("x ]0;pwned y");
+    expect(sanitizeOscPayloadText(unsafe)).toBe(`a${" ".repeat(10)}b`);
+  });
+
+  it("strips zero-width characters (ZWSP/ZWNJ/ZWJ/BOM) from OSC payloads", () => {
+    const zw = "\u200b\u200c\u200d\ufeff";
+    expect(sanitizeOscPayloadText(`physics${zw}`)).toBe("physics");
+    expect(sanitizeOscPayloadText("Omega (می\u200cخواهم\u200b\u200d\ufeff)")).toBe("Omega (میخواهم)");
   });
 });
 

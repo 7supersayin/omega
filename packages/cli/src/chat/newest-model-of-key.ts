@@ -4,7 +4,6 @@
  * environment. What it finds is remembered as the model
  * that this person has instead of Omega's own default, which every start asks for (`startModel`); a newer default of Omega ends that.
  */
-import { modelsForKey } from "../connect/model-list-refresh.js";
 import { isConnectVendor, type ConnectCredential, type ConnectVendor } from "../connect/store.js";
 import { VENDOR_PROFILES } from "../connect/vendor-metadata.js";
 import { asksOwnServer } from "./config.js";
@@ -118,7 +117,7 @@ export async function beginWithNewest({
   if ((env[modelEnv]?.trim() ?? "") !== "" || defaultModel.includes("/")) return undefined;
   let timer: NodeJS.Timeout | undefined;
   const listed = await Promise.race([
-    modelsForKey({ vendor, baseUrl, key }, env, fetchImpl).catch(() => undefined),
+    import("../connect/provider-model-list.js").then(({ modelsForKey }) => modelsForKey({ vendor, baseUrl, key }, env, fetchImpl)).catch(() => undefined),
     new Promise<undefined>((resolve) => {
       timer = setTimeout(() => resolve(undefined), ANSWER_WITHIN_MS);
     }),

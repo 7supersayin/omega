@@ -50,11 +50,15 @@ async function service(
 }
 const list = (...ids: readonly string[]) => ({ object: "list", data: ids.map((id) => ({ id })) });
 const usual = (url: string, authorization: string | undefined) =>
-  url !== "/v1/models"
-    ? ([404, {}] as const)
-    : authorization === `Bearer ${KEY}`
+  url === "/v1/models"
+    ? authorization === `Bearer ${KEY}`
       ? ([200, list("gpt-6.3-astra", "gpt-5.5")] as const)
-      : ([401, {}] as const);
+      : ([401, {}] as const)
+    : url === "/v1/chat/completions"
+      ? authorization === `Bearer ${KEY}`
+        ? ([400, { error: "a model is missing" }] as const)
+        : ([401, {}] as const)
+      : ([404, {}] as const);
 
 describe("readAddress", () => {
   it.each([
@@ -91,7 +95,8 @@ describe("askForModels", () => {
       url: `${url}/v1`,
       ids: ["gpt-6.3-astra", "gpt-5.5"],
     });
-    expect(asked).toEqual([`/v1/models Bearer ${KEY}`]);
+    expect(asked[0]).toBe(`/v1/models Bearer ${KEY}`);
+    expect(asked.slice(1).every((request) => !request.startsWith("/v1/models"))).toBe(true); // only which chat paths it has
   });
 
   it("says that the key was not accepted, or that one is needed, and saves nothing", async () => {

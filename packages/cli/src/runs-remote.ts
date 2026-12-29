@@ -659,7 +659,13 @@ export async function runsRemoteCommand(args: readonly string[], stdout: (text: 
         if (error instanceof RemoteStatusError && error.status === 404) {
           throw new RemoteError(`No run ${id} on the server.${action === "cancel" && !flagged ? " For a run in a local store, pass --run-store <path>." : ""}`);
         }
-        if (error instanceof RemoteStatusError && error.status === 409) throw new RemoteError(conflict);
+        if (error instanceof RemoteStatusError && error.status === 409) {
+          // A steer refusal is actionable at the CLI boundary; do not leak the
+          // server message when the run is executing elsewhere.
+          throw new RemoteError(action === "steer" && error.code === "run_not_steerable"
+            ? conflict
+            : error.serverMessage !== undefined && error.serverMessage !== "" ? error.serverMessage : conflict);
+        }
         throw error;
       }
     };
@@ -777,9 +783,10 @@ export async function runsRemoteCommand(args: readonly string[], stdout: (text: 
       return 0;
     }
     if (action === "cancel") {
-      // One POST, not retried: the body carries the reason when one is given, and Studio answers with the cancelled run.
+      // One POST, not retried: sends the optional reason and waits 45 s (past the server's 30 s cancel deadline,
+      // or 31 s across servers on a run store URL) so 200, 409 (with the server's owner message) or 503 reaches the caller.
       url.pathname = `${runPath}/cancel`;
-      const answer = await named(() => request(url, token, { body: controlBody(controlReason), respondAsync: false }),
+      const answer = await named(() => request(url, token, { body: controlBody(controlReason), respondAsync: false, errorMessage: true, timeoutMs: 45_000 }),
         `Run ${id} has already ended, or it executes in another omega dev process (HTTP 409).`);
       validate(answer, "get", id);
       const reason = cancellationLine(answer), control = remoteRunControl(answer, "cancel", id!, controlReason);

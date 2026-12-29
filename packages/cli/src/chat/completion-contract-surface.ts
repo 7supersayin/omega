@@ -67,7 +67,7 @@ function absoluteWorkspacePath(root: string, file: string): string | undefined {
     : absolute;
 }
 
-function nonEmptyRegularFile(file: string): boolean {
+export function nonEmptyRegularFile(file: string): boolean {
   try {
     const stat = statSync(file);
     return stat.isFile() && stat.size > 0;

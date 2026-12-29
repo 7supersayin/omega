@@ -600,8 +600,12 @@ function StepLine({
   readonly why: string | undefined;
 }) {
   const right = row.state === "running" ? [longTime(Date.now() - row.at)] : row.right;
-  const edge = right.find((form) => cells(form) <= Math.floor(width * (width >= 70 ? 0.32 : 0.24))) ?? right.at(-1) ?? "";
   const number = (row.n === undefined ? "" : count(row.n)).padStart(Math.max(5, numbers));
+  // Why a step did not run stands there in every width: whole beside a short name, shorter beside a long one, which is cut for it.
+  const besideWhy = row.state === "notRun" ? width - cells(number) - 14 : 0;
+  const left = besideWhy - cells(row.what);
+  const edge = right.find((form) => cells(form) <= Math.max(left, Math.floor(width * (width >= 70 ? 0.32 : 0.24)))) ?? right.at(-1) ?? "";
+  const what = row.state === "notRun" ? fit(row.what, Math.max(12, besideWhy - cells(edge))) : row.what;
   return (
     <MarkedRow
       theme={theme}
@@ -609,7 +613,7 @@ function StepLine({
       words={[
         { text: `${number}  `, tone: "muted", bold: false },
         { text: `${capital(row.word)} `.padEnd(10), tone: toneOfRow(row) },
-        ...foundWords(row.what, typed, row.state === "text" ? "muted" : undefined),
+        ...foundWords(what, typed, row.state === "text" ? "muted" : undefined),
         ...(why === undefined ? [] : [{ text: " · ", tone: "muted" as const }, ...foundWords(why, typed, "muted")]),
       ]}
       {...(edge === "" ? {} : { right: row.state === "failed" && edge.startsWith("failed") ? [{ text: edge, tone: "bad" as const }] : edge })}

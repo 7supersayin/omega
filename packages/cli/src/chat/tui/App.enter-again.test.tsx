@@ -15,8 +15,13 @@ vi.mock("../reusable-login.js", async (importOriginal) => ({
   detectReusableLoginEntries: () => [],
 }));
 
+// Each test waits three seconds until a message is no longer being written, beside what the app needs to draw.
+vi.setConfig({ testTimeout: 20_000 });
 const { render, cleanup } = createTrackedInkRenderer();
-afterEach(cleanup);
+afterEach(() => {
+  vi.restoreAllMocks();
+  cleanup();
+});
 
 const STATUS: TuiStatus = {
   model: "fixture",
@@ -40,7 +45,7 @@ async function chatWithCard(draft: string) {
     <ChatApp controller={controller} initialStatus={STATUS} columns={100} rows={40} />,
   );
   const frame = () => lastFrame() ?? "";
-  const shows = (text: string) => vi.waitFor(() => expect(frame()).toContain(text));
+  const shows = (text: string) => vi.waitFor(() => expect(frame()).toContain(text), 5_000);
   await shows("What should we do?");
   if (draft !== "") {
     stdin.write(draft);
@@ -81,9 +86,12 @@ it.each([
 
 it("a second tap right behind the answer does not send it, says so, and the next one sends it", async () => {
   const { controller, stdin, frame, shows, answer } = await chatWithCard("then the docs");
+  // No time passes between the two taps, however long this machine takes to draw what is behind the card.
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
   await answer("\u001b");
   stdin.write("\r");
   await shows(AGAIN);
+  clock.mockRestore();
   expect(controller.submitted).not.toHaveBeenCalled();
   await wait(SECOND_TAP_MS + 30);
   stdin.write("\r");

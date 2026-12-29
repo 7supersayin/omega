@@ -104,12 +104,20 @@ const doctorProvider = (controller: ChatTuiController, c: ReturnType<typeof coll
   slashLine(controller, c, "/doctor", /^\s*✓ provider\s/u);
 const configModelProvider = (controller: ChatTuiController, c: ReturnType<typeof collector>): Promise<string> =>
   slashLine(controller, c, "/config", /^\s*model\/provider\s+:/u);
-async function statusAgent(controller: ChatTuiController, c: ReturnType<typeof collector>): Promise<string> {
+/** The rows of `/status` for a person that name the model and the provider. */
+async function statusRoute(controller: ChatTuiController, c: ReturnType<typeof collector>): Promise<{ readonly model: string; readonly account: string }> {
   await slashLine(controller, c, "/verbose off", /verbose/u);
-  const line = await slashLine(controller, c, "/status", /^\s*model: .* from /u);
+  const model = await slashLine(controller, c, "/status", /^\s*Model {2,}/u);
+  const account = await slashLine(controller, c, "/status", /^\s*Account {2,}/u);
   await slashLine(controller, c, "/verbose on", /verbose/u);
-  return line;
+  return { model: model.trim(), account: account.trim() };
 }
+
+const ROUTE_LOCAL = {
+  model: expect.stringMatching(/^Model {2,}route-local-model, /u),
+  // The provider's row names the provider and its server, never the model id.
+  account: expect.stringMatching(/^Account {2,}route-local, custom proxy at route-local\.test$/u),
+};
 
 afterEach(async () => {
   while (started.length > 0) {
@@ -138,10 +146,7 @@ describe("/config, /doctor and /status read the live route after a /model switch
     const doctor = await doctorProvider(controller, c);
     expect(doctor).toMatch(/✓ provider\s+route-local \//u);
     expect(doctor).toContain("route-local-model");
-    const status = await statusAgent(controller, c);
-    expect(status).toContain("model: route-local-model");
-    // The provider field names the provider, never the model id.
-    expect(status).toMatch(/ from route-local$/u);
+    expect(await statusRoute(controller, c)).toEqual(ROUTE_LOCAL);
     expect(await configModelProvider(controller, c)).toMatch(/:\s+route-local-model \/ route-local(?: \[source: [^\]]+\])?$/u);
 
     // A failed switch leaves the committed route — and so every diagnostic — where it was.
@@ -149,7 +154,7 @@ describe("/config, /doctor and /status read the live route after a /model switch
     expect(failed.ok).toBe(false);
     expect(await configBackend(controller, c)).toMatch(/backend\s+:\s+route-local(?: \[source: [^\]]+\])?$/u);
     expect(await doctorProvider(controller, c)).toMatch(/✓ provider\s+route-local \//u);
-    expect(await statusAgent(controller, c)).toMatch(/ from route-local$/u);
+    expect(await statusRoute(controller, c)).toEqual(ROUTE_LOCAL);
   }, 120_000);
 
   it("a session started on a backend names it with no switch, as after a restart", async () => {
@@ -158,6 +163,6 @@ describe("/config, /doctor and /status read the live route after a /model switch
 
     expect(await configBackend(controller, c)).toMatch(/backend\s+:\s+route-local(?: \[source: [^\]]+\])?$/u);
     expect(await doctorProvider(controller, c)).toMatch(/✓ provider\s+route-local \//u);
-    expect(await statusAgent(controller, c)).toMatch(/ from route-local$/u);
+    expect(await statusRoute(controller, c)).toEqual(ROUTE_LOCAL);
   }, 120_000);
 });

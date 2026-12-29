@@ -51,7 +51,16 @@ function questionFor(
     ({ id }) => id.toLowerCase() === endpoint.toLowerCase(),
   );
   // The server of a project proves nothing, as a project names no price: it could tell of a file that came with the project.
-  if (added?.baseUrl === undefined || isServerOfProject(endpoint, env)) return undefined;
+  // An Anthropic endpoint or an authenticated custom proxy (API key / stored credential) is not a keyless local model server;
+  // skip probing it with unauthenticated Ollama/llama.cpp/LM Studio endpoints (/api/tags, /props, /api/v0/models).
+  if (
+    added?.baseUrl === undefined ||
+    added.kind === "anthropic" ||
+    added.keyless !== true ||
+    isServerOfProject(endpoint, env)
+  ) {
+    return undefined;
+  }
   const apiKey = added.keyless === true ? undefined : env[added.apiKeyEnv]?.trim();
   const headers = overlayProviderHeaders(added, env);
   return {

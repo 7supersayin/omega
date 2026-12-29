@@ -5,6 +5,7 @@
  */
 import type { ModelProvider, ModelRequest, ModelStreamEvent } from "@omega/core";
 import { helperOfRequest, type TeamWatch, type WatchedHelper } from "./member-watch.js";
+import { asksModel } from "./person-wait.js";
 
 /** The row of a helper counts its silence from half a minute on, so it need not know every piece. */
 const TELL_WORDS_EVERY_MS = 5_000;
@@ -16,7 +17,13 @@ const WORDS: ReadonlySet<ModelStreamEvent["kind"]> = new Set([
   "model.stream.tool_call",
 ]);
 
-type Tell = (is: "sent" | "answers" | "over") => void;
+type Tell = (is: "in line" | "sent" | "answers" | "over") => void;
+
+/** For the pace of the provider: a helper whose request it holds back does not work, and works again when it goes out. */
+export const tellsInLine =
+  (watch: TeamWatch) =>
+  (request: ModelRequest, waits: boolean): void =>
+    tellOf(helperOfRequest(request.agent.id), watch)?.(waits ? "in line" : "sent");
 
 /** `provider`, whose calls for a helper are told to `watch`. It must be a wrapper of the chat's own: its calls are replaced. */
 export function tellWhereItIs(
@@ -30,9 +37,11 @@ export function tellWhereItIs(
     const tell = tellOf(whose(request), watch);
     if (tell === undefined) return await generate.call(provider, request);
     tell("sent");
+    const doneModelWait = asksModel();
     try {
       return await generate.call(provider, request);
     } finally {
+      doneModelWait();
       tell("over");
     }
   };
@@ -62,6 +71,7 @@ async function* listened(
 ): AsyncGenerator<ModelStreamEvent> {
   let toldAt = 0;
   tell("sent");
+  const doneModelWait = asksModel();
   try {
     for await (const event of events()) {
       if (event.kind === "model.stream.retracted") {
@@ -75,6 +85,7 @@ async function* listened(
       yield event;
     }
   } finally {
+    doneModelWait();
     tell("over");
   }
 }

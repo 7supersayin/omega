@@ -1,5 +1,6 @@
 import type { JsonObject, JsonValue, ToolDefinition } from "@omega/core";
 import type { SocietyBrain } from "../../society/brain.js";
+import type { LiveTeamSnapshot } from "../live-team-snapshot.js";
 import type { SocietyLaneTree } from "../society-lane-tree.js";
 import type { ChatWorkflowTaskTreeRoute } from "../workflow-turn-route.js";
 import type { ChatWorkflowTurnReceipt } from "../workflow-turn-receipt.js";
@@ -51,6 +52,8 @@ export interface CreateSocietyStatusToolOptions {
   readonly getBackgroundTasks?: () => readonly SocietyStatusBackgroundTask[];
   /** Local society lane tree. Absent ⇒ the receipt omits the `lanes` block entirely. */
   readonly getSocietyLanes?: () => SocietyLaneTree | undefined;
+  /** Live and recently-ended chat teams snapshot. Absent ⇒ the receipt omits the `live` block. */
+  readonly getLiveTeams?: () => LiveTeamSnapshot | undefined;
   readonly getTaskTreeReceiptCount?: () => number;
   readonly getLastWorkflowReceipt?: () => ChatWorkflowTurnReceipt | undefined;
   readonly getFlags?: () => SocietyStatusFlags;

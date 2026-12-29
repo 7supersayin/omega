@@ -6,7 +6,7 @@
  * that somebody else made, is left alone: its page may need a server that Omega knows nothing of.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { expandHomeInPath } from "./home-signs.js";
 import path from "node:path";
 import { commandsWrittenIn, type ToolCall } from "@omega/core";
 import { ownField } from "../own-fields.js";
@@ -63,7 +63,7 @@ export function packagesNamedBy(
   };
   const at = (place: string, name: string): string | undefined => {
     if (/^[\\/]{2}/u.test(name)) return undefined;
-    const full = path.resolve(place, name.replace(/^~(?=[\\/]|$)/u, homedir()));
+    const full = path.resolve(place, expandHomeInPath(name));
     return isAway(root, full) ? undefined : full;
   };
   const foldersAt = (places: readonly string[], name: string): string[] =>

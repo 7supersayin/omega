@@ -181,14 +181,13 @@ export interface TuiWorkflowReceiptSettledLine {
 /**
  * The ONE optional line shown under a settled reply. Ordinary turns (a plain answer, nothing extra
  * ran) return `undefined` — nothing renders. When agents / planned tasks / background work actually
- * ran, this returns a single plain sentence with one follow-up command; the full run report stays
- * behind `/verbose`.
+ * ran, this returns a single plain sentence with one follow-up command.
  */
 export function workflowReceiptSettledLine(receipt: ChatWorkflowTurnReceipt): TuiWorkflowReceiptSettledLine | undefined {
   const chip = workflowReceiptHudChip(receipt);
   if (chip.tone === "warn") {
     // Something needs the user (setup, a stalled plan, a failed tool) — always worth one line.
-    return { label: `${plainNeed(chip.label)} · /verbose for the full report`, tone: "warn" };
+    return { label: plainNeed(chip.label), tone: "warn" };
   }
 
   const society = receipt.execution.society;

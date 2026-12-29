@@ -141,6 +141,18 @@ describe("what a trust question shows of a value", () => {
   });
 
   it.each([
+    ["../fxruGcfo/9kQz+T7bWm2/Lr8Xv0aPq", "../[set, not shown]"],
+    ["../yyspba/9kQz+T7bWm2Lr8Xv0aPq", "../[set, not shown]"],
+    ["/srv/b/xd1/gxVyjm/9kQz+T7bWm2Lr8Xv0aPq/data", "/srv/[set, not shown]"],
+    ["Gnfog5/9kQz+T7bWm2Lr8Xv0aPq", NOT_SHOWN],
+    [".env.mjmbFwip/9kQz+T7bWm2Lr8Xv0aPq", NOT_SHOWN],
+    ["C:\\work\\ZsgLpbkIxdmc/9kQz+T7bWm2Lr8Xv0aPq", "C:\\work\\[set, not shown]"],
+    ["$HOME/Projects/acme/9kQz+T7bWm2Lr8Xv0aPq", "$HOME/Projects/[set, not shown]"],
+  ])("no word before the rest of a key that has a / in it: %s", (value, shown) => {
+    expect(shownSetting("setup.sandboxRoots", [value])).toBe(shown);
+  });
+
+  it.each([
     ["setup.sandboxRoots", ["x?a=1", "bob@example.com", "word", "a\u001b[2J", { a: "b" }]],
     ["setup.shellEnvironment", { kind: "word", path: "word" }],
     ["webFetch", { allowCidrs: ["word", "10.0.0.0/8/word"], word: true }],

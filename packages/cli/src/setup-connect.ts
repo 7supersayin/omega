@@ -9,7 +9,6 @@ import { looksLikeTypedKey } from "./chat/credential-value.js";
 import type { ReusableLoginVendor } from "./chat/reusable-login.js";
 import { oauthProviderMenuEntries } from "./chat/tui/auth-menu-offers.js";
 import { isLocalServerVendor, type LocalServerVendor } from "./connect/local-server-probe.js";
-import { mapOpenAIModels, readImportSource } from "./connect/model-registry-import.js";
 import {
   baseUrlCharacterProblem,
   baseUrlProblem,
@@ -23,7 +22,6 @@ import { regExpReplace, regExpTest } from "./own-fields.js";
 import { connectMethods } from "./chat/tui/connect-rows.js";
 import { reuseMethodToVendor, type AuthMethod } from "./chat/tui/auth-menu-offers.js";
 import type { ListLine, SetupScreens } from "./setup-list.js";
-import { companyKeyRefusal } from "./model-policy.js";
 import { gatewayLoginForbidden } from "./sign-in-policy.js";
 import { NO_KEY_TITLE, WAYS_WITHOUT_KEY, type WayWithoutKey } from "./chat/ways-without-key.js";
 
@@ -57,6 +55,8 @@ export interface OwnService {
   readonly isKnown: boolean;
   /** It gave its list of models. */
   readonly hasList: boolean;
+  /** How it is talked to. */
+  readonly kind: EndpointKind;
 }
 
 export interface SetupWaysHost {
@@ -413,8 +413,20 @@ function addressProblem(typed: string): string | undefined {
 const NO_CHAT = /embed|whisper|\btts\b|transcri|dall-?e|image|moderation|rerank|speech|audio/iu;
 
 type Listed =
-  | { readonly models: readonly string[] }
-  | { readonly why: string; readonly asksForKey: boolean; readonly hasNoList: boolean };
+  | {
+      readonly models: readonly string[];
+      /** Where it answered, and how it is talked to. */
+      readonly address: string;
+      readonly kind: EndpointKind;
+    }
+  | { readonly why: string; readonly asksForKey: boolean; readonly hasNoList: false }
+  | {
+      readonly why: string;
+      readonly asksForKey: false;
+      readonly hasNoList: true;
+      readonly address: string;
+      readonly kind: EndpointKind;
+    };
 
 /** Asks the service for its models, before anything is saved. */
 async function modelsOf(
@@ -423,39 +435,41 @@ async function modelsOf(
   address: string,
   key: string,
 ): Promise<Listed> {
-  // The key goes to that address, so the rules of an organization are asked first.
-  const refusal = companyKeyRefusal(host.env, id, { address, added: true });
-  if (refusal !== undefined) return { why: refusal, asksForKey: false, hasNoList: false };
-  const read = await readImportSource(`${address}/models`, {
-    ...(host.fetch !== undefined ? { fetch: host.fetch } : {}),
-    ...(key !== "" ? { headers: { authorization: `Bearer ${key}` } } : {}),
-    allowLoopbackHttp: true,
-  });
   const name = new URL(address).host;
-  if (!read.ok) {
-    const code = Number(/HTTP (\d{3})/u.exec(read.error)?.[1] ?? 0);
-    if (code === 401 || code === 403)
+  const { baseUrl, answer, hasNoList } = await findServer(
+    { id, baseUrl: address, key },
+    { env: host.env, ...(host.fetch !== undefined ? { fetch: host.fetch } : {}) },
+  );
+  if (hasNoList !== undefined)
+    return {
+      why: `${name} gave no list of models.`,
+      asksForKey: false,
+      hasNoList: true,
+      address: baseUrl,
+      kind: hasNoList.kind,
+    };
+  if (!answer.ok) {
+    const status = statusOf(answer);
+    if (answer.refused === true) return { why: answer.error, asksForKey: false, hasNoList: false };
+    if (status === 401 || status === 403)
       return {
         why: key === "" ? `${name} wants a key.` : `${name} did not accept this key.`,
         asksForKey: true,
         hasNoList: false,
       };
-    if (code === 404 || code === 405 || code === 501)
-      return { why: `${name} gave no list of models.`, asksForKey: false, hasNoList: true };
     return {
       why:
-        code === 0
+        status === undefined
           ? `${name} did not answer. Is the address right, and is the service running?`
-          : `${name} answered with an error (${code}).`,
+          : `${name} answered with an error (${status}).`,
       asksForKey: false,
       hasNoList: false,
     };
   }
-  const mapped = mapOpenAIModels(read.body, { provider: id });
-  const models = mapped.ok ? mapped.models.map((model) => model.id) : [];
-  if (models.length === 0)
-    return { why: `${name} gave no list of models.`, asksForKey: false, hasNoList: true };
+  const models = answer.models.filter(({ hidden }) => hidden !== true).map((model) => model.id);
   return {
+    address: baseUrl,
+    kind: answer.kind,
     models: [
       ...models.filter((model) => !regExpTest(NO_CHAT, model)).sort(compareNewest),
       ...models.filter((model) => regExpTest(NO_CHAT, model)),
@@ -526,9 +540,10 @@ async function ownService(host: SetupWaysHost): Promise<Answer | undefined> {
       return {
         kind: "service",
         service: {
-          ...service,
+          ...serviceName(host, listed.address),
           hasList: "models" in listed,
-          address,
+          address: listed.address,
+          kind: listed.kind,
           key,
           model: model.kind === "picked" ? model.value : model.text,
         },
@@ -600,3 +615,4 @@ export function withoutPlaces<Out extends { write(text: string): unknown }>(out:
     },
   });
 }
+import { type EndpointKind, findServer, statusOf } from "./connect/ask-address.js";

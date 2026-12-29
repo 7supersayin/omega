@@ -1,4 +1,5 @@
 import { readdirSync } from "node:fs"; import path from "node:path"; import { COMPACT_SUMMARY_FENCE_HEADER, COMPACT_SUMMARY_HEADER } from "./auto-compaction.js"; import { fencedJsonString } from "@omega/memory";
+import { CHAT_GOAL_CHECKPOINT_METADATA_KEY, parseSessionGoalState, serializeSessionGoalState, type PersistedSessionGoalState } from "./goal-checkpoint.js";
 import { withShortKeys } from "./typed-keys.js";
 import { parseBackgroundExecutionReceipt, type BackgroundExecutionReceipt } from "./background-execution-receipt.js";
 import type {
@@ -35,7 +36,7 @@ import { chatStyle, sectionRule } from "./theme.js";
 import { noteDeletedElsewhere, noteOlderWindow, noteTurnsFromAnotherWindow } from "./shared-session.js";
 import { isChatPlanContextMessage } from "./plan-file.js";
 import { isSteerIntoRunningTurn } from "./steer-delivery.js";
-import { mergeTranscript, withRowsWrittenOver, type TranscriptSync } from "./transcript-merge.js";
+import { mergeTranscript, withRowsWrittenOver, type TranscriptSync } from "./transcript-merge.js"; import { rowTexts } from "./kept-record.js";
 import { chatSessionFirstMessage, chatSessionLastMessage, chatSessionWasCutOff } from "./session-first-message.js";
 import { liveChatSessionRef, resolveLiveChatSessionRecordId } from "./session-switch.js";
 import { noteChatFields, noteChatNotMade, noteChatNotSaved, noteChatRead, noteChatSaved, refuseGonePlace, savedUnder, saveAsNewRecord } from "./session-saves.js";
@@ -125,6 +126,7 @@ const CHAT_TASK_TREE_RECEIPTS_METADATA_KEY = "taskTreeReceipts";
 const CHAT_WORKFLOW_RECEIPT_METADATA_KEY = "workflowReceipt";
 /** The TUI's held follow-up prompts, restored only as a visible local queue. */
 export const CHAT_TUI_TURN_QUEUE_METADATA_KEY = "tuiTurnQueue" as const;
+const sessionGoalStateWrites = new WeakMap<DurableRunStore, Map<string, Promise<void>>>();
 const tuiTurnQueueWrites = new WeakMap<DurableRunStore, Map<string, Promise<void>>>();
 /** The protocol tag stamped on a chat session's durable record (provenance; reuses the run store). */
 export const CHAT_SESSION_PROTOCOL = "omega-chat-session-transcript/v0";
@@ -744,6 +746,32 @@ function serializeTaskTreeReceiptWrite<T>(
     }
   });
   return operation;
+}
+
+export function restoreSessionGoalState(record: DurableRunRecord): PersistedSessionGoalState | undefined {
+  return parseSessionGoalState(record.metadata?.[CHAT_GOAL_CHECKPOINT_METADATA_KEY]);
+}
+
+export async function persistSessionGoalState(
+  store: DurableRunStore,
+  recordId: string,
+  state: PersistedSessionGoalState | undefined,
+): Promise<void> {
+  let byRecord = sessionGoalStateWrites.get(store);
+  if (byRecord === undefined) {
+    byRecord = new Map();
+    sessionGoalStateWrites.set(store, byRecord);
+  }
+  const previous = byRecord.get(recordId) ?? Promise.resolve();
+  const next = previous
+    .then(async () => {
+      await storeFields(store, recordId, {
+        [CHAT_GOAL_CHECKPOINT_METADATA_KEY]: serializeSessionGoalState(state),
+      });
+    })
+    .catch(() => undefined);
+  byRecord.set(recordId, next);
+  await next;
 }
 
 export function restoreTuiTurnQueue(record: DurableRunRecord): unknown {
@@ -2040,7 +2068,10 @@ export type ChatSessionLoadResult =
       /** The provider and model that last answered in it. */
       readonly route?: SavedSessionRoute;
       /** Held TUI follow-ups, restored as a visible queue. */
-      readonly tuiTurnQueue?: unknown; /** What a chat says when some of the session's messages cannot be read. */ readonly unreadNote?: string;
+      readonly tuiTurnQueue?: unknown;
+      /** Persisted session goal, rules/side notes, and goal-loop checkpoint. */
+      readonly goalState?: PersistedSessionGoalState;
+      /** What a chat says when some of the session's messages cannot be read. */ readonly unreadNote?: string;
     }
   | { readonly ok: false };
 
@@ -2061,14 +2092,14 @@ export async function loadSessionTranscript(
   }
   noteChatRead(record);
   const title = restoreSessionTitle(record);
-  const usage = restoreChatUsageAccounting(record), unreadNote = unreadMessagesNote(record), route = savedSessionRoute(record);
+  const usage = restoreChatUsageAccounting(record), unreadNote = unreadMessagesNote(record), route = savedSessionRoute(record), goalState = restoreSessionGoalState(record);
   const loaded: ChatSessionLoadResult = {
     ok: true,
     history: restoreTranscript(record),
     recordId: record.id,
     taskTreeReceipts: restoreTaskTreeReceipts(record),
     tuiTurnQueue: restoreTuiTurnQueue(record), ...(unreadNote !== undefined ? { unreadNote } : {}),
-    ...(title !== undefined ? { title } : {}), ...(route !== undefined ? { route } : {}),
+    ...(title !== undefined ? { title } : {}), ...(route !== undefined ? { route } : {}), ...(goalState !== undefined ? { goalState } : {}),
     ...(usage !== undefined ? { usage } : {})
   };
   loadedRecords.set(loaded, record);
@@ -2483,7 +2514,7 @@ export async function goOnFromSavedChat(store: DurableRunStore, startRecordId: s
     if (chatAtWorkElsewhere(sessionId, env) !== undefined || deletedAtOf(record) !== saves.deletedAt || rowsPutBack(record, saves) !== undefined) return false;
     const here = open.history.filter((message) => message !== asked);
     const read = restoreTranscript(record), next = withKeptSteps(store, record, read);
-    const disk = savedRows(record).map((row) => JSON.stringify(row));
+    const disk = rowTexts(savedRows(record));
     const isTheirs = here.some((message) => isFromFiles(message) || isLeftThere(message));
     // A window that was killed left its last steps in files only.
     const isFurther = isTheirs && stepsFromFiles(next) > stepsFromFiles(here);
@@ -2515,7 +2546,7 @@ const opensOwnTurn = (message: Message): boolean =>
 
 /** What this window knows of the record from here on: its own messages, and where each of them is saved. */
 function remember(saves: TranscriptSaves, record: DurableRunRecord, own: readonly OwnRow[], at: readonly (number | undefined)[], asked?: boolean): void {
-  saves.sync = { mine: own.map(({ text }) => text), at, disk: savedRows(record).map((row) => JSON.stringify(row)), ...(asked !== undefined ? { asked } : {}) };
+  saves.sync = { mine: own.map(({ text }) => text), at, disk: rowTexts(savedRows(record)), ...(asked !== undefined ? { asked } : {}) };
   saves.messages = own.map(({ message }) => message);
   saves.syncedAt = record.updatedAt; saves.made = recordAsMade(record);
   saves.deletedAt = deletedAtOf(record);
@@ -2637,7 +2668,7 @@ async function storeTranscript(
       rows = [...savedRows(current)];
     } else if (sync !== undefined) {
       let disk = savedRows(current);
-      let diskRows = disk.map((row) => JSON.stringify(row));
+      let diskRows = rowTexts(disk);
       const whole = rowsPutBack(current, saves);
       if (whole !== undefined) {
         wasWrittenOver = whole.length > diskRows.length;
@@ -2683,7 +2714,7 @@ async function storeTranscript(
 function rowsPutBack(record: DurableRunRecord, saves: TranscriptSaves): string[] | undefined {
   const older = olderVersionSavedAt(record);
   if (saves.sync === undefined || saves.syncedAt === undefined || older === undefined || older <= saves.syncedAt) return undefined;
-  const disk = savedRows(record).map((row) => JSON.stringify(row));
+  const disk = rowTexts(savedRows(record));
   // `/delete` leaves its time in the record. One this window knows has nothing to do with the rows it holds now.
   const deletedAt = deletedAtOf(record);
   const rows = withRowsWrittenOver(saves.sync.disk, disk, {

@@ -6,6 +6,7 @@
 import { readProcessTable, readProcessTableAsync, type PsProcessRow } from "../kill-tree.js";
 import { execFile, execFileSync, spawn } from "../../own-programs.js";
 import { readFileSync } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { setImmediate as nextEventLoopTurn } from "node:timers/promises";
 
 export interface GovernedProcessLifetimeRow extends PsProcessRow {
@@ -279,6 +280,8 @@ function processLifetimeToken(pid: number): string | undefined {
 const GOVERNED_PROCESS_PROVENANCE_ENV = "OMEGA_TUI_GOVERNED_PROCESS";
 const GOVERNED_PROCESS_SIGTERM_GRACE_MS = 500;
 const GOVERNED_PROCESS_POST_EXIT_OBSERVATION_MS = 500;
+/** The pause between two looks at the table of processes that only take note (shared-look.ts). */
+const GOVERNED_PROCESS_LOOKS_APART_MS = 500;
 // Settled commands that still have descendants share ONE observation timer. Every observation that
 // finds a survivor waits 1.5x longer than the previous one, up to the cap: after a settlement the
 // gaps are 500, 750, 1125, 1688, 2532, 3798 ms, ... 30 s. The whole controller then reads the
@@ -344,10 +347,12 @@ function processProvenanceToken(pid: number): string | undefined {
   if (process.platform === "linux") {
     try {
       const prefix = `${GOVERNED_PROCESS_PROVENANCE_ENV}=`;
-      return readFileSync(`/proc/${pid}/environ`, "utf8")
-        .split("\0")
-        .find((entry) => entry.startsWith(prefix))
-        ?.slice(prefix.length);
+      const raw = readFileSync(`/proc/${pid}/environ`, "utf8");
+      const at = raw.startsWith(prefix) ? 0 : raw.indexOf(`\0${prefix}`);
+      if (at < 0) return undefined;
+      const valueStart = at === 0 ? prefix.length : at + 1 + prefix.length;
+      const valueEnd = raw.indexOf("\0", valueStart);
+      return valueEnd < 0 ? raw.slice(valueStart) : raw.slice(valueStart, valueEnd);
     } catch {
       return undefined;
     }
@@ -436,11 +441,78 @@ async function darwinProcessMetadataAsync(): Promise<ReadonlyMap<number, Process
 /** How many processes one turn of the event loop reads. */
 const GOVERNED_PROCESS_ROWS_PER_TURN = 32;
 
+async function readLinuxProcSnapshotAsync(): Promise<GovernedProcessLifetimeRow[] | undefined> {
+  let entries: string[];
+  try {
+    entries = await readdir("/proc");
+  } catch {
+    return undefined;
+  }
+  const snapshot: GovernedProcessLifetimeRow[] = [];
+  let scanned = 0;
+  for (const name of entries) {
+    if (!/^\d+$/u.test(name)) continue;
+    if (scanned > 0 && scanned % GOVERNED_PROCESS_ROWS_PER_TURN === 0) {
+      await nextEventLoopTurn();
+    }
+    scanned += 1;
+    const pid = Number.parseInt(name, 10);
+    if (!Number.isInteger(pid) || pid <= 0) continue;
+    let stat: string;
+    try {
+      stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    } catch (error) {
+      const code = error !== null && typeof error === "object" && Object.hasOwn(error, "code")
+        ? (error as { code?: unknown }).code
+        : undefined;
+      if (code === "ENOENT" || code === "ESRCH") continue;
+      return undefined;
+    }
+    const open = stat.indexOf("(");
+    const close = stat.lastIndexOf(")");
+    if (open < 0 || close <= open) continue;
+    const comm = stat.slice(open + 1, close);
+    const fields = stat.slice(close + 1).trim().split(/\s+/u);
+    if (fields[0] === "Z" || fields[0] === "X") continue;
+    const ppid = Number.parseInt(fields[1] ?? "", 10);
+    const pgid = Number.parseInt(fields[2] ?? "", 10);
+    if (!Number.isInteger(ppid) || !Number.isInteger(pgid)) continue;
+    const startTicks = fields[19];
+    const lifetime = startTicks !== undefined ? `linux:${startTicks}` : undefined;
+    let command = "";
+    try {
+      command = readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ").trim();
+    } catch (error) {
+      const code = error !== null && typeof error === "object" && Object.hasOwn(error, "code")
+        ? (error as { code?: unknown }).code
+        : undefined;
+      if (code === "ENOENT" || code === "ESRCH") continue;
+      if (code !== "EACCES" && code !== "EPERM") return undefined;
+      // unreadable for another user; fall back to comm
+    }
+    snapshot.push({
+      pid,
+      pgid,
+      ppid,
+      command: command.length > 0 ? command : `[${comm}]`,
+      lifetime,
+      provenance: processProvenanceToken(pid),
+    });
+  }
+  return governedSnapshotObservedController(snapshot) ? snapshot : undefined;
+}
+
 async function governedProcessSnapshotAsync(
   rows?: readonly PsProcessRow[]
 ): Promise<GovernedProcessLifetimeRow[]> {
   if (!governedProcessObservationAvailable()) {
     return [];
+  }
+  if (rows === undefined && process.platform === "linux") {
+    const procSnapshot = await readLinuxProcSnapshotAsync();
+    if (procSnapshot !== undefined) {
+      return procSnapshot;
+    }
   }
   const processRows = rows ?? await readProcessTableAsync();
   const darwinMetadata = process.platform === "darwin" ? await darwinProcessMetadataAsync() : undefined;
@@ -465,7 +537,7 @@ async function governedProcessSnapshotAsync(
 }
 
 export {
-  governedProcessObservationAvailable, GOVERNED_PROCESS_PROVENANCE_ENV, GOVERNED_PROCESS_SIGTERM_GRACE_MS, GOVERNED_PROCESS_POST_EXIT_OBSERVATION_MS,
+  governedProcessObservationAvailable, GOVERNED_PROCESS_LOOKS_APART_MS, GOVERNED_PROCESS_PROVENANCE_ENV, GOVERNED_PROCESS_SIGTERM_GRACE_MS, GOVERNED_PROCESS_POST_EXIT_OBSERVATION_MS,
   GOVERNED_PROCESS_SURVIVOR_OBSERVATION_GROWTH, GOVERNED_PROCESS_SURVIVOR_OBSERVATION_MAX_MS, GOVERNED_PROCESS_UNOBSERVABLE_COMPACTION_OBSERVATIONS,
   DEFAULT_GOVERNED_COMMAND_SHUTDOWN_DEADLINE_MS, SANDBOX_SPAWN_OBSERVER, type SandboxSpawn, COMMAND_STOP_GRACE_MS, COMMAND_STOP_EXIT_LIMIT_MS,
   type SandboxSpawnObserver, STOPPED_COMMAND_LOOKS, governedProcessSnapshot, governedProcessSnapshotAsync,

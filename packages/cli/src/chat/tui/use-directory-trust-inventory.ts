@@ -8,7 +8,7 @@ import type { TrustCeremonyModel } from "../directory-trust.js";
 import { projectChatConfigPermissionMode } from "../config.js";
 import { reviewFolder } from "../folder-review.js";
 import type { FolderReview } from "../folder-things.js";
-import { holdsOmegaHome, settingsAreOwn, usedAfterYes, yesMayBeMarked } from "../trust-answer-kept.js";
+import { holdsOmegaHome, settingsAreOwn, waitsForYes, yesMayBeMarked } from "../trust-answer-kept.js";
 import { levelWords } from "./bottom-rows.js";
 import { AGENTS_LABEL, plainWords, SETUP_LABEL, type TrustReach } from "./components/TrustPrompt.js";
 
@@ -104,10 +104,12 @@ async function readFolderBrings(directory: string, env: NodeJS.ProcessEnv | unde
   const isOwn = settingsAreOwn(directory); // the date of the setup is Omega's own mark
   const inventory = withAgentsAndSettings(listed, directoryTrustPreview(directory, env).filter((line) => !isOwn || !line.startsWith("project setup")));
   const level = projectChatConfigPermissionMode(directory);
-  const more = holdsOmegaHome(directory, env) ? [] : notNamed(usedAfterYes(directory, env), inventory, level !== undefined);
+  const waits: ReturnType<typeof waitsForYes> = holdsOmegaHome(directory, env) ? { named: [] } : waitsForYes(directory, env);
+  const more = notNamed(waits.named, inventory, level !== undefined);
   const says = [
     ...(level !== undefined ? [`But this project sets by itself that Omega ${levelWords(level)}.`] : []),
     ...(more.length > 0 ? [`It has more that Omega uses after a yes: ${more.slice(0, 3).join(", ")}${more.length > 3 ? ` and ${more.length - 3} more` : ""}.`] : []),
+    ...(waits.memory === undefined ? [] : [waits.memory]),
   ];
   return {
     state: "read",

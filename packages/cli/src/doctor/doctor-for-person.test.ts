@@ -54,7 +54,7 @@ describe("omega doctor at a terminal", () => {
   it("says first what is to do, with the command that helps, and in one row what is fine", () => {
     expect(said([node, updates, noModel])).toBe(
       "◆ 1 thing to do\n" +
-        "    Model   none connected   omega login\n" +
+        "    Model   No model is connected   omega login\n" +
         "\n" +
         "  Fine: Node v22.24.0 · Updates\n" +
         "  Every check: omega doctor --verbose\n\n",
@@ -62,8 +62,14 @@ describe("omega doctor at a terminal", () => {
   });
 
   it("does not say that everything works before a key was tried", () => {
-    expect(said([node, model])).toContain("◆ Everything is in place. No key was tried.\n");
-    expect(said([node, model])).toContain("Try your keys: omega doctor --online");
+    expect(said([node, model])).toContain(
+      "◆ Nothing is broken. Your account was not tested yet.\n",
+    );
+    expect(said([node, model])).toContain("Test your key: omega doctor --online");
+    // A sign-in cannot be tested that way, so it is not called working, and the same command is not named again.
+    const signedIn = said([node, model], { wasOnline: true });
+    expect(signedIn).toContain("◆ Nothing is broken. Your account was not tested yet.\n");
+    expect(signedIn).not.toContain("--online");
     expect(said([node, { ...model, measured: "openai answers" }], { wasOnline: true })).toContain(
       "◆ Everything works.\n",
     );
@@ -92,9 +98,9 @@ describe("omega doctor at a terminal", () => {
       "1 thing is broken",
       "not valid JSON. It should be: a JSON object",
       "To do",
-      "none connected",
+      "No model is connected",
       "You may want",
-      "no Chrome",
+      "Omega cannot look at web pages yet",
       "Fine:",
     ].map((words) => text.indexOf(words));
     expect(at.every((place) => place >= 0)).toBe(true);
@@ -115,7 +121,7 @@ describe("omega doctor at a terminal", () => {
       },
     ]);
     expect(text).toContain(
-      "  You may want\n    Browser   no Chromium here   npx -y playwright@1.65.1 install chromium\n",
+      "  You may want\n    Web pages   Omega cannot look at web pages yet   npx -y playwright@1.65.1 install chromium\n",
     );
     expect(text).toContain("Fine: Node v22.24.0 · Model\n");
   });
@@ -125,9 +131,9 @@ describe("omega doctor at a terminal", () => {
       said([node, model], {
         repaired: [{ ok: true, said: "new chats start with openai/gpt-6 again" }],
       }),
-    ).toContain("◆ Repaired: new chats start with openai/gpt-6 again\n");
+    ).toContain("◆ Fixed: new chats start with openai/gpt-6 again\n");
     expect(said([node, noModel], { repaired: [] })).toContain(
-      "◆ Nothing here that Omega can repair. 1 thing is for you:\n",
+      "◆ Nothing here that Omega can fix. 1 thing is for you:\n",
     );
   });
 });

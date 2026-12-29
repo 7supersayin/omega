@@ -129,13 +129,22 @@ export function padCell(s: string, width: number, align: TableAlign): string {
   return s + " ".repeat(pad);
 }
 
+const CELL_BREAK_RE = /[ \t]*<br\s*\/?>[ \t]*/giu;
+const hasCellBreak = (s: string): boolean => /<br\s*\/?>/iu.test(s);
+
+/** Natural display width of one table cell, measuring each `<br>`-separated sub-line separately. */
+function cellDisplayWidth(cell: string): number {
+  if (!hasCellBreak(cell)) return terminalDisplayWidth(visibleInlineText(cell));
+  return cellMarkers(cell).text.split("\n").reduce((most, line) => Math.max(most, terminalDisplayWidth(line)), 0);
+}
+
 /** Column widths = max display cell width across header + body, per column. */
 export function tableColumnWidths(table: ParsedTable): number[] {
   const cols = table.headers.length;
-  const widths = table.headers.map((h) => terminalDisplayWidth(visibleInlineText(h)));
+  const widths = table.headers.map(cellDisplayWidth);
   for (const row of table.rows) {
     for (let c = 0; c < cols; c += 1) {
-      widths[c] = Math.max(widths[c] ?? 0, terminalDisplayWidth(visibleInlineText(row[c] ?? "")));
+      widths[c] = Math.max(widths[c] ?? 0, cellDisplayWidth(row[c] ?? ""));
     }
   }
   return widths;
@@ -710,6 +719,34 @@ export function codeFile(info: string): string | undefined {
   return name === undefined ? undefined : cutToCells(name, 64);
 }
 
+const CODE_LANGUAGE_LABELS: Readonly<Record<string, string>> = {
+  js: "JavaScript", javascript: "JavaScript", mjs: "JavaScript", cjs: "JavaScript",
+  ts: "TypeScript", typescript: "TypeScript", mts: "TypeScript", cts: "TypeScript",
+  tsx: "TSX", jsx: "JSX",
+  py: "Python", python: "Python", python3: "Python",
+  sh: "Command", bash: "Command", zsh: "Command", shell: "Command", fish: "Command", console: "Command",
+  json: "JSON", jsonc: "JSON", json5: "JSON",
+  go: "Go", golang: "Go", rs: "Rust", rust: "Rust",
+  sql: "SQL", postgres: "SQL", postgresql: "SQL", sqlite: "SQL", mysql: "SQL",
+  html: "HTML", htm: "HTML", css: "CSS", scss: "SCSS", sass: "SCSS",
+  yaml: "YAML", yml: "YAML", toml: "TOML", md: "Markdown", markdown: "Markdown",
+  c: "C", cpp: "C++", "c++": "C++", cc: "C++", cxx: "C++", hpp: "C++",
+  cs: "C#", csharp: "C#", "c#": "C#",
+  java: "Java", kt: "Kotlin", kotlin: "Kotlin", swift: "Swift",
+  rb: "Ruby", ruby: "Ruby", php: "PHP", xml: "XML", svg: "XML",
+  graphql: "GraphQL", gql: "GraphQL",
+  dockerfile: "Dockerfile", docker: "Dockerfile", makefile: "Makefile", make: "Makefile",
+  lua: "Lua", zig: "Zig", elixir: "Elixir", ex: "Elixir", r: "R",
+};
+
+/** Readable label for a fenced code block language (`js` → `JavaScript`, `bash` → `Command`), when no file name stands above it. */
+export function codeLanguageLabel(info: string): string | undefined {
+  const raw = info.trim().split(/[\s{:]/u, 1)[0]?.toLowerCase() ?? "";
+  if (raw === "" || isDiffFence(raw)) return undefined;
+  if (/^python3(?:\.\d+)*$/u.test(raw)) return "Python";
+  return Object.hasOwn(CODE_LANGUAGE_LABELS, raw) ? CODE_LANGUAGE_LABELS[raw] : undefined;
+}
+
 const HEADING_LINE = /^\s{0,3}#{1,6}\s/u;
 /** Only the sign of a heading or of a point: without the blank behind it, it would be something else. */
 const ONLY_A_SIGN = /^\s*(?:#{1,6}|[-*+>]|\d+[.)])(?:\s+\[[ xX]\])?$/u;
@@ -899,7 +936,7 @@ export function wrapCellText(text: string, width: number): string[] {
   return out.length > 0 ? out : [""];
 }
 
-/** The text of a cell as {@link visibleInlineText} gives it, and for each of its characters the marker that styles it. */
+/** The text of a cell as {@link visibleInlineText} gives it, with non-code `<br>` tags turned into newlines, and per-character markers. */
 function cellMarkers(source: string): { readonly text: string; readonly markers: readonly string[] } {
   let text = "";
   const markers: string[] = [];
@@ -907,17 +944,22 @@ function cellMarkers(source: string): { readonly text: string; readonly markers:
     text += part;
     for (let i = 0; i < part.length; i += 1) markers.push(marker);
   };
+  const addText = (part: string, marker: string): void =>
+    add(hasCellBreak(part) ? part.replace(CELL_BREAK_RE, "\n") : part, marker);
   let last = 0;
   for (const match of source.matchAll(INLINE_MARKS)) {
-    add(source.slice(last, match.index), "");
+    addText(source.slice(last, match.index), "");
     if (match[1] !== undefined) add(match[1], "`");
     else {
       const marker = match[2] !== undefined ? "**" : match[3] !== undefined ? "*" : "~~";
-      (match[2] ?? match[3] ?? match[4] ?? "").split(/`([^`]+)`/u).forEach((part, k) => add(part, k % 2 === 0 ? marker : marker === "*" ? "`" : `${marker}\``));
+      (match[2] ?? match[3] ?? match[4] ?? "").split(/`([^`]+)`/u).forEach((part, k) => {
+        if (k % 2 === 0) addText(part, marker);
+        else add(part, marker === "*" ? "`" : `${marker}\``);
+      });
     }
     last = match.index + match[0].length;
   }
-  add(source.slice(last), "");
+  addText(source.slice(last), "");
   return { text, markers };
 }
 
@@ -942,8 +984,7 @@ function withMarkers(text: string, markerAt: (unit: string, index: number) => st
  * The lines of a cell, each with its own markers. The text is broken as it reads on screen; bold, italic or code that
  * goes on in the next line is closed at the end of a line and opened again in the next. Half a pair is no marker.
  */
-function wrapStyledCell(source: string, width: number): string[] {
-  const { text, markers } = cellMarkers(source);
+function wrapMarkedSpan(text: string, markers: readonly string[], width: number): string[] {
   let at = 0;
   const skipSpace = (): void => {
     while (at < text.length && /\s/u.test(text[at]!)) at += 1;
@@ -959,10 +1000,23 @@ function wrapStyledCell(source: string, width: number): string[] {
   });
 }
 
+function wrapStyledCell(source: string, width: number): string[] {
+  const { text, markers } = cellMarkers(source);
+  if (!text.includes("\n")) return wrapMarkedSpan(text, markers, width);
+  const out: string[] = [];
+  let offset = 0;
+  for (const part of text.split("\n")) {
+    out.push(...wrapMarkedSpan(part, markers.slice(offset, offset + part.length), width));
+    offset += part.length + 1;
+  }
+  return out;
+}
+
 /** A table's key clipped to `width` cells; what is left of it keeps its style. */
 function clipStyledLabel(source: string, width: number): string {
   const { text, markers } = cellMarkers(source);
-  const clipped = clipLabel(text, width);
+  const flat = text.replaceAll("\n", " ");
+  const clipped = clipLabel(flat, width);
   return clipped === text ? source : withMarkers(clipped, (_unit, index) => markers[index] ?? "");
 }
 
@@ -1005,7 +1059,10 @@ function pickTableStrategy(table: ParsedTable, maxWidth: number, mayFrame = true
 /** Lay out the header/rule/rows grid (natural, shrink and wrap share this; wrap wraps cell text). */
 function gridTableLines(table: ParsedTable, widths: readonly number[], sep: string, junction: string, wrap: boolean): TableLine[] {
   const emitRow = (cells: readonly string[], kind: TableSegmentKind): TableLine[] => {
-    const cellLines = widths.map((w, c) => (wrap ? wrapStyledCell(cells[c] ?? "", w) : [cells[c] ?? ""]));
+    const cellLines = widths.map((w, c) => {
+      const raw = cells[c] ?? "";
+      return wrap || hasCellBreak(raw) ? wrapStyledCell(raw, w) : [raw];
+    });
     const height = cellLines.reduce((m, ls) => Math.max(m, ls.length), 1);
     const out: TableLine[] = [];
     for (let k = 0; k < height; k += 1) {
@@ -1154,7 +1211,10 @@ export function layTable(source: ParsedTable, room: number, words?: PictureWords
   if (total() > width) return { rows: entriesOf(table, width), cells: undefined };
   const folds = total() < natural.reduce((sum, cells) => sum + cells, gaps);
   const rowsOf = (cells: readonly string[], isHead: boolean): LaidRow[] => {
-    const folded = widths.map((cell, c) => (folds ? wrapStyledCell(cells[c] ?? "", cell) : [cells[c] ?? ""]));
+    const folded = widths.map((cell, c) => {
+      const raw = cells[c] ?? "";
+      return folds || hasCellBreak(raw) ? wrapStyledCell(raw, cell) : [raw];
+    });
     const height = Math.max(...folded.map((lines) => lines.length));
     return Array.from({ length: height }, (_, k) => ({
       isHead,
@@ -1166,13 +1226,17 @@ export function layTable(source: ParsedTable, room: number, words?: PictureWords
   };
   const rows = [...rowsOf(table.headers, true)];
   let isTall = false;
+  let tallest = 1;
   table.rows.forEach((cells, index) => {
     const laid = rowsOf(cells, false);
+    if (laid.length > tallest) tallest = laid.length;
     // A row that goes over more lines has room round it, or nobody sees where the next one begins.
     if (index > 0 && (isTall || laid.length > 1)) rows.push({ isHead: false, pieces: [blanks(total())] });
     isTall = laid.length > 1;
     rows.push(...laid);
   });
+  // A multi-column table squeezed so thin that a cell wraps into 3+ rows reads much better as stacked entries.
+  if (folds && widths.length > 2 && tallest >= 3) return { rows: entriesOf(table, width), cells: undefined };
   return { rows, cells: total() };
 }
 
@@ -1180,7 +1244,7 @@ export function layTable(source: ParsedTable, room: number, words?: PictureWords
 function entriesOf(table: ParsedTable, width: number): readonly LaidRow[] {
   const names = table.headers.slice(1);
   if (table.rows.length === 0) return table.headers.flatMap((name) => wrapStyledCell(name, width).map((text) => ({ isHead: true, pieces: [{ text, kind: "head" as const }] })));
-  const widest = names.reduce((cells, name) => Math.max(cells, terminalDisplayWidth(visibleInlineText(name))), 1);
+  const widest = names.reduce((cells, name) => Math.max(cells, cellDisplayWidth(name)), 1);
   const at = Math.min(widest + COLUMN_GAP, Math.max(COLUMN_GAP + 1, Math.floor(width / 2)));
   return table.rows.flatMap((cells, index) => {
     const title = (cells[0] ?? "").trim() === "" ? table.headers[0] ?? "" : cells[0]!;

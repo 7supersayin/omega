@@ -257,14 +257,14 @@ export class SandboxTempDirectory {
    * cannot be created, and on Linux when `env` has no `XDG_RUNTIME_DIR` and the user has no runtime
    * directory (the variables then keep the host's values; {@link describe} says why).
    */
-  async applyTo(env: NodeJS.ProcessEnv, explicit: Iterable<string>): Promise<string | undefined> {
+  async applyTo(env: NodeJS.ProcessEnv, explicit: Iterable<string>, options?: { readonly hostTmpBlocked?: boolean }): Promise<string | undefined> {
     if (this.mode === "shared") return undefined;
     const named = [...explicit];
     const missing = SANDBOX_TEMP_DIRECTORY_VARIABLES.filter(
       (variable) => !named.some((name) => this.sameVariable(name, variable))
     );
     if (missing.length === 0) return undefined;
-    if (this.runtimeStateFollowsTmpdir(env)) {
+    if (!options?.hostTmpBlocked && this.runtimeStateFollowsTmpdir(env)) {
       this.withheld = SANDBOX_TEMP_RUNTIME_DIRECTORY_WARNING;
       return undefined;
     }

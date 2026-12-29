@@ -394,4 +394,25 @@ describe("new steps that find nothing", () => {
       "Your last 66 steps found nothing, so the work stops",
     );
   });
+
+  it("ignores node --test duration_ms and localized Time: stamps when spotting repeated failures", () => {
+    const watch = createNoProgressWatch();
+    let stopped = false;
+    for (let i = 0; i < 40; i += 1) {
+      const dur = (41.2 + i * 0.7).toFixed(1);
+      const sec = (0.8 + i * 0.1).toFixed(1).replace(".", ",");
+      const outcome = watch.record(
+        { name: "shell_exec", arguments: { command: "node --test" } },
+        {
+          ok: false,
+          content: `not ok 1 - cart total\n# duration_ms ${dur}\nTime: ${sec} s\nAssertionError: expected 10 to equal 12`,
+        },
+      );
+      if (outcome !== undefined) {
+        stopped = true;
+        break;
+      }
+    }
+    expect(stopped).toBe(true);
+  });
 });

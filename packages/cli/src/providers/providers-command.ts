@@ -90,12 +90,14 @@ const PROVIDERS_USAGE = [
   "  list          show configured provider accounts",
   "  catalog       show the known provider/model catalog",
   "  add           add a provider account (add --openai-compatible <base-url> [--auth-env NAME] [--discover]: a custom endpoint)",
+  "                add <address>: a proxy or server of your own; asks for its key and finds out the rest",
   "  edit          change an account label or endpoint in place",
   "  rotate        check and replace an account's stored API key",
   "  remove        remove a provider account, or a custom provider by id (alias: rm)",
   "  default       set the default provider account",
   "  capabilities  show a provider's resolved capabilities (alias: caps)",
   "  check         resolve a model reference to its key (add --live to check the key with the vendor)",
+  "                check <custom id> --live: whether a server that you added answers and takes its key",
   "",
   "  (`omega providers` is the same command. discover <id> lists a custom provider's /models into ~/.omega/models.json; confirm <id> --base-url <address> puts a provider of this project's file in use.)",
   ""
@@ -452,7 +454,7 @@ async function rotateAccount(input: {
   readonly warn: (line: string) => void;
   readonly io: ProvidersCommandIo;
 }): Promise<number> {
-  const accountId = input.args[1];
+  const accountId = await accountOfAdded(input.args[1], input.io);
   if (accountId === undefined) {
     input.warn("Usage: omega provider rotate <accountId> [--key-stdin]");
     return 1;
@@ -491,7 +493,11 @@ async function rotateAccount(input: {
   const verification = await checkReplacementKey(account, raw, input);
   if (verification.status === "rejected") {
     const detail = verification.reason !== undefined ? `: ${maskEchoedSpan(verification.reason)}` : "";
-    input.warn(`${maskEchoedSpan(account.providerId)} rejected the new key (HTTP ${verification.httpStatus}${detail}). The old key is still active.`);
+    const verb =
+      verification.httpStatus === 401 || verification.httpStatus === 403
+        ? "rejected the new key"
+        : "did not test the new key";
+    input.warn(`${maskEchoedSpan(account.providerId)} ${verb} (HTTP ${verification.httpStatus}${detail}). The old key is still active.`);
     return 1;
   }
   const updated = await input.store.replaceSecret(accountId, { kind: "api-key", secret: new RedactedSecret(raw, `${account.providerId}-api-key`) });
@@ -519,7 +525,7 @@ async function checkReplacementKey(
   input: { readonly registry: ModelRegistry; readonly io: ProvidersCommandIo }
 ): Promise<VendorApiKeyVerification> {
   const vendor = CONNECT_VENDORS.find((candidate) => candidate === account.providerId);
-  if (vendor === undefined) return { status: "unsupported", reason: `Omega has no key check for ${account.providerId}` };
+  if (vendor === undefined) return (await checkAtAdded(account.providerId, key, input.io)) ?? { status: "unsupported", reason: `Omega has no key check for ${account.providerId}` };
   const checkUrl = vendorApiKeyCheckEndpoint(vendor)?.url;
   const ownUrl = account.endpointId === undefined
     ? undefined
@@ -787,7 +793,13 @@ import { goneProviderMessage, vendorOfModel } from "../gone-provider.js"; import
 /** `omega providers add --openai-compatible …`, `discover <id>` and `remove <custom id>`: the model registry overlay's providers. */
 async function customProviderCommand(args: readonly string[], io: ProvidersCommandIo): Promise<number | undefined> {
   const registryIo = { stdout: io.stdout, ...(io.stderr !== undefined ? { stderr: io.stderr } : {}), ...(io.env !== undefined ? { env: io.env } : {}), ...(io.store !== undefined ? { store: io.store } : {}), ...(io.readStdin !== undefined ? { readStdin: io.readStdin } : {}) };
-  return isProvidersRegistryInvocation(args, registryIo) ? await providersRegistryCommand(args, registryIo) : undefined;
+  if (isProvidersRegistryInvocation(args, registryIo)) return await providersRegistryCommand(args, registryIo);
+  const [sub, word] = args;
+  if (sub === "add" && word !== undefined && isServiceAddress(word)) return await (await import("../connect-address-command.js")).connectAddress(word, args.slice(2), withoutUndefined({ ...registryIo, fetch: io.fetch, prompt: io.prompt, isTty: io.isTty, ancestry: io.ancestry }));
+  if (sub !== "check" && sub !== "test") return undefined;
+  const { addedProviderNamed, checkAdded } = await import("../connect-address-command.js");
+  const added = addedProviderNamed(args.slice(1).find((arg) => !arg.startsWith("--")), registryIo);
+  return added === undefined ? undefined : await checkAdded(added.id, sub === "test" || args.includes("--live"), withoutUndefined({ ...registryIo, fetch: io.fetch }));
 }
 
 /** Says why the account stays, where a model may have written the command ({@link removalRefusal}). */
@@ -848,3 +860,46 @@ import { companyKeyRefusal, ModelPolicyRefusedError, modelRuleRefusal } from "..
 import { wordToCopy } from "../copy-line.js";
 // Imported last (imports are hoisted) so the lines above keep the numbers the docs cite.
 import { withShippedModelLimits } from "@omega/core";
+import { gaveNoList, statusOf } from "../connect/ask-address.js";
+import { isServiceAddress } from "../connect/service-address.js";
+
+/** Without the fields that are undefined: an optional field is absent or has a value. */
+function withoutUndefined<T extends object>(value: T): { [K in keyof T]: Exclude<T[K], undefined> } {
+  return Object.fromEntries(Object.entries(value).filter(([, one]) => one !== undefined)) as { [K in keyof T]: Exclude<T[K], undefined> };
+}
+
+/** `rotate <name of an added server>` means the account that holds its key. */
+async function accountOfAdded(word: string | undefined, io: ProvidersCommandIo): Promise<string | undefined> {
+  if (word === undefined || word.startsWith("acct_")) return word;
+  const { addedProviderNamed } = await import("../connect-address-command.js");
+  return addedProviderNamed(word, io.env !== undefined ? { env: io.env } : {})?.account ?? word;
+}
+
+/** Asks an added server whether it takes this key; undefined for a provider that was not added with an address. */
+async function checkAtAdded(id: string, key: string, io: ProvidersCommandIo): Promise<VendorApiKeyVerification | undefined> {
+  const { loadCustomProviders } = await import("../chat/custom-providers/load.js");
+  const fileDef = loadCustomProviders(io.env ?? process.env).find(
+    (entry) => entry.id.toLowerCase() === id.toLowerCase(),
+  );
+  if (fileDef !== undefined) {
+    return {
+      status: "rejected",
+      httpStatus: 0,
+      reason:
+        fileDef.keyless === true
+          ? "configured as keyless in providers.json; edit it there"
+          : `configured in providers.json using ${fileDef.apiKeyEnv}; change it there`,
+      url: fileDef.baseUrl ?? id,
+    };
+  }
+  const { askAddedProvider } = await import("../models-registry-command.js");
+  const answer = await askAddedProvider(id, withoutUndefined({ env: io.env, fetch: io.fetch, testsKey: true }), key);
+  if (answer.ok) return { status: "verified", httpStatus: 200, url: answer.url };
+  if ("notAsked" in answer) return undefined;
+  const status = statusOf(answer);
+  if (status === 401 || status === 403) return { status: "rejected", httpStatus: status, url: answer.url };
+  if (gaveNoList(answer)) return { status: "rejected", httpStatus: status!, reason: NO_LIST, url: answer.url }; // it says nothing about the key
+  if (status !== undefined) return { status: "rejected", httpStatus: status, reason: answer.error, url: answer.url };
+  return { status: "offline", reason: answer.error, url: answer.url };
+}
+const NO_LIST = "it does not say which models it has";

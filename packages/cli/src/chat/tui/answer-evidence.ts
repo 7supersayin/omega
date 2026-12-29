@@ -37,7 +37,7 @@ function asksShellForCommandLine(prompt: string, at: number): boolean {
 }
 
 /** Receipts come from this turn's runtime results, never tool-shaped text in a reply. */
-export function answerEvidence(prompt: string, answer: string, results: readonly StructuredToolResultStatus[], changed: readonly string[]): string {
+export function answerEvidence(prompt: string, answer: string, results: readonly StructuredToolResultStatus[], changed: readonly string[], mayHaveChanged = false): string {
   const notes: string[] = [];
   const request = /\b(?:use|run|call|invoke)\s+(?:the\s+)?`?([\w.-]+)/iu.exec(prompt);
   const named = request?.[1]?.toLowerCase();
@@ -57,7 +57,8 @@ export function answerEvidence(prompt: string, answer: string, results: readonly
     const ran = relevant.some((result) => deriveToolResultState(result) === "ok");
     notes.push(ran ? "Tool ran · result received" : relevant.length ? "Tool ran but failed · no tool result" : "Tool not run · no tool result");
   }
-  if (showsCode(answer)) {
+  // After a command nobody knows whether this code already stands in a file.
+  if (showsCode(answer) && (changed.length > 0 || !mayHaveChanged)) {
     notes.push("Displayed code is a suggestion." + (changed.length ? ` Applied changes recorded in ${changed.length} file(s).` : " No applied edits recorded."));
   }
   return notes.join("\n");

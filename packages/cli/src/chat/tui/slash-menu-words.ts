@@ -155,6 +155,7 @@ export const SLASH_MENU_WORDS: Readonly<
     "/settings": "show the settings in use",
     "/theme": "change the colors",
     "/message-box": "message box at the bottom: on or off",
+    "/scroll-speed": "how far the chat moves for a step of the wheel",
     "/editor": "where your code opens",
     "/keys": "keyboard shortcuts",
     "/keymap": "change the keyboard shortcuts",

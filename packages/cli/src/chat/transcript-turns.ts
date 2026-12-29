@@ -35,18 +35,31 @@ const SYNTHETIC_TURN_METADATA_KEY = "omegaSyntheticTurn";
 const USER_SPAN_METADATA_KEY = "omegaUserSpan";
 
 /** Tags of rows that open a turn all the same: the user, a schedule or a plan started it with a text of the chat's or of a model's. */
-const TURN_OPENING_TAGS: ReadonlySet<string> = new Set(["background-merge", "scheduled", "plan-step", "agent-message", "goal-round"]);
+const TURN_OPENING_TAGS: ReadonlySet<string> = new Set(["background-merge", "scheduled", "plan-step", "agent-message", "goal-round", "swarms-ended"]);
 
 /** The first words of the texts the chat sends or stores as a user row and that hold another agent's or a model's words. */
 const WRITTEN_BY_THE_CHAT: readonly (readonly [tag: string, opening: RegExp])[] = [
   ["background-merge", /^Review this background-lane artifact and decide whether to apply it\.\n\nRules:\n/u],
   ["plan-step", /^(?:\[plan step [^\]\n]+\] |Execute ONLY this step of the plan, then stop:\n)/u],
   ["agent-message", /^(?:Continue background [^\n]+ lane [^\n]+\.\nFollow-up from the main chat agent:\n|\[steering → background lane [^\]\n]+\] A follow-up from the main chat agent )/u],
-  ["goal-round", /^Continue the standing objective: [\s\S]+\n\nThis is autonomous iteration \d+ of at most \d+\. /u],
+  ["swarms-ended", /^The swarms that worked beside the chat have ended\. What they found stands in front of this\. /u],
+  ["goal-round", /^Continue the standing objective: [\s\S]+\n\nThis is autonomous iteration \d+(?: of at most \d+)?\. /u],
 ];
 
 /** The first round of a `/goal` (goal-loop.ts `goalIterationPrompt`): the objective is the user's, the rest is the loop's. */
-const GOAL_START = /^(Standing objective: )([\s\S]+)\n\nThis is autonomous iteration \d+ of at most \d+\. /u;
+const GOAL_START = /^(Standing objective: )([\s\S]+)\n\nThis is autonomous iteration \d+(?: of at most \d+)?\. /u;
+const GOAL_ROUND = /^Continue the standing objective: ([\s\S]+)\n\nThis is autonomous iteration \d+(?: of at most \d+)?\. /u;
+
+/** Classifies a `/goal` loop prompt stored as a user row so UI surfaces never show internal loop scaffolding as user words. */
+export function goalPromptKind(
+  text: string,
+): { readonly kind: "start" | "round"; readonly objective: string } | undefined {
+  const start = GOAL_START.exec(text);
+  if (start !== null) return { kind: "start", objective: start[2]! };
+  const round = GOAL_ROUND.exec(text);
+  if (round !== null) return { kind: "round", objective: round[1]! };
+  return undefined;
+}
 
 /** The tag a user row was stored with, when it has one. */
 export function syntheticTurnTag(message: Message): string | undefined {

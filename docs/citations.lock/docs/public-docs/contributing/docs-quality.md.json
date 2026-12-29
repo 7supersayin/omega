@@ -3,12 +3,13 @@
   "about": "Written by `node scripts/check-public-docs.mjs --update-lock`. Per page, per citation string, one entry per occurrence in page order: the trimmed first cited line and the first 12 hex of sha256(trimmed cited lines joined by \\n). The citation-lock check fails when the cited text changes. Re-record only after checking the citations point at what the page means.",
   "docs": {
     "docs/public-docs/contributing/docs-quality.md": {
-      ".github/workflows/ci.yml:122-150": [{ "text": "# `pnpm verify` builds the packages used by the remaining docs gates. Executable docs and", "sha": "2f3dbf2724b0" }],
-      ".github/workflows/ci.yml:203-279": [{ "text": "verify-examples:", "sha": "e28d826804cc" }],
-      ".github/workflows/ci.yml:320-461": [{ "text": "docs-cookbooks:", "sha": "ae36fe9bfcb3" }],
-      ".github/workflows/ci.yml:464-528": [{ "text": "docs-examples:", "sha": "ac2930324e07" }],
-      ".github/workflows/ci.yml:510-515": [{ "text": "# check:guide-examples remains a blocking gate in verify for the same commit.", "sha": "c95a2d260b0a" }],
-      ".github/workflows/ci.yml:530-595": [{ "text": "docs-outputs-part:", "sha": "1c8f1fd49451" }],
+      ".github/workflows/ci.yml:1050-1054": [{ "text": "- name: Collect the docs test evidence for this commit", "sha": "39cafa28cbad" }],
+      ".github/workflows/ci.yml:1069-1136": [{ "text": "docs-outputs-part:", "sha": "7a5755e79062" }],
+      ".github/workflows/ci.yml:242-291": [{ "text": "verify-docs:", "sha": "a85c127296cd" }],
+      ".github/workflows/ci.yml:472-682": [{ "text": "verify-examples:", "sha": "84f93fb5201f" }],
+      ".github/workflows/ci.yml:67-469": [{ "text": "verify-static:", "sha": "14217cb7e603" }],
+      ".github/workflows/ci.yml:723-997": [{ "text": "docs-cookbooks-part:", "sha": "2ee372878211" }],
+      ".github/workflows/ci.yml:999-1067": [{ "text": "docs-examples:", "sha": "c7bb4b472279" }],
       "docs/public-docs/site/emit/docs-quality.mjs:1-21": [{ "text": "/**", "sha": "26dd697b76d1" }],
       "docs/public-docs/site/emit/docs-quality.mjs:131-185": [{ "text": "export function docsQuality({ sequence, repoRoot, config, result }) {", "sha": "e29d2519bffe" }],
       "scripts/check-doc-outputs.mjs:13-36": [{ "text": "* Marker grammar: `<!-- output-of: <command> [cwd=<repo-relative dir>] [timeout=<seconds>] [requires=mount-namespace] -->`.", "sha": "a023d36700c6" }],
@@ -28,7 +29,7 @@
       "scripts/docs/gates/untested-code.mjs:1-35": [{ "text": "/**", "sha": "409896892d75" }],
       "scripts/docs/gates/when-to-use.mjs:1-25": [{ "text": "/**", "sha": "a2b121e09c32" }],
       "scripts/docs/heal-citations.mjs:1-44": [{ "text": "#!/usr/bin/env node", "sha": "1bef5d64b52f" }],
-      "scripts/docs/run-snippets.mjs:20-36": [{ "text": "* Each test file runs as `node --import tsx --import examples/docs/_shared/preload.ts --test <file>`", "sha": "eab236322b7d" }]
+      "scripts/docs/run-snippets.mjs:21-37": [{ "text": "* Each test file runs as `node --import tsx --import examples/docs/_shared/preload.ts --test <file>`", "sha": "eab236322b7d" }]
     }
   }
 }

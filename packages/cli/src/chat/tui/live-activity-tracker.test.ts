@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createLiveActivityTracker, SETTLE_REPORT_MIN_MS } from "./live-activity-tracker.js";
+import { formatTurnSettle } from "./live-activity.js";
 
 const T0 = 1_700_000_000_000;
 
@@ -47,6 +48,27 @@ describe("live activity tracker", () => {
       tools: 2,
       outputChars: 400,
     });
+  });
+
+  it("says how many steps did not run and how many failed, like the row in the chat", () => {
+    const settled = (...outputs: readonly (string | undefined)[]) => {
+      const t = createLiveActivityTracker(T0);
+      t.status({ busy: true, statusLabel: "thinking" }, T0);
+      outputs.forEach((output, at) => {
+        const tool = { id: `t${at}`, name: "shell", detail: `sh ${at}.sh` } as const;
+        t.tool({ ...tool, state: "running", call: `c${at}` }, T0 + 10);
+        for (let times = 0; times < 2; times += 1)
+          t.tool(output === undefined ? { ...tool, state: "ok", output: "ok" } : { ...tool, state: "failed", output }, T0 + 20);
+      });
+      return t.status({ busy: false, statusLabel: "ready" }, T0 + 12_000)!;
+    };
+    const no = "Not run: you said no. [TUI-TOOL-002]";
+    const leftOut = "Not run: because of your no to cart.js. [TUI-TOOL-005]";
+    expect(settled(no, leftOut, "Error: no", undefined, leftOut).leftOpen).toBe("3 not run, 1 failed");
+    expect(formatTurnSettle(settled(no, leftOut, undefined))).toBe("✓ done in 12s · 3 tools · 2 not run");
+    // The controls: every step ran.
+    expect(settled("Error: no", undefined)).not.toHaveProperty("leftOpen");
+    expect(settled(undefined)).not.toHaveProperty("leftOpen");
   });
 
   it("settles as interrupted on the interrupted label", () => {

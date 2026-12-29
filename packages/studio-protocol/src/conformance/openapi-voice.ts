@@ -46,8 +46,8 @@ export const STUDIO_SERVE_PHRASES: Readonly<Record<string, string>> = {
     "listing its agents (the only writes; nothing else changes). The deployment loads the agents when it restarts.",
   "No valid token: open Studio from the link omega dev printed.":
     "No valid bearer token: send the deployment's token as `Authorization: Bearer <token>`.",
-  "The run already ended, or executes in another omega dev process.":
-    "The run already ended, or executes in another server process that shares this store."
+  "The run already ended, or executes in another omega dev process that did not take the stop within 25 s (31 s with a run store URL).":
+    "The run already ended, or executes in another server process that shares this store and did not take the stop within 25 s (31 s with a run store URL)."
 };
 
 /**

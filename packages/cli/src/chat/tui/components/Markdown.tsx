@@ -2,16 +2,17 @@ import { Box, Text, Transform, useStdout } from "ink";
 import { cellWidth, widthMayVary } from "../../cell-width.js";
 import { Fragment, memo, type ReactNode } from "react";
 import type { WithTheme } from "../types.js";
-import { codeWithoutMark, insideMargins, isLowWindow, marginOf, windowAround, withoutLooseSpace, withoutMark } from "../page.js";
-import { BOX_DRAWING_RE, codeBlockGaps, codeHang, codeLinesWrap, codeFile, codeWithoutTabs, fenceBareJson, isDiffFence, isMatchingFenceClose, isThematicBreak, layTable, numberedDiff, osc8Link, parseFenceOpen, parseListItem, parseTableAt, sanitizeLinkUrl, SET_IN, splitPictures, unwrapMarkdownFence, withEvenGaps, type DiffLineKind, type LaidRow } from "../markdown-format.js";
+import { answerColumns, codeWithoutMark, isLowWindow, marginOf, windowAround, withoutLooseSpace, withoutMark } from "../page.js";
+import { BOX_DRAWING_RE, codeBlockGaps, codeHang, codeLanguageLabel, codeLinesWrap, codeFile, codeWithoutTabs, diffHeaderPath, fenceBareJson, isDiffFence, isMatchingFenceClose, isThematicBreak, layTable, numberedDiff, osc8Link, parseFenceOpen, parseListItem, parseTableAt, sanitizeLinkUrl, SET_IN, splitPictures, unwrapMarkdownFence, withEvenGaps, type DiffLineKind, type LaidRow } from "../markdown-format.js";
 import { linkCheck, matchesOf } from "../../../forward-match.js";
-import { guessLanguage, highlightLines, type SyntaxToken } from "../syntax-highlight.js";
+import { guessLanguage, highlightLines, languageOfFile, type SyntaxToken } from "../syntax-highlight.js";
+import { changedWords, type Span } from "./changed-words.js";
 import { splitInlineMath, parseBlockMathAt, hasInlineMath } from "../math-format.js";
 import { bidiLtrText, bidiVisualText } from "../bidi.js";
 import { INLINE_MARKS_AND_LINKS, MARK_BEGINS } from "../inline-marks.js";
 import { foldCode } from "../live-viewport.js";
 import { rolesOf } from "../theme.js";
-import { fileOfAddress, isGone, webAddress, withFiles, type FindFile } from "../answer-files.js"; import { pictureRow } from "../picture-row.js";
+import { fileOfAddress, isGone, webAddress, withFiles, type FindFile } from "../answer-files.js"; import { pictureRow } from "../picture-row.js"; import { InlineMarkdownPicture } from "./Picture.js";
 import { ANSWER_TONES, CodeCard, codePieces, CodeWord, DrawnTableRow, FilledRow, type Marks, oneByOne, RowOfLine } from "./surface/AnswerParts.js";
 import { fillOf, InWords, usePlace, type Fill } from "./surface/place.js";
 import { tableLook } from "./surface/TableRow.js";
@@ -114,8 +115,10 @@ function emphasized(ink: Ink, text: string): ReactNode {
 /** Code in a line. When it is the name of a file, blanks and all, the whole of it is the link. */
 function codeWord(ink: Ink, text: string): ReactNode {
   const web = ink.files === undefined ? undefined : webAddress(text);
-  const href = web?.text === text ? web.href : ink.files?.(text)?.href;
-  return href === undefined ? <CodeWord theme={ink.theme} on={ink.on} marks={ink.marks}>{bidiLtrText(text)}</CodeWord> : <Opens ink={ink} href={href}>{bidiLtrText(text)}</Opens>;
+  const found = web?.text === text ? undefined : ink.files?.(text);
+  const href = web?.text === text ? web.href : found?.href;
+  const shown = found?.href !== undefined && found.shown !== undefined ? found.shown : text;
+  return href === undefined ? <CodeWord theme={ink.theme} on={ink.on} marks={ink.marks}>{bidiLtrText(text)}</CodeWord> : <Opens ink={ink} href={href}>{bidiLtrText(shown)}</Opens>;
 }
 
 /** Parse one line of inline markdown into styled <Text> fragments (link/bold/italic/struck/code). */
@@ -132,7 +135,7 @@ function renderInline(ink: Ink, text: string): ReactNode {
     if (file !== undefined) {
       // A file on this computer: its name stands there, not the label, which can say anything. It is a link when it is there.
       const found = files?.(file);
-      const shown = bidiLtrText(found !== undefined && found.href === undefined ? found.full : file);
+      const shown = bidiLtrText(found === undefined ? file : found.href === undefined ? found.full : (found.shown ?? file));
       parts.push(found === undefined ? <Fragment key={parts.length}>{plainWords(ink, shown)}</Fragment> : <Opens key={parts.length} ink={ink} href={found.href}>{shown}</Opens>);
     } else if (m[1] !== undefined && m[2] !== undefined) {
       // http/https labels carry an OSC-8 hyperlink (clickable in supporting terminals; the sequence is zero-width elsewhere). The bare
@@ -177,21 +180,30 @@ function renderInlineMath(ink: Ink, text: string): ReactNode {
  * its description and path, or that it is not there: nothing is opened for it by itself. The row of one that is there opens it with a click.
  */
 function renderWithPictures({ theme, on, files }: Ink, line: string, width: number, prose: (text: string) => ReactNode): ReactNode {
-  const addressOf = (source: string): string | undefined => {
-    const file = fileOfAddress(source);
-    return file === undefined ? undefined : files?.(file)?.href;
-  };
-  const segments = splitPictures(line, width, (title, written, room) => pictureRow(title, written, room, isGone(written, files) ? "gone" : undefined));
+  const titles: string[] = [];
+  const segments = splitPictures(line, width, (title, written, room) => {
+    titles.push(title);
+    return pictureRow(title, written, room, isGone(written, files) ? "gone" : undefined);
+  });
   if (segments === undefined) return prose(line);
+  let pictureIndex = 0;
   return (
     <Box flexDirection="column">
       {segments.map((segment, k) => {
         if (segment.kind === "text") return <Fragment key={k}>{prose(segment.text)}</Fragment>;
-        const href = addressOf(segment.source ?? "");
-        const row = bidiLtrText(segment.text);
-        return href === undefined
-          ? <Text key={k} color={toneColour(theme, "muted", on)} wrap="truncate-end">{row}</Text>
-          : <Text key={k} color={toneColour(theme, ANSWER_TONES.opens, on)} underline={!rolesOf(theme).hasColour} wrap="truncate-end">{osc8Link(row, href)}</Text>;
+        const title = titles[pictureIndex++] ?? "";
+        return (
+          <InlineMarkdownPicture
+            key={k}
+            theme={theme}
+            on={on}
+            files={files}
+            title={title}
+            source={segment.source ?? ""}
+            fallbackText={segment.text}
+            width={width}
+          />
+        );
       })}
     </Box>
   );
@@ -211,25 +223,42 @@ interface CodePiece {
   readonly text: string;
   readonly color?: string;
   readonly bold?: boolean;
+  readonly backgroundColor?: string;
+  readonly underline?: boolean;
 }
 
 /** The letters from one place to another, each with its colour. */
-function piecesBetween(pieces: readonly CodePiece[], from: number, to: number): ReactNode {
+function piecesBetween(pieces: readonly CodePiece[], from: number, to: number, rowFill?: string): ReactNode {
   let at = 0;
   return pieces.map((piece, k) => {
     const [start, end] = [Math.max(0, from - at), Math.min(piece.text.length, to - at)];
     at += piece.text.length;
     if (end <= start) return null;
     const text = piece.text.slice(start, end);
-    return piece.color === undefined ? <Fragment key={k}>{text}</Fragment> : <Text key={k} color={piece.color} bold={piece.bold === true}>{text}</Text>;
+    const bg = piece.backgroundColor ?? rowFill;
+    if (piece.color === undefined && piece.bold !== true && piece.underline !== true && bg === undefined) {
+      return <Fragment key={k}>{text}</Fragment>;
+    }
+    return (
+      <Text
+        key={k}
+        {...(piece.color === undefined ? {} : { color: piece.color })}
+        bold={piece.bold === true}
+        {...(piece.underline === true ? { underline: true } : {})}
+        {...(bg === undefined ? {} : { backgroundColor: bg })}
+      >
+        {text}
+      </Text>
+    );
   });
 }
 
 /** One line of code or of a change on its surface. A line that is too long goes on in the next rows, set in; copied it is one line. */
-function CodeText({ line, pieces, room, wraps, color }: { readonly line: string; readonly pieces: readonly CodePiece[]; readonly room: number; readonly wraps: boolean; readonly color: string }) {
-  if (line === "") return <Text> </Text>;
+function CodeText({ line, pieces, room, wraps, color, rowFill }: { readonly line: string; readonly pieces: readonly CodePiece[]; readonly room: number; readonly wraps: boolean; readonly color: string; readonly rowFill?: string }) {
+  const on = rowFill === undefined ? {} : { backgroundColor: rowFill };
+  if (line === "") return <Text {...on}> </Text>;
   const rows = wraps ? foldCode(line, room) : [line];
-  if (rows.length === 1) return <Text color={color} wrap="truncate-end">{piecesBetween(pieces, 0, line.length)}</Text>;
+  if (rows.length === 1) return <Text color={color} wrap="truncate-end" {...on}>{piecesBetween(pieces, 0, line.length, rowFill)}</Text>;
   const hang = codeHang(line, room);
   let from = 0;
   return (
@@ -240,7 +269,7 @@ function CodeText({ line, pieces, room, wraps, color }: { readonly line: string;
         const shown = row.trimEnd();
         return (
           <RowOfLine key={k} setIn={k === 0 ? 0 : hang} {...(k === rows.length - 1 ? {} : { goesOnWith: row.slice(shown.length) })}>
-            <Text color={color} wrap="truncate-end">{shown === "" ? " " : piecesBetween(pieces, start, start + shown.length)}</Text>
+            <Text color={color} wrap="truncate-end" {...on}>{shown === "" ? " " : piecesBetween(pieces, start, start + shown.length, rowFill)}</Text>
           </RowOfLine>
         );
       })}
@@ -271,17 +300,79 @@ function changeLook(theme: WithTheme["theme"], kind: DiffLineKind): { readonly f
 const lineNumbers = ({ oldNo, newNo }: { readonly oldNo?: number; readonly newNo?: number }, digits: number): string =>
   digits === 0 ? "" : `${String(oldNo ?? "").padStart(digits)} ${String(newNo ?? "").padStart(digits)}  `;
 
-function DiffLines({ theme, body, room }: WithTheme & { readonly body: readonly string[]; readonly room: number }) {
+const LONGEST_DIFF_SYNTAX = 600;
+
+/** Syntax + changed-word pieces for one diff line body (after its sign, if any). */
+function diffCodePieces(
+  theme: WithTheme["theme"],
+  code: string,
+  file: string | undefined,
+  span: Span | undefined,
+  wordFill: string | undefined,
+  baseColor: string,
+  fill: Fill,
+): readonly CodePiece[] {
+  const roles = rolesOf(theme);
+  const language = roles.hasSurfaces && file !== undefined && code.length <= LONGEST_DIFF_SYNTAX ? languageOfFile(file) : undefined;
+  const tokens = language === undefined ? [{ text: code, kind: "plain" as const }] : highlightLines([code], language)[0]!;
+  const [from, to]: Span = span ?? [code.length, code.length];
+  const isOnTint = wordFill?.startsWith("#") === true;
+  let at = 0;
+  return codePieces(tokens, language !== undefined).flatMap(({ text, tone }) => {
+    const [start, end] = [at, (at += text.length)];
+    const edges = [start, Math.min(end, Math.max(start, from)), Math.min(end, Math.max(start, to)), end];
+    const own = tone === "text" ? baseColor : toneColour(theme, tone, fill);
+    return [false, true, false].flatMap((isChanged, part): readonly CodePiece[] => {
+      const segment = code.slice(edges[part], edges[part + 1]);
+      if (segment === "") return [];
+      if (!isChanged) return [{ text: segment, ...(own === baseColor ? {} : { color: own }) }];
+      return [{
+        text: segment,
+        color: wordFill === undefined || isOnTint ? own : roles.bright,
+        ...(!isOnTint ? { bold: true } : {}),
+        ...(wordFill === undefined ? { underline: true } : { backgroundColor: wordFill }),
+      }];
+    });
+  });
+}
+
+function DiffLines({ theme, info, body, room }: WithTheme & { readonly info: string; readonly body: readonly string[]; readonly room: number }) {
   const { lines, digits, cells } = numberedDiff(body);
+  const roles = rolesOf(theme);
+  const spans = changedWords(lines.map((line) => (line.kind === "add" || line.kind === "del" ? line.text : "")));
+  const wraps = codeLinesWrap(body);
+  let activeFile = codeFile(info);
   return (
     <>
       {lines.map((line, k) => {
+        if (line.kind === "file") {
+          const named = diffHeaderPath(line.text);
+          if (named !== undefined) activeFile = named;
+        }
         const { fill, words: colour, sign } = changeLook(theme, line.kind);
-        const isSigned = (line.kind === "add" || line.kind === "del") && line.text.length > 0;
+        const rowBg = fillOf(roles, fill);
+        const isChange = (line.kind === "add" || line.kind === "del") && line.text.length > 0;
+        const gutterColor = isChange && rowBg !== undefined ? sign : toneColour(theme, "dim", fill);
+        const rawSpan = spans[k];
+        const bodySpan: Span | undefined = rawSpan === undefined ? undefined : [Math.max(0, rawSpan[0] - 1), Math.max(0, rawSpan[1] - 1)];
+        const wordFill = line.kind === "add" ? roles.addedWords : line.kind === "del" ? roles.removedWords : undefined;
+        let pieces: readonly CodePiece[];
+        if (isChange) {
+          pieces = [
+            { text: line.text[0]!, color: sign, bold: true },
+            ...diffCodePieces(theme, line.text.slice(1), activeFile, bodySpan, wordFill, colour, fill),
+          ];
+        } else if (line.kind === "context" && activeFile !== undefined && roles.hasSurfaces) {
+          pieces = diffCodePieces(theme, line.text, activeFile, undefined, undefined, colour, fill);
+        } else if (line.kind === "file") {
+          pieces = [{ text: line.text, color: toneColour(theme, "bright", fill), bold: true }];
+        } else {
+          pieces = [{ text: line.text }];
+        }
         return (
           <FilledRow key={k} theme={theme} fill={fill}>
-            {cells === 0 ? null : <Box flexShrink={0} width={cells}><Text color={toneColour(theme, "dim", fill)}>{lineNumbers(line, digits)}</Text></Box>}
-            <CodeText line={line.text} pieces={isSigned ? [{ text: line.text[0]!, color: sign, bold: true }, { text: line.text.slice(1) }] : [{ text: line.text }]} room={room - cells} wraps={codeLinesWrap(body)} color={colour} />
+            {cells === 0 ? null : <Box flexShrink={0} width={cells}><Text color={gutterColor} {...(rowBg === undefined ? {} : { backgroundColor: rowBg })}>{lineNumbers(line, digits)}</Text></Box>}
+            <CodeText line={line.text} pieces={pieces} room={room - cells} wraps={wraps} color={colour} {...(rowBg === undefined ? {} : { rowFill: rowBg })} />
           </FilledRow>
         );
       })}
@@ -310,9 +401,9 @@ function CodeBlock({ theme, info, body: written, whole, air }: WithTheme & { rea
   const language = guessLanguage(info);
   const lines = isDiffFence(info) ? undefined : highlightLines(body.length === 0 ? [""] : body, language);
   return (
-    <CodeCard theme={theme} file={codeFile(info)} isTight={air === 0}>
+    <CodeCard theme={theme} file={codeFile(info)} label={codeLanguageLabel(info)} isTight={air === 0}>
       {lines === undefined
-        ? <DiffLines theme={theme} body={body} room={room} />
+        ? <DiffLines theme={theme} info={info} body={body} room={room} />
         : lines.map((tokens, k) => <CodeLine key={k} theme={theme} line={body[k] ?? ""} tokens={tokens} isKnown={language !== "generic"} kinds={kindsOf(tokens)} room={room} wraps={wraps} />)}
     </CodeCard>
   );
@@ -356,7 +447,7 @@ export const codeAir = (theme: WithTheme["theme"], rows: number | undefined): nu
 export const Markdown = memo(function Markdown({ theme, text, columns, files, wholeCode = false }: MarkdownProps) {
   const { stdout } = useStdout();
   // Words, code and tables begin and end in the same columns.
-  const page = Math.min(insideMargins(Infinity), Math.max(1, columns ?? stdout?.columns ?? 80));
+  const page = answerColumns(columns ?? stdout?.columns ?? 80);
   const place = usePlace(windowAround(page));
   const ink: Ink = { theme, files, on: undefined };
   // W2-14: a whole-message ```md wrapper renders as markdown, not one giant code block.
@@ -435,9 +526,11 @@ export const Markdown = memo(function Markdown({ theme, text, columns, files, wh
     // ── Heading ────────────────────────────────────────────────────────
     const heading = line.match(HEADING_RE);
     if (heading) {
+      const level = heading[1]?.length ?? 1;
+      const tone: Tone = level <= 2 ? ANSWER_TONES.heading : level === 3 ? "text" : "muted";
       add((key) => (
         <Box key={key} width={page}>
-          {renderWithPictures(ink, heading[2] ?? "", page, (prose) => <Prose ink={ink} tone={ANSWER_TONES.heading} bold>{prose}</Prose>)}
+          {renderWithPictures(ink, heading[2] ?? "", page, (prose) => <Prose ink={ink} tone={tone} bold>{prose}</Prose>)}
         </Box>
       ));
       i += 1;

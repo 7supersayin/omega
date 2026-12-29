@@ -154,7 +154,7 @@ When no output token fits, step 1 fails. The ledger records `model.spend_budget.
 
 <details><summary>Source</summary>
 
-The policy fields and defaults: `packages/core/src/spend-budget.ts:150-178`. The runtime wraps the provider and traces each ledger event: `packages/core/src/runtime.ts:3947-4041`. Reserve, and the USD refusal: `packages/core/src/spend-budget.ts:912-971`. The allowance: `packages/core/src/spend-budget.ts:1595-1619`, `packages/core/src/model-output-reserve.ts:75-77`. The cap goes on the request: `packages/core/src/spend-budget.ts:1378`. Settle, the no-usage charge and the over-cap stop: `packages/core/src/spend-budget.ts:976-1041`, `packages/core/src/spend-usage.ts:67-70`, `packages/core/src/spend-budget.ts:594-602`. The error's fields: `packages/core/src/spend-budget.ts:1720-1738`. The charged cost on the response: `packages/core/src/spend-budget.ts:1534-1548`.
+The policy fields and defaults: `packages/core/src/spend-budget.ts:150-178`. The runtime wraps the provider and traces each ledger event: `packages/core/src/runtime.ts:3944-4038`. Reserve, and the USD refusal: `packages/core/src/spend-budget.ts:912-971`. The allowance: `packages/core/src/spend-budget.ts:1595-1619`, `packages/core/src/model-output-reserve.ts:75-77`. The cap goes on the request: `packages/core/src/spend-budget.ts:1378`. Settle, the no-usage charge and the over-cap stop: `packages/core/src/spend-budget.ts:976-1041`, `packages/core/src/spend-usage.ts:67-70`, `packages/core/src/spend-budget.ts:594-602`. The error's fields: `packages/core/src/spend-budget.ts:1720-1738`. The charged cost on the response: `packages/core/src/spend-budget.ts:1534-1548`.
 
 </details>
 
@@ -199,7 +199,7 @@ export async function answer(budgetedModel, question) {
 
 <details><summary>Source</summary>
 
-The ledger and its options: `packages/core/src/spend-budget.ts:711-754`, `packages/core/src/spend-budget.ts:1158-1160`. The wrapper keeps the id: `packages/core/src/spend-budget.ts:1175-1219`. The runtime reuses a ledger it finds on the provider: `packages/core/src/runtime.ts:3947-3961`.
+The ledger and its options: `packages/core/src/spend-budget.ts:711-754`, `packages/core/src/spend-budget.ts:1158-1160`. The wrapper keeps the id: `packages/core/src/spend-budget.ts:1175-1219`. The runtime reuses a ledger it finds on the provider: `packages/core/src/runtime.ts:3944-3958`.
 
 </details>
 
@@ -229,7 +229,7 @@ The ledger and its options: `packages/core/src/spend-budget.ts:711-754`, `packag
 
 <details><summary>Source</summary>
 
-The capability refusals: `packages/core/src/spend-budget.ts:788-803`. A price must be positive: `packages/core/src/spend-budget.ts:660-667`. A failed call is charged its reservation, a refused one is not: `packages/core/src/spend-budget.ts:987-999`, `packages/core/src/spend-budget.ts:1385-1390`, `packages/core/src/spend-budget.ts:1452-1464`. Warn mode: `packages/core/src/spend-budget.ts:218-244`, `packages/core/src/runtime.ts:5529-5546`; the ledger's mode check: `packages/core/src/spend-budget.ts:1621-1624`. The runtime's refusal for runs with their own model calls: `packages/core/src/runtime.ts:3212-3234`.
+The capability refusals: `packages/core/src/spend-budget.ts:788-803`. A price must be positive: `packages/core/src/spend-budget.ts:660-667`. A failed call is charged its reservation, a refused one is not: `packages/core/src/spend-budget.ts:987-999`, `packages/core/src/spend-budget.ts:1385-1390`, `packages/core/src/spend-budget.ts:1452-1464`. Warn mode: `packages/core/src/spend-budget.ts:218-244`, `packages/core/src/runtime.ts:5531-5548`; the ledger's mode check: `packages/core/src/spend-budget.ts:1621-1624`. The runtime's refusal for runs with their own model calls: `packages/core/src/runtime.ts:3209-3231`.
 
 </details>
 

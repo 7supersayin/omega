@@ -103,7 +103,7 @@ export function noteProof(
     noteOpen(proof, [done.about.split(" · ")[0]!], done);
     return;
   }
-  noteOpen(proof, command.name.match(CHECKS) ?? [], done);
+  noteOpen(proof, checksIn(done), done);
   if (command.testsToo && end.state !== "cut") {
     const result = resultOf(done, output, exitedWell);
     const areNamed = end.state === "failed" ? command.failsAsTests : result.passed === false;
@@ -132,6 +132,9 @@ export function noteProof(
   const isCheck = command.name.match(CHECKS) !== null;
   proof.ran = `${command.name}${isCheck && !isSeen ? ", result not seen" : ""}`;
 }
+
+/** The names of the builds and checks in a command. */
+export const checksIn = ({ command }: DoneStep): readonly string[] => command?.name.match(CHECKS) ?? [];
 
 function noteOpen(proof: Proof, names: readonly string[], step: DoneStep): void {
   for (const name of names) {

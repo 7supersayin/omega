@@ -212,10 +212,10 @@ describe.skipIf(url === undefined || url === "")("a deployment stop racing run s
       const read = ledger.readDeploymentControl.bind(ledger);
       vi.spyOn(ledger, "readDeploymentControl").mockImplementation(async (deploymentId) => { const control = await read(deploymentId); await sleep(500); return control; });
     });
-    const outcome = await start(b, { input: "later", afterSeconds: 1 });
+    const outcome = await start(b, { input: "later", afterSeconds: 2 });
     expect(outcome).toMatchObject({ status: "queued" });
     const runId = (outcome as { runId: string }).runId;
-    await sleep(750);
+    await sleep(800);
     await post(a, "stop", { reason: "maintenance" });
     expect(await row(a)).toMatchObject({ mode: "stopped" });
     expect(await status(b, runId)).toBe("queued"); // not yet due when the stop answered

@@ -48,4 +48,14 @@ describe("G3 CT-06 live dispatch identity", () => {
     lanes = lanes.map(lane => ({ ...lane, status: "done" }));
     expect(read()?.doneCount).toBe(2);
   });
+  it("CT-06: a tree that one call took through is whole when it is looked at for the first time", () => {
+    const origin = (id: string) => ({ source: "dispatch_task_tree", rootTask: "fixture project", node: { id } });
+    const lanes: Lane[] = [
+      { id: "older", status: "failed", origin: origin("integrate") },
+      { id: "bg-1", status: "done", origin: origin("inspect") },
+      { id: "bg-2", status: "done", origin: origin("integrate") },
+    ];
+    const read = todoFeed.createLiveTaskTreeTodoReader(() => ({ id: "dispatch-current", receipt: receipt() }), () => lanes);
+    expect(read()?.steps.map(step => step.state)).toEqual(["done", "done"]);
+  });
 });

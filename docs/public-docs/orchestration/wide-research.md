@@ -130,7 +130,7 @@ Three functions share the fan-out. Each takes one object.
 
 The tool's own arguments, which the model fills, are `items` (strings), `instruction`, and an optional `concurrency`.
 
-A wide sweep takes up to 100 items per call and runs up to 32 at once. Society fan-out runs as many lanes at once as its width, and admits 8 children per `delegate_to_society` call unless the host sets `admissionMaxChildren`. The terminal agent's society lanes take their width from `OMEGA_SOCIETY_FAN_OUT_CONCURRENCY`, 1 to 32 with a default of 4. For a larger batch of identical nodes, run a [workflow](workflows-execution.md#supersteps-fan-out-and-joins) with `maxConcurrency` set to the width you want.
+A wide sweep takes up to 100 items per call and runs up to 32 at once. Society fan-out runs as many lanes at once as its width, and admits 8 children per `delegate_to_society` call unless the host sets `admissionMaxChildren`. The terminal agent runs 16 society lanes at once, up to 32 when the person asks for more; `OMEGA_SOCIETY_FAN_OUT_CONCURRENCY` sets a fixed number. For a larger batch of identical nodes, run a [workflow](workflows-execution.md#supersteps-fan-out-and-joins) with `maxConcurrency` set to the width you want.
 
 <details><summary>Source</summary>
 
@@ -199,7 +199,7 @@ The tool's annotations and its report (`packages/core/src/harness-os/wide-resear
 
 <details><summary>Source</summary>
 
-The chat's tool list (`packages/cli/src/chat/agent-runtime.ts:117-155`), built for the chat's provider (`packages/cli/src/chat/tool-runtime.ts:1421-1426`); the run's signal reaching the sweep (`packages/core/src/harness-os/wide-research/wide-research.ts:315-317`).
+The chat's tool list (`packages/cli/src/chat/agent-runtime.ts:118-156`), built for the chat's provider (`packages/cli/src/chat/tool-runtime.ts:1421-1426`); the run's signal reaching the sweep (`packages/core/src/harness-os/wide-research/wide-research.ts:315-317`).
 
 </details>
 

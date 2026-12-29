@@ -2,6 +2,7 @@ import type { CapabilityInstructionInput } from "./types.js";
 import { ORGANISM_WORKFLOW_COMPLEXITY_SIGNALS } from "../organism-workflow-choice.js";
 import { omegaTaskDistributionInventory } from "../task-distribution-catalog.js";
 import { omegaTaskTreeCoreInventory } from "../task-tree-core-catalog.js";
+import { manyAgentsInstead } from "./task-tree.js";
 
 export function organismWorkflowPolicyInstructions(input: CapabilityInstructionInput): readonly string[] {
   const { names } = input;
@@ -59,8 +60,8 @@ export function organismWorkflowPolicyInstructions(input: CapabilityInstructionI
       "missing three-lane organism coverage, or missing full-stack organ coverage instead of claiming unsupported completion.",
     );
     lines.push(
-      "When the user asks for subagents, teams, isolated worktrees, or incremental mergeable pieces, use task-tree " +
-      "background lanes for the small goals and keep merge-review evidence explicit; do not claim worktree output is merged.",
+      `When the user asks for ${names.has("delegate_to_society") ? "isolated worktrees" : "subagents, teams, isolated worktrees,"} or incremental mergeable pieces, use task-tree ` +
+      "background lanes for the small goals and keep merge-review evidence explicit; do not claim worktree output is merged." + manyAgentsInstead(names),
     );
   }
 

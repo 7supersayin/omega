@@ -136,7 +136,7 @@ export function ChangedLine({
   const on = band === undefined ? {} : { backgroundColor: band };
   const drawn = (
     <>
-      <Text color={band === undefined ? theme.dim : isAiry ? color : theme.muted} {...on}>
+      <Text color={band === undefined ? theme.dim : color} {...on}>
         {gutter}
       </Text>
       <Text color={color} bold {...on}>

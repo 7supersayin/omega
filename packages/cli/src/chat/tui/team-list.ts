@@ -467,13 +467,31 @@ function folderOf(helper: TeamHelper, depth: number): string | undefined {
 
 type WorkGroups = readonly (readonly [name: string, of: readonly TeamHelper[]])[];
 
+/** The largest ones of too many groups; the small ones are one group together. */
+function largestOf(groups: Map<string, TeamHelper[]>, others: TeamHelper[]): void {
+  const small = [...groups].sort(([, a], [, b]) => b.length - a.length).slice(MOST_GROUPS - 1);
+  for (const [name, of] of small) {
+    groups.delete(name);
+    for (const helper of of) others.push(helper);
+  }
+}
+
+/** The parts of a large swarm for its page, also when it works on more folders than there is room for. */
+export function workParts(all: readonly TeamHelper[]): WorkGroups | undefined {
+  let top: TeamGroup | undefined = all.at(-1)?.team;
+  for (let above = top; above !== undefined; above = above.of?.team ?? above.parent) top = above;
+  return groupsOfWork(all, top) ?? groupsOfWork(all, top, true);
+}
+
 /**
  * A large team by what it works on: its teams, else the roles, else the folders the tasks name, as deep as that still
  * makes groups. Undefined when none of them tells the helpers apart: one group says nothing, and neither do many of two.
+ * `joins`: of more groups than that the small ones are put together.
  */
 function groupsOfWork(
   all: readonly TeamHelper[],
   only: TeamGroup | undefined,
+  joins = false,
 ): WorkGroups | undefined {
   const kinds: readonly ((helper: TeamHelper) => string | undefined)[] = [
     (helper) => topTeam(helper, only),
@@ -489,9 +507,15 @@ function groupsOfWork(
       if (group === undefined) groups.set(name!, [helper]);
       else group.push(helper);
     }
-    const many = groups.size;
-    if (many < 2 || many > MOST_GROUPS || others.length * 5 > all.length) continue;
-    if (all.length < many * GROUP_AT_LEAST) continue;
+    if (joins && groups.size > MOST_GROUPS && others.length * 5 <= all.length) {
+      largestOf(groups, others);
+      // A folder for nearly each of them tells nothing.
+      if (groups.values().next().value!.length < GROUP_AT_LEAST) continue;
+    } else {
+      const many = groups.size;
+      if (many < 2 || many > MOST_GROUPS || others.length * 5 > all.length) continue;
+      if (all.length < many * GROUP_AT_LEAST) continue;
+    }
     if (others.length > 0) groups.set("others", [...(groups.get("others") ?? []), ...others]);
     const asks = (of: readonly TeamHelper[]): boolean =>
       of.some((helper) => stateOf(helper) === "needs you");

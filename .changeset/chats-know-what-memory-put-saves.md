@@ -1,0 +1,5 @@
+---
+"@omega/cli": patch
+---
+
+Fixed: a fact that you save with `omega memory put` in a folder is known to the chats in that folder, as if you had saved it with `/remember`. The facts that you saved there before are known too. So are facts that a model saved there with 1.15.3 or an older version, because Omega cannot tell them apart from yours: `/memory` lists every fact, and there you can remove one. Where Omega cannot tell that a folder's memory is yours, for example because it came with a project or Git tracks its key, chats use only the facts that you save there yourself from this version on; save an older one again and they know it. They do not use facts from a file without encryption: `/memory` says so, and `/remember` saves one for the chats. `/forget` and `omega memory delete` take such a fact away for both, and `put` says when chats know what it saved. On Windows, type `!omega memory put` in a chat for that: Omega cannot tell there who runs a command in a terminal, so chats do not use what it saves, and `put` says so. What you save with `--store` or `--workspace-id` for another place stays there, as before.

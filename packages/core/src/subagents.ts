@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -413,6 +413,7 @@ const DEFAULT_PREVIEW_CHARS = 4_000;
 const DEFAULT_DURATION_TOLERANCE_MS = 250;
 const DEFAULT_DURATION_TOLERANCE_RATIO = 0.1;
 const SUBAGENT_STORE_LOCK_STALE_MS = 30_000;
+const SUBAGENT_STORE_LOCK_UNSIGNED_MS = 2_000;
 const SUBAGENT_SWEEP_GRACE_MS = 30_000;
 const activeSubagentSupervisorIds = new Set<string>();
 
@@ -572,46 +573,120 @@ export class FileSubagentSessionStore implements SubagentSessionStore {
 
   private async withFileLock<T>(operation: () => Promise<T>): Promise<T> {
     await mkdir(path.dirname(this.queueKey), { recursive: true });
-    const deadline = Date.now() + 5_000;
+    const token = randomBytes(16).toString("hex");
+    let deadline = Date.now() + 5_000;
     let attempt = 0;
     while (true) {
       let acquired = false;
       try {
         await mkdir(this.lockPath);
         acquired = true;
-        await writeFile(this.lockOwnerPath(), JSON.stringify({
-          pid: process.pid,
-          createdAt: nowIso(),
-          storePath: this.queueKey
-        }), "utf8");
-        break;
+        if (await this.signFileLock(token)) {
+          break;
+        }
+        // Too slow to sign: another process took this lock over, so wait for it as a new caller would.
+        deadline = Date.now() + 5_000;
       } catch (error) {
         if (acquired) {
-          await rm(this.lockPath, { recursive: true, force: true });
+          await this.removeFileLockIfOwned(token);
         }
         if (!isNodeErrorCode(error, "EEXIST")) {
           throw error;
         }
-        if (await this.clearStaleFileLock()) {
-          continue;
-        }
-        if (Date.now() >= deadline) {
-          throw new Error(`Timed out acquiring subagent session store lock: ${this.filePath}.`);
-        }
-        await sleep(Math.min(10 + attempt * 10, 100));
-        attempt += 1;
       }
+      if (await this.takeOverUnsignedFileLock(token)) {
+        break;
+      }
+      if (await this.clearStaleFileLock()) {
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out acquiring subagent session store lock: ${this.filePath}.`);
+      }
+      await sleep(Math.min(10 + attempt * 10, 100));
+      attempt += 1;
     }
 
     try {
       return await operation();
     } finally {
-      await rm(this.lockPath, { recursive: true, force: true });
+      await this.removeFileLockIfOwned(token);
     }
+  }
+
+  private async removeFileLockIfOwned(token: string): Promise<void> {
+    const owner = await this.readLockOwner();
+    if (owner === undefined || ownField(owner, "token") !== token) return;
+    await rm(this.lockPath, { recursive: true, force: true });
   }
 
   private lockOwnerPath(): string {
     return path.join(this.lockPath, "owner.json");
+  }
+
+  /** Signs the lock folder unless it is signed already or gone. Only the caller whose token is in it afterwards holds the lock. */
+  private async signFileLock(token: string): Promise<boolean> {
+    try {
+      await writeFile(this.lockOwnerPath(), JSON.stringify({
+        pid: process.pid,
+        token,
+        createdAt: nowIso(),
+        storePath: this.queueKey
+      }), { encoding: "utf8", flag: "wx" });
+    } catch (error) {
+      if (!isNodeErrorCode(error, "EEXIST") && !isNodeErrorCode(error, "ENOENT")) {
+        throw error;
+      }
+    }
+    const owner = await this.readLockOwner();
+    return owner !== undefined && ownField(owner, "token") === token;
+  }
+
+  /** Signs a lock its maker left unsigned. The folder stays in place, so of several waiters and a slow maker only one can sign it. */
+  private async takeOverUnsignedFileLock(token: string): Promise<boolean> {
+    const owner = await this.readLockOwner();
+    if (owner) {
+      return ownField(owner, "token") === token;
+    }
+    try {
+      if (Date.now() - (await stat(this.lockPath)).mtimeMs < SUBAGENT_STORE_LOCK_UNSIGNED_MS) {
+        return false;
+      }
+    } catch (error) {
+      if (isNodeErrorCode(error, "ENOENT")) {
+        return false;
+      }
+      throw error;
+    }
+    if (await this.signFileLock(token)) {
+      return true;
+    }
+    if (await this.readLockOwner()) {
+      return false;
+    }
+    // A half-written owner.json is in the way: move it aside, and restore it without overwriting
+    // an owner that acquired the target between the move and the restore.
+    const asidePath = `${this.lockOwnerPath()}.${token}`;
+    if (!(await rename(this.lockOwnerPath(), asidePath).then(() => true, () => false))) {
+      return false;
+    }
+    const asideOwner = await this.readLockOwner(asidePath);
+    if (asideOwner) {
+      try {
+        await link(asidePath, this.lockOwnerPath());
+      } catch (error) {
+        if (!isNodeErrorCode(error, "EEXIST")) throw error;
+      } finally {
+        await unlink(asidePath).catch((error: unknown) => {
+          if (!isNodeErrorCode(error, "ENOENT")) throw error;
+        });
+      }
+      return false;
+    }
+    await unlink(asidePath).catch((error: unknown) => {
+      if (!isNodeErrorCode(error, "ENOENT")) throw error;
+    });
+    return this.signFileLock(token);
   }
 
   private async clearStaleFileLock(): Promise<boolean> {
@@ -635,12 +710,13 @@ export class FileSubagentSessionStore implements SubagentSessionStore {
     return false;
   }
 
-  private async readLockOwner(): Promise<{ readonly pid?: number } | undefined> {
+  private async readLockOwner(ownerPath = this.lockOwnerPath()): Promise<{ readonly pid: number; readonly token?: string } | undefined> {
     try {
-      const raw = JSON.parse(await readFile(this.lockOwnerPath(), "utf8")) as unknown;
+      const raw = JSON.parse(await readFile(ownerPath, "utf8")) as unknown;
       const object = unknownObject(raw);
       const pid = numberValue(object?.pid);
-      return pid !== undefined ? { pid } : undefined;
+      const token = stringValue(object === undefined ? undefined : ownField(object, "token"));
+      return pid !== undefined ? { pid, ...(token !== undefined ? { token } : {}) } : undefined;
     } catch (error) {
       if (isNodeErrorCode(error, "ENOENT") || error instanceof SyntaxError) {
         return undefined;

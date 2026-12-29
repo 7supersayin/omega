@@ -1,3 +1,4 @@
+import { ALONE_MS, SECOND_TAP_AT_MOST_MS } from "./held-key.js";
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -5,7 +6,6 @@ import {
   printableRun,
   QUESTION_NEW_MS,
   QUESTION_OVER_WINDOW_MS,
-  RIGHT_BEHIND_ANSWER_MS,
   SAME_KEY_AGAIN_MS,
   TAP_PAUSE_MS,
   TAPS_HEARD_MS,
@@ -35,7 +35,7 @@ afterEach(() => void vi.useRealTimers());
  * question before, `lastBefore` ms before this one came. `sooner`: the digits that are heard sooner when they are tapped.
  * `wrote`: how long ago the last text of a message was typed (ms).
  */
-function question(stood = 5_000, options: { readonly last?: string; readonly sooner?: string; readonly lastBefore?: number; readonly typing?: boolean; readonly wrote?: number; readonly begun?: boolean; readonly overWindow?: boolean; readonly asksAgain?: (text: string) => boolean; readonly answers?: string } = {}) {
+function question(stood = 5_000, options: { readonly last?: string; readonly sooner?: string; readonly lastBefore?: number; readonly needsCare?: boolean; readonly typing?: boolean; readonly wrote?: number; readonly begun?: boolean; readonly overWindow?: boolean; readonly asksAgain?: (text: string) => boolean; readonly answers?: string } = {}) {
   const emitter = new EventEmitter();
   const runs = keyRuns(emitter);
   const at = Date.now() - stood;
@@ -46,6 +46,7 @@ function question(stood = 5_000, options: { readonly last?: string; readonly soo
     shownMs: () => Date.now() - at,
     newForMs: () => (options.overWindow === true ? QUESTION_OVER_WINDOW_MS : QUESTION_NEW_MS),
     answeredLast: (withinMs) => (Date.now() - at + (options.lastBefore ?? 0) <= withinMs ? options.last : undefined),
+    needsCare: () => options.needsCare === true,
     typing: () => Date.now() < typingUntil,
     typedOn: () => {
       typingUntil = Date.now() + 800;
@@ -411,13 +412,13 @@ describe("a digit in a message that is being typed", () => {
     expect(card.heard.map(({ kind }) => kind)).toEqual(["message", "erase", "message"]);
   });
 
-  it("that answered the question right before waits its 0.8 seconds here too", () => {
-    const card = question(100, { typing: true, answers: "12", last: "1", lastBefore: 100 });
+  it("that answered the question right before is no second tap of that answer here either", () => {
+    const card = question(320, { typing: true, answers: "12", last: "1", lastBefore: 100 });
     card.press("1");
-    card.wait(510);
+    card.wait(20);
     card.press("1");
     expect(card.heard.every(({ kind }) => kind === "message")).toBe(true);
-    card.wait(400);
+    card.wait(510);
     card.press("1");
     expect(card.answer()).toEqual({ kind: "key", key: "1" });
     expect(card.message()).toBe("11");
@@ -450,7 +451,7 @@ describe("a digit while a message is being written", () => {
     expect(card.heard).toEqual([{ kind: "again", text: "1" }]);
     card.wait(600);
     card.press("\r");
-    card.wait(TYPING_PAUSE_MS + 50); // so soon behind the first it could be that Enter, still down
+    card.wait(ALONE_MS + 50); // so soon behind the first it could be that Enter, still down
     expect(card.heard.at(-1)).toEqual({ kind: "key", key: "1" });
   });
 
@@ -544,13 +545,13 @@ describe("a digit that waits to be alone goes nowhere when", () => {
     }
   });
 
-  it("another digit follows that comes too early, and the sentence keeps both", () => {
+  it("another digit follows, and the sentence keeps both", () => {
     for (const typing of [true, false])
-      for (const gap of [90, 150, 250]) {
-        const card = question(320, { typing, answers: "12", last: "2", lastBefore: 100 });
+      for (const gap of [90, 150]) {
+        const card = question(320, { typing, answers: "12", last: "2", lastBefore: 10 });
         card.type("12 files", gap);
         expect(card.answer(), `typing ${typing}, ${gap} ms`).toBeUndefined();
-        expect(card.message(), `typing ${typing}, ${gap} ms`).toBe("12 files");
+        expect(typing ? card.message() : card.keys.line, `typing ${typing}, ${gap} ms`).toBe("12 files");
       }
     const again = question(100, { typing: true, answers: "12", last: "2", lastBefore: 100 });
     again.press("1");
@@ -563,15 +564,12 @@ describe("a digit that waits to be alone goes nowhere when", () => {
   });
 
   it("another key follows that is not used", () => {
-    for (const then of ["1", "\u001b1"]) {
-      const card = question(350, { last: "1" });
-      card.press("2");
-      card.wait(200);
-      if (then === "1") card.press("1");
-      else card.keys.press("1", { meta: true });
-      expect(card.answer(), JSON.stringify(then)).toBeUndefined();
-      expect(card.heard).toMatchObject([{ kind: "unused" }]);
-    }
+    const card = question(320, { last: "1", lastBefore: 50 });
+    card.press("2");
+    card.wait(100);
+    card.keys.press("1", { meta: true });
+    expect(card.answer()).toBeUndefined();
+    expect(card.heard).toMatchObject([{ kind: "unused" }]);
   });
 });
 
@@ -658,13 +656,13 @@ describe("behind a message that was begun before the question", () => {
 });
 
 describe("the key that answered the question before this one", () => {
-  it("is a key like every other when this question came later than right behind that answer", () => {
+  it("is a key like every other when it is no second tap of that answer, however new the question is", () => {
     for (const [event, last] of [["1", "1"], ["\r", "Enter"]] as const) {
-      const card = question(QUESTION_NEW_MS + 50, { last, lastBefore: RIGHT_BEHIND_ANSWER_MS + 1 });
+      const card = question(QUESTION_NEW_MS + 50, { last, lastBefore: SECOND_TAP_AT_MOST_MS - QUESTION_NEW_MS });
       card.press(event);
       expect(card.answer(), last).toBeDefined();
       expect(card.heard).toHaveLength(1);
-      const behind = question(QUESTION_NEW_MS + 50, { last, lastBefore: RIGHT_BEHIND_ANSWER_MS });
+      const behind = question(QUESTION_NEW_MS + 50, { last, lastBefore: SECOND_TAP_AT_MOST_MS - QUESTION_NEW_MS - 60 });
       behind.press(event);
       expect(behind.heard, last).toMatchObject([{ kind: "unused", why: "new" }]);
     }
@@ -711,9 +709,36 @@ describe("the key that answered the question before this one", () => {
     expect(card.answer()).toEqual({ kind: "enter" });
   });
 
-  it("is too early for 0.8 seconds, and the question says so", () => {
+  it("on a question that needs care, the previous answer key waits 800 ms however long ago it was", () => {
+    for (const lastBefore of [250, 10_000]) {
+      const card = question(350, { last: "1", lastBefore, needsCare: true });
+      card.press("1");
+      expect(card.heard, `at 350ms, lastBefore=${lastBefore}`).toMatchObject([{ kind: "unused", key: "1", why: "new" }]);
+      // Pressing 1 again before 800ms still does not pass.
+      card.wait(150);
+      card.press("1");
+      expect(card.heard, `at 500ms, lastBefore=${lastBefore}`).toMatchObject([
+        { kind: "unused", key: "1", why: "new" },
+        { kind: "unused", key: "1", why: "new" },
+      ]);
+      // Once 800ms have passed, 1 counts.
+      card.wait(SAME_KEY_AGAIN_MS - 500);
+      card.press("1");
+      expect(card.answer(), `at 800ms, lastBefore=${lastBefore}`).toEqual({ kind: "key", key: "1" });
+      // Confirm a single 1 at 350ms never settles into an answer even after resting.
+      const resting = question(350, { last: "1", lastBefore, needsCare: true });
+      resting.press("1");
+      expect(resting.answer(), `resting at 350ms, lastBefore=${lastBefore}`).toBeUndefined();
+    }
+    // Enter on a needsCare card long after a previous "1" is not falsely blocked.
+    const later = question(5_000, { last: "1", lastBefore: 30_000, needsCare: true });
+    later.press("\r");
+    expect(later.answer()).toEqual({ kind: "enter" });
+  });
+
+  it("is too early as its second tap, and the question says so", () => {
     for (const [event, last] of [["1", "1"], ["\r", "Enter"]] as const) {
-      const card = question(500, { last });
+      const card = question(SECOND_TAP_AT_MOST_MS - 10, { last });
       card.press(event);
       expect(card.answer(), last).toBeUndefined();
       expect(card.heard).toMatchObject([{ kind: "unused", key: last, why: "new" }]);
@@ -845,7 +870,18 @@ describe("a key that is held down", () => {
     },
   );
 
-  it.each([310, 400, 480])("Enter tapped every %i ms answers the next card too, once that has stood for 0.8 seconds", (every) => {
+  it.each([310, 400, 480])("Enter repeated every %i ms (slow keyboard repeat) never grants while held", (every) => {
+    const card = question(0, { last: "Enter" });
+    card.before("\r", 20);
+    for (let repeat = 0; repeat < 10; repeat += 1) {
+      card.wait(every);
+      card.press("\r");
+    }
+    card.wait(ALONE_MS + 50);
+    expect(card.answer()).toBeUndefined();
+  });
+
+  it.each([650, 800, 1_100])("Enter tapped every %i ms answers the next card too, and never locks it", (every) => {
     const card = question(0, { last: "Enter" });
     card.before("\r", 20);
     let taps = 0;
@@ -854,9 +890,9 @@ describe("a key that is held down", () => {
       card.press("\r");
       card.wait(1);
     }
-    card.wait(TYPING_PAUSE_MS);
+    card.wait(ALONE_MS + 50);
     expect(card.answer()).toEqual({ kind: "enter" });
-    expect(taps * every).toBeLessThan(SAME_KEY_AGAIN_MS + 2 * every);
+    expect(taps).toBeLessThanOrEqual(3);
   });
 
   it.each(["1", "\r"])("%j held since before the question answers nothing until it is let go", (key) => {

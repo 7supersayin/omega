@@ -213,7 +213,7 @@ describe("ruling 213 (d) — the live TUI: a Codex route is billed by its plan, 
     expect(cost.reason).toBe(PLAN_LABEL);
     expect(text).toBe(`this chat: 100,000 tokens in · 2,000 out · ${PLAN_LABEL}`);
     // /status and /usage, the TUI's other cost lines, say it too.
-    expect(await slash("/status", "money: ")).toContain(`money: ${PLAN_LABEL} · 100,000 tokens in, 2,000 out`);
+    expect(await slash("/status", "Cost  ")).toMatch(new RegExp(`^ *Cost {2,}${PLAN_LABEL} · 100,000 tokens in, 2,000 out$`, "mu"));
     expect(await slash("/cost", "your messages: ")).toContain("your messages: 1 sent · 1 answered");
     expect(await slash("/usage", "tokens in")).toContain(PLAN_LABEL);
     expect(c.messages.map((m) => m.text).join("\n")).not.toContain(OAUTH);

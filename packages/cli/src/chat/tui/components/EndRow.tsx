@@ -6,11 +6,34 @@
 import { Text } from "ink";
 import { Fragment, type ReactNode } from "react";
 import type { WithTheme } from "../types.js";
-import { readInEveryWindow } from "../theme.js";
+import { readInEveryWindow, rolesOf } from "../theme.js";
 import { toneColour, type Word } from "./surface/index.js";
 
 /** The sign that the program keeps in front of a closing row (run-closing.ts). */
 const SIGN = /^[✓✗■–] /u;
+// eslint-disable-next-line no-control-regex
+const OSC8_LINK = /\u001B\]8;;([^\u0007]*)\u0007([^\u001B]*)\u001B\]8;;\u0007/gu;
+
+/** Colour any OSC-8 file links embedded by `draw` so clickable filenames stand out cleanly in the closing sentence. */
+function withStyledLinks(theme: WithTheme["theme"], drawn: string): ReactNode {
+  if (!drawn.includes("\u001B]8;;")) return drawn;
+  const parts: ReactNode[] = [];
+  let at = 0;
+  const linkColor = toneColour(theme, "omega", undefined);
+  const noColour = !rolesOf(theme).hasColour;
+  for (const match of drawn.matchAll(OSC8_LINK)) {
+    const start = match.index;
+    if (start > at) parts.push(drawn.slice(at, start));
+    parts.push(
+      <Text key={parts.length} color={linkColor} underline={noColour}>
+        {`\u001B]8;;${match[1]!}\u0007${match[2]!}\u001B]8;;\u0007`}
+      </Text>,
+    );
+    at = start + match[0].length;
+  }
+  if (at < drawn.length) parts.push(drawn.slice(at));
+  return parts;
+}
 
 export const withoutSign = (text: string): string => text.replace(SIGN, "");
 
@@ -72,7 +95,7 @@ export function EndRow({
                   ? " "
                   : words.map((word, at) =>
                       word.tone === undefined ? (
-                        draw(word.text)
+                        <Fragment key={at}>{withStyledLinks(theme, draw(word.text))}</Fragment>
                       ) : (
                         <Text key={at} color={toneColour(theme, word.tone, undefined)}>
                           {word.text}

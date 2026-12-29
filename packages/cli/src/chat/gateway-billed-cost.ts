@@ -663,7 +663,7 @@ export function createGatewayChatProvider(
       resendInternalServerErrorStatus: true,
       connectionBackoff: { maxResends: retryBudget },
       rateLimitBackoff: explicitMaxRetries === undefined ? RATE_LIMIT_BACKOFF : { totalMs: 0 },
-      ...tellChatOfWaits
+      ...tellChatOfWaits, sleep: waitBetweenTries
     }))
   );
 }
@@ -676,6 +676,6 @@ export function gatewayCredential(stored: StoredGatewayAuth | undefined, env: No
 }
 
 // Imported last (imports are hoisted) so the line numbers above stay put.
-import { exceptUsedUpPlan, modelRetryOption, RATE_LIMIT_BACKOFF } from "./retry-policy.js"; import { tellChatOfWaits } from "./inner-waits.js";
+import { exceptUsedUpPlan, modelRetryOption, RATE_LIMIT_BACKOFF } from "./retry-policy.js"; import { tellChatOfWaits, waitBetweenTries } from "./inner-waits.js";
 import type { ProviderCredential } from "../connect/provider-credential.js";
 import { loadGatewayAuthStrict, type StoredGatewayAuth } from "../gateway-auth-store.js";

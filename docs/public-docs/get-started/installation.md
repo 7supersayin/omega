@@ -1,9 +1,9 @@
 # Installation
 <!-- page: type=how-to status=ready backed-by=examples/docs/get-started/setup.test.ts -->
 
-Install Omega `v1.15.2` from [GitHub](https://github.com/future-agi/omega), npm, PyPI, Homebrew, or GHCR, or build from source.
+Install Omega `v1.15.3` from [GitHub](https://github.com/future-agi/omega), npm, PyPI, Homebrew, or GHCR, or build from source.
 
-## Quick install (GA `v1.15.2`)
+## Quick install (GA `v1.15.3`)
 
 <!-- verified-by: scripts/release/install-remote.test.mjs -->
 ```bash
@@ -23,7 +23,7 @@ npm install @future-agi/omega-core @future-agi/omega-sdk @future-agi/omega-memor
 pip install omega-client
 
 # Prebuilt container images (GHCR)
-docker pull ghcr.io/future-agi/omega-server:1.15.1   # ghcr.io/future-agi/omega-*
+docker pull ghcr.io/future-agi/omega-server:1.15.2   # ghcr.io/future-agi/omega-*
 
 # Standalone GitHub Releases installer (SHA-256 verified; needs Node.js >=22.18.0 and exits non-zero without it or on download failure)
 sh -eu -c 'f=$(mktemp); trap "rm -f \"$f\"" EXIT; curl -fsSL https://raw.githubusercontent.com/future-agi/omega/main/scripts/install-remote.sh -o "$f" && sh "$f" --github'
@@ -154,7 +154,7 @@ Continue to the [Quickstart](quickstart.md).
 <!-- verified-by: scripts/pack-cli.test.mjs -->
 ```text title="pnpm pack:cli --out /tmp/packs (your paths differ)"
 
-> @future-agi/omega-workspace@1.15.2 pack:cli /home/me/omega
+> @future-agi/omega-workspace@1.15.3 pack:cli /home/me/omega
 > node scripts/pack-cli.mjs --out /tmp/packs
 
 pack-cli: step 1/4 (.) pnpm install --frozen-lockfile
@@ -162,8 +162,8 @@ pack-cli: step 2/4 (.) pnpm -r --sort build
 pack-cli: step 3/4 (.) node packages/cli/scripts/bundle.mjs
 pack-cli: step 4/4 (packages/cli/dist-bundle) npm pack --silent --pack-destination /tmp/packs
 pack-cli: the steps' output is in /tmp/packs/pack-cli.log
-CLI tarball: /tmp/packs/omega-cli-1.15.2.tgz
-npm install -g /tmp/packs/omega-cli-1.15.2.tgz
+CLI tarball: /tmp/packs/omega-cli-1.15.3.tgz
+npm install -g /tmp/packs/omega-cli-1.15.3.tgz
 ```
 
 ### One-command install
@@ -272,6 +272,7 @@ State writes, paid-cloud triggers and automatic contacts; the [environment varia
 | `~/.omega/drive-noted` | any `omega` command, when the drive of this home does not keep users apart | An empty file: Omega has said that once. `omega doctor` always says it |
 | `~/.omega/kept-levels.json` | full-screen `omega chat`, when you choose a permission mode with ⇧⇥ or `/mode` in a trusted folder | The mode of your last chat in each folder, under a hash of the folder's path and a seal that only this computer can make |
 | `~/.omega/first-start.json`, `~/.omega/memory-keys` | any `omega` command, on its first run in this home; the first save of a project's memory | When this release first ran in an existing home, and a hash of each project memory key Omega made for you (never the key), so a chat can tell your own memory from [one that came with a project](../chat/sandbox-and-safety-trust.md) |
+| `~/.omega/memory-facts` | `omega memory put` or `import` in a project whose memory Omega cannot tell is yours | Two keyed hashes for each fact that you saved there yourself with a version after 1.15.3 (never its words), at most 10,000, so that your chats use these facts and nothing else from that memory. Erasing a fact takes it out. If you delete the file, chats stop using these facts. `memory-facts.lock` is there while a change runs |
 | `~/.omega/earlier-chats.json` | `omega chat`, once, when this home or this project has something from an earlier version of Omega | When Omega looked at the chats from before, and whether something in this home speaks of a model or a server of your own, so that memory gives [words of such a chat](../chat/sessions-and-context-details.md#words-said-on-a-model-of-your-own-computer) to no other provider by itself. No words, names or addresses. Readable only by you |
 | `~/.omega/profiles.json`, `~/.omega/profiles.key`, `~/.omega/profiles/<name>/` | chat's `/profiles` | Named profiles, and the key that signs their exports. These stay in the base home under `OMEGA_PROFILE`. `profiles/<name>/` holds that profile's own copy of the `~/.omega` files above. A registry that does not parse is moved to `profiles.json.corrupt-<time>` |
 | `~/.omega/gateway.json`, `~/.omega/gateway-pairing.json`, `~/.omega/gateway-identity.json`, `~/.omega/gateway-salt` | `omega gateway connect`, `approve` and `disconnect` | For the managed gateway server, not stored under a profile: bot tokens and webhook secrets in plain text, readable only by you (treat it as a secret), pairing requests, linked identities, and the salt pairing codes are hashed with |
@@ -291,7 +292,7 @@ One `omega chat --backend echo` turn writes only `.omega/chat-memory.json*`, `.o
 
 <details><summary>Source</summary>
 
-Credentials are written with mode `0600` in a `0700` directory (`packages/cli/src/connect/store.ts:140-143`). `OMEGA_HOME` replaces `~/.omega` (`packages/cli/src/connect/store.ts:206-211`). The directory-trust files live under that home (`packages/cli/src/chat/directory-trust.ts:115-126`). The `omega doctor --fix` command backs up the project chat config before writing if it exists; otherwise it creates a project override without a `.bak` copy (`packages/cli/src/doctor/fixes.ts:37-51`).
+Credentials are written with mode `0600` in a `0700` directory (`packages/cli/src/connect/store.ts:140-143`). `OMEGA_HOME` replaces `~/.omega` (`packages/cli/src/connect/store.ts:206-211`). The directory-trust files live under that home (`packages/cli/src/chat/directory-trust.ts:116-127`). The `omega doctor --fix` command backs up the project chat config before writing if it exists; otherwise it creates a project override without a `.bak` copy (`packages/cli/src/doctor/fixes.ts:37-51`).
 
 </details>
 
@@ -330,7 +331,7 @@ Neither of the first two runs for `omega run`, `omega eval`, `omega workflow` or
 
 <details><summary>Source</summary>
 
-Future AGI tracing is configured only by both keys (`packages/core/src/futureagi-tracing.ts:68-83`) and attached by the runtime (`packages/core/src/runtime.ts:2386`). The update check and its opt-out: `packages/cli/src/update/update-command.ts:829-943`, and the Homebrew and npm check and update: `packages/cli/src/update/package-manager-update.ts`; no default release server: `packages/cli/src/update/release-source.ts:29`. The catalog URL, cache age and opt-outs: `packages/cli/src/connect/models-dev.ts:25-31`, `packages/cli/src/connect/models-dev.ts:183`; the 6-hour model-list refresh: `packages/cli/src/connect/model-list-refresh.ts:66`. Telemetry posture and opt-in: `packages/cli/src/chat/privacy-surface.ts:132-141`.
+Future AGI tracing is configured only by both keys (`packages/core/src/futureagi-tracing.ts:68-83`) and attached by the runtime (`packages/core/src/runtime.ts:2383`). The update check and its opt-out: `packages/cli/src/update/update-command.ts:829-943`, and the Homebrew and npm check and update: `packages/cli/src/update/package-manager-update.ts`; no default release server: `packages/cli/src/update/release-source.ts:29`. The catalog URL, cache age and opt-outs: `packages/cli/src/connect/models-dev.ts:25-31`, `packages/cli/src/connect/models-dev.ts:183`; the 6-hour model-list refresh: `packages/cli/src/connect/model-list-refresh.ts:81`. Telemetry posture and opt-in: `packages/cli/src/chat/privacy-surface.ts:132-141`.
 
 </details>
 

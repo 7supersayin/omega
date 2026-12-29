@@ -1,11 +1,19 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { forgetLocalServerProbes, probeLocalServer } from "../../connect/local-server-probe.js";
 import { CONNECT_VENDORS, VENDOR_PROFILES } from "../../connect/backend.js";
 import { canonicalizeModelAlias, modelAliasNames } from "../../connect/model-aliases.js";
-import { catalogModelsForVendor, modelsForVendor, modelRowsForVendor, isCustomModelEntry, CUSTOM_MODEL_ENTRY } from "./model-catalog.js";
+import {
+  catalogModelsForVendor,
+  modelsForVendor,
+  modelRowsForVendor,
+  rememberModelsOfAccount,
+  resetModelsOfAccount,
+  isCustomModelEntry,
+  CUSTOM_MODEL_ENTRY,
+} from "./model-catalog.js";
 import { resetProviderListedModels, setProviderListedModels } from "../../connect/models-dev.js";
 import type { UsageVolume } from "../model-cost.js";
 
@@ -199,5 +207,74 @@ describe("a probed local server lists its installed models", () => {
   it("a server that was not running keeps the usual rows", async () => {
     await probeLocalServer("ollama", { env: {}, fetch: (async () => { throw new Error("refused"); }) as typeof fetch });
     expect(modelsForVendor("ollama", "llama3.3")).toEqual(["llama3.3", CUSTOM_MODEL_ENTRY]);
+  });
+
+  it("includes configured models from providers.json for custom proxy vendors", () => {
+    const home = mkdtempSync(path.join(tmpdir(), "omega-catalog-custom-"));
+    try {
+      writeFileSync(
+        path.join(home, "providers.json"),
+        JSON.stringify({
+          providers: [
+            {
+              id: "my-proxy",
+              label: "My Proxy",
+              kind: "openai-compatible",
+              baseUrl: "http://127.0.0.1:8317/v1",
+              apiKeyEnv: "MY_PROXY_KEY",
+              defaultModel: "local-coder-70b",
+              models: ["local-coder-70b", "custom-pro-1", "my-tuned-coder-v2"],
+            },
+          ],
+        }),
+      );
+      expect(catalogModelsForVendor("my-proxy", undefined, { OMEGA_HOME: home })).toEqual([
+        "local-coder-70b",
+        "custom-pro-1",
+        "my-tuned-coder-v2",
+      ]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves overlay additions and hide filtering when account/discovered models are remembered", () => {
+    const home = mkdtempSync(path.join(tmpdir(), "omega-catalog-overlay-"));
+    try {
+      writeFileSync(
+        path.join(home, "providers.json"),
+        JSON.stringify({
+          providers: [
+            {
+              id: "my-proxy",
+              label: "My Proxy",
+              kind: "openai-compatible",
+              baseUrl: "http://127.0.0.1:8317/v1",
+              apiKeyEnv: "MY_PROXY_KEY",
+              defaultModel: "base-1",
+              models: ["base-1"],
+            },
+          ],
+        }),
+      );
+      writeFileSync(
+        path.join(home, "models.json"),
+        JSON.stringify({
+          models: [
+            { provider: "my-proxy", id: "overlay-added" },
+            { provider: "my-proxy", id: "overlay-hidden", hidden: true },
+          ],
+          hide: ["my-proxy/hidden-by-glob"],
+        }),
+      );
+      rememberModelsOfAccount("my-proxy", ["discovered-1", "overlay-hidden", "hidden-by-glob"]);
+      const rowIds = modelRowsForVendor("my-proxy", "base-1", undefined, undefined, undefined, {
+        OMEGA_HOME: home,
+      }).map((row) => row.id);
+      expect(rowIds).toEqual(["discovered-1", "overlay-added", "base-1", CUSTOM_MODEL_ENTRY]);
+    } finally {
+      resetModelsOfAccount();
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });

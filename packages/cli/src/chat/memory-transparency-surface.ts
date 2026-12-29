@@ -27,8 +27,7 @@ import {
   recordBelongsToProject as recordBelongsToSharedProject,
   rememberVerifiedUserFact,
   userScopedQuery,
-  type MemoryProjectScope
-} from "./memory-operator.js"; import { forgottenSummariesLines } from "../dream-summaries.js";
+  type MemoryProjectScope, whyNotUsed } from "./memory-operator.js"; import { forgottenSummariesLines } from "../dream-summaries.js";
 import type { ChatSlashCommand } from "../chat-slash-registry.js";
 import type {
   ChatAuditView,
@@ -36,7 +35,7 @@ import type {
   ChatLearnedView,
   ChatMemoryRecordView
 } from "./types.js";
-import { chatOutputColumns } from "./terminal-io.js"; import { memoryFileProblem, memoryFileRefusal } from "../memory-file-problem.js";
+import { chatOutputColumns } from "./terminal-io.js"; import { isChatInsideOmega } from "./tool-call-ancestry.js"; import { memoryFileProblem, memoryFileRefusal } from "../memory-file-problem.js";
 import { createForgottenRecords, forgetRun, type ForgottenRecords } from "./forgotten-records.js";
 import { type ChatStyle, chatStyle, resolveChatColor, sectionRule } from "./theme.js";
 import { namedUserRecordsLine } from "./chat-user-memory.js"; import { oneLine, truncateText, writeOut } from "./utils.js"; import { memoryRankingPhrase } from "../memory-ranking-words.js";
@@ -465,7 +464,7 @@ async function handleRemember(fact: string, input: string, ctx: TransparencyCont
     ...(result.ok && result.id !== undefined
       ? { id: result.id, ...(result.checkedAgainst !== undefined ? { checkedAgainst: result.checkedAgainst } : {}) }
       : { reason: result.reason ?? rememberFailureReason(result.failure) })
-  }));
+  })); if (result.ok && !ctx.json && isChatInsideOmega()) writeOut(ctx.io, "  No chat uses it, because this one was started from inside Omega.\n");
 }
 
 /**
@@ -1320,7 +1319,7 @@ function renderMemoryTable(
       const id = style.muted(padCol(record.id, idWidth));
       const meta = style.muted(`${padCol(relativeTime(record.createdAt), 11)} ${padCol(scopeLabel(record), 9)}`);
       const content = style.accent(truncateText(oneLine(record.content), 48));
-      return `   ${id}  ${meta}  ${content}`;
+      return `   ${id}  ${meta}  ${content}${style.muted(whyNotUsed(record))}`;
     })
     .join("\n");
   return [

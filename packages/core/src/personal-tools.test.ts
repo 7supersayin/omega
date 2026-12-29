@@ -659,6 +659,7 @@ describe("built-in personal tools", () => {
       expect(schema.metadata?.annotations).toMatchObject({
         readOnly: true,
         resultMedia: ["image"],
+        resultMediaRetention: "recent",
         approval: { mode: "never" }
       });
       const attached = await registry.execute("view_image", { path: "pixel.png" }, context);

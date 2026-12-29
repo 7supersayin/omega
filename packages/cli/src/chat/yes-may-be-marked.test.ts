@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -8,7 +9,7 @@ import {
   persistOnboardingDismissal,
   persistOnboardingProviderChoice,
 } from "./onboarding-persistence.js";
-import { holdsOmegaHome, usedAfterYes, yesMayBeMarked } from "./trust-answer-kept.js";
+import { holdsOmegaHome, usedAfterYes, waitsForYes, yesMayBeMarked } from "./trust-answer-kept.js";
 
 const made: string[] = [];
 afterEach(() => {
@@ -188,5 +189,43 @@ describe("whether Yes may be marked before the person chose", () => {
     const elsewhere = path.join(path.parse(root).root, "home", "dev", ".omega");
     expect(await mayMark({ ...env, TMPDIR: root, OMEGA_HOME: elsewhere })).toBe(false);
     expect(await mayMark({ ...env, TMPDIR: project, OMEGA_HOME: elsewhere })).toBe(false);
+  });
+});
+
+describe("a memory that omega memory put made in the folder", () => {
+  const names = [".omega/memory.json", ".omega/memory.json.key"];
+  const SAID = "Its memory is not known to be yours. Chats use only facts that Omega knows you saved.";
+  const made = () =>
+    computer({ [names[0]!]: '{"omegaMemoryEncrypted":1}', [names[1]!]: "ab".repeat(32) });
+  const track = (project: string, ...files: readonly string[]): void => {
+    for (const args of [
+      ["init", "-q"],
+      ["add", "-f", ...files],
+    ])
+      execFileSync("git", args, { cwd: project });
+  };
+
+  it("of the person's own the question is that of a folder without a memory, the marked answer too", async () => {
+    const { project, env, mayMark } = made();
+    noteOwnMemoryKey(path.join(project, names[1]!), env);
+    writeFileSync(path.join(project, ".omega", "memory.json.dream-schedule.json"), "{}");
+    expect(waitsForYes(project, env)).toEqual({ named: [] });
+    expect(await mayMark()).toBe(true);
+  });
+
+  it("of another one the question says so, and marks Not now", async () => {
+    const { project, env, mayMark } = made();
+    expect(waitsForYes(project, env)).toEqual({ named: [], memory: SAID });
+    expect(await mayMark()).toBe(false);
+  });
+
+  it("so of one whose key git tracks, and what else lies there is named", async () => {
+    const { project, env, mayMark } = made();
+    noteOwnMemoryKey(path.join(project, names[1]!), env);
+    writeFileSync(path.join(project, ".omega", "hooks.json"), HOOKS);
+    expect(waitsForYes(project, env)).toEqual({ named: [".omega/hooks.json"] });
+    track(project, ...names);
+    expect(waitsForYes(project, env)).toEqual({ named: [".omega/hooks.json"], memory: SAID });
+    expect(await mayMark()).toBe(false);
   });
 });

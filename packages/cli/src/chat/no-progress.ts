@@ -365,7 +365,8 @@ function withoutTimes(json: string): string {
     )
     .replace(/\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:[.,]\d+)?)?(?:Z|[+-]\d\d:?\d\d)?/gu, "")
     .replace(/\b\d{1,2}:\d\d(?::\d\d(?:[.,]\d+)?)?\b/gu, "")
-    .replace(/\b\d+(?:\.\d+)?\s?(?:ms|s|secs?|seconds?|m|mins?|minutes?)\b/gu, "");
+    .replace(/\b(?:duration_ms|elapsed_ms|time_ms|Time|took)\s*[:=]?\s*\d+(?:[.,]\d+)?(?:\s?(?:ms|s|secs?|seconds?|m|mins?|minutes?))?\b/giu, "")
+    .replace(/\b\d+(?:[.,]\d+)?\s?(?:ms|s|secs?|seconds?|m|mins?|minutes?)\b/gu, "");
 }
 
 /** What the model is told when a run ends so; its next answer is the last one and has no tools. */

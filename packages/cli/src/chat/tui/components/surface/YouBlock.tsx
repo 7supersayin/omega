@@ -103,6 +103,8 @@ export interface YouBlockProps extends WithTheme {
   readonly isNew?: boolean;
   /** For a chat that is read aloud: the name stands in the sentence. */
   readonly saysWho?: boolean;
+  /** Quiet inline status right beside or below the words while waiting, steering, or returned to the box. */
+  readonly note?: string | undefined;
 }
 
 export const YouBlock = memo(function YouBlock({
@@ -112,6 +114,7 @@ export const YouBlock = memo(function YouBlock({
   isLow = false,
   isNew = false,
   saysWho = false,
+  note,
 }: YouBlockProps) {
   const place = usePlace(columns);
   const fill = isNew ? "youLanding" : "youBand";
@@ -121,14 +124,34 @@ export const YouBlock = memo(function YouBlock({
   const isNamed = !saysWho && (!place.hangs || !hasBand);
   const room = place.room - (isNamed ? NAME_BEFORE : 0);
   const [first, more] = firstPart(bidiVisualText(saysWho ? `${YOU}: ${text}` : text));
+  const foldedFirst = fold(first, room) || " ";
+  const inlineNote =
+    note !== undefined &&
+    more === undefined &&
+    !foldedFirst.includes("\n") &&
+    cellWidth(foldedFirst) + 2 + cellWidth(note) <= room;
   const words = (
     <Box flexDirection="column" width={room} flexShrink={0}>
-      <Text bold={!hasBand} color={toneColour(theme, "bright", on)}>
-        {fold(first, room) || " "}
-      </Text>
+      {inlineNote ? (
+        <Box width={room} flexShrink={0}>
+          <Text bold={!hasBand} color={toneColour(theme, "bright", on)}>
+            {foldedFirst}
+          </Text>
+          <Box flexShrink={0} paddingLeft={2}>
+            <Text color={toneColour(theme, "muted", on)}>{note}</Text>
+          </Box>
+        </Box>
+      ) : (
+        <Text bold={!hasBand} color={toneColour(theme, "bright", on)}>
+          {foldedFirst}
+        </Text>
+      )}
       {more === undefined ? null : (
         <Text color={toneColour(theme, "text", on)}>{fold(more, room)}</Text>
       )}
+      {note !== undefined && !inlineNote ? (
+        <Text color={toneColour(theme, "muted", on)}>{note}</Text>
+      ) : null}
     </Box>
   );
   // Nobody wants a frame read aloud.

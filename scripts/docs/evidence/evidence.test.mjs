@@ -62,7 +62,8 @@ function cookbookFixture() {
   mkdirSync(path.join(root, "scripts/lib"), { recursive: true });
   const guardModules = readdirSync(path.join(REPO, "scripts/lib")).filter((file) => /^no-sign-in-.*\.mjs$/.test(file) && !file.endsWith(".test.mjs"));
   assert.ok(guardModules.includes("no-sign-in-preload.mjs") && guardModules.includes("no-sign-in-guard.mjs"), guardModules.join(", "));
-  for (const file of guardModules) copyFileSync(path.join(REPO, "scripts/lib", file), path.join(root, "scripts/lib", file));
+  // run-all.mjs reads its --shard with the docs runners' shared helper.
+  for (const file of [...guardModules, "shard.mjs"]) copyFileSync(path.join(REPO, "scripts/lib", file), path.join(root, "scripts/lib", file));
   return root;
 }
 

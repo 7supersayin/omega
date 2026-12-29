@@ -4,9 +4,9 @@
   "docs": {
     "docs/public-docs/deploy/self-hosting.md": {
       "docs/public-docs/get-started/installation.md:85-110": [{ "text": "### Clone and build", "sha": "9e7665d957a8" }],
-      "package.json:145": [{ "text": "\"packageManager\": \"pnpm@10.12.1\",", "sha": "f987455b4bc2" }],
+      "package.json:147": [{ "text": "\"packageManager\": \"pnpm@10.12.1\",", "sha": "f987455b4bc2" }],
       "packages/agent-server/src/serve/token.ts:97": [{ "text": "if (fromEnv === undefined || fromEnv.trim() === \"\") throw new ServeTokenError(`omega serve needs a bearer token. ${HOW}`);", "sha": "d58f18dd00f7" }],
-      "packages/cli/src/auth-command.ts:2231-2235": [{ "text": "}", "sha": "2d7ceb459c47" }],
+      "packages/cli/src/auth-command.ts:2234-2238": [{ "text": "}", "sha": "2d7ceb459c47" }],
       "packages/cli/src/cli-main.ts:1589-1603": [{ "text": "", "sha": "20739745493e" }],
       "packages/cli/src/cli-main.ts:786-789": [{ "text": "", "sha": "8fdb0f753be6" }],
       "packages/cli/src/cli-main.ts:7870-7936": [{ "text": "", "sha": "96785778e4d5" }],

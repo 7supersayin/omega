@@ -48,11 +48,13 @@ export interface TuiSteerAck {
  */
 export interface TuiSteerController {
   /** Steer the ACTIVE turn (Enter-while-busy / `/steer`); delivered at the next tool boundary. */
-  readonly steer: (text: string, display?: string) => TuiSteerAck;
+  readonly steer: (text: string, display?: string, echoId?: string) => TuiSteerAck;
   /** Steer one society member (`/talk <role>: …`); delivered at that member's tool boundary. */
-  readonly steerMember: (role: string, text: string, display?: string) => TuiSteerAck;
+  readonly steerMember: (role: string, text: string, display?: string, echoId?: string) => TuiSteerAck;
   /** Esc flush: drain every pending steer's raw text so the composer can restore it. */
   readonly takePendingSteers: () => readonly string[];
+  /** Esc flush with full pending steer records (including `echoId`) so echoed rows transition to `restored`. */
+  readonly takePendingSteerRecords?: () => readonly PendingSteer[];
   /**
    * OMEGA-QA-003 — is a MODEL turn in flight right now, i.e. would `steer` actually register?
    *
@@ -94,6 +96,8 @@ export interface PendingSteer {
   readonly text: string;
   /** The short transcript-echo form (paste tokens kept collapsed); defaults to `text`. */
   readonly display: string;
+  /** Correlated immediate transcript echo id, when echoed on Ctrl+S / `/steer`. */
+  readonly echoId?: string;
   readonly target: SteerTarget;
   readonly registeredAtMs: number;
 }
@@ -111,6 +115,7 @@ export interface SteerRegisterInput {
   readonly ownerId: number;
   readonly text: string;
   readonly display?: string;
+  readonly echoId?: string;
   readonly target: SteerTarget;
   readonly nowMs?: number;
 }
@@ -166,6 +171,7 @@ export function createSteerRegistry(): SteerRegistry {
         ownerId: input.ownerId,
         text,
         display: displayRaw !== undefined && displayRaw.length > 0 ? displayRaw : text,
+        ...(input.echoId !== undefined && input.echoId.length > 0 ? { echoId: input.echoId } : {}),
         target: input.target,
         registeredAtMs: input.nowMs ?? 0,
       };

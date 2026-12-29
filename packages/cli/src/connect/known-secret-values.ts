@@ -73,19 +73,26 @@ const capturedMapSize = Object.getOwnPropertyDescriptor(Map.prototype, "size")!.
 const capturedArrayFrom = Array.from;
 const heldSecretValueMap = new Map<string, true>(); let heldAdmissionRefused = false; // NT03: set before every refusal below; never reset
 const heldStoreSecretValueMap = new Map<string, true>();
+let heldSecretValuesRevisionCounter = 0;
+let cachedHeldSecretSnapshot: readonly string[] | undefined;
+let cachedHeldStoreSecretSnapshot: readonly string[] | undefined;
 
 function recordHeldValuesInto(values: Iterable<string>, markStoreOrigin: boolean): void {
   for (const value of values) {
     if (typeof value !== "string") { heldAdmissionRefused = true; const error = new TypeError("omega: a held credential value must be a string; it was not registered."); markMcpCredentialAdmissionError(error); throw error; }
     for (const held of heldForms(value)) {
-      if (markStoreOrigin) {
+      if (markStoreOrigin && capturedApply(capturedMapHas, heldStoreSecretValueMap, [held]) !== true) {
         capturedApply(capturedMapSet, heldStoreSecretValueMap, [held, true]);
+        cachedHeldStoreSecretSnapshot = undefined;
+        heldSecretValuesRevisionCounter += 1;
       }
       if (capturedApply(capturedMapHas, heldSecretValueMap, [held]) === true) continue;
       if ((capturedApply(capturedMapSize, heldSecretValueMap, []) as number) >= MAX_HELD_SECRET_VALUES) {
         heldAdmissionRefused = true; const error = new Error(`omega: more than ${MAX_HELD_SECRET_VALUES} held credential values; refused rather than persist one unmasked.`); markMcpCredentialAdmissionError(error); throw error;
       }
       capturedApply(capturedMapSet, heldSecretValueMap, [held, true]);
+      cachedHeldSecretSnapshot = undefined;
+      heldSecretValuesRevisionCounter += 1;
     }
   }
 }
@@ -118,7 +125,8 @@ export function heldSecretValuesNow(env: NodeJS.ProcessEnv = process.env): strin
  * live rendering still hides every secret previously loaded or pasted into this process.
  */
 export function currentHeldSecretValues(): readonly string[] {
-  return capturedArrayFrom(capturedApply(capturedMapKeys, heldSecretValueMap, []) as Iterable<string>);
+  cachedHeldSecretSnapshot ??= Object.freeze(capturedArrayFrom(capturedApply(capturedMapKeys, heldSecretValueMap, []) as Iterable<string>));
+  return cachedHeldSecretSnapshot;
 }
 
 /**
@@ -126,7 +134,13 @@ export function currentHeldSecretValues(): readonly string[] {
  * or explicitly registered via {@link registerHeldSecretValues} (excludes ambient environment values).
  */
 export function currentHeldStoreSecretValues(): readonly string[] {
-  return capturedArrayFrom(capturedApply(capturedMapKeys, heldStoreSecretValueMap, []) as Iterable<string>);
+  cachedHeldStoreSecretSnapshot ??= Object.freeze(capturedArrayFrom(capturedApply(capturedMapKeys, heldStoreSecretValueMap, []) as Iterable<string>));
+  return cachedHeldStoreSecretSnapshot;
+}
+
+/** Monotonic revision of the held secret sets, for callers that memoize derived live masks. */
+export function heldSecretValuesRevision(): number {
+  return heldSecretValuesRevisionCounter;
 }
 
 /**
@@ -221,6 +235,45 @@ function rememberingRedactor(memo: RedactionMemo, values: readonly string[]): (t
 }
 
 /**
+ * {@link stringifyRedacted} for one document that is spelled out part by part. The parts are the whole only as long as no string and
+ * no name holds a private key (`holdsPrivateKey`): pieces of its body are looked for in the whole text, so that is given to
+ * {@link stringifyRedacted} then.
+ */
+export function maskingByParts(
+  values: readonly string[],
+  memo: RedactionMemo,
+): {
+  readonly text: (value: unknown, space?: number) => string | undefined;
+  readonly name: (name: string) => string;
+  readonly holdsPrivateKey: () => boolean;
+} {
+  assertHeldSecretAdmission();
+  const redact = rememberingRedactor(memo, values);
+  let holdsKey = false;
+  const look = (text: string): void => {
+    holdsKey ||= text.includes(PRIVATE_KEY_MARK);
+  };
+  return {
+    text: (value, space) =>
+      JSON.stringify(
+        value,
+        (key, item: unknown) => {
+          look(key);
+          if (typeof item !== "string") return item;
+          look(item);
+          return redact(item);
+        },
+        space,
+      ) as string | undefined,
+    name(name) {
+      look(name);
+      return JSON.stringify(name);
+    },
+    holdsPrivateKey: () => holdsKey,
+  };
+}
+
+/**
  * {@link stringifyRedacted} keeps its per-string pass, then
  * sweeps the final JSON once for every window of any private-key body that appeared in ANY original string or member
  * name, so a key's body echoed in another field, an array item or a member name of a session record, chat memory or brain
@@ -232,16 +285,19 @@ function rememberingRedactor(memo: RedactionMemo, values: readonly string[]): (t
  * back. The sweep only replaces and runs no other redactor on its result. Linear in the input.
  */
 function stringifyWithPrivateKeyBodySweep(value: unknown, redact: (text: string) => string, space?: number): string {
-  const originals: string[] = [];
+  const pemOriginals: string[] = [];
+  const markerLikeNames: string[] = [];
   const out = JSON.stringify(value, (key, item: unknown) => {
-    originals.push(key);
+    // Only keys starting with "[" or "-" can collide with MARKER_CANDIDATES names in uniqueName().
+    if (key.length >= 2 && (key.charCodeAt(0) === 91 || key.charCodeAt(0) === 45)) markerLikeNames.push(key);
+    if (key.length >= 16 && key.includes("PRIVATE KEY-----")) pemOriginals.push(key);
     if (typeof item !== "string") return item;
-    originals.push(item);
+    if (item.length >= 16 && item.includes("PRIVATE KEY-----")) pemOriginals.push(item);
     return redact(item);
   }, space) as string | undefined;
-  if (typeof out !== "string") return out as unknown as string; // JSON.stringify(undefined) and friends: unchanged
+  if (typeof out !== "string" || pemOriginals.length === 0) return out as unknown as string; // JSON.stringify(undefined) and friends: unchanged
   const windows = new Set<string>();
-  for (const original of originals) {
+  for (const original of pemOriginals) {
     for (const [start, end] of privateKeyBodyRanges(original)) {
       // Both spellings a body run can take in the output: raw (formatting, numbers outside strings) and JSON-escaped.
       const raw = original.slice(start, end);
@@ -251,7 +307,7 @@ function stringifyWithPrivateKeyBodySweep(value: unknown, redact: (text: string)
   }
   if (windows.size === 0) return out;
   const marker = markerFree(windows);
-  const swept = sweepPrivateKeyBodiesInJson(out, windows, new Set(originals), marker);
+  const swept = sweepPrivateKeyBodiesInJson(out, windows, new Set(markerLikeNames), marker);
   // The literal invariant, checked on what is written: no window of any body occurs in the result, at a replacement's
   // edge or inside a marker either. Otherwise the whole document is one marker that holds no window.
   return holdsAnyWindow(swept, windows) ? JSON.stringify(markerFree(windows, true)) : swept;
@@ -280,6 +336,7 @@ function holdsAnyWindow(text: string, windows: ReadonlySet<string>): boolean {
 
 /** A PEM private-key block's BEGIN and END lines (the grammar of core's block rule). */
 const PRIVATE_KEY_BEGIN = /-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/g;
+const PRIVATE_KEY_MARK = "PRIVATE KEY-----";
 const PRIVATE_KEY_END = /-----END (?:[A-Z ]+ )?PRIVATE KEY-----/g;
 /** A run of this many characters of a key body is masked wherever it appears (core's KEY_BODY_WINDOW). */
 const KEY_BODY_WINDOW = 8;
@@ -294,7 +351,7 @@ const KEY_BODY_MAX_CHARS = 16_384;
  */
 function privateKeyBodyRanges(text: string): Array<readonly [number, number]> {
   const ranges: Array<readonly [number, number]> = [];
-  if (!text.includes("PRIVATE KEY-----")) return ranges;
+  if (!text.includes(PRIVATE_KEY_MARK)) return ranges;
   const begins: Array<readonly [number, number]> = [];
   PRIVATE_KEY_BEGIN.lastIndex = 0;
   for (let begin = regExpExec(PRIVATE_KEY_BEGIN, text); begin !== null; begin = regExpExec(PRIVATE_KEY_BEGIN, text)) {

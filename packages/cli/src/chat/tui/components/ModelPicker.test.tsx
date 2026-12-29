@@ -66,6 +66,57 @@ describe("the list of models", () => {
     expect(frame()).not.toMatch(/[●○]/u);
   });
 
+  it.each([[60, 20], [80, 24], [221, 61]])("groups proxy models with pins and places custom-name row above fuzzy hits at %ix%i", async (columns, terminalRows) => {
+    const home = mkdtempSync(path.join(tmpdir(), "omega-pinned-models-"));
+    try {
+      const models = ["alpha", "beta", "quartz-vision-42"].map(id => ({ id, provider: "shop", pinned: id === "quartz-vision-42" }));
+      writeFileSync(path.join(home, "models.json"), JSON.stringify({
+        providers: { shop: { baseUrl: "http://127.0.0.1:8317/v1" } }, models,
+      }));
+      const { frame, stdin, sees, onSelectModel } = picker({
+        columns, terminalRows, env: { OMEGA_HOME: home }, options: [own("shop", "alpha"), openai],
+        currentModel: "alpha", currentVendor: "shop",
+      });
+      expect(marked(frame())).toMatch(/alpha.*shop.*proxy.*now/u);
+      expect(at(frame(), "pinned")).toBe(at(frame(), "alpha") + 1);
+      expect(frame().split("\n").length).toBeLessThanOrEqual(terminalRows - 6);
+      for (const line of lines(frame())) expect(line.length).toBeLessThanOrEqual(columns);
+      stdin.write("qzv42");
+      await sees("Search: qzv42");
+      expect(frame()).toContain("Use the name qzv42");
+      expect(at(frame(), "Use the name qzv42")).toBeLessThan(at(frame(), "quartz-vision-42"));
+      expect(marked(frame())).toBe("");
+      stdin.write("\r");
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      expect(onSelectModel).not.toHaveBeenCalled();
+      stdin.write(DOWN);
+      await vi.waitFor(() => expect(marked(frame())).toContain("Use the name qzv42"));
+      stdin.write(DOWN);
+      stdin.write(DOWN);
+      await vi.waitFor(() => expect(marked(frame())).toContain("quartz-vision-42"));
+      stdin.write("\r");
+      await vi.waitFor(() => expect(onSelectModel).toHaveBeenCalledWith("shop", "quartz-vision-42"));
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a deprecated model currently in use at the very top ahead of live models", () => {
+    const { frame } = picker({
+      columns: 120,
+      terminalRows: 80,
+      options: [openai, echo],
+      currentVendor: "openai",
+      currentModel: "gpt-5.3-codex",
+    });
+    const rendered = frame();
+    expect(marked(rendered)).toMatch(/GPT 5\.3 Codex.*deprecated.*now/u);
+    const firstModelLine = lines(rendered).findIndex((line) => line.startsWith("❯ ") || line.includes("now"));
+    expect(at(rendered, "GPT 5.3 Codex")).toBe(firstModelLine);
+    // Non-current deprecated models still stay below live models:
+    expect(at(rendered, "gpt-4o")).toBeGreaterThan(at(rendered, "GPT 5.6"));
+  });
+
   it("the one in use stands first, marked and named; Enter on it changes nothing", async () => {
     const { frame, stdin, onKeep, onSelectModel } = picker({ currentVendor: "openai", currentModel: "gpt-4o" });
     expect(marked(frame())).toMatch(/^gpt-4o .* now$/u);
@@ -284,5 +335,64 @@ describe("what a person sees in the whole list", () => {
     view.stdin.write("gpt-6");
     await view.sees("Search: gpt-6");
     expect(marked(view.frame())).toMatch(/ OpenAI {2}\$/u);
+  });
+
+  it("sorts custom proxy models right near the top above legacy Anthropic models and surfaces custom refresh results", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "omega-proxy-sort-"));
+    try {
+      writeFileSync(
+        path.join(home, "providers.json"),
+        JSON.stringify({
+          providers: [
+            {
+              id: "my-proxy",
+              label: "My Proxy",
+              kind: "openai-compatible",
+              baseUrl: "http://127.0.0.1:8317/v1",
+              apiKeyEnv: "MY_PROXY_KEY",
+              defaultModel: "local-coder-70b",
+              models: ["local-coder-70b", "custom-pro-1"],
+            },
+          ],
+        }),
+      );
+      const env = { OMEGA_HOME: home, MY_PROXY_KEY: "k" };
+      const anthropicConnected: TuiModelOption = { ...anthropic, configured: true, via: "env" };
+      const proxyOpt: TuiModelOption = {
+        vendor: "my-proxy",
+        label: "My Proxy",
+        defaultModel: "local-coder-70b",
+        configured: true,
+        via: "env",
+      };
+      const onRefresh = vi.fn(async () => "model list updated: +0 new\nLoaded 2 models from my-proxy\n  models.dev ok");
+      const { frame, stdin, sees } = picker({
+        columns: 120,
+        terminalRows: 45,
+        env,
+        options: [anthropicConnected, proxyOpt, echo],
+        currentVendor: "anthropic",
+        currentModel: VENDOR_PROFILES.anthropic.defaultModel,
+        onRefresh,
+      });
+      const rendered = frame();
+      expect(rendered).toContain("local-coder-70b");
+      expect(rendered).toContain("[proxy]");
+      const activeIdx = at(rendered, "now");
+      const proxyIdx = at(rendered, "local-coder-70b");
+      const olderAnthropicIdx = lines(rendered).findIndex(
+        (line, idx) => idx > activeIdx && line.includes("Anthropic") && !line.includes("now"),
+      );
+      expect(proxyIdx).toBeGreaterThan(activeIdx);
+      expect(olderAnthropicIdx).toBeGreaterThan(proxyIdx);
+      // Clicking "Look for new models" shows the custom proxy refresh result instead of only "+0 new".
+      stdin.write(UP);
+      stdin.write(UP);
+      await vi.waitFor(() => expect(marked(frame())).toBe("Look for new models"));
+      stdin.write("\r");
+      await sees("Loaded 2 models from my-proxy");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });

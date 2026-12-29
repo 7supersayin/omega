@@ -1,4 +1,5 @@
 /** What is known about the work of the moment: the numbers behind the running rows and the closing rows. */
+import { LeftOpen } from "./run-left-open.js";
 import type { Amount } from "./command-amount.js";
 import { Earlier, type Done } from "./run-reached.js";
 import { noProof, type Proof } from "./run-tested.js";
@@ -41,6 +42,12 @@ export interface TeamInRun {
   readonly othersWork?: boolean;
   /** `6 agents done, 1 failed`, for the time after that. */
   readonly ended?: string | undefined;
+  /** `You asked for 200 agents: the work was split into 5 tasks`, when fewer work than the person asked for. */
+  readonly fewer?: string | undefined;
+  /** The tasks of the plan on which a team works now, by their ids. */
+  readonly inHand?: readonly string[];
+  /** Whether this team works on the plan of the message; false when Omega has laid the plan aside for it. */
+  readonly hasPlan?: boolean;
   readonly needYou: number;
   /** The one that needs you, when it is only one. */
   readonly asker?: string | undefined;
@@ -48,6 +55,12 @@ export interface TeamInRun {
   readonly asksFirst: boolean;
   /** That question, while it stands. */
   readonly asked?: ((room: number) => string) | undefined;
+}
+
+export interface PlannedStep {
+  readonly id?: string;
+  readonly title: string;
+  readonly state: "pending" | "running" | "done" | "failed" | "stale" | "cancelled";
 }
 
 /** What the app knows beside the steps. */
@@ -59,9 +72,13 @@ export interface RunFacts {
         /** The part that is worked on, and those that are done, in their own words. */
         readonly now?: string | undefined;
         readonly finished?: readonly string[];
+        /** Every part by its name, with how it stands. */
+        readonly steps?: readonly PlannedStep[];
       }
     | undefined;
   readonly team?: TeamInRun | undefined;
+  /** So many agents the person asked for. */
+  readonly wished?: number | undefined;
   readonly helpers?: number;
   readonly money?: { readonly spent: number; readonly limit: number } | undefined;
   /** What the chat has used up to now; the dollars only where the price of the model is known. */
@@ -346,6 +363,10 @@ export interface Run {
   replacedSaid: number;
   /** Rows that stand below the answer. */
   readonly after: TuiMessage[];
+  /** Why steps did not run, each reason once; two are enough to know that they differ. */
+  readonly whyNotRunAll: Set<string>;
+  /** What did not run or failed and was not done later. */
+  readonly leftOpen: LeftOpen;
   /** The first steps by name; from the fourth on they are only counted. */
   readonly named: DoneStep[];
   lastCommand: DoneStep | undefined;
@@ -417,6 +438,8 @@ export function newRun(id: number, text: string, startedAt: number): Run {
       use: 0,
     },
     notRun: 0,
+    whyNotRunAll: new Set(),
+    leftOpen: new LeftOpen(),
     notOpenedCalls: 0,
     notOpened: new Names(),
     failed: 0,
@@ -460,6 +483,8 @@ export interface WrittenCall {
   readonly what: string;
   readonly chars: number;
   readonly since: number;
+  /** The parts of a team that are named so far. */
+  readonly parts?: number;
 }
 
 /** Everything the running rows are drawn from. The tally changes it, the drawing only reads it. */

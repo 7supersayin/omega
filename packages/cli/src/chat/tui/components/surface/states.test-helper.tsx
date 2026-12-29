@@ -5,11 +5,10 @@
 import { Text } from "ink";
 import type { ReactElement } from "react";
 import {
-  drawNewer,
+  drawNews,
   drawOmegasName,
   drawOwnMessage,
   withOmegasName,
-  type WaysDown,
 } from "../../scroll-rows.js";
 import { marginOf, namesHang, sizesOf } from "../../page.js";
 import { highlightLines } from "../../syntax-highlight.js";
@@ -692,24 +691,6 @@ const boxes: States = (theme, columns, rows) => {
 const speakers: States = (theme, columns, rows) => {
   const isLow = !sizesOf(columns, rows).isAiry;
   const at = { theme, columns };
-  const waysDown: WaysDown = {
-    hasKeys: true,
-    escGoesDown: true,
-    escStops: false,
-    hasMouse: true,
-    findKey: undefined,
-  };
-  const newer = {
-    rows: 24,
-    isAbout: false,
-    messages: 0,
-    isWriting: false,
-    hasCome: false,
-    ways: waysDown,
-    columns,
-    theme,
-    isRead: false,
-  };
   const own = { text: "why is the checkout so slow?", columns, theme, hasMouse: true };
   const said = `${" ".repeat(marginOf(columns))}Ask once for the whole cart.`;
   return [
@@ -738,7 +719,7 @@ const speakers: States = (theme, columns, rows) => {
       ),
     },
     {
-      says: "scrolled up: the own message at the top, Omega's name, the newer lines",
+      says: "scrolled up: the own message at the top, Omega's name, a new message",
       node: <Text> </Text>,
       painted: [
         drawOwnMessage(own),
@@ -747,7 +728,7 @@ const speakers: States = (theme, columns, rows) => {
           ? [withOmegasName(said, columns, theme, true)]
           : [drawOmegasName(columns, theme, true), said]),
         "",
-        drawNewer(newer),
+        drawNews(columns, theme),
       ].join("\n"),
     },
     {

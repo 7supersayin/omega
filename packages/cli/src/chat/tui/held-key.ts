@@ -15,14 +15,16 @@ export const REPEAT_MS = 500;
 export const HELD_ENTER_MS = 200;
 /** A press this soon after another one of the same key is its second tap: a finger that bounced, or the habit of pressing twice. */
 export const SECOND_TAP_MS = 300;
+/** At a new question an Enter this soon behind the last one can still be its second tap: the longest time in which two clicks are one. */
+export const SECOND_TAP_AT_MOST_MS = 500;
 
 /**
  * A key that is held down comes again within this time (ms), once it has begun to: Windows repeats twice a second at its slowest. So an
  * Enter behind one that did nothing answers only when it has stayed alone for as long.
  */
 export const ALONE_MS = 620;
-/** The first time it comes again after this long (ms) at the most. */
-const LONGEST_DELAY_MS = 2_000;
+/** The first time it comes again after this long (ms) at the most: the longest setting of a Mac is 1.8 s. */
+export const LONGEST_DELAY_MS = 2_000;
 
 /** What an Enter is behind the one before it, see {@link enterBehind}. */
 export type EnterRun = "early" | "first" | "maybe" | "again" | "held";
@@ -104,15 +106,22 @@ export class KeyRuns {
   private run: KeyRun | undefined;
   /** The latest key, as {@link pressedKey} names it. */
   lastKey: string | undefined;
-  /** Reading time between the latest press and the one before it when both were the same key (to {@link FIRST_REPEAT_MS}). */
+  /** Reading time between the latest press and the one before it when both were the same key (to {@link LONGEST_DELAY_MS}). */
   sinceSame: number | undefined;
-  private readonly sincePress = createReadingClock(FIRST_REPEAT_MS);
+  private readonly sincePress = createReadingClock(LONGEST_DELAY_MS);
   private readonly listeners = new Set<() => void>();
 
   /** `key` was pressed right before the first event that is seen here. */
   follows(key: string): void {
     this.lastKey = key;
     this.sincePress.restart();
+  }
+
+  /** What came last was the text of a paste, which is no key: a line end in it is no Enter that can still be down. */
+  pasted(): void {
+    this.run = undefined;
+    this.lastKey = undefined;
+    this.sinceSame = undefined;
   }
 
   /** The run of the latest press, until a pause that no held key makes. */
@@ -173,6 +182,11 @@ export const enterThrownAway = (): void => {
 /** Reading time since `key` was pressed at this emitter, see {@link KeyRuns.sincePressed}. Without {@link keyRuns} nobody counts it. */
 export function sincePressed(emitter: object, key: string): number {
   return watched.get(emitter)?.sincePressed(key) ?? FIRST_REPEAT_MS;
+}
+
+/** The text of a paste came at this emitter, see {@link KeyRuns.pasted}. */
+export function pastedAt(emitter: object): void {
+  watched.get(emitter)?.pasted();
 }
 
 /** The runs of this emitter's keys. The App asks once when it starts, so a press before a card opens is known. */

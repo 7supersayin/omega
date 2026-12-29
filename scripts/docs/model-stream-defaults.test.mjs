@@ -24,7 +24,7 @@ const LIMITS = [
     names: /\bfirstByteTimeoutMs\b|\bOMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS\b/,
     message: /sent no first byte of its streamed answer within ([\d,.]+) (s)\b/g,
     phrase: /([\d,.]+) (seconds) to the first byte/g,
-    hosted: constant("DEFAULT_MODEL_FIRST_BYTE_TIMEOUT_MS"),
+    hosted: constant("HOSTED_MODEL_FIRST_BYTE_TIMEOUT_MS"),
     local: constant("DEFAULT_LOCAL_MODEL_FIRST_BYTE_TIMEOUT_MS"),
   },
   {
@@ -109,7 +109,7 @@ test("model-stream-defaults: a wrong number is found in each form a page uses", 
     `| ${idle} | The silence limit; local endpoints default to 301 seconds. |`,
     `| A stream stalls | It stops at ${idle} (local: 299 s). |`,
     `| ${idle} | The silence limit; the default is 2 minutes. |`,
-    `\`firstByteTimeoutMs\` and ${idle}: a hosted endpoint gets 60 seconds to the first byte and 45 seconds of silence.`,
+    `\`firstByteTimeoutMs\` and ${idle}: a hosted endpoint gets 540 seconds to the first byte and 45 seconds of silence.`,
   ])
     assert.equal(wrong(line).length, 1, line);
   assert.deepEqual(wrong(`\`timeoutMs\` is 1,000 by default.`), []);

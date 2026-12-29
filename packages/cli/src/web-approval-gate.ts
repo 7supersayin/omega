@@ -171,6 +171,7 @@ export function createWebApprovalHandler(
     const level = maxCommandRisk(maxCommandRisk(baseRisk.level, hardenedRisk.level), argvRisk?.level ?? "low");
     const structuredTerminalExec = builtIn === "terminal_exec" && !terminalExecArgumentsNeedShell(request.arguments);
     const escalation = terminalCommandEscalation(command, {
+      asksNobody: true,
       ...(structuredTerminalExec ? { escalateFileWrites: true } : SHELL_LINE_ESCALATIONS),
       ...(stdin !== undefined ? { stdin } : {}),
       ...(cwd !== undefined ? { cwd } : {})

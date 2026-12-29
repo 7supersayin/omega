@@ -60,6 +60,7 @@ export function countWideSigns(signs: WideSigns | undefined): void {
   version += 1;
   wideOnes.clear();
   known.clear();
+  knownApart.clear();
   for (const follow of followers) follow(signs);
 }
 
@@ -106,23 +107,24 @@ export function frameSigns(signs: string): string {
 
 /** Letters and short texts measured so far: a table or a long line asks for the same ones again and again. Emptied when full. */
 const known = new Map<string, number>();
+/** The letters of the texts whose width can differ: there each one is counted as the most it can take. */
+const knownApart = new Map<string, number>();
 const MOST_KNOWN = 5_000;
 const SHORT = 64;
 
-function remembered(text: string, measure: (text: string) => number): number {
+function remembered(text: string, measure: (text: string) => number, into = known): number {
   if (text.length > SHORT) return measure(text);
-  let cells = known.get(text);
+  let cells = into.get(text);
   if (cells === undefined) {
     cells = measure(text);
-    if (known.size >= MOST_KNOWN) known.clear();
-    known.set(text, cells);
+    if (into.size >= MOST_KNOWN) into.clear();
+    into.set(text, cells);
   }
   return cells;
 }
 
 function measureLetter(letter: string): number {
   const joined = stringWidth(letter);
-  if (!MAY_VARY.test(letter)) return joined;
   let apart = 0;
   for (const character of letter)
     apart += SPACING_MARK.test(character) ? 1 : stringWidth(character);
@@ -130,17 +132,19 @@ function measureLetter(letter: string): number {
 }
 
 function measureText(text: string): number {
-  // Ink gives every letter of a text whose width can differ at least one cell.
-  const least = MAY_VARY.test(text) ? 1 : 0;
+  // Ink gives every letter of a text whose width can differ at least one cell, and counts all of them so, also those that never differ.
+  const mayVary = MAY_VARY.test(text);
   let cells = 0;
   if (ESCAPES.test(text)) {
-    if (least === 0) return stringWidth(text);
+    if (!mayVary) return stringWidth(text);
     for (const token of tokenize(text))
-      if (token.type === "char") cells += Math.max(1, remembered(token.value, measureLetter));
+      if (token.type === "char") cells += remembered(token.value, measureLetter, knownApart);
     return cells;
   }
   for (const { segment } of LETTERS.segment(text))
-    cells += Math.max(least, remembered(segment, measureLetter));
+    cells += mayVary
+      ? remembered(segment, measureLetter, knownApart)
+      : remembered(segment, stringWidth);
   return cells;
 }
 

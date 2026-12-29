@@ -79,11 +79,22 @@ export function isRefusedLookup(name: string, content: unknown): boolean {
 const wasKeptFromWriting = (content: Record<string, unknown>): boolean =>
   Object.hasOwn(content, "scratchWriteRefused") && isRecord(content.scratchWriteRefused);
 
+/**
+ * Every agent of this call is done. Whether their answers hold a text that the model asked for is a matter for the model: the row
+ * below the message box says `5 of 5 done`, so the card says no failure.
+ */
+function areAllDone(content: Record<string, unknown>): boolean {
+  const agents = Object.hasOwn(content, "agents") ? content.agents : undefined;
+  if (!isRecord(agents)) return false;
+  const { worked, tasks, done, couldNotDoAllOfIt } = agents;
+  return typeof done === "number" && done > 0 && done === tasks && done === worked && couldNotDoAllOfIt === undefined;
+}
+
 function structuredContentState(name: string, content: unknown): SettledToolState | undefined {
   if (!isRecord(content)) {
     return typeof content === "string" && textProvesNonzeroExit(name, content) ? "failed" : undefined;
   }
-  if (content.ok === false) return isRefusedLookup(name, content) ? "ok" : "failed";
+  if (content.ok === false) return isRefusedLookup(name, content) || areAllDone(content) ? "ok" : "failed";
 
   if (isShellTool(name)) {
     for (const key of ["exitCode", "exit_code", "code", "status"] as const) {

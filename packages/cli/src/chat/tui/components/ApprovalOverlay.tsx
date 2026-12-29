@@ -373,7 +373,7 @@ export function ApprovalOverlay({
   const chatFirst = request.yes?.chatFirst === true && offered.includes("session");
   /** A change to a file: there it is also the marked line, and the plain yes stands right behind it. */
   const editsFirst = chatFirst && isEditsFirst(request);
-  const opts = isQuestion ? (editsFirst ? EDITS_FIRST_ORDER : chatFirst ? CHAT_FIRST_ORDER : QUESTION_ORDER).filter((option) => offered.includes(option)) : offered;
+  const opts = isQuestion ? (editsFirst ? EDITS_FIRST_ORDER : chatFirst ? CHAT_FIRST_ORDER : request.yes?.onlySome !== undefined ? SOME_SECOND_ORDER : QUESTION_ORDER).filter((option) => offered.includes(option)) : offered;
   /** Where the answer for the chat stands first, 1 marks that line, as 2 does, and 3 the plain yes. No digit answers there by itself. */
   const digitChoice = (digit: string): TuiApprovalDecision | undefined =>
     chatLeads() && digit === "1" ? "session" : chatLeads() && digit === "3" ? "once" : approvalDigitDecision(digit, opts);
@@ -560,8 +560,6 @@ export function ApprovalOverlay({
   };
   /** In a closed card the choices came in the place of "Show the rest first" at this moment. */
   const changedAt = useRef(Number.NEGATIVE_INFINITY);
-  /** When an Enter came before anybody can have read the card. */
-  const cameEarly = useRef(Number.NEGATIVE_INFINITY);
   /** The person marked it, and not the card. */
   const chosenRef = useRef(false);
   const decisionPending = useRef(false);
@@ -582,11 +580,12 @@ export function ApprovalOverlay({
   const saidNo = useRef<SaidNo>(undefined);
   saidNo.current ??= new SaidNo();
   /** What the keys do now. `keys` lives as long as the card and always asks the newest render. */
-  const latest = useRef({ draftNow: (): string => "", begun: (): boolean => false, asksAgain: (_text: string): boolean => false, needsCare: true, isKey: (_key: string): boolean => false, answers: (_key: string): boolean => false, onInput: (_input: QuestionInput): boolean => false, onStrayInput });
+  const latest = useRef({ draftNow: (): string => "", begun: (): boolean => false, enterNewForMs: (): number => QUESTION_NEW_MS, asksAgain: (_text: string): boolean => false, needsCare: true, isKey: (_key: string): boolean => false, answers: (_key: string): boolean => false, onInput: (_input: QuestionInput): boolean => false, onStrayInput });
   const keysRef = useRef<QuestionKeys>(undefined);
   keysRef.current ??= new QuestionKeys({
     shownMs: clock.shownMs,
     newForMs: () => newFor.current,
+    enterNewForMs: () => latest.current.enterNewForMs(),
     typing: clock.typing,
     writing: clock.writing,
     wroteOn: clock.wroteOn,
@@ -596,7 +595,8 @@ export function ApprovalOverlay({
     asksAgain: (text) => latest.current.asksAgain(text),
     // At a card that needs care the key of the last answer waits longer, however long ago that was. A tapped digit is not
     // heard sooner there, and one in a message that is being typed stays text: nobody can take that yes back.
-    answeredLast: (withinMs) => lastAnsweringKey(latest.current.needsCare ? Number.POSITIVE_INFINITY : withinMs),
+    answeredLast: lastAnsweringKey,
+    needsCare: () => latest.current.needsCare,
     heardSooner: (key) => !latest.current.needsCare && latest.current.asksAgain(key),
     isKey: (key) => latest.current.isKey(key),
     answers: (key) => !latest.current.needsCare && latest.current.answers(key),
@@ -652,7 +652,6 @@ export function ApprovalOverlay({
     setSel(opensAt);
     changedAt.current = Number.NEGATIVE_INFINITY;
     chosenRef.current = false;
-    cameEarly.current = Number.NEGATIVE_INFINITY;
     markedByDigit.current = false;
     decisionPending.current = false;
     pagerUnderRef.current = coversPager;
@@ -900,17 +899,9 @@ export function ApprovalOverlay({
     if (!chosenRef.current && draftNow().trim().length > 0) return say(isQuestion ? TYPED_NOT_CHOSEN : keyNotUsedNotice(ENTER_KEY, "typing", keysInWords()));
     if (isQuestion) {
       if (line === "rest") return showRest();
-      // The mark is the card's own until the person moves it, and while the card is this new a second Enter of the message can still come.
-      // A yes for the whole chat waits that long in any case.
-      if (!chosenRef.current && marked !== SAFE_DECISION && clock.unchangedMs() < SEEN_MS && (marked !== "once" || msSince(lastKeyElsewhereAt()) < AFTER_MESSAGE_MS)) {
-        cameEarly.current = Date.now();
-        return say(WAIT_A_MOMENT);
-      }
-      // Who presses again because nothing happened has not read the card either.
-      if (!chosenRef.current && marked === "session" && msSince(cameEarly.current) < SEEN_MS) {
-        cameEarly.current = Date.now();
-        return say(WAIT_A_MOMENT);
-      }
+      // Who presses Enter again because nothing seems to happen can meet a card that has only just come. Of the yes for one time that costs
+      // one change. The yes for the whole chat has to be seen first, where the card marks it itself, and the time runs to the press.
+      if (!chosenRef.current && marked === "session" && clock.shownMs() - (clock.sinceEnter() ?? 0) < SEEN_MS) return say(WAIT_A_MOMENT);
       if (marked !== SAFE_DECISION) return allow(marked);
       return isForBefore() ? say(CAME_TOO_EARLY) : decide(marked);
     }
@@ -1005,6 +996,11 @@ export function ApprovalOverlay({
     // A key that waits to be alone gets its time before the no goes out. Anything but a second Enter takes the no's place.
     if (input.kind === "line" && keys.pressed() !== undefined && saidNo.current?.waits() === true) noGoesOutLater();
     if (input.kind !== "enter" && input.kind !== "unused" && !(input.kind === "line" && keys.line.length === 0)) saidNo.current?.stop();
+    if (input.kind !== "line") {
+      const nextPressed = keys.pressed();
+      const nextStands = keys.standing();
+      setTyped((was) => (was.line === keys.line && was.pressed === nextPressed && was.stands === nextStands ? was : { line: keys.line, pressed: nextPressed, stands: nextStands }));
+    }
     switch (input.kind) {
       case "line":
         setTyped({ line: keys.line, pressed: keys.pressed(), stands: keys.standing() });
@@ -1026,8 +1022,6 @@ export function ApprovalOverlay({
         onStrayErase?.();
         return false;
       case "unused":
-        // An Enter that the question did not take has read nothing either: the wait begins anew.
-        if (input.key === ENTER_KEY) cameEarly.current = Date.now();
         // Who presses again at once is refused again, so the first moment of a question says what to do. Over another window it is a longer one.
         if (isQuestion && input.key === ENTER_KEY && input.why === "new" && newFor.current === QUESTION_NEW_MS && !chosenRef.current && draftNow().trim().length === 0) return say(WAIT_A_MOMENT);
         // Words stand in the box, and nobody has marked anything here: the card says how it is answered. An arrow that came too early hears the same.
@@ -1058,7 +1052,8 @@ export function ApprovalOverlay({
     }
   };
   const answers = (key: string): boolean => !pagerUnderRef.current && digitChoice(key) !== undefined;
-  latest.current = { draftNow, begun: () => draftNow().trim().length > 0, asksAgain, needsCare: approvalNeedsCare(request), isKey, answers, onInput, onStrayInput };
+  const enterNewForMs = (): number => isQuestion && !chosenRef.current && markNow() === "session" && draftNow().trim().length === 0 ? SEEN_MS : newFor.current;
+  latest.current = { draftNow, begun: () => draftNow().trim().length > 0, enterNewForMs, asksAgain, needsCare: approvalNeedsCare(request), isKey, answers, onInput, onStrayInput };
 
   useInput((ch, inkKey) => {
     const key = asAnswerKey(inkKey, ch); // the held key of a split Esc stays Alt+key: it never decides
@@ -1187,6 +1182,9 @@ export function ApprovalOverlay({
   /** In the opened text of a change that can be allowed before its end, "Show more" is one line, whatever is left of the text. */
   const showsMore = viewTop !== undefined && !readsToTheEnd;
   const selected = pressed ?? asDecision(markedLine(marks(sel), linesRef.current, ownMark, showsMore));
+  /** What stands there at once for a key that is taken and waits to be alone. */
+  const taken = pressed !== undefined && !onlyMarks(pressed) ? keyArrivedNotice(typed.pressed!, doesNow(pressed), panelWidth, draftNow().trim().length === 0)
+    : isQuestion && typed.pressed === ENTER_KEY && typed.line.trim() === "" && selected !== undefined ? keyArrivedNotice(ENTER_KEY, doesNow(selected), panelWidth, false) : undefined;
   const whatEnterDoes = (line: string): string => {
     if (typed.stands !== undefined && typed.again !== true) return isQuestion ? TYPED_NOT_CHOSEN : youWereTyping(typed.stands, wayOf(typed.stands, true));
     const said = typed.stands ?? line.trim();
@@ -1228,8 +1226,8 @@ export function ApprovalOverlay({
     ? `Submitting ${labelOf(selected, "short")}... · esc stop waiting · ctrl-c stop the turn`
     : visibleError !== undefined
       ? `Submission failed: ${visibleError} Choose again to retry.`
-      : pressed !== undefined && !onlyMarks(pressed)
-        ? keyArrivedNotice(typed.pressed!, doesNow(pressed), panelWidth, draftNow().trim().length === 0)
+      : taken !== undefined
+        ? taken
       : typed.line.trim().length > 0
         ? `${approvalTypedRow(typed.stands ?? typed.line, Math.max(1, cardWidth(panelWidth) - (isQuestion ? YOU_CELLS : 0)))}\n${whatEnterDoes(typed.line)}`
         : refusal;
@@ -1516,7 +1514,7 @@ export function ApprovalOverlay({
     if (notSeen > 0 && canAllow) return [...answers.filter(({ line }) => line === "once"), ...no, { line: "rest", text: "Show more" }];
     return [...answers, ...(isEnd ? [] : [{ line: "whole" as const, text: "Show more" }])];
   };
-  const viewNotice = viewNote ?? (pressed !== undefined && !onlyMarks(pressed) ? keyArrivedNotice(typed.pressed!, doesNow(pressed), panelWidth, draftNow().trim().length === 0) : refusal);
+  const viewNotice = viewNote ?? taken ?? refusal;
   /** What an opened text gives up in a low window, one after the other: the empty rows, the last line, the choices but the yes (it says what was not seen) and the marked one, and that yes. */
   let givesUp = 0;
   /** An opened text has empty rows at both ends of its surface only where the window has many: they would make more pages of it. */
@@ -1857,6 +1855,8 @@ function hasRead(review: EditReview, text: string, newFor: number): boolean {
 
 /** The choices of a question: yes, no, and what covers more than this one time below them, where one key too many does not land. */
 const QUESTION_ORDER: readonly TuiApprovalDecision[] = ["once", "deny", "session", "always"];
+/** All of them, the first ten, none. */
+const SOME_SECOND_ORDER: readonly TuiApprovalDecision[] = ["once", "session", "deny"];
 /** The same for a command that only tests, checks or builds the project. The keys keep their meaning: 1 is only this time. */
 const CHAT_FIRST_ORDER: readonly TuiApprovalDecision[] = ["session", "deny", "once", "always"];
 /** And for a change to a file that /undo takes back: both of its yeses, then no. */
@@ -1881,11 +1881,9 @@ const EDITS_LEAVE_OUT = "Deletes and settings files still ask each time.";
 const QUESTION_HINT = "Or write what it should do instead.";
 const TYPED_NOT_CHOSEN = "You were typing, so nothing was chosen. Up or Down, then Enter.";
 const WAIT_A_MOMENT = "Wait a moment, then press Enter once.";
-const CAME_TOO_EARLY = "The choices had only just changed: press it again in a moment.";
-/** So long after the last key for the message, the Enter that sent it included, another Enter can still be for that. */
-const AFTER_MESSAGE_MS = 3_000;
-/** But not once the card has stood there as it is for this long: whoever looks has seen it by then, and a finger on its way has stopped. */
+/** Whoever looks at a card has seen it after this long (ms), and a finger on its way has stopped. */
 const SEEN_MS = 1_200;
+const CAME_TOO_EARLY = "The choices had only just changed: press it again in a moment.";
 
 /** No digits stand on the lines of a question. */
 const forThisChat = (text: string): string => text.replace("With 2 it", "With the yes for this chat it");
@@ -1971,6 +1969,7 @@ function questionReasons(yes: CardYes): readonly string[] {
 /** A choice in words. What the wider yes covers is said by the choice itself. */
 function questionChoice(option: TuiApprovalDecision, yes: CardYes | undefined, kind: ReturnType<typeof approvalCardKind>, short = false, chatFirst = false): string {
   if (option === "deny") return yes?.no === undefined ? "No" : asSentence(yes.no).replace(/\.$/u, "");
+  if (option === "session" && yes?.onlySome !== undefined) return asSentence(yes.onlySome).replace(/\.$/u, "");
   // The answer for the chat stands before it.
   if (option === "once" && chatFirst) return yes?.once === undefined && kind === "file_edit" ? "Yes, only this one" : asSentence(lastAnswer(yes ?? {})).replace(/\.$/u, "").replace(short ? /,.*$/u : /(?!)/u, "");
   if (option === "once") return short ? "Yes" : asSentence(yes?.once ?? "yes").replace(/\.$/u, "");
@@ -2031,7 +2030,6 @@ import { CHOICE_HINT, markOf } from "./choice-hint.js";
 import { redactForCard } from "../../card-part-hidden.js";
 import { approvalRunsLines, lastAnswer, REACHES_OUTSIDE } from "../../approval-runs-lines.js";
 import type { CardYes } from "../../types.js";
-import { lastKeyElsewhereAt } from "../terminal-input-guard.js";
 import { msSince } from "../typing-pause.js";
 import { approvalScriptFooterHint } from "./approval-script-compact.js";
 import { asAnswerKey, lastAnsweringKey, missedAnswerKey } from "../terminal-input-guard.js";

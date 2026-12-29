@@ -33,6 +33,8 @@ import { sanitizeLinkUrl } from "./markdown-format.js";
 export interface FileLink {
   readonly full: string;
   readonly href?: string;
+  /** Shorter truthful name derived from the verified real path when an absolute path lies in the workspace or home. */
+  readonly shown?: string;
 }
 export type FindFile = ((name: string) => FileLink | undefined) & {
   /** Omega may look for this name, has looked, and there is nothing. Never said of a name that it may not look for. */
@@ -138,11 +140,11 @@ function withoutEndSigns(word: string): string {
 function fileAmongWords(
   word: string,
   find: FindFile,
-): { readonly text: string; readonly href: string } | undefined {
+): { readonly text: string; readonly href: string; readonly consumed: number } | undefined {
   const text = withoutEndSigns(word);
   if (!looksLikeFile(text) || text.includes("://") || HIDDEN.test(text)) return undefined;
-  const href = find(text)?.href;
-  return href === undefined ? undefined : { text, href };
+  const found = find(text);
+  return found?.href === undefined ? undefined : { text: found.shown ?? text, href: found.href, consumed: text.length };
 }
 
 /** A name of another system, `C:\pictures\x.png` or `\\host\share\x.png`: here nobody can say whether it is there. */
@@ -174,11 +176,12 @@ export function withFiles(
   const parts: { readonly text: string; readonly href?: string }[] = [];
   let from = 0;
   for (const match of text.matchAll(WORD_OR_ADDRESS)) {
-    const link = webAddress(match[0]) ?? fileAmongWords(match[0], find);
+    const link: { readonly text: string; readonly href: string; readonly consumed?: number } | undefined =
+      webAddress(match[0]) ?? fileAmongWords(match[0], find);
     if (link === undefined) continue;
     if (match.index > from) parts.push({ text: text.slice(from, match.index) });
-    parts.push(link);
-    from = match.index + link.text.length;
+    parts.push({ text: link.text, href: link.href });
+    from = match.index + (link.consumed ?? link.text.length);
   }
   if (from < text.length) parts.push({ text: text.slice(from) });
   return parts;
@@ -507,6 +510,7 @@ export function fileFinder(places: FilePlaces | undefined = chatPlaces): FindFil
     const link = look && {
       full: look.full,
       ...(look.href === undefined ? {} : { href: look.href }),
+      ...(look.shown === undefined ? {} : { shown: look.shown }),
     };
     const lasted = clock() - now;
     took += lasted;
@@ -591,10 +595,21 @@ function lookAt(
       const canOpen = opens !== undefined || (found.isFile() && isToEdit(real, at));
       const own = canOpen ? ownAddress(real, at, terminals) : undefined;
       const shown = places.hasMouse?.() === true ? own : terminals;
+      const lineSuffix = LINE.exec(name) === null ? "" : name.slice(plain.length);
+      const inHome = where.home.map((folder) => wayFrom(folder, real)).find((rel) => rel !== undefined);
+      const shortBase =
+        placeInFolder(real, places)?.name ??
+        (inHome === undefined ? undefined : inHome === "" ? "~" : `~/${inHome}`);
+      const shortName = shortBase === undefined ? undefined : `${shortBase}${lineSuffix}`;
+      const display =
+        shown !== undefined && path.isAbsolute(plain) && shortName !== undefined && shortName.length < name.length
+          ? shortName
+          : undefined;
       const starts = found.isDirectory() ? opens !== real : !isPlain;
       return {
-        full: LINE.exec(name) === null ? way : `${way}${name.slice(plain.length)}`,
+        full: `${way}${lineSuffix}`,
         ...(shown === undefined ? {} : { href: shown }),
+        ...(display === undefined ? {} : { shown: display }),
         terminals,
         own,
         real,

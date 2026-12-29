@@ -214,10 +214,7 @@ import {
   normalizeCompletionContract,
   type CompletionContractEvaluation
 } from "./runtime-completion-contract.js";
-import {
-  OMEGA_EXECUTED_SPEC_VERIFIER_AGENT_ID,
-  createExecutedAdversarialVerifier
-} from "./spec-grounded-verify.js";
+const OMEGA_EXECUTED_SPEC_VERIFIER_AGENT_ID = "omega-executed-spec-verifier" as const;
 import { ToolRegistry, annotationsToJson, type ToolErrorPolicy, type ToolMediaAdmissionLimits, type ToolRetryOptions } from "./tools.js";
 import { createRunToolMediaWindow, resolveToolMediaBudget } from "./tool-media-window.js";
 import { InMemoryTraceSink, traceEvent } from "./tracing.js";
@@ -4232,7 +4229,7 @@ export class OmegaRuntime {
       const executedVerificationIsolationPolicy =
         runAdversarialVerify !== undefined && isExecutedSpecAdversarialVerify(runAdversarialVerify)
           ? runAdversarialVerify.isolationUnavailable ?? "block"
-          : "block";
+          : "block"; let executedVerifier: AdversarialVerifier | undefined; // one for the run: it keeps the contract it extracted
       const activeAdversarialVerify: ActiveAdversarialVerifier | undefined = runAdversarialVerify === undefined
         ? undefined
         : isExecutedSpecAdversarialVerify(runAdversarialVerify)
@@ -4264,7 +4261,10 @@ export class OmegaRuntime {
                       return unavailableExecutedVerificationVerdict(executedVerificationIsolationPolicy);
                     }
                   }
-                : createExecutedAdversarialVerifier({
+                : {
+                    async verify(verifyInput) {
+                      const { createExecutedAdversarialVerifier } = await import("./spec-grounded-verify.js");
+                      return (executedVerifier ??= createExecutedAdversarialVerifier({
                     generate: async (messages) => {
                       const response = await generateViaStream(runProvider, {
                         agent: executedSpecVerifierAgent(agent),
@@ -4328,7 +4328,9 @@ export class OmegaRuntime {
                     ...(runAdversarialVerify.onError !== undefined
                       ? { onError: runAdversarialVerify.onError }
                       : {})
-                  })
+                  })).verify(verifyInput);
+                    }
+                  }
             }
           : {
               mode: "injected",
@@ -10825,6 +10827,7 @@ export class OmegaRuntime {
       const streamRequest = withMcpApprover(providerRequest, this.approveTool !== undefined ? this.remoteMcpApprover(context, providerRequest.signal) : undefined);
       const byteLimit = providerRequest.outputByteLimit;
       const byteState: OutputByteCapState = { cut: undefined };
+      const doneModelWait = pauseWorkClockForModel();
       const streamEvents = withStreamCutResendRun(context, () => streamModelResponse(provider, streamRequest));
       const providerEvents = admitModelDispatch === undefined ? streamEvents : admitAfterModelStreamStarted(streamEvents, admitModelDispatch, () => { observerFailed = true; });
       const collected = collectModelStream(byteLimit === undefined ? providerEvents : capModelStreamEvents(providerEvents, byteLimit, turn, byteState), {
@@ -10875,10 +10878,11 @@ export class OmegaRuntime {
         const cut = byteState.cut ?? outputByteCutOf(capped);
         return cut === undefined ? capped : withOutputByteCut(capped, cut);
       });
-      return onProduced === undefined ? bounded : bounded.then((response) => {
+      const result = onProduced === undefined ? bounded : bounded.then((response) => {
         if (!productionRecorded) onProduced(); // Delta-only streams become a response when collection completes.
         return response;
       });
+      return result.finally(doneModelWait);
     }
 
     // A provider without stream() still gives the stream callback one consistent sequence: started
@@ -10904,19 +10908,22 @@ export class OmegaRuntime {
       // A remote MCP approval of an OpenAI Responses provider is decided by this run's approveTool (models.ts settleMcpApprovals).
       const approvedRequest = withMcpApprover(physicalRequest, this.remoteMcpApprover(context, physicalRequest.signal));
       let generated: Promise<ModelResponse>; admitModelDispatch?.();
-      try { generated = withGatewayErrorResendRun(context, () => withGenerateResendTrace((resend) => trace.record(traceEvent(context.traceId, context.runId, "model.generate.resent", { turn, model: providerRequest.agent.model, ...resend })), () => provider.generate(approvedRequest))); }
-      catch (error) { requestFailed = true; throw error; }
-      const operation = onProduced === undefined ? generated : generated.then((response) => { onProduced(); return response; });
-      if (physicalRequest !== providerRequest) {
-        await trace.record(traceEvent(context.traceId, context.runId, "model.tool_result_media.projected", {
-          providerId: provider.id,
-          turn,
-          ...modelToolResultMediaProjectionTelemetry(request, physicalRequest)
-        }));
-      }
+      const doneModelWait = pauseWorkClockForModel();
       try {
-        response = await promiseWithAbort(operation, physicalRequest.signal, () => new Error(`Runtime model request aborted for provider ${provider.id}.`));
-      } catch (error) { requestFailed = true; throw error; }
+        try { generated = withGatewayErrorResendRun(context, () => withGenerateResendTrace((resend) => trace.record(traceEvent(context.traceId, context.runId, "model.generate.resent", { turn, model: providerRequest.agent.model, ...resend })), () => provider.generate(approvedRequest))); }
+        catch (error) { requestFailed = true; throw error; }
+        const operation = onProduced === undefined ? generated : generated.then((response) => { onProduced(); return response; });
+        if (physicalRequest !== providerRequest) {
+          await trace.record(traceEvent(context.traceId, context.runId, "model.tool_result_media.projected", {
+            providerId: provider.id,
+            turn,
+            ...modelToolResultMediaProjectionTelemetry(request, physicalRequest)
+          }));
+        }
+        try {
+          response = await promiseWithAbort(operation, physicalRequest.signal, () => new Error(`Runtime model request aborted for provider ${provider.id}.`));
+        } catch (error) { requestFailed = true; throw error; }
+      } finally { doneModelWait(); }
     } catch (error) {
       // The callback saw the call start, so it sees it end, as a streamed call's failure does: the turn may be sent
       // again (a context-overflow refit). The provider's error is the one thrown, whatever the callback does.
@@ -14983,3 +14990,5 @@ async function resumedTurnRecord(step: {
   return outcome;
 }
 import { failureLimitField } from "./run-failure-limit.js"; // last, so the lines above keep their numbers
+
+import { pauseWorkClockForModel } from "./work-clock.js";

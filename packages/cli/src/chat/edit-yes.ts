@@ -6,6 +6,7 @@ import path from "node:path";
 import { builtInToolCallName, type ToolApprovalRequest } from "@omega/core";
 import { editsAnswer, listed } from "./command-yes.js";
 import { GIT_COMMANDS } from "./git-work-card.js";
+import { goesOnFile, goesOnFrom } from "./goes-on.js";
 import { folderForEdits, placeOnDisk } from "./looking-commands.js";
 import { isReadBeforeYes } from "./read-before-yes.js";
 import type { SessionToolApprovals, Standing } from "./session-tool-approvals.js";
@@ -140,13 +141,16 @@ export function answerToEdit(
       change.write === "" ? undefined : placeOnDisk(path.resolve(folder.root, change.write));
     if (real === undefined) return undefined;
     places.push(real);
-    always = objectionToEdit(folder, real);
+    always = goesOnFrom(folder.root, change.write) ?? objectionToEdit(folder, real);
   } else {
     const from = placeOnDisk(path.resolve(folder.root, change.from));
     const to = placeOnDisk(moveTarget(folder.root, change.from, change.to));
     if (from === undefined || to === undefined) return undefined;
     places.push(...(change.copy ? [to] : [from, to]));
-    always = objectionToMove(folder, change.from, change.to);
+    always =
+      goesOnFrom(folder.root, change.to) ??
+      goesOnFile(to) ??
+      objectionToMove(folder, change.from, change.to);
   }
   const folders = [...new Set(places.map((place) => folderOfEdits(folder, place)))];
   const names = folders.map((one) => nameOfFolder(folder, one));

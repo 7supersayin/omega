@@ -51,7 +51,7 @@
  */
 
 import { type ChatForWheel, WheelByKeys } from "./wheel-by-keys.js"; import { ReportPieces } from "./mouse.js";
-import { FIRST_REPEAT_MS, isEnterRun, pressedKey } from "./held-key.js";
+import { FIRST_REPEAT_MS, isEnterRun, pressedKey } from "./held-key.js"; import { asInkGives, BEGINS_SEQUENCE, goesOn, isAltMove, isAnswerBegun, isAnswerWhole, isEscKey, isBegun, isTextForBox, isWhole, partsOf } from "./behind-esc.js";
 import { COMPOSER_ALT_ENTER_MS, createPasteHold, createTerminalReplyFilter, type GivenPaste, type PasteHold, type TerminalReplyFilter, withoutAnswers } from "./terminal-input.js";
 
 const ESC = "\u001b";
@@ -61,8 +61,6 @@ const PASTE_START_EVENT = `${ESC}[200~`;
 /** How such a mark begins. Alone in a read it is Alt+[, or the terminal has cut the mark there. */
 const MARK_BEGUN = `${ESC}[`;
 const PASTE_END_EVENT = `${ESC}[201~`;
-/** Esc alone, as a terminal sends it, also in the kitty keyboard report (a press or a repeat). */
-const LONE_ESC = /^\u001b(?:\[27(?:;1(?::[12])?)?u)?$/u;
 
 /**
  * A handler of its own that has seen a start marker and no end takes the paste for over after this. The
@@ -73,11 +71,23 @@ export const PASTE_STALE_MS = 1_000;
 /** Alt+[ in an old terminal, or the beginning of a mark that was cut between two reads: what comes next tells. */
 const CUT_MARK = `${ESC}[`;
 
+/** A timer that comes later than this (ms) was held up, and so was the reading of keys. */
+const LATE_MS = 5;
+/** On a machine that is always late the keys behind an Esc wait no longer than this many times. */
+const MOST_WAITS = 20;
+/** And no longer than this (ms) for the next piece: a key that is held down would never end. */
+const LONGEST_ROW_MS = 700;
+/** The chat takes the place of the first screen right behind it. After this long (ms) it is another start, and nothing goes on. */
+const SCREEN_CHANGE_MS = 1_000;
+/** What still waited behind an Esc when a screen went away, for each terminal: the next screen waits on with it. */
+const rows = new WeakMap<object, { readonly reads: string[]; readonly isOpen: boolean; readonly isFromList: boolean; readonly at: number }>();
+
 /** A paste that is on its way for longer than this (ms) is one the person waits for. */
 const SLOW_PASTE_MS = 700;
 
 /** Ctrl-C as a legacy control byte, and as a kitty-keyboard CSI-u report (`c` = 99, ctrl = 5). */
 const CTRL_C_LEGACY = "\u0003";
+const CTRL_D_LEGACY = "\u0004";
 const CTRL_F_LEGACY = "\u0006";
 const CTRL_C_KITTY = /^\u001b\[99(?::\d*)*;(\d+)(?::(\d+))?(?:;[\d:]*)?u$/;
 
@@ -313,6 +323,8 @@ export interface TerminalInputGuardOptions {
   readonly find?: Pick<FindDoor, "isHere" | "takes">;
   /** Injectable clock; defaults to `Date.now`, read at each event (so a mocked clock is honoured). */
   readonly now?: () => number;
+  /** Whether something else than the message box takes the keys, where {@link questionIsOnScreen} does not know it. */
+  readonly isAsked?: () => boolean;
   /** Takes the terminal's replies out of the events; one for every screen of a start that asked (background-question.ts). */
   readonly replies?: TerminalReplyFilter;
   /** The paste that is on its way; one for every screen of a start, because the screen can change in the middle of it. */
@@ -329,6 +341,8 @@ export interface TerminalInputGuard {
   isForFind(pasted: string): boolean;
   /** The paste that is on its way. */
   readonly paste: PasteHold;
+  /** A question, or a list that takes the keys, is on the screen. */
+  isAsked(): boolean;
   /**
    * Forget the armed Ctrl-C. A handler calls this when the press it just saw did something ELSE —
    * idle Ctrl-C with a draft clears the draft — so the next press is a first press again and cannot
@@ -348,20 +362,25 @@ export function createTerminalInputGuard(options: TerminalInputGuardOptions): Te
   let isMarkBegun = false;
   let escTakenAt: number | undefined;
 
+  const isAsked = (): boolean => questionIsOnScreen() || options.isAsked?.() === true;
   return {
     paste,
+    isAsked, isBoxMenu: () => !questionIsOnScreen() && options.isBoxMenu?.() === true,
     isForFind: (pasted) => options.find?.takes(pasted, true) === true,
     separate(event) {
       // Esc and Ctrl+F in one read are two keys: what is typed behind them is for the search.
       if (event === ESC + CTRL_F_LEGACY && !paste.isOpen() && options.find?.isHere() === true) return [ESC, CTRL_F_LEGACY];
+      // So are Esc and a key that leaves: while the chat starts, both can wait for the same read.
+      if ((event === ESC + CTRL_C_LEGACY || event === ESC + CTRL_D_LEGACY) && !paste.isOpen()) return [ESC, event.slice(1)];
       if (paste.isOpen() || event.startsWith(ESC)) return [event];
       // What is typed right behind Ctrl+F is for the search, so the key has to be one of its own.
       if (event.length > 1 && event.includes(CTRL_F_LEGACY) && options.find?.isHere() === true)
         return event.split(/(\u0006)/u).filter((part) => part !== "").flatMap((part) => this.separate(part));
-      if (!event.includes(CTRL_C_LEGACY)) return [event];
       const takesText = options.takesText?.() === true;
-      return (event.match(/\u0003|[^\u0003]+/g) ?? [])
-        .map((part) => part === CTRL_C_LEGACY ? part : takesText ? part.replace(CONTROL_KEYS_AROUND_TEXT, "") : "")
+      // Ctrl+D behind typed letters would take them along: the box knows no such text. Where letters are answers, it stays as it is.
+      if (!event.includes(CTRL_C_LEGACY) && !(takesText && event.length > 1 && event.includes(CTRL_D_LEGACY))) return [event];
+      return (event.match(takesText ? /[\u0003\u0004]|[^\u0003\u0004]+/g : /\u0003|[^\u0003]+/g) ?? [])
+        .map((part) => part === CTRL_C_LEGACY || part === CTRL_D_LEGACY ? part : takesText ? part.replace(CONTROL_KEYS_AROUND_TEXT, "") : "")
         .filter((part) => part.length > 0);
     },
     filter(raw) {
@@ -421,6 +440,7 @@ export function createTerminalInputGuard(options: TerminalInputGuardOptions): Te
         return undefined;
       }
       const normalized = modifyOtherKeysAsKitty(event) ?? normalizeKeypad(event) ?? event;
+      if (isAltMove(normalized) && isAsked()) return undefined;
 
       if (isCtrlCEvent(normalized)) {
         if (options.onCopy?.() === true) return undefined;
@@ -451,7 +471,7 @@ export function createTerminalInputGuard(options: TerminalInputGuardOptions): Te
       }
       // A key that is held down goes on with what its press did.
       const isHeldOn = escTakenAt !== undefined && normalized.endsWith(":2u");
-      if (LONE_ESC.test(normalized) && (isHeldOn || options.onEsc?.() === true)) {
+      if (isEscKey(normalized) && (isHeldOn || options.onEsc?.() === true)) {
         escTakenAt = at;
         return undefined;
       }
@@ -607,6 +627,7 @@ export function installTerminalInputGuard(
         sent = pass(/^[\r\n]+$/u.test(text) ? text.replace(/\r\n?/gu, "\n") : text) || sent;
       } finally {
         isPasted = false;
+        pastedAt(emitter);
       }
     }
     sent = pass(PASTE_END_EVENT) || sent;
@@ -663,7 +684,11 @@ export function installTerminalInputGuard(
     if (char === undefined && queue[0] === CUT_MARK && /^<\d/u.test(queue[1] ?? "")) queue.splice(0, 2, `${CUT_MARK}${queue[1]!}`);
     if (char === undefined && queue[0] === CUT_MARK && /^20[01]~/u.test(queue[1] ?? "")) queue.splice(0, 2, `${CUT_MARK}${queue[1]!}`);
     while (queue.length > 0) {
-      deliverWhole(queue.shift()!);
+      takeIn(queue.shift()!);
+      if (behindEsc !== undefined) {
+        behindEsc.reads.push(...queue.splice(0));
+        return;
+      }
       const next = currentHold();
       if (next !== undefined) {
         // A queued event split again: what is left waits behind ITS character, still in order.
@@ -681,22 +706,125 @@ export function installTerminalInputGuard(
     for (const one of pieces.take(read)) sent = wheel?.takes(one) === true || deliver(one);
     return sent;
   };
+  /**
+   * What came behind an Esc at a question (behind-esc.ts), until all that was typed by then has been read: a timer that comes in time says
+   * so. `isOpen`: `ESC [` or its like, of which nobody knows yet whether the Esc was a key.
+   */
+  let behindEsc: { readonly timer: ReturnType<typeof setTimeout>; readonly reads: string[]; readonly isOpen: boolean; readonly isFromList: boolean; readonly wait: () => void } | undefined;
+  /** An answer of the terminal is on its way, and its end `ESC \\` is no Esc. */
+  let isAnswerOpen = false;
+  const rowBehindEsc = (): typeof behindEsc => behindEsc; // read after a call that may have begun a new one
+  const waitBehindEsc = (reads: string[], isOpen: boolean, isFromList: boolean, again = MOST_WAITS, since = performance.now()): void => {
+    const due = performance.now() + ESC_SPLIT_CHAR_DELAY_MS;
+    const timer = setTimeout(() => {
+      if (again > 0 && performance.now() > due + LATE_MS) waitBehindEsc(reads, isOpen, isFromList, again - 1, since);
+      else endBehindEsc(reads, isOpen, isFromList);
+    }, ESC_SPLIT_CHAR_DELAY_MS);
+    // Pieces of one row of keys come close behind each other: the wait begins anew with each, for a while.
+    const wait = (): void => {
+      if (performance.now() - since > LONGEST_ROW_MS) return;
+      clearTimeout(timer);
+      waitBehindEsc(reads, isOpen, isFromList, again, since);
+    };
+    behindEsc = { timer, reads, isOpen, isFromList, wait };
+  };
+  const endBehindEsc = (reads: readonly string[], isOpen: boolean, isFromList: boolean): void => {
+    behindEsc = undefined;
+    const text = reads.join("");
+    const parts = partsOf(reads).map(asKey).filter((part) => part !== "");
+    if (isOpen && ((reads.length === 1 && text !== `${ESC}O`) || isBegun(text) || isWhole(parts[0] ?? ""))) {
+      // It was no Esc: the reads go on as they came, a sequence that was cut in one piece.
+      const whole = reads.length === 1 || isBegun(text) ? [text] : parts;
+      for (const [at, part] of whole.entries()) {
+        if (at === 0 && !isEscKey(part)) for (const piece of asInkGives(part)) deliverWhole(piece);
+        else takeIn(part);
+        if (rowBehindEsc() !== undefined) return void rowBehindEsc()!.reads.push(...whole.slice(at + 1));
+      }
+      return;
+    }
+    if (isOpen) {
+      const isList = !questionIsOnScreen();
+      deliver(ESC);
+      return waitBehindEsc([text.slice(1)], false, isList);
+    }
+    let isText = false;
+    let typed = "";
+    for (const [at, part] of parts.entries()) {
+      const rest = goesOn(part, { isAsked: guard.isAsked(), isQuestion: questionIsOnScreen(), isText, typed, isFromList });
+      if (rest === "") {
+        seen(part); // held down, it is still the same press
+        continue;
+      }
+      const given = asInkGives(rest);
+      if (given.length > 1) {
+        for (const piece of given) deliver(piece);
+        continue;
+      }
+      if (isTextForBox(rest)) {
+        isText = true;
+        typed += rest;
+      }
+      takeIn(rest);
+      if (rowBehindEsc() !== undefined) return void rowBehindEsc()!.reads.push(...parts.slice(at + 1));
+    }
+  };
+  /** A record of Windows as the key it stands for; nothing when that key was let go. */
+  const asKey = (part: string): string => (part.startsWith(ESC) && regExpTest(WIN32_INPUT_RECORD, part) ? (decodeWin32InputRecord(part) ?? "") : part);
+  /** An Esc at a question is that key, whatever was read together with it. */
+  const takeIn = (read: string): boolean => {
+    const isEnd = isAnswerOpen && read === `${ESC}\\`;
+    if (read.startsWith(ESC) || read.includes("\u0007")) isAnswerOpen = false;
+    if (isEnd) return deliverWhole(read);
+    if (guard.paste.isOpen() || !read.startsWith(ESC) || !guard.isAsked()) return deliverWhole(read);
+    if (regExpTest(BEGINS_SEQUENCE, read) || isBegun(read)) {
+      waitBehindEsc([read], true, false);
+      return true;
+    }
+    const isEsc = isEscKey(asKey(read));
+    // It closes the menu and the text stays: a key in a later read is for that text. Only one of the same read came too early for it.
+    if (isEsc && guard.isBoxMenu()) return deliverWhole(read);
+    if (!isEsc && !read.startsWith(ESC + ESC) && !(read.length === 2 || regExpTest(/^\u001b.$/u, read))) return deliverWhole(read);
+    const isList = !questionIsOnScreen();
+    // With the other signs of the key in it, Ink knows none of these codes.
+    const sent = deliver(isEsc && !read.startsWith(`${ESC}[27:`) ? read : ESC);
+    waitBehindEsc(isEsc ? [] : [read.slice(1)], false, isList);
+    return sent;
+  };
   const guardedEmit = function (this: GuardableEmitter, event: string | symbol, ...args: unknown[]): boolean {
     if (event !== "input") {
       return originalEmit.call(this, event, ...args);
     }
     const raw = typeof args[0] === "string" ? args[0] : String(args[0] ?? "");
+    if (behindEsc !== undefined) {
+      // A wheel that still runs is no key somebody typed: letters do not wait for its end, and at a question it does nothing.
+      if (!behindEsc.isOpen && regExpTest(SGR_MOUSE_EVENT, raw)) return guard.isAsked() || deliverWhole(raw);
+      const { reads, isOpen, timer, wait } = behindEsc;
+      reads.push(raw);
+      if (isOpen && isAnswerBegun(reads.join(""))) {
+        // The terminal answers: that is no key, and the start may be waiting for it.
+        clearTimeout(timer);
+        behindEsc = undefined;
+        for (const read of reads) deliverWhole(read);
+        isAnswerOpen = !isAnswerWhole(reads.join(""));
+        return true;
+      }
+      wait();
+      return true;
+    }
     if (held !== undefined) {
       held.queue.push(raw);
       return true;
     }
-    if (raw === CUT_MARK && !guard.paste.isOpen()) {
+    if (raw === CUT_MARK && !guard.paste.isOpen() && !guard.isAsked()) {
       hold(undefined, [raw]);
       return true;
     }
-    return deliverWhole(raw);
+    return takeIn(raw);
   };
   emitter.emit = guardedEmit;
+  const before = rows.get(emitter);
+  rows.delete(emitter);
+  if (before !== undefined && performance.now() - before.at < SCREEN_CHANGE_MS) waitBehindEsc(before.reads, before.isOpen, before.isFromList);
   watchPaste(); // one that began on the screen before
   return () => {
     wheel?.forget();
@@ -707,6 +835,12 @@ export function installTerminalInputGuard(
     clearTimeout(waiting?.timer);
     waiting = undefined;
     if (dropWaiting === dropWaitingKey) dropWaiting = undefined;
+    if (behindEsc !== undefined) {
+      const { timer, reads, isOpen, isFromList } = behindEsc;
+      clearTimeout(timer);
+      behindEsc = undefined;
+      rows.set(emitter, { reads, isOpen, isFromList, at: performance.now() });
+    }
     if (held !== undefined) {
       clearTimeout(held.timer);
       held = undefined;
@@ -845,6 +979,13 @@ export interface TerminalInputGuardOptions {
    * splits it into Esc then `ch`. Omitted: every chord is live (the event passes as before).
    */
   readonly metaChordIsLive?: (ch: string) => boolean;
+  /** Whether what {@link isAsked} tells of is only the menu above the message box, which keeps the keys and its text. */
+  readonly isBoxMenu?: () => boolean;
+}
+
+export interface TerminalInputGuard {
+  /** Only the menu above the message box is open: no question, no search and no list in the place of the box. */
+  isBoxMenu(): boolean;
 }
 
 /**
@@ -921,10 +1062,10 @@ export function splitCoalescedEscape(event: string): string | undefined {
 }
 
 // Imported last (imports are hoisted) so the lines above keep the numbers the docs cite.
-import { regExpExec } from "../../own-fields.js";
+import { regExpExec, regExpTest } from "../../own-fields.js";
 import { questionKey } from "../answer-words.js";
 import type { FindDoor } from "./find-door.js";
-import { HELD_ENTER_MS, isEnterPress, isOneKey, isOnePress, keyRuns, REPEAT_MS, SECOND_TAP_MS, sincePressed } from "./held-key.js";
+import { HELD_ENTER_MS, isEnterPress, isOneKey, isOnePress, keyRuns, pastedAt, REPEAT_MS, SECOND_TAP_MS, sincePressed } from "./held-key.js";
 import { createReadingClock } from "./reading-clock.js";
 import { heardPlace } from "./sign-widths.js";
 import { msSince, TYPING_PAUSE_MS } from "./typing-pause.js";
@@ -991,8 +1132,6 @@ function notePerson(event: string): void {
   quietBefore = now - lastInputAt;
   lastInputAt = now;
   typedBefore = typedAt;
-  boxBefore = boxAt;
-  boxAt = now;
   if (isEnterRun(event.slice(-1))) typedAt = Number.NEGATIVE_INFINITY;
   else if (!event.startsWith(ESC)) typedAt = now;
 }
@@ -1000,26 +1139,27 @@ function notePerson(event: string): void {
 /** The key that the handlers get now was for a question of Omega, not for a message. */
 export function questionTookKey(): void {
   typedAt = typedBefore;
-  boxAt = boxBefore;
 }
-
-/** When a key of any kind last went to something that is no question, the Enter that sent a message included. */
-let boxAt = Number.NEGATIVE_INFINITY;
-let boxBefore = boxAt;
-export const lastKeyElsewhereAt = (): number => boxAt;
 
 /** When text was last typed for something that is no question of Omega (`-Infinity`: that text was sent, or there is none). */
 export const typedElsewhereAt = (): number => typedAt;
 
 /** The questions of Omega that are on the screen now. */
 let questions = 0;
+/** When one came up or went away last, by a clock that nobody sets. */
+let questionAt = Number.NEGATIVE_INFINITY;
+export const lastQuestionAt = (): number => questionAt;
 
 /** A question is on the screen until the function this returns is called. */
 export function questionOnScreen(): () => void {
   questions += 1;
+  questionAt = performance.now();
   unused = undefined;
   dropWaiting?.(); // it was pressed before the question: that one says that it was not used
-  return () => { questions -= 1; };
+  return () => {
+    questions -= 1;
+    questionAt = performance.now();
+  };
 }
 
 export const questionIsOnScreen = (): boolean => questions > 0;

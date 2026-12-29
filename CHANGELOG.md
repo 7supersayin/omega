@@ -16,6 +16,10 @@ What changed in Omega, newest first. Releases from `v1.0.0` onward are grouped b
 
 ## Highlights
 
+### v1.15.3 (2026-12-27)
+
+- **Omega 1.15.3.** 6 changes, with no breaking changes to stable exports. See the [Omega 1.15.3 release notes](docs/public-docs/releases/1.15.3.md).
+
 ### v1.15.2 (2026-12-27)
 
 - **Omega 1.15.2.** 6 changes, with no breaking changes to stable exports. See the [Omega 1.15.2 release notes](docs/public-docs/releases/1.15.2.md).
@@ -216,6 +220,22 @@ omega provider catalog --json
 ### Docs
 
 - Future AGI tracing sends no prompts, answers or tool input and output unless `OMEGA_FI_CAPTURE_CONTENT=true`. Up to `v1.0.1` content was sent by default; the default is off from `v1.1.0` (`1.2.0` was the first npm release with it off). Upgrade: set `OMEGA_FI_CAPTURE_CONTENT=true` to keep sending content to Future AGI Observe. [Upgrading](docs/public-docs/help/upgrading.md#future-agi-traces-carry-no-content-unless-you-turn-it-on)
+
+## v1.15.3 (2026-12-27)
+
+A patch release on the `1.x` line with no breaking changes to stable exports. See the [Omega 1.15.3 release notes](docs/public-docs/releases/1.15.3.md).
+
+### Changed
+
+- when the service has reported that the model thinks, the chat with the message box says so until something else comes, such as "Opus 5.6 is thinking", also when nothing arrives for minutes. The row below says when the last sign came; with `/verbose on`, which has no such row, the line itself says it after a minute. Before, it said "No sign from Opus 5.6 for 40s, still waiting", and after a minute it advised to stop. When only signs of life have come, it says "Anthropic has your message". Some of what Omega does itself for longer than a second, such as planning, has a name too. (@future-agi/omega)
+
+### Fixed
+
+- with `/verbose on`, the line below the answer shows a still `!` again when nothing has come from the model for 30 seconds, also while Omega asks a second time. While the model thinks, a still dot takes its place after a minute, because nothing need be wrong. In a narrow window the line keeps a short "esc to stop" where that fits. (@future-agi/omega)
+- the first words of an answer no longer wait for the pause that follows every picture on the screen. (@future-agi/omega)
+- while you read further up in the full-screen chat, only the text moves. Omega's name stays in one place for as long as its answer goes by, and no longer jumps from line to line. Lines at the lower edge no longer vanish in blocks. (@future-agi/omega)
+- when a question came up while you were scrolling, what the wheel or the trackpad still reported could land as text such as `[<64;50;14M` in your message. It is no text now. (@future-agi/omega)
+- in a terminal with 16 colours or none, or whose background colour Omega does not know, the bar that shows where you read in the full-screen chat stands in the colour of the text. Before, it was drawn faint. (@future-agi/omega)
 
 ## v1.15.2 (2026-12-27)
 

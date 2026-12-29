@@ -6,7 +6,7 @@
  */
 import type { SocietyBoardEvent } from "@omega/studio-protocol";
 import { ownField } from "../../own-fields.js";
-import type { TeamWatchEvent, WatchedHelper } from "../../society/member-watch.js";
+import { PLAN_JOB, type TeamWatchEvent, type WatchedHelper } from "../../society/member-watch.js";
 import type { SocietyTree } from "../../society/contract.js";
 import type { TeamMessage } from "./team-feed.js";
 import { teamText } from "./error-safety.js";
@@ -54,12 +54,18 @@ export class TeamBoards {
   ended?: TeamBoardModel;
   /** The team of the newest message, also when it has ended: Ctrl+O is its key until the next message is sent. */
   ofNewest?: TeamBoardModel;
+  /** The newest team of a chat that was opened again, until a message is sent. */
+  fromBefore?: TeamBoardModel;
+  /** What went up when a board came or went, beside the versions of the boards. */
+  private changes = 0;
   private answering = false;
   /** A message was sent while another one is answered. */
   private oneWaits = false;
   private readonly runs = new Map<string, TeamBoardModel>();
   /** The board of each background task. */
   private readonly lanes = new Map<string, TeamBoardModel>();
+  /** The board of each swarm that goes on beside the chat, by its background task. */
+  private readonly besides = new Map<string, TeamBoardModel>();
   private readonly early: TeamWatchEvent[] = [];
   private quoted?: {
     readonly board: TeamBoardModel;
@@ -81,9 +87,16 @@ export class TeamBoards {
     place?.onDeleted?.(() => this.deleted());
   }
 
+  /** Goes up with everything that a drawing of the teams could show; while it stays the same nothing has to be counted again. */
+  get version(): number {
+    return this.boards.reduce((sum, board) => sum + board.version, this.changes);
+  }
+
   /** Whether the background task `id` stands on a board. */
   hasTask(id: string): boolean {
-    return this.lanes.has(id);
+    const board = this.lanes.get(id);
+    // No agent stands for a workflow itself: between two steps, and while it waits for you, nothing here would speak of it.
+    return (board !== undefined && board.jobs.get(id) === undefined) || this.besides.has(id);
   }
 
   /** The person leaves the chat: whoever still works ends now, not at the last report of it. */
@@ -108,7 +121,13 @@ export class TeamBoards {
    * also while its file is still read.
    */
   get toOpen(): TeamBoardModel | undefined {
-    return this.inRow ?? this.newest ?? this.reading?.board;
+    const { newest } = this;
+    return (
+      this.inRow ??
+      (newest?.exists === false ? lastOf(this.boards, ({ exists }) => exists) : undefined) ??
+      newest ??
+      this.reading?.board
+    );
   }
 
   /** The teams that go on although their message has ended, newest last. */
@@ -121,15 +140,33 @@ export class TeamBoards {
    * once. Of a large one the rest is read between the keys, the newest team first, and `changed` is called after each part.
    */
   restore(changed: () => void = () => {}): void {
-    if (this.restored || this.place === undefined) return;
+    if (this.restored) return;
     this.restored = true;
+    this.read(changed, () => false);
+  }
+
+  /**
+   * The chat was opened: its newest team, so that what came out of it stands there again. Read as {@link restore} does, and that
+   * goes on from there. `changed` is called when it could not be read at once.
+   */
+  openedAgain(changed: () => void = () => {}): void {
+    if (this.restored || this.files !== undefined || this.ofNewest !== undefined) return;
+    this.mayStand = true;
+    // Once somebody has asked for all of them it does not stop at the newest.
+    this.read(changed, () => !this.restored && !this.mayStand);
+  }
+  /** No message was sent since the chat was opened. */
+  private mayStand = false;
+
+  private read(changed: () => void, isEnough: () => boolean): void {
+    if (this.place === undefined) return;
     const known = new Set(this.boards.map((board) => board.startedAt));
-    const files = readTeamLogs(this.place, BOARDS_KEPT - this.boards.length, known);
+    const files = this.files ?? readTeamLogs(this.place, BOARDS_KEPT - this.boards.length, known);
     this.files = files;
     let left = READ_AT_ONCE_BYTES;
     while (left > 0) {
       const bytes = this.readOn(files);
-      if (bytes === undefined) return;
+      if (bytes === undefined || isEnough()) return;
       left -= bytes;
     }
     const goOn = (): void => {
@@ -137,7 +174,8 @@ export class TeamBoards {
       if (this.files !== files) return;
       const until = performance.now() + READ_FOR_MS;
       let more = true;
-      while (more && performance.now() < until) more = this.readOn(files) !== undefined;
+      while (more && performance.now() < until)
+        more = this.readOn(files) !== undefined && !isEnough();
       changed();
       if (more) setImmediate(goOn).unref();
     };
@@ -148,13 +186,18 @@ export class TeamBoards {
   private readOn(files: ReturnType<typeof readTeamLogs>): number | undefined {
     const next = files.next();
     delete this.reading;
-    if (next.done === true) {
+    if (next.done === true || this.boards.length >= BOARDS_KEPT) {
       this.files = undefined;
       return undefined;
     }
     const { board, part, bytes } = next.value;
     if (board !== undefined && part < 1) this.reading = { board, part };
-    else if (board !== undefined) this.boards.unshift(board);
+    else if (board !== undefined) {
+      if (this.mayStand) this.fromBefore = board;
+      this.mayStand = false;
+      this.boards.unshift(board);
+      this.changes += 1;
+    }
     return bytes;
   }
 
@@ -168,7 +211,11 @@ export class TeamBoards {
   forget(): void {
     this.stopReading();
     const work = this.behind;
+    this.changes = this.version + 1;
     this.boards.splice(0, this.boards.length, ...work);
+    this.changes -= work.reduce((sum, board) => sum + board.version, 0);
+    delete this.fromBefore;
+    this.mayStand = false;
     this.leaveOut((board) => !work.includes(board));
     this.early.length = 0;
     delete this.ended;
@@ -183,10 +230,14 @@ export class TeamBoards {
   private deleted(): void {
     this.stopReading();
     for (const { writer } of this.logs.values()) writer?.discard();
+    this.changes = this.version + 1;
     this.boards.length = 0;
+    delete this.fromBefore;
+    this.mayStand = false;
     this.early.length = 0;
     this.runs.clear();
     this.lanes.clear();
+    this.besides.clear();
     this.logs.clear();
     delete this.message;
     delete this.ended;
@@ -204,7 +255,9 @@ export class TeamBoards {
     let board = this.runs.get(event.runId);
     if (board === undefined) {
       const lane: unknown = event.metadata && ownField(event.metadata, "lane");
-      if (typeof lane === "string") board = this.lanes.get(lane);
+      const beside: unknown = event.metadata && ownField(event.metadata, "beside");
+      if (typeof beside === "string") board = this.besides.get(beside);
+      else if (typeof lane === "string") board = this.lanes.get(lane);
       else {
         // The first tree came before the first event: this chat is sent events after all.
         if (this.message?.treeOnly === true) this.drop(this.message);
@@ -233,30 +286,61 @@ export class TeamBoards {
         this.early.push(event);
       return;
     }
-    if (event.kind === "lane") this.lanes.set(event.id, board);
+    if (event.kind === "lane") {
+      this.lanes.set(event.id, board);
+      if (event.group?.kind === "workflow") this.lanes.set(event.group.id, board);
+    }
+    if (event.kind === "job" && event.id !== PLAN_JOB) this.lanes.set(event.id, board);
+    if (event.kind === "forming" && event.beside !== undefined)
+      this.besides.set(event.beside, board);
     board.watch(event);
-    if (event.kind !== "asks") this.log(board, { k: "watch", w: keptOf(event) });
+    if (event.kind !== "asks" && event.kind !== "in-line" && event.kind !== "in-line-over")
+      this.log(board, { k: "watch", w: keptOf(event) });
     this.settled(board);
   }
 
   private boardOf(event: TeamWatchEvent): TeamBoardModel | undefined {
     switch (event.kind) {
       case "forming":
+        // A team inside a swarm that goes on is put together after its message is over.
+        if (event.beside !== undefined) return this.besides.get(event.beside) ?? this.begun();
         return event.lane === undefined ? this.begun() : this.lanes.get(event.lane);
+      case "in-line":
+        return this.begun();
       case "forming-over":
+        return this.boards.find((board) => board.isMade(event.way)) ?? this.message;
+      case "in-line-over":
+      case "said-no":
         return this.message;
+      case "first-only":
+        return this.begun();
       case "tasks":
+        if (event.beside !== undefined) return this.besides.get(event.beside);
         return event.lane === undefined
           ? (this.runs.get(event.runId) ?? this.begun())
           : this.lanes.get(event.lane);
       case "lane":
-        return this.answering && event.by === "omega" ? this.begun() : this.byHand(event.at);
+        return (
+          (event.group === undefined ? undefined : this.lanes.get(event.group.id)) ??
+          (this.answering && event.by === "omega" ? this.begun() : this.byHand(event.at))
+        );
       case "lane-turn":
       case "lane-end":
         return this.lanes.get(event.id);
+      case "job":
+        return this.boardOfJob(event);
       default:
         return event.of === undefined ? this.message : this.ownerOf(event.of);
     }
+  }
+
+  /** A plan and a script belong to the message, a saved workflow to nobody's: the person started it with a command. */
+  private boardOfJob(event: Extract<TeamWatchEvent, { kind: "job" }>): TeamBoardModel | undefined {
+    const { id, what, at, steps } = event;
+    if (id === PLAN_JOB) return what === undefined ? this.message : this.begun();
+    const known = this.lanes.get(id);
+    if (known !== undefined || what === undefined) return known;
+    return steps.length > 0 ? this.byHand(at) : (this.begun() ?? this.byHand(at));
   }
 
   /** The board on which a helper stands; one that is not there yet belongs to the message, or to the one that has just ended. */
@@ -286,7 +370,7 @@ export class TeamBoards {
       const log = this.logs.get(board);
       if (log === undefined || board.endedAt !== undefined) continue;
       const own = clean.filter(({ by }) =>
-        by?.lane === undefined ? board === this.message : this.lanes.get(by.lane) === board,
+        by === undefined ? board === this.message : this.ownerOf(by) === board,
       );
       const open = own.map((card) => card.id).join("\n");
       if (open === log.cards) continue;
@@ -312,13 +396,17 @@ export class TeamBoards {
       if (board.answered(id, words, at)) this.log(board, { k: "answer", at, id, words });
   }
 
-  /** A new message is sent: the row about the last team goes. */
-  sent(): void {
+  /** A new message is sent: the row about the last team goes. `isAnswered`: it is the one that is being answered already. */
+  sent(isAnswered = false): void {
     // One that is written while another is answered waits its turn: until then the row and the key stay with the team at work.
-    this.oneWaits = this.answering;
-    if (this.answering) return;
+    this.oneWaits = this.answering && !isAnswered;
+    if (this.oneWaits) return;
+    this.changes += 1;
+    delete this.fromBefore;
+    this.mayStand = false;
     delete this.ended;
-    delete this.ofNewest;
+    // The team of the message itself can be there before the message stands in the chat.
+    if (this.ofNewest !== this.message) delete this.ofNewest;
   }
 
   messageEnded(how: TeamEndHow, answer: string | undefined): void {
@@ -331,7 +419,7 @@ export class TeamBoards {
     const clean = answer === undefined ? undefined : teamText(answer);
     board.end(at, how, clean);
     // A team that never came to be leaves no board.
-    if (board.helpers.size === 0) {
+    if (board.helpers.size + board.jobs.size === 0 && !board.goesOnBeside) {
       this.drop(board);
       return;
     }
@@ -388,6 +476,7 @@ export class TeamBoards {
   }
 
   private add(board: TeamBoardModel): void {
+    this.changes += 1;
     this.boards.push(board);
     this.logs.set(board, { unwritten: [], cards: "" });
     this.log(board, {
@@ -410,14 +499,18 @@ export class TeamBoards {
 
   private drop(board: TeamBoardModel): void {
     const at = this.boards.indexOf(board);
-    if (at !== -1) this.boards.splice(at, 1);
+    if (at !== -1) {
+      this.changes += board.version + 1;
+      this.boards.splice(at, 1);
+    }
+    if (this.fromBefore === board) delete this.fromBefore;
     if (this.message === board) delete this.message;
     if (this.ofNewest === board) delete this.ofNewest;
     this.leaveOut((one) => one === board);
   }
 
   private leaveOut(gone: (board: TeamBoardModel) => boolean): void {
-    for (const owners of [this.runs, this.lanes])
+    for (const owners of [this.runs, this.lanes, this.besides])
       for (const [id, owner] of owners) if (gone(owner)) owners.delete(id);
     for (const board of this.logs.keys()) if (gone(board)) this.logs.delete(board);
   }
@@ -426,6 +519,7 @@ export class TeamBoards {
   private settled(board: TeamBoardModel): void {
     if (board.endedAt === undefined || this.shownEnd.has(board)) return;
     this.shownEnd.add(board);
+    this.changes += 1;
     this.ended = board;
   }
   private readonly shownEnd = new WeakSet<TeamBoardModel>();
@@ -435,7 +529,8 @@ export class TeamBoards {
     if (this.place === undefined || log === undefined) return;
     if (log.writer === undefined) {
       log.unwritten.push(entry);
-      if (entry.k !== "event" && !(entry.k === "watch" && entry.w.kind === "lane")) return;
+      if (entry.k !== "event" && !(entry.k === "watch" && ["lane", "job"].includes(entry.w.kind)))
+        return;
       log.writer = new TeamLogWriter(this.place, board.startedAt);
       for (const one of log.unwritten.splice(0)) log.writer.write(one);
       return;

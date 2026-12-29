@@ -75,7 +75,9 @@ export async function runsOnThisComputer(
   const root = base.replace(/\/v1$/u, "");
   const signal = AbortSignal.timeout(QUESTIONS_TIMEOUT_MS);
   let hasAnswered = false;
+  let unauthorized = false;
   const ask = async (url: string, body?: Record<string, unknown>): Promise<unknown> => {
+    if (unauthorized) return undefined;
     try {
       const response = await (question.fetch ?? fetch)(url, {
         method: body === undefined ? "GET" : "POST",
@@ -88,6 +90,10 @@ export async function runsOnThisComputer(
         signal,
       });
       hasAnswered = true;
+      if (response.status === 401 || response.status === 403) {
+        unauthorized = true;
+        return undefined;
+      }
       return response.ok ? await response.json() : undefined;
     } catch {
       return undefined;

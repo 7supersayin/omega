@@ -58,8 +58,12 @@ function safeSegment(value: string): string {
   return `${readable}-${digest}`;
 }
 
+/** Ends a text that was cut here before: it is not cut a second time. */
+const CUT_CARD_TEXT = /\n…\(\d{1,15} chars truncated\)$/u;
+
 function capCardText(value: string | undefined): string | undefined {
   if (value === undefined || value.length <= MAX_CARD_TEXT_CHARS) return value;
+  if (value.length <= MAX_CARD_TEXT_CHARS + 40 && regExpTest(CUT_CARD_TEXT, value)) return value;
   return `${value.slice(0, MAX_CARD_TEXT_CHARS)}\n…(${value.length - MAX_CARD_TEXT_CHARS} chars truncated)`;
 }
 
@@ -689,12 +693,12 @@ function saveCards(store: DurableRunStore, recordId: string, waiting: WaitingCar
       for (const { card } of cards) removeToolOutputFile(card.outputPath);
       return;
     }
-    const existing = restoreToolOutputArtifacts(record);
+    const existing = savedCards(record);
     const known = new Set(existing.map((row) => row.artifactId));
     for (const { card, since } of cards)
       if (isDeletedSince(record, since)) removeToolOutputFile(card.outputPath);
     const added = cards.flatMap(({ card, since }) =>
-      known.has(card.artifactId) || isDeletedSince(record, since) ? [] : [card],
+      known.has(card.artifactId) || isDeletedSince(record, since) ? [] : [withShortText(card)],
     );
     waiting.saved = existing.length + added.length;
     if (added.length === 0) return;
@@ -714,9 +718,32 @@ function withoutOldText(
   cards: readonly StoredToolOutputArtifact[],
 ): readonly StoredToolOutputArtifact[] {
   return cards.map((card, index) =>
-    index >= cards.length - CARDS_WITH_TEXT ? card : withoutText(card),
+    index >= cards.length - CARDS_WITH_TEXT || (card.output === undefined && card.raw === undefined)
+      ? card
+      : withoutText(card),
   );
 }
+
+/** The saved cards as they stand in the record. The store knows an entry that did not change, so it is not made anew here. */
+function savedCards(record: {
+  readonly metadata?: Record<string, unknown>;
+}): StoredToolOutputArtifact[] {
+  const rows = record.metadata?.[CHAT_TOOL_OUTPUTS_METADATA_KEY];
+  if (!Array.isArray(rows)) return [];
+  return (rows as unknown[]).flatMap((row) => {
+    const read = artifactFromJson(row);
+    if (read === undefined) return [];
+    const saved = row as StoredToolOutputArtifact;
+    return [saved.output === read.output && saved.raw === read.raw ? saved : read];
+  });
+}
+
+const withShortText = (card: StoredToolOutputArtifact): StoredToolOutputArtifact => {
+  const [output, raw] = [capCardText(card.output), capCardText(card.raw)];
+  return output === card.output && raw === card.raw
+    ? card
+    : { ...card, ...(output === undefined ? {} : { output }), ...(raw === undefined ? {} : { raw }) };
+};
 
 function withoutText({
   output: _output,

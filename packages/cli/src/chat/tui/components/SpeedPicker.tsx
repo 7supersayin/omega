@@ -8,6 +8,7 @@ import { ChoiceScreen, type ChoiceLine } from "./ChoiceScreen.js";
 
 export interface SpeedPickerProps extends WithTheme {
   readonly speed: ChatSpeed;
+  readonly columns?: number | undefined;
   readonly onSpeed: (fast: boolean) => void;
   /** Opens the list of models. */
   readonly onModels: () => void;
@@ -19,6 +20,7 @@ export interface SpeedPickerProps extends WithTheme {
 export function SpeedPicker({
   theme,
   speed,
+  columns,
   onSpeed,
   onModels,
   onCancel,
@@ -44,6 +46,7 @@ export function SpeedPicker({
       notes={[speed.says]}
       lines={lines}
       marked={speed.on}
+      columns={columns}
       onChoose={(chosen) => {
         if (chosen === "models") onModels();
         else if (chosen === speed.on) onCancel();

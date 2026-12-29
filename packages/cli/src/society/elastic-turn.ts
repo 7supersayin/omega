@@ -17,7 +17,7 @@
  * bounds that amplification.
  */
 import {
-  resolveSocietyFanOutConcurrency,
+  OMEGA_FAN_OUT_DEFAULT_CONCURRENCY,
   runAgent,
   runElasticSociety,
   type MemberResult,
@@ -245,7 +245,7 @@ async function decompose(
 /** What one member produced: its integrated text plus any tool calls it made (for the per-member tree badge). */
 interface SolvedMember {
   readonly text: string;
-  readonly toolResults: readonly ToolResult[];
+  readonly toolResults: readonly ToolResult[]; readonly attempts?: number;
 }
 
 /** Solve ONE unit (text-only member, given the original question as context). Runs in parallel with siblings. */
@@ -261,19 +261,19 @@ async function solveMember(
   statefulToolOwner: boolean, ownsPart = false, memberId?: string,
 ): Promise<SolvedMember> {
   if (memberRunner !== undefined) {
-    const out = await memberRunner({
-      question, provider, ...(ownsPart ? { ownsPart } : {}), ...(memberId !== undefined ? { memberId } : {}),
-      unit,
-      laneRole,
-      statefulToolOwner,
-      ...(history !== undefined ? { history } : {}),
-      ...(priorKnowledge !== undefined ? { priorKnowledge } : {}),
-      ...(signal !== undefined ? { signal } : {}),
-    });
-    const text = typeof out === "string" ? out : out.text;
-    if (text.trim().length === 0) throw new Error("member produced an empty result");
-    const toolResults = typeof out === "string" ? [] : (out.toolResults ?? []);
-    return { text, toolResults };
+    let attempts = 1; try {
+      const out = await memberRunner({
+        question, provider, ...(ownsPart ? { ownsPart } : {}), ...(memberId !== undefined ? { memberId } : {}),
+        unit, laneRole, statefulToolOwner,
+        ...(history !== undefined ? { history } : {}),
+        ...(priorKnowledge !== undefined ? { priorKnowledge } : {}),
+        ...(signal !== undefined ? { signal } : {}),
+        onRetry: (attempt) => { attempts = Math.max(attempts, attempt); },
+      });
+      const text = typeof out === "string" ? out : out.text;
+      if (text.trim().length === 0) throw new Error("member produced an empty result");
+      return { text, toolResults: typeof out === "string" ? [] : (out.toolResults ?? []), ...(attempts > 1 ? { attempts } : {}) };
+    } catch (err) { if (attempts > 1 && err instanceof Error) memberFailureAttempts.set(err, attempts); throw err; }
   }
 
   const out = await runAgent(
@@ -376,7 +376,7 @@ function retainedMemberOutputs(evidence: ElasticExecutionEvidence): MemberResult
 }
 
 export async function runElasticSocietyChatTurn(input: ElasticChatTurnInput): Promise<SocietyChatTurnResult> { return withSocietyModelRetry(() => runRetriedElasticSocietyChatTurn(input)); } async function runRetriedElasticSocietyChatTurn(input: ElasticChatTurnInput): Promise<SocietyChatTurnResult> {
-  const bound = createElasticExecutionBound(input.signal, input.deadlineMs ?? ELASTIC_TEAM_DEADLINE_MS);
+  const bound = createElasticExecutionBound(input.signal, input.deadlineMs ?? ELASTIC_TEAM_BACKSTOP_MS);
   // One ledger for every call of the turn: decomposer, members (provider or memberRunner), joiner, session budget.
   const provider = createSocietyUsageLedger(input.spend !== undefined ? { session: input.spend } : {}).provider(input.provider);
   const evidence: ElasticExecutionEvidence = { tree: EMPTY_SOCIETY_TREE, members: [] };
@@ -424,7 +424,7 @@ async function runBoundedElasticSocietyChatTurn(input: ElasticChatTurnInput, bou
   // --max-concurrent-subtasks` takes any), and the engine's society_scale progress meta reports it;
   // absent a caller value, the shared env-aware default applies.
   const maxConcurrent = Math.max(1, Math.min(
-    input.maxConcurrent ?? resolveSocietyFanOutConcurrency(process.env),
+    input.maxConcurrent ?? atOnceSet() ?? OMEGA_FAN_OUT_DEFAULT_CONCURRENCY,
     maxMembers
   ));
   let priorKnowledge: string | undefined;
@@ -489,43 +489,58 @@ async function runBoundedElasticSocietyChatTurn(input: ElasticChatTurnInput, bou
       return independentUnits;
     },
     solveMember: async (unit, ctx) => {
-      // The engine times the same deadline with a timer of its own. When that one fires first, the run ends and dispose()
-      // clears ours, so end the member's model request here: it listens to `bound.signal` only.
-      ctx.signal?.addEventListener("abort", () => bound.stop("deadline"), { once: true });
-      checkAdmission("member");
-      if (spendStop !== undefined) throw new SocietySpendBudgetError(spendStop); // a spent budget starts no further member
-      evidence.plan?.started.add(unit.id); const seat = unit.id === "whole" ? "u0" : unit.id; const agentId = memberIds.get(seat) ?? `elastic-${ctx.round}-${ctx.index}`; memberIds.set(seat, agentId); // a plan's unit i is seat i: run again, or re-planned, it is the same member, so a run never has more members than --max-agents
-      emit({ kind: "agent.start", nodeId: ROOT_ID, agentId, label: `member ${ctx.index + 1}/${ctx.total}`, task: cutForDisplay(unit.subtask, 200), at: Date.now() });
-      // The ledger counts this member's calls under its name, on either path (provider or memberRunner).
-      const participant = ctx.round === 1 ? `member ${ctx.index + 1}` : `member ${ctx.index + 1} (round ${ctx.round})`;
-      try {
-        const solved = await bound.run((signal) => solveMember(
-          provider.ledger.providerFor(input.provider, participant, "member"),
-          input.text,
-          unit,
-          input.history,
-          priorKnowledge,
-          signal,
-          input.memberRunner !== undefined ? provider.ledger.elasticMemberRunner(input.memberRunner, participant) : undefined,
-          input.splitByParts === true || ctx.index === 0 ? "primary" : "corroborator",
-          ctx.index === 0, input.splitByParts === true, agentId,
-        ));
-        // Commit the finding before projecting transient UI events. Later rounds can supersede
-        // the accepted candidate, but a stopped run must retain these earlier partial findings.
-        const completed = { unit, output: solved.text };
-        evidence.members.push({ round: ctx.round, result: completed });
-        roundOutputs.push(completed); evidence.plan?.finished.add(unit.id);
-        // ADDITIVE: surface each member tool call onto ITS node in the live tree (the ⎿ badge), so the panel shows
-        // WHAT the member is doing — the same events still flow to the transcript as `elastic:<tool>` ToolResults.
-        for (const tr of solved.toolResults) {
-          emit({ kind: "agent.tool", nodeId: ROOT_ID, agentId, toolName: tr.name, ok: tr.ok, at: Date.now() });
+      // When the engine's own round deadline fires first, mark the team bound as `"deadline"` before the
+      // member's abort listeners run. A single member's own work-clock or wall-ceiling timeout aborts
+      // `ctx.signal` with a member-timeout error and leaves siblings and the team bound running.
+      const onCtxAbort = () => {
+        if (
+          ctx.signal?.reason instanceof Error &&
+          ctx.signal.reason.message === "deadline" &&
+          bound.reason() === undefined
+        ) {
+          bound.stop("deadline");
         }
-        const concern = societyMemberOutputConcern(solved.text, solved.toolResults.filter((tr) => tr.ok).length, input.goalNeedsWorkspace === true); if (concern !== undefined) concerns.unable.set(unit.id, concern); else concerns.unable.delete(unit.id); /* its output stays, flagged; a unit run again that did its part is covered */ emit({ kind: "agent.end", nodeId: ROOT_ID, agentId, ok: concern === undefined, summary: concern !== undefined ? `member could not do its part: ${concern}` : cutForDisplay(solved.text, 200), at: Date.now() });
-        return solved.text;
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err); if (bound.reason() === undefined) evidence.plan?.errors.set(unit.id, maskCaughtErrorText(err, message)); const refusal = societyProviderRefusal(err); if (refusal !== undefined) concerns.refused.set(unit.id, maskCaughtErrorText(err, refusal));
-        emit({ kind: "agent.end", nodeId: ROOT_ID, agentId, ok: false, summary: maskCaughtErrorText(err, refusal !== undefined ? `member failed: the provider refused its content (not retried): ${refusal}` : `member failed: ${message}`), at: Date.now() });
-        throw err; // elastic captures this as MemberResult.error (a failed member is not fatal)
+      };
+      if (ctx.signal?.aborted) onCtxAbort();
+      else ctx.signal?.addEventListener("abort", onCtxAbort, { once: true });
+      try {
+        checkAdmission("member");
+        if (spendStop !== undefined) throw new SocietySpendBudgetError(spendStop); // a spent budget starts no further member
+        evidence.plan?.started.add(unit.id); const seat = unit.id === "whole" ? "u0" : unit.id; const agentId = memberIds.get(seat) ?? `elastic-${ctx.round}-${ctx.index}`; memberIds.set(seat, agentId); // a plan's unit i is seat i: run again, or re-planned, it is the same member, so a run never has more members than --max-agents
+        emit({ kind: "agent.start", nodeId: ROOT_ID, agentId, label: `member ${ctx.index + 1}/${ctx.total}`, task: cutForDisplay(unit.subtask, 200), at: Date.now() });
+        // The ledger counts this member's calls under its name, on either path (provider or memberRunner).
+        const participant = ctx.round === 1 ? `member ${ctx.index + 1}` : `member ${ctx.index + 1} (round ${ctx.round})`;
+        try {
+          const solved = await bound.run((signal) => solveMember(
+            provider.ledger.providerFor(input.provider, participant, "member"),
+            input.text,
+            unit,
+            input.history,
+            priorKnowledge,
+            ctx.signal === undefined ? signal : AbortSignal.any([signal, ctx.signal]),
+            input.memberRunner !== undefined ? provider.ledger.elasticMemberRunner(input.memberRunner, participant) : undefined,
+            input.splitByParts === true || ctx.index === 0 ? "primary" : "corroborator",
+            ctx.index === 0, input.splitByParts === true, agentId,
+          ));
+          // Commit the finding before projecting transient UI events. Later rounds can supersede
+          // the accepted candidate, but a stopped run must retain these earlier partial findings.
+          const completed = { unit, output: solved.text };
+          evidence.members.push({ round: ctx.round, result: completed });
+          roundOutputs.push(completed); evidence.plan?.finished.add(unit.id); if (input.deadlineMs === undefined) bound.noteProgress();
+          // ADDITIVE: surface each member tool call onto ITS node in the live tree (the ⎿ badge), so the panel shows
+          // WHAT the member is doing — the same events still flow to the transcript as `elastic:<tool>` ToolResults.
+          for (const tr of solved.toolResults) {
+            emit({ kind: "agent.tool", nodeId: ROOT_ID, agentId, toolName: tr.name, ok: tr.ok, at: Date.now() });
+          }
+          const concern = societyMemberOutputConcern(solved.text, solved.toolResults.filter((tr) => tr.ok).length, input.goalNeedsWorkspace === true); if (concern !== undefined) concerns.unable.set(unit.id, concern); else concerns.unable.delete(unit.id); /* its output stays, flagged; a unit run again that did its part is covered */ emit({ kind: "agent.end", nodeId: ROOT_ID, agentId, ok: concern === undefined, summary: concern !== undefined ? `member could not do its part: ${concern}` : cutForDisplay(solved.text, 200), at: Date.now(), ...(solved.attempts !== undefined ? { attempts: solved.attempts } : {}) });
+          return solved.text;
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err); if (bound.reason() === undefined) evidence.plan?.errors.set(unit.id, maskCaughtErrorText(err, message)); const refusal = societyProviderRefusal(err); if (refusal !== undefined) concerns.refused.set(unit.id, maskCaughtErrorText(err, refusal));
+          const failedAttempts = err instanceof Error ? memberFailureAttempts.get(err) : undefined; emit({ kind: "agent.end", nodeId: ROOT_ID, agentId, ok: false, summary: maskCaughtErrorText(err, refusal !== undefined ? `member failed: the provider refused its content (not retried): ${refusal}` : `member failed: ${message}`), at: Date.now(), ...(failedAttempts !== undefined ? { attempts: failedAttempts } : {}) });
+          throw err; // elastic captures this as MemberResult.error (a failed member is not fatal)
+        }
+      } finally {
+        ctx.signal?.removeEventListener("abort", onCtxAbort);
       }
     },
     collaborate: async (results) => {
@@ -629,9 +644,9 @@ async function runBoundedElasticSocietyChatTurn(input: ElasticChatTurnInput, bou
       : baseWhy;
     if (spendStop !== undefined) input.spend?.stopped?.(spendStop);
     if (joined.trim().length > 0) {
-      joined = `${joined}\n\n_Partial result: ${why} after ${result.rounds} round${result.rounds === 1 ? "" : "s"} with up to ${Math.max(1, result.peakMembers)} agent${result.peakMembers === 1 ? "" : "s"}${uncovered !== undefined ? `; ${uncovered}` : ""}._`;
+      joined = `${joined}\n\n_Partial result: ${why} after ${result.rounds} round${result.rounds === 1 ? "" : "s"} of up to ${Math.max(1, result.peakMembers)} task${result.peakMembers === 1 ? "" : "s"}${uncovered !== undefined ? `; ${uncovered}` : ""}._`;
     } else {
-      joined = `I stopped before producing an answer: ${why} (after ${result.rounds} round${result.rounds === 1 ? "" : "s"} with up to ${Math.max(1, result.peakMembers)} agent${result.peakMembers === 1 ? "" : "s"}). Nothing usable came back from the members — ask me again, or narrow the task.`;
+      joined = `I stopped before producing an answer: ${why} (after ${result.rounds} round${result.rounds === 1 ? "" : "s"} of up to ${Math.max(1, result.peakMembers)} task${result.peakMembers === 1 ? "" : "s"}). Nothing usable came back from the members — ask me again, or narrow the task.`;
     }
   } const unfinished = deliverable && uncovered === undefined ? [] : elasticUnfinished(evidence), unfinishedNote = societyUnfinishedNote(unfinished); if (unfinishedNote !== undefined && uncovered === undefined) joined = `${joined}\n\n${unfinishedNote}`;
   if (joined.trim().length === 0) {
@@ -788,7 +803,10 @@ export interface ElasticMemberRunnerInput {
   readonly ownsPart?: boolean;
   /** The id of the member in the turn's events. */
   readonly memberId?: string;
+  /** Called when the member runner starts an automatic retry attempt for this part (e.g. attempt 2). */
+  readonly onRetry?: (attempt: number) => void;
 }
+const memberFailureAttempts = new WeakMap<Error, number>();
 
 /**
  * The stop a round's members call for, or undefined: the provider refused a member's content (the same content is
@@ -803,6 +821,12 @@ function elasticConcernStop(bound: ElasticExecutionBound, concerns: { readonly u
   const notSentAgain = modelRetryEnabled(process.env.OMEGA_MODEL_RETRY, true) ? undefined : failures.find(isProviderFailure);
   if (notSentAgain !== undefined) {
     const why = `a member's model call failed, and OMEGA_MODEL_RETRY=off sends none again: ${cutForDisplay(notSentAgain.replace(/\s+/gu, " ").trim(), 200)}`;
+    bound.stop("provider_refusal", why);
+    return why;
+  }
+  const stalled = failures.length > 0 && failures.every(isModelStreamStalledMessage) ? failures[0] : undefined;
+  if (stalled !== undefined) {
+    const why = `the model stalled without answering: ${cutForDisplay(stalled.replace(/\s+/gu, " ").trim(), 200)}`;
     bound.stop("provider_refusal", why);
     return why;
   }
@@ -870,3 +894,11 @@ function tellTasks({ onTasks }: ElasticChatTurnInput, tasks: number): void {
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { withSocietyModelRetry } from "./society-model-retry.js"; import { modelRetryEnabled } from "@omega/core";
 import { societyUnfinishedNote, type SocietyUnfinishedPart } from "./unfinished-parts.js";
+import { atOnceSet } from "./how-many-at-once.js";
+
+function isModelStreamStalledMessage(message: string): boolean {
+  return message.includes("Model stream stalled") || message.includes("MODEL_STREAM_STALLED");
+}
+
+/** Backstop for an elastic team whose members each have their own 20m work / 2h wall limits. */
+const ELASTIC_TEAM_BACKSTOP_MS = 12 * 60 * 60_000;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inRows, placeholderIn, withoutLooseSpace } from "./page.js";
+import { inRows, placeholderIn, unmarkedTools, withoutLooseSpace } from "./page.js";
 
 describe("inRows", () => {
   it("breaks between words, and no row begins with the space that stood there", () => {
@@ -27,6 +27,7 @@ describe("placeholderIn", () => {
     );
     expect(placeholderIn("Write here, it goes out after this", 33)).toBe("Write here");
     expect(placeholderIn("What should we do? · /exit leaves", 20)).toBe("What should we do?");
+    expect(placeholderIn("Write here — Omega reads while agents work", 20)).toBe("Write here");
   });
 });
 
@@ -49,5 +50,19 @@ describe("withoutLooseSpace", () => {
     withoutLooseSpace(`${blue}open`, 0);
     withoutLooseSpace("another text", 0);
     expect(withoutLooseSpace("its second row", 1)).toBe("its second row");
+  });
+});
+
+describe("the texts of steps without the mark of the person's words", () => {
+  it("are cleaned once for each step: the same step gives the same answer, another one a new one", () => {
+    const steps = [{ id: "1", output: "❯ one" }, { id: "2", output: "two" }];
+    const [first, second] = unmarkedTools(steps);
+    expect(first).toEqual({ id: "1", output: "» one" });
+    const later = unmarkedTools([...steps, { id: "3", output: "❯ three" }]);
+    expect(later[0]).toBe(first);
+    expect(later[1]).toBe(second);
+    expect(later[2]).toEqual({ id: "3", output: "» three" });
+    expect(unmarkedTools(later)[0]).toBe(first);
+    expect(unmarkedTools([{ ...steps[0]!, output: "❯ one more" }])[0]).toEqual({ id: "1", output: "» one more" });
   });
 });

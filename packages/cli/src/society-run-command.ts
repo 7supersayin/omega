@@ -501,7 +501,7 @@ async function runRoute(
   { maxAgents, maxDepth, maxConcurrent, maxWallClockMs, budget, env, sandboxMode = "auto", dockerImage = "python:3.12-slim", explicitDockerImage, memberCopies, signal, onUsage, io, perSubtaskMs, screen }: RouteLimits,
   onEvent: (event: SocietyEvent) => void
 ): Promise<RouteOutcome> {
-  const blocked = budget !== undefined ? { getWorkBlockReason: budget.blockReason } : {}; const treeAgents = maxAgents !== undefined || maxDepth !== undefined ? { budget: { ...(maxAgents !== undefined ? { maxAgents } : {}), ...(maxDepth !== undefined ? { maxDepth } : {}) } } : {}; const width = { ...(maxConcurrent !== undefined ? { maxConcurrentSubtasks: maxConcurrent } : {}), ...(perSubtaskMs !== undefined ? { perSubtaskMs } : {}) }; const copying = memberCopies !== undefined ? await societyRunMemberCopiesOptions(memberCopies, provider, maxWallClockMs) : {}; // --member-copies: tool-capable members in their own copies, one card at the end
+  const blocked = budget !== undefined ? { getWorkBlockReason: budget.blockReason } : {}; const treeAgents = maxAgents !== undefined || maxDepth !== undefined ? { budget: { ...(maxAgents !== undefined ? { maxAgents } : {}), ...(maxDepth !== undefined ? { maxDepth } : {}) } } : {}; const width = { ...(maxConcurrent !== undefined ? { maxConcurrentSubtasks: maxConcurrent } : {}), ...(perSubtaskMs !== undefined ? { perSubtaskMs } : memberCopies === undefined ? { perSubtaskMs: UNATTENDED_MEMBER_SECONDS * 1000 } : {}) }; const copying = memberCopies !== undefined ? await societyRunMemberCopiesOptions(memberCopies, provider, maxWallClockMs) : {}; // --member-copies: tool-capable members in their own copies, one card at the end
   if (route === "fixed") {
     const { runSocietyChatTurn } = await import("./society/society-turn.js");
     const result = await runSocietyChatTurn({ text: goal, provider, onEvent, ...(screen !== undefined ? { onStreamEvent: screen.onStreamEvent } : {}), maxWallClockMs, ...blocked, ...(onUsage !== undefined ? { spend: { add: onUsage, blockReason: () => undefined } } : {}),
@@ -685,7 +685,7 @@ interface MemberCopiesWatch {
 /** The whole-run limit with `--member-copies`, on `fixed` and `tree`: the time spent waiting for the user's answers counts. */
 export const SOCIETY_RUN_MEMBER_COPIES_DEFAULT_SECONDS = 1_800;
 
-/** With nobody to answer, no card is waited for, so a member's part keeps the society's own limit. */
+/** With nobody to answer, no card is waited for, so a member's part has a minute, as without copies. */
 const UNATTENDED_MEMBER_SECONDS = 60;
 
 /** Whether anyone can answer a card: a host's `confirm`, or a person at the terminal (a CI run has none, terminal or not). */
@@ -993,7 +993,7 @@ interface RouteOutcome {
 
 /**
  * How long one member of a fixed or tree run may work: `--member-timeout`, else the whole run's `--max-seconds`, else
- * the society's own 60 s. Before, it was always 60 s, so a member of a 900 s run timed out after a minute.
+ * 60 s (`UNATTENDED_MEMBER_SECONDS`). Before, it was always 60 s, so a member of a 900 s run timed out after a minute.
  */
 function societyRunMemberTimeout(memberTimeout: number | undefined, maxSeconds: number | undefined): { readonly perSubtaskMs?: number } {
   const seconds = memberTimeout ?? maxSeconds;
@@ -1143,12 +1143,12 @@ async function screenAtTerminal(io: SocietyRunIo, goal: string, route: SocietyRu
 }): Promise<SocietyRunScreen | undefined> {
   const stream = io.stderr as ScreenStream;
   if (stream.isTTY !== true) return undefined;
-  const [{ isLiveTerminal, openRunScreen }, { DEFAULT_MAX_AGENTS, teamForming }, { DEFAULT_MAX_MEMBERS }] = await Promise.all([
+  const [{ isLiveTerminal, openRunScreen }, { DEFAULT_MAX_AGENTS }, { DEFAULT_MAX_MEMBERS }] = await Promise.all([
     import("./society-run-screen.js"), import("./society/run-society.js"), import("./society/elastic-turn.js")
   ]);
   if (!isLiveTerminal(stream, io.env)) return undefined;
   const agents = set.maxAgents ?? (route === "elastic" ? DEFAULT_MAX_MEMBERS : DEFAULT_MAX_AGENTS);
-  const memberMs = societyRunMemberTimeout(set.memberTimeout, set.maxSeconds).perSubtaskMs ?? teamForming(route === "elastic").helperLimitMs;
+  const memberMs = societyRunMemberTimeout(set.memberTimeout, set.maxSeconds).perSubtaskMs ?? UNATTENDED_MEMBER_SECONDS * 1000;
   return openRunScreen(stream, io.env, goal, route, {
     endsAfterMs: set.limitSeconds * 1000,
     ...(Number.isFinite(agents) ? { agents } : {}),

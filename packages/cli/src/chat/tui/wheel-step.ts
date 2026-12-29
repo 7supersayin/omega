@@ -1,12 +1,25 @@
 /**
  * How far the chat goes for the reports of a wheel or of two fingers. A terminal says only "up" or "down" for both, and slow fingers and a wheel
- * can send exactly the same. So nothing is guessed from the pace: one report is one row. No React and no clock here but in {@link WheelRows}.
+ * can send exactly the same. So nothing is guessed from the pace: how far a report goes hangs on the terminal and the computer, and the person can
+ * set it. No React and no clock here but in {@link WheelRows}.
  */
 
-/** The rows for a report where the terminal sends one for a whole notch, also when fingers move. */
+/** The rows for a report that stands for a whole notch. */
 const ROWS_OF_A_NOTCH = 3;
 /** The slowest and the quickest that a person can set. */
 const SPEEDS = { least: 1, most: 10 } as const;
+
+/** Every speed there is, the slowest first. */
+export const SCROLL_SPEEDS: readonly number[] = Array.from(
+  { length: SPEEDS.most - SPEEDS.least + 1 },
+  (_, at) => SPEEDS.least + at,
+);
+
+export const rowsInWords = (rows: number): string => `${rows} row${rows === 1 ? "" : "s"}`;
+
+/** `3 rows for a step of the wheel: you set it, for every terminal on this computer`. */
+export const stepsInWords = (set: number | undefined, usual: number): string =>
+  `${rowsInWords(set ?? usual)} for a step of the wheel: ${set === undefined ? "the usual for this terminal" : "you set it, for every terminal on this computer"}`;
 
 /** What stands in the settings as the speed, or nothing when it is no such number. */
 export function scrollSpeedIn(value: unknown): number | undefined {
@@ -18,25 +31,189 @@ export function scrollSpeedIn(value: unknown): number | undefined {
     : undefined;
 }
 
-/** The rows for one report: what the person has set, else what the terminal calls one. */
-export function rowsOfReport(
+/**
+ * What one report stands for. `notch`: a whole notch of a wheel, and fingers have to go as far for one. `either`: one report comes for a notch, and
+ * one for each row that fingers move, and nothing tells them apart. `row`: the terminal sends some for a notch, or nobody knows. A terminal that
+ * was started from another one still has the names which that one left, so the plainest sign goes first.
+ */
+export function reportIs(
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform,
-  speed?: number,
+): "notch" | "either" | "row" {
+  const has = (name: string): boolean => (env[name] ?? "") !== "";
+  if (platform === "win32" || has("WT_SESSION") || env.TERM_PROGRAM === "vscode") return "notch";
+  // Which terminal stands in front of these, and whose mouse it is, cannot be seen from here.
+  if (["SSH_CONNECTION", "SSH_TTY", "TMUX", "STY"].some(has) || env.LC_TERMINAL === "iTerm2")
+    return "row";
+  const term = env.TERM ?? "";
+  // These two and xterm hear of a wheel only as clicks of a button, which X makes out of fingers as well.
+  if (/^(?:rxvt|st)(?:-|$)/u.test(term)) return "notch";
+  if (/^(?:xterm-kitty|foot|wezterm)/u.test(term)) return "either";
+  if (!/^(?:xterm|konsole|vte|gnome)(?:-(?:\d+color|direct))?$/u.test(term)) return "row";
+  if (has("TERM_PROGRAM")) return env.TERM_PROGRAM === "WezTerm" ? "either" : "row";
+  if (has("VTE_VERSION")) return "either";
+  return has("KONSOLE_VERSION") || has("XTERM_VERSION") ? "notch" : "row";
+}
+
+/** The rows for one report where the person has set nothing. `onlyWheels`: whether this computer has nothing else to scroll with. */
+export function usualRows(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+  onlyWheels: () => boolean,
 ): number {
-  const isCoarse =
-    platform === "win32" || (env.WT_SESSION ?? "") !== "" || env.TERM_PROGRAM === "vscode";
-  return speed ?? (isCoarse ? ROWS_OF_A_NOTCH : 1);
+  const is = reportIs(env, platform);
+  return is === "notch" || (is === "either" && onlyWheels()) ? ROWS_OF_A_NOTCH : 1;
 }
 
 /** Reports that come within one picture are one movement (ms). */
 const PICTURE_MS = 16;
+
+/** Fingers that rest this long have ended their swipe, also the part of it that runs on without them (ms). */
+const SWIPE_ENDS_MS = 500;
+/** No key holds a swipe for longer than this: one that comes so evenly for so long is made by fingers (ms). */
+const HOLD_ENDS_MS = 2000;
+/** A swipe that runs on only gets slower. So many reports behind a rest, each so much quicker than the rest was long: the fingers have begun anew. */
+const NEW_SWIPE = { reports: 3, quicker: 2 } as const;
+/** A shorter wait is no rest of the fingers: also a swipe that runs evenly has such waits (ms). */
+const REST_MS = 50;
+/** Reports this close were read together (ms). */
+const ONE_READ_MS = 4;
+/** The pace of a swipe is that of so many of its newest reads. */
+const READS_OF_A_PACE = 4;
+/** A rest leaves so many times fewer reports than the pace before it lets expect. */
+const FEWER = 3;
+/** A terminal does not hold reports back for longer than this (ms). */
+const HELD_BACK_MS = 200;
+/** So many reports the other way in a row turn the swipe round. A single one can be a finger that trembles. */
+const TURNS_ROUND = 2;
+/** So often it is looked at whether Omega itself stood still (ms). */
+const LOOK_MS = 10;
+/** A report can still wait to be read behind so many of the newest stops, not behind older ones. */
+const STOPS_THAT_COUNT = 2;
+
+/** Reports that were read together, and the wait before them. */
+type Read = { readonly at: number; readonly wait: number; reports: number };
+
+const NOTHING_BEHIND = { at: 0, from: 0, reports: 0, rows: 0 } as const;
+
+/** One swipe, from its first report until the fingers rest. Knows what of it still moves the chat when a key has set the place. */
+class Swipe {
+  private last: number;
+  private reads: Read[] = [];
+  private turned = 0;
+  private keyAt: number | undefined;
+  /** The longest rest behind the key, and what came behind it. */
+  private rest = 0;
+  private restBefore = 0;
+  private behind: { -readonly [K in keyof typeof NOTHING_BEHIND]: number } = { ...NOTHING_BEHIND };
+  private lookedAt: number;
+  private stops: number[] = [];
+  private readonly timer: ReturnType<typeof setInterval>;
+
+  constructor(
+    private readonly isUp: boolean,
+    private readonly now: () => number,
+  ) {
+    this.last = this.lookedAt = now();
+    this.timer = setInterval(() => this.look(), LOOK_MS);
+    this.timer.unref();
+  }
+
+  end(): void {
+    clearInterval(this.timer);
+  }
+
+  /** A key has set the place. */
+  settle(): void {
+    [this.keyAt, this.rest, this.turned] = [this.now(), 0, 0];
+    this.behind = { ...NOTHING_BEHIND };
+  }
+
+  /** Whether this report, up or down, belongs to another swipe. It counts those the other way. */
+  endsBefore(isUp: boolean): boolean {
+    this.turned = isUp === this.isUp ? 0 : this.turned + 1;
+    return this.turned >= (this.keyAt === undefined ? 1 : TURNS_ROUND) || this.hasEnded();
+  }
+
+  /** The rows that this report moves the chat: none while the key holds. */
+  rowsOf(rows: number): number {
+    if (this.turned > 0) return rows;
+    const heard = this.heardUntil();
+    if (this.keyAt !== undefined && heard - this.keyAt >= HOLD_ENDS_MS) this.keyAt = undefined;
+    this.take(heard);
+    if (this.keyAt === undefined) return rows;
+    this.behind.reports += 1;
+    this.behind.rows += rows;
+    if (!this.isNew()) return 0;
+    this.keyAt = undefined;
+    return this.behind.rows;
+  }
+
+  private take(heard: number): void {
+    const at = this.now();
+    const [newest] = this.reads;
+    if (newest !== undefined && at - newest.at <= ONE_READ_MS) newest.reports += 1;
+    else {
+      this.reads = [{ at, wait: at - this.last, reports: 1 }, ...this.reads].slice(
+        0,
+        READS_OF_A_PACE + 1,
+      );
+      const quiet = Math.max(0, heard - this.last);
+      if (quiet >= this.rest) {
+        [this.restBefore, this.rest] = [this.rest, quiet];
+        this.behind = { at, from: this.last + quiet, reports: 0, rows: 0 };
+      }
+    }
+    this.last = at;
+    if (this.behind.at === this.reads[0]?.at && !this.cameTooFew()) this.rest = this.restBefore;
+  }
+
+  /** Fewer than the pace before lets expect. Many at once: the terminal only held them back, and the fingers did not rest. */
+  private cameTooFew(): boolean {
+    const [newest, ...before] = this.reads;
+    if (newest === undefined || newest.reports === 1 || newest.wait >= HELD_BACK_MS) return true;
+    const [ms, reports] = before.reduce(
+      ([m, r], read) => [m + read.wait, r + read.reports],
+      [0, 0],
+    );
+    return newest.wait * reports >= FEWER * ms * newest.reports;
+  }
+
+  /** Whether what came behind the longest rest is no run-out any more. */
+  private isNew(): boolean {
+    const { at, from, reports } = this.behind;
+    const isEnough = reports >= NEW_SWIPE.reports && this.last - at > ONE_READ_MS;
+    const each = (this.last - from) / (reports - 1);
+    return isEnough && this.rest >= REST_MS && each * NEW_SWIPE.quicker < this.rest;
+  }
+
+  private look(): void {
+    this.stops = [this.stop(), ...this.stops].slice(0, STOPS_THAT_COUNT - 1);
+    this.lookedAt = this.now();
+    if (this.hasEnded()) this.end();
+  }
+
+  private hasEnded(): boolean {
+    return this.heardUntil() - this.last >= SWIPE_ENDS_MS;
+  }
+
+  /** What the terminal sent until then has been read. */
+  private heardUntil(): number {
+    return this.now() - this.stops.reduce((all, stop) => all + stop, this.stop());
+  }
+
+  /** For so long Omega stood still since the last look. */
+  private stop(): number {
+    return Math.max(0, this.now() - this.lookedAt - LOOK_MS);
+  }
+}
 
 /** Adds up the rows for one picture, up and down together. The first ones go at once, and nothing is kept for later than the next picture. */
 export class WheelRows {
   private gathered = 0;
   private givenAt = -Infinity;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private swipe: Swipe | undefined;
 
   constructor(
     /** Positive toward older messages. */
@@ -48,7 +225,13 @@ export class WheelRows {
 
   /** Positive toward older messages. */
   add(rows: number): void {
-    this.gathered += rows;
+    if (this.swipe?.endsBefore(rows > 0) !== false) {
+      this.swipe?.end();
+      this.swipe = new Swipe(rows > 0, this.now);
+    }
+    const moved = this.swipe.rowsOf(rows);
+    if (moved === 0) return;
+    this.gathered += moved;
     const wait = this.givenAt + PICTURE_MS - this.now();
     if (wait <= 0) this.give();
     else this.timer ??= setTimeout(() => this.give(), Math.ceil(wait));
@@ -64,7 +247,13 @@ export class WheelRows {
     this.scroll(rows);
   }
 
-  /** Somebody goes elsewhere. */
+  /** A key has set the place: what the swipe before it still sends moves nothing any more. */
+  settle(): void {
+    this.forget();
+    this.swipe?.settle();
+  }
+
+  /** Nothing of what is gathered is wanted any more. */
   forget(): void {
     clearTimeout(this.timer);
     [this.timer, this.gathered] = [undefined, 0];

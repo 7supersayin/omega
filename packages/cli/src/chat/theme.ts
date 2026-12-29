@@ -37,6 +37,9 @@ export function resolveChatColor(io: ChatCommandIo, isTty?: boolean): boolean {
   if (env.NO_COLOR !== undefined) {
     return false;
   }
+  if (env.TERM?.trim().toLowerCase() === "dumb") {
+    return false;
+  }
   return isTty ?? isChatOutputTty(io);
 }
 

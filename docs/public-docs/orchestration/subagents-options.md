@@ -154,7 +154,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The run's use of the profile (`packages/core/src/subagents.ts:1030-1134`) and the result (`packages/core/src/subagents.ts:2688-2741`). The empty-command failure (`packages/core/src/subagents.ts:1069-1071`, `:977-1027`), the environment merge (`packages/core/src/subagents.ts:2681-2686`), `createShellSubagentProfile` (`packages/core/src/subagents.ts:1253-1279`) and runtime inference (`packages/core/src/subagents.ts:2477-2495`).
+The run's use of the profile (`packages/core/src/subagents.ts:1106-1210`) and the result (`packages/core/src/subagents.ts:2764-2817`). The empty-command failure (`packages/core/src/subagents.ts:1145-1147`, `:977-1027`), the environment merge (`packages/core/src/subagents.ts:2757-2762`), `createShellSubagentProfile` (`packages/core/src/subagents.ts:1329-1355`) and runtime inference (`packages/core/src/subagents.ts:2553-2571`).
 
 </details>
 
@@ -349,9 +349,9 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-Trace fields and output masking (`packages/core/src/subagents.ts:1077-1094`, `packages/core/src/subagents.ts:2815-2859`); the spawn and session tools set the flag (`packages/core/src/subagents.ts:1372-1373`, `packages/core/src/subagents.ts:1563-1564`).
+Trace fields and output masking (`packages/core/src/subagents.ts:1153-1170`, `packages/core/src/subagents.ts:2891-2935`); the spawn and session tools set the flag (`packages/core/src/subagents.ts:1448-1449`, `packages/core/src/subagents.ts:1639-1640`).
 
-How the runner resolves each field (`packages/core/src/subagents.ts:1030-1094`), the command it gives the sandbox and the status mapping (`packages/core/src/subagents.ts:1096-1115`), and the parent reference (`packages/core/src/subagents.ts:2785-2800`). The supervisor links the input's signal to its own (`packages/core/src/subagents.ts:813-814`, `packages/core/src/subagents.ts:2520-2532`) and passes that to the runner (`packages/core/src/subagents.ts:844-857`).
+How the runner resolves each field (`packages/core/src/subagents.ts:1106-1170`), the command it gives the sandbox and the status mapping (`packages/core/src/subagents.ts:1172-1191`), and the parent reference (`packages/core/src/subagents.ts:2861-2876`). The supervisor links the input's signal to its own (`packages/core/src/subagents.ts:889-890`, `packages/core/src/subagents.ts:2596-2608`) and passes that to the runner (`packages/core/src/subagents.ts:920-933`).
 
 </details>
 
@@ -442,7 +442,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The defaults (`packages/core/src/subagents.ts:410-411`, `:831-837`), the preview (`packages/core/src/subagents.ts:3158-3160`) and the evidence (`packages/core/src/subagents.ts:2708-2716`).
+The defaults (`packages/core/src/subagents.ts:410-411`, `:831-837`), the preview (`packages/core/src/subagents.ts:3234-3236`) and the evidence (`packages/core/src/subagents.ts:2784-2792`).
 
 </details>
 
@@ -553,7 +553,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-`SubagentSupervisor` (`packages/core/src/subagents.ts:696-1017`), its session budget (`packages/core/src/subagents.ts:812`), and the sweep rules (`packages/core/src/subagents.ts:939-995`, `:2611-2617`).
+`SubagentSupervisor` (`packages/core/src/subagents.ts:772-1093`), its session budget (`packages/core/src/subagents.ts:888`), and the sweep rules (`packages/core/src/subagents.ts:1015-1071`, `:2611-2617`).
 
 </details>
 
@@ -696,7 +696,7 @@ Keep the default approval and check each call in `approveTool`, as the [spawn ex
 
 <details><summary>Source</summary>
 
-The tool, its default approval and its runner (`packages/core/src/subagents.ts:1281-1383`), and how a call becomes a profile (`packages/core/src/subagents.ts:2534-2571`).
+The tool, its default approval and its runner (`packages/core/src/subagents.ts:1357-1459`), and how a call becomes a profile (`packages/core/src/subagents.ts:2610-2647`).
 
 </details>
 
@@ -797,7 +797,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-`createSubagentSessionTools` and the approval of each tool (`packages/core/src/subagents.ts:1492-1673`).
+`createSubagentSessionTools` and the approval of each tool (`packages/core/src/subagents.ts:1568-1749`).
 
 </details>
 
@@ -909,7 +909,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-`createSubagentSessionReplay` (`packages/core/src/subagents.ts:1728-1755`) and its transcript (`packages/core/src/subagents.ts:2189-2212`); the comparison and its thresholds (`packages/core/src/subagents.ts:1807-1835`, `:1628-1764`).
+`createSubagentSessionReplay` (`packages/core/src/subagents.ts:1804-1831`) and its transcript (`packages/core/src/subagents.ts:2265-2288`); the comparison and its thresholds (`packages/core/src/subagents.ts:1883-1911`, `:1628-1764`).
 
 </details>
 

@@ -76,7 +76,7 @@ async function statusSettings(controller: ChatTuiController, c: ReturnType<typeo
   controller.dispatchSlash!("/status");
   let line = "";
   await vi.waitFor(() => {
-    line = systemText(c.messages.slice(before)).split("\n").filter((l) => /operator:\s*effort=|^\s*model: /u.test(l)).join("\n");
+    line = systemText(c.messages.slice(before)).split("\n").filter((l) => /operator:\s*effort=|^\s*Model {2,}/u.test(l)).join("\n");
     expect(line).not.toBe("");
   }, { timeout: 30_000 });
   return line;

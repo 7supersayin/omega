@@ -91,11 +91,11 @@ const FIRST: Readonly<Record<number, string>> = {
 const SECOND = "shop, main · Opus 5.6";
 
 describe.each([80, 40])("the rows at the bottom, %i columns", (columns) => {
-  const standThere = async (lines: () => readonly string[], second = SECOND): Promise<void> => {
+  const standThere = async (lines: () => readonly string[], second = SECOND, whole = FIRST[columns]!): Promise<void> => {
     await vi.waitFor(() => {
       const [first = "", ...last] = lines().slice(-2);
       // How the list behind the rows opens goes first when there is no room, and while the message is not empty.
-      expect(first.replace(" · Down: more", "")).toBe(FIRST[columns]);
+      expect(first.replace(" · Down: more", "")).toBe(whole);
       expect(last).toEqual([expect.stringContaining(second)]);
     });
   };
@@ -152,7 +152,7 @@ describe.each([80, 40])("the rows at the bottom, %i columns", (columns) => {
     handlers().onStatus({ busy: true, statusLabel: "thinking" });
     handlers().onApproval({ id: "a-1", command: "npm install", risk: "high" });
     await vi.waitFor(() => expect(lines().join("\n")).toContain("npm install"));
-    await standThere(lines);
+    await standThere(lines, SECOND, columns === 80 ? "asks first · waiting for your answer · 1 running · 62% of context left" : FIRST[40]);
   });
 
   it("stay while the menu is open", async () => {

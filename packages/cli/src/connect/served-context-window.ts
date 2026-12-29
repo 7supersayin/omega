@@ -32,6 +32,8 @@ export interface ServedContextWindowOptions {
   readonly headers?: Readonly<Record<string, string>>;
   readonly fetch?: typeof fetch;
   readonly now?: () => number;
+  /** True for an explicitly configured authenticated custom proxy: read /models only, never fire Ollama/LMStudio/llama.cpp probes. */
+  readonly customProxy?: boolean;
 }
 
 interface ServedWindow {
@@ -42,6 +44,8 @@ interface ServedWindow {
 
 /** The server is not ready to say: gone, still starting, or without the model in memory. */
 const LATER = "later";
+/** Do not probe this server again (e.g. an auth-gated proxy or non-local OpenAI-compatible proxy). */
+const STOP = "stop";
 
 /** The question a limits object has on its way; resolves to whether the window changed. */
 const questions = new WeakMap<object, Promise<boolean>>();
@@ -83,7 +87,8 @@ export function withServedContextWindow(
         .then((answer) => {
           const before = windowTokens();
           // A server that is busy or gone for a moment keeps the number it gave.
-          if (answer === undefined) silent += served === undefined ? 1 : 0;
+          if (answer === STOP) silent = MOST_SILENT_ANSWERS;
+          else if (answer === undefined) silent += served === undefined ? 1 : 0;
           else if (answer !== LATER) served = answer;
           return windowTokens() !== before;
         })
@@ -132,15 +137,17 @@ export function localServerHeaders(
 /** Ask each kind of server in its own way until one states a window. Never throws. */
 async function servedContextWindow(
   options: ServedContextWindowOptions,
-): Promise<ServedWindow | typeof LATER | undefined> {
+): Promise<ServedWindow | typeof LATER | typeof STOP | undefined> {
   const base = options.baseUrl.trim().replace(/\/+$/u, "");
   const root = base.replace(/\/v1$/u, "");
   const signal = AbortSignal.timeout(QUESTIONS_TIMEOUT_MS);
   let ready = true;
+  let unauthorized = false;
   const ask = async (
     url: string,
     body?: Record<string, unknown>,
   ): Promise<Record<string, unknown> | undefined> => {
+    if (unauthorized) return undefined;
     try {
       const response = await (options.fetch ?? fetch)(url, {
         method: body === undefined ? "GET" : "POST",
@@ -152,6 +159,10 @@ async function servedContextWindow(
         redirect: "manual", // the key goes to this server only
         signal,
       });
+      if (response.status === 401 || response.status === 403) {
+        unauthorized = true;
+        return undefined;
+      }
       if (response.status === 503) ready = false; // llama.cpp, until the model is loaded
       return response.ok ? record(await response.json().catch(() => undefined)) : undefined;
     } catch {
@@ -167,6 +178,7 @@ async function servedContextWindow(
   };
 
   const listed = options.vendor === "ollama" ? undefined : await ask(`${base}/models`); // Ollama's list has no window
+  if (unauthorized) return STOP;
   const rows = own(listed, "data");
   // llama.cpp answers with its one model whatever name it is asked for.
   const entry =
@@ -174,8 +186,10 @@ async function servedContextWindow(
   const stated =
     tokens(own(record(own(entry, "meta")), "n_ctx")) ?? tokens(own(entry, "max_model_len"));
   if (stated !== undefined) return { tokens: stated, loaded: true };
+  if (options.customProxy === true) return STOP;
 
   const running = await ask(`${root}/api/ps`);
+  if (unauthorized) return STOP;
   if (Array.isArray(own(running, "models"))) {
     const loaded = tokens(own(named(own(running, "models"), "name"), "context_length"));
     const undecided =
@@ -211,6 +225,7 @@ async function servedContextWindow(
     own(record(own(await ask(`${root}/props`), "default_generation_settings")), "n_ctx"),
   );
   if (props !== undefined) return { tokens: props, loaded: true };
+  if (unauthorized) return STOP;
   return ready ? undefined : LATER;
 }
 

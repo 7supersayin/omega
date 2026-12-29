@@ -45,6 +45,7 @@ import {
 } from "./shell-line-wrappers.js";
 import {
   classifyOmegaCommandRisk,
+  stripReadOnlySearchLiterals,
   createOmegaWorkerCommandApproval,
   type OmegaCommandRiskAssessment,
   type OmegaCommandRiskLevel,
@@ -1706,13 +1707,21 @@ function classifyHardenedWithinBudget(input: HardenedCommandRiskInput): OmegaCom
     if (RISK_ORDER[nextLevel] > RISK_ORDER[level]) level = nextLevel;
   };
 
-  withPartsRated(() => { for (const candidate of candidates) {
-    const base = classifyOmegaCommandRisk(candidate);
-    for (const factor of base.factors) raise(base.level, factor);
-    for (const hit of classifySingleSegment(candidate, 0, command)) {
-      raise(hit.level, hit.factor);
+  const strippedForRisk = stripReadOnlySearchLiterals(command);
+  const riskCandidates = strippedForRisk === command
+    ? candidates
+    : [...new Set([strippedForRisk, ...readShellSegments(strippedForRisk).all])];
+  withPartsRated(() => {
+    for (const candidate of riskCandidates) {
+      const base = classifyOmegaCommandRisk(candidate);
+      for (const factor of base.factors) raise(base.level, factor);
     }
-  } });
+    for (const candidate of candidates) {
+      for (const hit of classifySingleSegment(candidate, 0, command)) {
+        raise(hit.level, hit.factor);
+      }
+    }
+  });
   if (commandsWrittenOut(command) === undefined) raise("high", TOO_LARGE_TO_GRADE);
   const localGit = classifyGitLocalOperationRisk(command);
   for (const factor of localGit.factors) raise(localGit.level, factor);

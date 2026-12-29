@@ -37,7 +37,7 @@ import { ensureOmegaDirGitignoreFor } from "./omega-dir-gitignore.js"; import { 
 import { chatSessionStoreV2Root } from "./session-store-root.js";
 import { chatSessionFirstMessage, chatSessionLastMessage, chatSessionWasCutOff } from "./session-first-message.js";
 import { countTranscriptTurns, validCompactedTurns } from "./transcript-turns.js";
-import { assertHeldSecretAdmission, createRedactionMemo, knownSecretValues, maskingAhead, sameSecretValues, stringifyRedacted } from "../connect/known-secret-values.js";
+import { assertHeldSecretAdmission, createRedactionMemo, knownSecretValues, maskingAhead, sameSecretValues, stringifyRedacted } from "../connect/known-secret-values.js"; import { copyOf, fileMarkNow, isSameFile, type KeptRecord, RecordParts } from "./kept-record.js";
 import { ownField } from "../own-fields.js"; import { removeStepsLeft } from "./running-steps.js"; import { emptyRecordOf, erasedChatAt, noteNotesTaken, notesTaken, type NotesTaken } from "./erased-chats.js";
 
 export const CHAT_SESSION_INDEX_PROTOCOL = "omega-chat-session-index/v1" as const;
@@ -132,8 +132,8 @@ export function chatSessionRecordFileName(id: string): string {
   return safe === id ? `${safe}.json` : `${safe}-${createHash("sha256").update(id).digest("hex").slice(0, 8)}.json`;
 }
 
-/** Derive the index row for a record (mirrors session-controls' metadata key contract). */
-export function chatSessionIndexEntry(record: DurableRunRecord): Omit<ChatSessionIndexEntry, "size"> & { readonly size?: number } {
+/** Derive the index row for a record (mirrors session-controls' metadata key contract). `revision`: {@link recordRevision}, when it is known. */
+export function chatSessionIndexEntry(record: DurableRunRecord, revision = recordRevision(record)): Omit<ChatSessionIndexEntry, "size"> & { readonly size?: number } {
   const meta: JsonObject = Object.assign(Object.create(null) as JsonObject, record.metadata ?? {});
   const chatSessionId = typeof meta["chatSessionId"] === "string" ? meta["chatSessionId"] : undefined;
   const projectId = typeof meta["projectId"] === "string" ? meta["projectId"] : undefined;
@@ -148,7 +148,7 @@ export function chatSessionIndexEntry(record: DurableRunRecord): Omit<ChatSessio
     file: chatSessionRecordFileName(record.id),
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
-    revision: recordRevision(record),
+    revision,
     turns: turns.live + turns.summarized,
     firstMessage,
     lastMessage: chatSessionLastMessage(meta["transcript"]) ?? "",
@@ -290,8 +290,8 @@ export class ChatSessionStoreV2 implements DurableRunStore, ChatSessionRecordLoo
   /** Masked forms kept between writes, so a write scans the new strings, not the whole chat. The index has its own: the two alternate. */
   private readonly recordMemo = createRedactionMemo();
   private readonly indexMemo = createRedactionMemo();
-  /** The record file this store wrote last: its masked text and the values it was masked with (see {@link holdsMetadata}). */
-  private lastRecordWrite: { readonly filePath: string; readonly text: string; readonly values: readonly string[] } | undefined;
+  /** The record this store wrote or opened last, as it stands in its file: while that is the same file nothing is read (kept-record.ts). */
+  private kept: (KeptRecord & { readonly filePath: string }) | undefined; private readonly parts = new RecordParts();
 
   constructor(storePath: string, options: ChatSessionStoreV2Options = {}) {
     this.legacyPath = path.resolve(storePath);
@@ -468,15 +468,13 @@ export class ChatSessionStoreV2 implements DurableRunStore, ChatSessionRecordLoo
    */
   async holdsMetadata(id: string, metadata: JsonObject): Promise<boolean> {
     const filePath = path.join(this.recordsDir, chatSessionRecordFileName(id));
-    const last = this.lastRecordWrite;
-    if (last === undefined || last.filePath !== filePath || !sameSecretValues(last.values, await this.currentSecretValues())) {
+    const now = await this.currentSecretValues();
+    const last = this.keptNow(filePath);
+    // One that was only read can hold a value that nobody has masked yet.
+    if (last?.values === undefined || !sameSecretValues(last.values, now)) {
       return false;
     }
-    const text = await readFile(filePath, "utf8").catch(() => undefined);
-    if (text !== last.text) {
-      return false;
-    }
-    const held = (JSON.parse(text) as DurableRunRecord).metadata ?? {};
+    const held = last.record.metadata ?? {};
     return Object.entries(metadata).every(([key, value]) => isDeepStrictEqual(ownField(held, key), value));
   }
 
@@ -606,23 +604,23 @@ export class ChatSessionStoreV2 implements DurableRunStore, ChatSessionRecordLoo
     }
     const file = chatSessionRecordFileName(record.id);
     const targetPath = path.join(this.recordsDir, file);
-    let written: string;
+    let written: KeptRecord & { readonly revision?: string };
     try {
-      written = await this.writeJsonAtomic(targetPath, record);
+      written = await this.writeRecordFile(targetPath, record);
     } catch (error) {
       if (!isMissingFileError(error)) {
         throw error;
       }
       await this.ensureDirsLocked();
-      written = await this.writeJsonAtomic(targetPath, record);
+      written = await this.writeRecordFile(targetPath, record);
     }
     const state = this.stateOf(targetPath);
-    state.written = sumOf(written);
+    state.written = written.sum;
     state.whenWritten?.(); this.cleared.delete(record.id);
     const read = await this.readIndex();
     const index = read.ok ? read.index : await this.rebuildIndexLocked(read.reason);
     // The row is cut from the masked record on disk: a label cut from the raw one could end inside a key and keep its start.
-    const masked = JSON.parse(written) as DurableRunRecord, entry = await this.indexEntryForRecord(masked, file); fileMarks.set(masked, await this.fileMark(record.id).catch(() => undefined));
+    const masked = copyOf(written.record), entry = await this.indexEntryForRecord(masked, file, written.revision); fileMarks.set(masked, await this.fileMark(record.id).catch(() => undefined));
     const kept = index.entries.filter((row) => row.id !== entry.id && row.file !== file);
     // The search index is refreshed when a search needs it, so a turn's write stays O(session).
     await this.writeIndexLocked([...kept, entry]); return masked;
@@ -647,14 +645,16 @@ export class ChatSessionStoreV2 implements DurableRunStore, ChatSessionRecordLoo
     const filePath = path.join(this.recordsDir, file);
     if (isLink(filePath) && isLinkOfProject(filePath)) return undefined; // the chat of another project
     try {
-      const text = await readFile(filePath, "utf8"), parsed = JSON.parse(text) as unknown;
+      const kept = this.keptNow(filePath), mark = fileMarkNow(filePath); // before it is read: what is written meanwhile gives it another one
+      const text = kept === undefined ? await readFile(filePath, "utf8") : "", parsed = kept?.record ?? (JSON.parse(text) as unknown);
       if (isDurableRunRecord(parsed)) {
         const state = opens ? this.stateOf(filePath) : chatFiles.get(filePath);
         if (state !== undefined && (opens || state.isOpen === false)) {
-          state.read = sumOf(text);
+          state.read = kept?.sum ?? sumOf(text);
           if (opens && state.isOpen !== true && state.read !== state.written) state.opened = state.read; // else it is what this program wrote after it was opened
+          if (opens && kept === undefined && mark !== undefined) this.kept = { filePath, mark, record: parsed, sum: state.read };
         }
-        return parsed;
+        return copyOf(parsed);
       }
     } catch (error) {
       if (isMissingFileError(error)) {
@@ -744,8 +744,8 @@ export class ChatSessionStoreV2 implements DurableRunStore, ChatSessionRecordLoo
     return files;
   }
 
-  private async indexEntryForRecord(record: DurableRunRecord, file: string): Promise<ChatSessionIndexEntry> {
-    const entry = chatSessionIndexEntry(record);
+  private async indexEntryForRecord(record: DurableRunRecord, file: string, revision?: string): Promise<ChatSessionIndexEntry> {
+    const entry = chatSessionIndexEntry(record, revision);
     const { size, mtimeMs } = await stat(path.join(this.recordsDir, file)).catch(() => ({ size: 0, mtimeMs: 0 }));
     return { ...entry, file, size, mtimeMs };
   }
@@ -833,9 +833,29 @@ export class ChatSessionStoreV2 implements DurableRunStore, ChatSessionRecordLoo
     return this.secretValues;
   }
 
-  /** Fix-pass write convention: 0600 tmp + rename, never a partial file at the final path. Returns the masked text written. */
-  private async writeJsonAtomic(filePath: string, value: unknown, space = 2): Promise<string> {
-    const tmpPath = `${filePath}.${process.pid}.tmp`;
+  /** The record of `filePath` as this store holds it, while the file is the one that it wrote or read. */
+  private keptNow(filePath: string): KeptRecord | undefined {
+    const kept = this.kept;
+    return kept?.filePath === filePath && kept.mark === fileMarkNow(filePath) ? kept : undefined;
+  }
+
+  /** Writes a record file: only what is new in it is masked and spelled out, unless a private key stands in it. */
+  private async writeRecordFile(filePath: string, record: DurableRunRecord): Promise<KeptRecord & { readonly revision?: string }> {
+    const values = await this.currentSecretValues();
+    assertHeldSecretAdmission();
+    const made = this.parts.textOf(record, values, this.recordMemo);
+    const text = made === undefined ? `${stringifyRedacted(record, values, 2, this.recordMemo)}\n` : undefined;
+    assertHeldSecretAdmission();
+    const mark = await this.writeAtomic(filePath, text ?? made!.bytes);
+    made?.done();
+    const written = made ?? { record: JSON.parse(text!) as DurableRunRecord, sum: sumOf(text!) };
+    const kept = { record: written.record, sum: written.sum, values, mark: mark ?? "" };
+    this.kept = mark === undefined ? undefined : { ...kept, filePath };
+    return made === undefined ? kept : { ...kept, revision: made.revision };
+  }
+
+  /** Masked text for a file that is written whole. */
+  private async writeJsonAtomic(filePath: string, value: unknown, space = 2): Promise<void> {
     // A key typed into a prompt or printed by a tool must not outlive the turn in a plaintext file: each string is
     // masked by shape and by the values of the keys this process holds (env and connect store).
     const values = await this.currentSecretValues();
@@ -844,18 +864,23 @@ export class ChatSessionStoreV2 implements DurableRunStore, ChatSessionRecordLoo
     const memo = filePath === this.indexPath ? this.indexMemo : filePath === this.searchIndexPath ? undefined : this.recordMemo;
     const text = `${stringifyRedacted(value, values, space, memo)}\n`;
     assertHeldSecretAdmission();
+    await this.writeAtomic(filePath, text);
+  }
+
+  /** Fix-pass write convention: 0600 tmp + rename, never a partial file at the final path. Gives the mark of the file when nobody else can have written it since. */
+  private async writeAtomic(filePath: string, text: string | Buffer): Promise<string | undefined> {
+    const tmpPath = `${filePath}.${process.pid}.tmp`;
     try {
       await writeFile(tmpPath, text, { encoding: "utf8", mode: 0o600 });
       await chmod(tmpPath, 0o600).catch(() => undefined);
+      const written = fileMarkNow(tmpPath);
       await renameWithRetry(tmpPath, filePath);
+      const mark = fileMarkNow(filePath);
+      return isSameFile(written, mark) ? mark : undefined;
     } catch (error) { // a full disk leaves a part of it, which holds what was said and takes the last room
       await rm(tmpPath, { force: true }).catch(() => undefined);
       throw error;
     }
-    if (memo === this.recordMemo) {
-      this.lastRecordWrite = { filePath, text, values };
-    }
-    return text;
   }
 
   /**
@@ -1013,7 +1038,7 @@ export class ChatSessionStoreV2 implements DurableRunStore, ChatSessionRecordLoo
     const older = current === undefined ? undefined : olderVersionSavedAt(current);
     const last = current !== undefined && current.metadata?.["transcript"] === next.metadata?.["transcript"]
       ? ownField(current.metadata ?? {}, LAST_MESSAGE_METADATA_KEY)
-      : lastMessageMark(next, this.lastRecordWrite?.values ?? (await this.currentSecretValues()));
+      : lastMessageMark(next, this.kept?.values ?? (await this.currentSecretValues()));
     return {
       ...next,
       metadata: {

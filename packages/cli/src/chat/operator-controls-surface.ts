@@ -42,6 +42,8 @@ export interface OperatorControlSlashCommandInput {
   readonly rich: boolean;
   readonly state: ChatOperatorState;
   readonly getLastWorkflowReceipt?: () => ChatWorkflowTurnReceipt | undefined;
+  /** Called whenever /goal or /side mutates the session goal or side notes so callers can persist them. */
+  readonly onGoalStateChanged?: () => void;
   /**
    * The model the session is on and its route. With it, `/effort` and `/fast` are model-aware: the levels are
    * the model's own, a level it lacks falls back visibly, and `/fast` drives the route's fast tier where it has
@@ -92,7 +94,7 @@ export function createOperatorControlSlashCommands<Ctx>(
     },
     {
       name: "/effort",
-      summary: "show or set reasoning effort for this model - /effort [low|medium|high|xhigh|max]",
+      summary: "show or set reasoning effort for this model - /effort [off|none|minimal|low|medium|high|xhigh|max]",
       acceptsArgs: true,
       source: "builtin",
       run: (line) => runEffortCommand(input, line)
@@ -127,6 +129,7 @@ export function createOperatorControlSlashCommands<Ctx>(
       run: (line) => {
         const parsed = parseFreeFormOperatorArgs(input, line);
         writeOut(input.io, formatSideNoteCommand(input, parsed.value, parsed.json));
+        if (parsed.value.length > 0) input.onGoalStateChanged?.();
       }
     }
   ];
@@ -364,6 +367,7 @@ function runGoalCommand(input: OperatorControlSlashCommandInput, line: string): 
     return;
   }
   input.state.goal = /^(clear|reset|none)$/i.test(parsed.value) ? undefined : cutBeforeKey(parsed.value, 240);
+  input.onGoalStateChanged?.();
   writeOut(input.io, formatOperatorControlReceipt(input, "goal", { goal: input.state.goal ?? "none" }, parsed.json));
 }
 

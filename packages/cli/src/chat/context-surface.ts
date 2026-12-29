@@ -44,7 +44,7 @@ import { directoryTrustAllowsRelaxations } from "./directory-trust.js";
 import { extractChatShareWorkflow, isChatShareHtml } from "./share-surface.js";
 import { isSavedWorkflowName, parseSavedWorkflowValue } from "./saved-workflows.js";
 
-interface ContextTurnContext {
+export interface ContextTurnContext {
   pendingTurnInput: string | undefined;
 }
 

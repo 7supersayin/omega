@@ -144,4 +144,14 @@ describe("a model on a local address does not run here", () => {
       expect(asked).toEqual([]);
     }
   });
+
+  it("stops immediately on HTTP 401/403 instead of spamming /props and /api/v0/models", async () => {
+    const asked: string[] = [];
+    const fetch: typeof globalThis.fetch = async (input) => {
+      asked.push(new URL(String(input)).pathname);
+      return new Response("unauthorized", { status: 401 });
+    };
+    expect(await runsOnThisComputer({ baseUrl: "http://127.0.0.1:8317/v1", model: "m", fetch })).toBe(false);
+    expect(asked).toEqual(["/api/tags"]);
+  });
 });

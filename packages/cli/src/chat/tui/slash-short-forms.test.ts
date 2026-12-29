@@ -26,6 +26,9 @@ const BY_SCATTERED_LETTERS: Readonly<Record<string, string>> = {
   "/voi": "run /voice",
 };
 
+/** The menu did not list them in 1.9.0, but typed they said one line. */
+const ONLY_SAID_A_LINE: ReadonlySet<string> = new Set(["/scroll-speed"]);
+
 /** Their words went to the model as the next message: Enter now waits for them behind the name (slash-menu-enter.ts). */
 const WAITS_FOR_WORDS: Readonly<Record<string, string>> = {
   "/bug": "fill /bug",
@@ -87,7 +90,11 @@ describe("a short form of a command keeps its meaning", () => {
     expect(
       names.filter((name) => !before.has(name) && !SLASH_LISTED_AFTER_1_9_0.has(name)),
     ).toEqual([]);
-    expect([...SLASH_LISTED_AFTER_1_9_0].filter((name) => before.has(name))).toEqual([]);
+    expect(
+      [...SLASH_LISTED_AFTER_1_9_0].filter(
+        (name) => before.has(name) && !ONLY_SAID_A_LINE.has(name),
+      ),
+    ).toEqual([]);
   });
 
   it("a new name that used to run another command shows both, and the first Enter only fills it in", () => {

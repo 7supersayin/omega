@@ -3,7 +3,7 @@ import { withoutSecretsOnCard, withoutShownSecrets, type PathsAre } from "../sho
 import { credentialValueMustBeHidden, isCredentialKeyName } from "../credential-value.js";
 import { hidesAPart } from "../card-part-hidden.js";
 import { countAddedRedactionSpans, hasHiddenApprovalText, sanitizeExternalTerminalText, partHiddenFirst, stringifyTerminalSafeJson, withPartHiddenNote } from "../terminal-text-sanitizer.js";
-import { currentHeldSecretValues, currentHeldStoreSecretValues } from "../../connect/known-secret-values.js";
+import { currentHeldSecretValues, currentHeldStoreSecretValues, heldSecretValuesRevision } from "../../connect/known-secret-values.js";
 import { sanitizeApprovalText } from "../approval-visible-text.js";
 import { SHELL_TOOL } from "./red-green-shell.js";
 import type { TuiApprovalRequest, TuiEventHandlers, TuiMessage, TuiThinking, TuiTool } from "./types.js";
@@ -164,11 +164,32 @@ export function isSafeForLiveTerminalMasking(value: string): boolean {
   return true;
 }
 
-function liveMaskedSecretValues(): readonly string[] {
-  const storeSecrets = new Set(currentHeldStoreSecretValues());
-  return currentHeldSecretValues().filter(
+let lastHeldValuesRef: readonly string[] | undefined;
+let lastStoreValuesRef: readonly string[] | undefined;
+let cachedLiveMaskedSecrets: readonly string[] = [];
+let cachedLiveMaskedMaxLength = 0;
+
+function liveMaskedSecretSnapshot(): { readonly keys: readonly string[]; readonly maxLength: number } {
+  const held = currentHeldSecretValues();
+  const store = currentHeldStoreSecretValues();
+  if (held === lastHeldValuesRef && store === lastStoreValuesRef) {
+    return { keys: cachedLiveMaskedSecrets, maxLength: cachedLiveMaskedMaxLength };
+  }
+  const storeSecrets = new Set(store);
+  const keys = held.filter(
     (value) => (storeSecrets.has(value) && value.trim().length >= 12) || isSafeForLiveTerminalMasking(value)
   );
+  let maxLength = 0;
+  for (const key of keys) if (key.length > maxLength) maxLength = key.length;
+  lastHeldValuesRef = held;
+  lastStoreValuesRef = store;
+  cachedLiveMaskedSecrets = keys;
+  cachedLiveMaskedMaxLength = maxLength;
+  return { keys, maxLength };
+}
+
+function liveMaskedSecretValues(): readonly string[] {
+  return liveMaskedSecretSnapshot().keys;
 }
 
 function maskHeldSecretValues(value: string, heldValues: readonly string[]): string {
@@ -597,10 +618,12 @@ const KEY_PIECE_CHARS = 4;
  * stay; {@link teamRow} fits the text into a row of the screen.
  */
 export function teamText(value: string): string {
-  const keys = liveMaskedSecretValues();
-  const bound = TEAM_TEXT_MAX + keys.reduce((longest, key) => Math.max(longest, key.length), 0);
+  const { keys, maxLength } = liveMaskedSecretSnapshot();
+  const bound = TEAM_TEXT_MAX + maxLength;
   const clean = withoutUnseenCharacters(sanitizeExternalTerminalText(value.length > bound ? value.slice(0, bound) : value));
-  return cutAt(withoutKeyPieces(redactVisibleTextWithCount(clean).text, keys).replaceAll("\t", "  ").trimEnd(), TEAM_TEXT_MAX);
+  const redacted = redactVisibleTextWithCount(clean).text;
+  const withoutPieces = keys.length === 0 ? redacted : withoutKeyPieces(redacted, keys);
+  return cutAt(withoutPieces.replaceAll("\t", "  ").trimEnd(), TEAM_TEXT_MAX);
 }
 
 function cutAt(text: string, chars: number): string {
@@ -663,30 +686,58 @@ const DRAWN_TEAM_FIELDS = new Set(["role", "team", "squad", "objective", "task",
 /** Characters of a row of the live tree. */
 const TREE_ROW_CHARS = 400;
 
-function safeTeamEvent(event: SocietyBoardEvent): SocietyBoardEvent {
+interface TeamTextCleaners {
+  readonly text: (value: string) => string;
+  readonly row: (value: string) => string;
+}
+
+function safeTeamEvent(event: SocietyBoardEvent, clean: TeamTextCleaners): SocietyBoardEvent {
   if (event.metadata === undefined || event.metadata === null) return event;
   const metadata = Object.entries(event.metadata).map(([key, value]) => {
     if (typeof value !== "string" || !DRAWN_TEAM_FIELDS.has(key)) return [key, value];
-    const shown = teamText(value);
+    const shown = clean.text(value);
     // A text that arrives in small pieces could show a key one piece under the other.
     return [key, event.kind === "agent.task.progress" && shown.length < KEY_PIECE_CHARS ? "" : shown];
   });
   return { ...event, metadata: Object.fromEntries(metadata) };
 }
 
-/** The tree of a team arrives about eight times a second with the same texts in it: each one is cleaned once. */
-const TREE_TEXTS_KEPT = 20_000;
+/** The tree and watch events of a team repeat the same tasks, roles, models and step labels: each short text is cleaned once per secret revision. */
+const TREE_TEXTS_KEPT = 4_096;
+const TEAM_CACHE_MAX_LEN = 1_024;
 
 function safeTeamHandlers(handlers: TuiEventHandlers): Pick<TuiEventHandlers, "onSocietyBoardEvent" | "onSocietyTree" | "onTeamWatch"> {
-  const cleaned = new Map<string, string>();
-  const row = (text: string): string => {
-    const known = cleaned.get(text);
+  let cacheRevision = heldSecretValuesRevision();
+  const cleanedTexts = new Map<string, string>();
+  const cleanedRows = new Map<string, string>();
+  const syncRevision = (): void => {
+    const revision = heldSecretValuesRevision();
+    if (revision === cacheRevision) return;
+    cacheRevision = revision;
+    cleanedTexts.clear();
+    cleanedRows.clear();
+  };
+  const text = (value: string): string => {
+    if (value.length > TEAM_CACHE_MAX_LEN) return teamText(value);
+    syncRevision();
+    const known = cleanedTexts.get(value);
     if (known !== undefined) return known;
-    if (cleaned.size >= TREE_TEXTS_KEPT) cleaned.clear();
-    const shown = teamRow(teamText(text), TREE_ROW_CHARS);
-    cleaned.set(text, shown);
+    if (cleanedTexts.size >= TREE_TEXTS_KEPT) cleanedTexts.clear();
+    const shown = teamText(value);
+    cleanedTexts.set(value, shown);
     return shown;
   };
+  const row = (value: string): string => {
+    if (value.length > TEAM_CACHE_MAX_LEN) return teamRow(teamText(value), TREE_ROW_CHARS);
+    syncRevision();
+    const known = cleanedRows.get(value);
+    if (known !== undefined) return known;
+    if (cleanedRows.size >= TREE_TEXTS_KEPT) cleanedRows.clear();
+    const shown = teamRow(text(value), TREE_ROW_CHARS);
+    cleanedRows.set(value, shown);
+    return shown;
+  };
+  const clean: TeamTextCleaners = { text, row };
   const safeTree = (tree: SocietyTree): SocietyTree => ({
     ...tree,
     nodes: new Map([...tree.nodes].map(([id, node]) => [id, {
@@ -694,37 +745,72 @@ function safeTeamHandlers(handlers: TuiEventHandlers): Pick<TuiEventHandlers, "o
       title: row(node.title),
       agents: node.agents.map((agent) => ({ ...agent, label: row(agent.label), ...(agent.activity !== undefined ? { activity: row(agent.activity) } : {}) })),
     }])),
-    ...(tree.final !== undefined ? { final: teamText(tree.final) } : {}),
+    ...(tree.final !== undefined ? { final: text(tree.final) } : {}),
     ...(tree.messages !== undefined ? { messages: tree.messages.map((message) => ({ ...message, content: row(message.content) })) } : {}),
     ...(tree.unverified !== undefined ? { unverified: tree.unverified.map((answer) => ({ ...answer, reason: row(answer.reason) })) } : {}),
   });
   return {
-    ...(handlers.onSocietyBoardEvent !== undefined ? { onSocietyBoardEvent: (event) => handlers.onSocietyBoardEvent?.(safeTeamEvent(event)) } : {}),
-    ...(handlers.onTeamWatch !== undefined ? { onTeamWatch: (event) => handlers.onTeamWatch?.(safeTeamWatch(event)) } : {}),
+    ...(handlers.onSocietyBoardEvent !== undefined ? { onSocietyBoardEvent: (event) => handlers.onSocietyBoardEvent?.(safeTeamEvent(event, clean)) } : {}),
+    ...(handlers.onTeamWatch !== undefined ? { onTeamWatch: (event) => handlers.onTeamWatch?.(safeTeamWatch(withCleanNames(event, clean), clean)) } : {}),
     ...(handlers.onSocietyTree !== undefined ? { onSocietyTree: (tree) => handlers.onSocietyTree?.(tree === undefined ? undefined : safeTree(tree)) } : {}),
   };
 }
 
 /** What the run of a helper reports, with its texts cleaned; ids stay, they are only compared. */
-function safeTeamWatch(event: TeamWatchEvent): TeamWatchEvent {
-  if (event.kind === "forming" || event.kind === "forming-over" || event.kind === "tasks" || event.kind === "lane-turn") return event;
-  if (event.kind === "lane") return { ...event, role: teamRow(teamText(event.role), TREE_ROW_CHARS), task: teamText(event.task) };
-  if (event.kind === "lane-end") return { ...event, text: teamText(event.text) };
-  if (event.kind === "usage") return { ...event, model: teamRow(teamText(event.model), TREE_ROW_CHARS), ...(event.of !== undefined ? { of: { ...event.of, task: teamText(event.of.task) } } : {}) };
-  const of = { ...event.of, task: teamText(event.of.task) };
-  if (event.kind === "asks") return { ...event, of };
-  if (event.kind === "result") return { ...event, of, text: teamText(event.text) };
+function safeTeamWatch(event: TeamWatchEvent, clean: TeamTextCleaners): TeamWatchEvent {
+  if (event.kind === "first-only" || event.kind === "said-no") return event;
+  if (event.kind === "job") return safeJob(event, clean);
+  if (event.kind === "forming" || event.kind === "forming-over" || event.kind === "tasks" || event.kind === "lane-turn" || event.kind === "in-line-over") return event;
+  if (event.kind === "in-line") return { ...event, about: clean.text(event.about), ...(event.name === undefined ? {} : { name: clean.row(event.name) }) };
+  if (event.kind === "lane") return { ...event, role: clean.row(event.role), task: clean.text(event.task) };
+  if (event.kind === "lane-end") return { ...event, text: clean.text(event.text) };
+  if (event.kind === "usage") return { ...event, model: clean.row(event.model), ...(event.of !== undefined ? { of: { ...event.of, task: clean.text(event.of.task) } } : {}) };
+  const of = { ...event.of, task: clean.text(event.of.task) };
+  if (event.kind === "asks" || event.kind === "retry") return { ...event, of };
+  if (event.kind === "result") return { ...event, of, text: clean.text(event.text) };
   if (event.kind === "ask" || event.kind === "ask-end") {
-    const asked = { ...event, of, question: teamText(event.question), context: teamText(event.context) };
-    return asked.kind === "ask" ? asked : { ...asked, reply: teamText(asked.reply) };
+    const asked = { ...event, of, question: clean.text(event.question), context: clean.text(event.context) };
+    return asked.kind === "ask" ? asked : { ...asked, reply: clean.text(asked.reply) };
   }
   // What a step is about arrives whole and is cut here, after the cleaning: a key that was cut before could not be found.
-  const row = (text: string): string => teamRow(teamText(text), TREE_ROW_CHARS);
   const { doing, did, subject } = event.words;
-  const step = { ...event, of, words: { doing: row(doing), did: row(did), subject: row(subject) }, ...(event.file !== undefined ? { file: row(event.file) } : {}) };
-  return step.kind === "step" ? step : { ...step, output: teamText(step.output) };
+  const step = { ...event, of, words: { doing: clean.row(doing), did: clean.row(did), subject: clean.row(subject) }, ...(event.file !== undefined ? { file: clean.row(event.file) } : {}) };
+  return step.kind === "step" ? step : { ...step, output: clean.text(step.output) };
+}
+/** The names a run and its parts are told with come from a model or a person, like every other text of it. They are cut after the cleaning. */
+function withCleanNames(event: TeamWatchEvent, clean: TeamTextCleaners): TeamWatchEvent {
+  if (event.kind === "lane") {
+    const { group, name } = event;
+    return { ...event, ...(group?.name !== undefined ? { group: { ...group, name: clean.row(group.name) } } : {}), ...(name !== undefined ? { name: clean.row(name) } : {}) };
+  }
+  if (event.kind !== "tasks") return event;
+  const { names, job, about } = event;
+  return {
+    ...event,
+    ...(names !== undefined ? { names: names.map(({ id, name, file }) => ({ id, name: clean.row(name), ...(file !== undefined ? { file: clean.row(file) } : {}) })) } : {}),
+    ...(job !== undefined ? { job: clean.row(job) } : {}),
+    ...(about !== undefined ? { about: clean.row(about) } : {}),
+  };
 }
 import type { TeamWatchEvent } from "../../society/member-watch.js";
+
+/** The names of its steps come from a file, a script or the model; their ids are only compared. */
+function safeJob(event: Extract<TeamWatchEvent, { readonly kind: "job" }>, clean: TeamTextCleaners): TeamWatchEvent {
+  const { name, about, stage, steps, end } = event;
+  return {
+    ...event,
+    ...(name === undefined ? {} : { name: clean.row(name) }),
+    ...(about === undefined ? {} : { about: clean.row(about) }),
+    ...(stage === undefined ? {} : { stage: clean.row(stage) }),
+    ...(end === undefined ? {} : { end: { ...end, text: clean.row(end.text) } }),
+    steps: steps.map((step) => ({
+      ...step,
+      ...(step.name === undefined ? {} : { name: clean.row(step.name) }),
+      ...(step.found === undefined ? {} : { found: clean.row(step.found) }),
+      ...(step.asks === undefined ? {} : { asks: { text: clean.row(step.asks.text), command: clean.row(step.asks.command) } }),
+    })),
+  };
+}
 
 /**
  * {@link safeTuiText} for a piece of an answer that is still being written: its layout stays. A piece can be a whole row of JSON, such as

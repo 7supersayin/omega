@@ -548,6 +548,7 @@ describe("the first bytes of the other kinds", () => {
       height,
       turned,
       stamp: expect.any(String),
+      size: begin.length,
     });
   });
 

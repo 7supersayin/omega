@@ -72,6 +72,7 @@ export function endingLocalAnswers(
   send: typeof fetch,
   options: ServedContextWindowOptions,
 ): typeof fetch {
+  if (options.customProxy === true) return send;
   let known: LocalModel | "other" | undefined;
   let asking: Promise<LocalModel | "other" | undefined> | undefined;
   let hearing: Promise<void> | undefined;
@@ -141,20 +142,28 @@ async function localModel(
   options: ServedContextWindowOptions,
 ): Promise<LocalModel | "other" | undefined> {
   const root = options.baseUrl.trim().replace(/\/+$/u, "").replace(/\/v1$/u, "");
+  let unauthorized = false;
   const ask = async (path: string, body?: object): Promise<Row> => {
+    if (unauthorized) return {};
     const response = await send(`${root}${path}`, {
       headers: { ...localServerHeaders(options), "content-type": "application/json" },
       ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }),
       redirect: "manual", // the key goes to this server only
       signal: AbortSignal.timeout(QUESTION_TIMEOUT_MS),
     });
+    if (response.status === 401 || response.status === 403) {
+      unauthorized = true;
+      return {};
+    }
     const text = await response.text();
     return (response.ok ? parsed(text) : undefined) ?? {};
   };
   try {
     if (Array.isArray((await ask("/api/ps")).models))
       return ollamaModel(await ask("/api/show", { model: options.model }));
+    if (unauthorized) return "other";
     if (Array.isArray((await ask("/api/v0/models")).data)) return { hasOwnLimit: false }; // LM Studio
+    if (unauthorized) return "other";
     const { default_generation_settings: settings } = await ask("/props"); // llama.cpp
     return row(settings) === undefined ? "other" : { hasOwnLimit: false };
   } catch {

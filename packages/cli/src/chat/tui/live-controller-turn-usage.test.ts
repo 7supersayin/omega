@@ -1182,4 +1182,32 @@ describe("a session saved with a total from an earlier version", () => {
     expect(used()!.usedUsd).toBeGreaterThan(cost);
     expect(used()!.usedUsdIsPart).toBe(true);
   }, 90_000);
+
+  it("drops late async speech costs captured before /new so spend never leaks across sessions", async () => {
+    const t = await chat(ANTHROPIC, ["text"]);
+    await t.turn("hello");
+    const recordSpeechFromFirst = t.controller.speechCostScope!();
+    t.controller.dispatchSlash!("/new");
+    await t.quiet();
+    const statusCountAfterNew = t.c.status.length;
+    const before = (await t.read("/cost --json", "omega-chat-cost")).cost as { inputTokens?: number; outputTokens?: number; estimatedUsd?: number; usd?: number };
+    expect(before.inputTokens ?? 0).toBe(0);
+    expect(before.estimatedUsd ?? before.usd ?? 0).toBe(0);
+    // Late speech callback from the previous session is dropped cleanly:
+    recordSpeechFromFirst({
+      model: "gpt-4o-mini-tts",
+      usage: { inputTokens: 200, outputTokens: 50, costUsd: 0.42 },
+    });
+    expect(t.c.status.slice(statusCountAfterNew).some((s) => (s.usedUsd ?? 0) > 0)).toBe(false);
+    const afterLate = (await t.read("/cost --json", "omega-chat-cost")).cost as { inputTokens?: number; outputTokens?: number; estimatedUsd?: number; usd?: number };
+    expect(afterLate.inputTokens ?? 0).toBe(0);
+    expect(afterLate.estimatedUsd ?? afterLate.usd ?? 0).toBe(0);
+    // Speech started in the new session IS credited to the new session:
+    const recordSpeechInNew = t.controller.speechCostScope!();
+    recordSpeechInNew({
+      model: "gpt-4o-mini-tts",
+      usage: { inputTokens: 120, outputTokens: 30, costUsd: 0.05 },
+    });
+    expect(t.c.status.at(-1)?.usedUsd).toBeCloseTo(0.05, 8);
+  }, 90_000);
 });

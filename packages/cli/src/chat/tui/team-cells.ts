@@ -3,7 +3,18 @@ import { cellsAtMost } from "ink";
 import { asCounted, followWideSigns } from "../cell-width.js";
 
 /** What a piece says; the board turns it into a colour of the theme. The words say the same without it. */
-export type Tone = "title" | "text" | "soft" | "need" | "held" | "bad" | "good" | "busy" | "line";
+export type Tone =
+  | "title"
+  | "text"
+  | "soft"
+  | "need"
+  | "held"
+  | "bad"
+  | "good"
+  | "busy"
+  | "line"
+  /** The part of a true line that is still to come. */
+  | "rest";
 
 export interface Piece {
   readonly text: string;

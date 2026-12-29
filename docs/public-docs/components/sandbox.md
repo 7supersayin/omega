@@ -102,7 +102,7 @@ A sandbox is configured by one policy object. `SandboxPolicy` is the part an age
 
 <details><summary>Source</summary>
 
-`LocalSandbox` grades each line with `createOmegaWorkerCommandApproval` (`packages/core/src/sandbox.ts:1998`), which applies the policy to the grade from `classifyOmegaCommandRisk` (`packages/core/src/worker-command-approval.ts:498`, `packages/core/src/worker-command-approval.ts:727-735`).
+`LocalSandbox` grades each line with `createOmegaWorkerCommandApproval` (`packages/core/src/sandbox.ts:1998`), which applies the policy to the grade from `classifyOmegaCommandRisk` (`packages/core/src/worker-command-approval.ts:498`, `packages/core/src/worker-command-approval.ts:903-911`).
 
 </details>
 
@@ -163,7 +163,7 @@ The sandbox is not the approval gate. [Approvals](approvals-and-hitl.md) decide 
 
 <details><summary>Source</summary>
 
-`OmegaRuntime` builds the sandbox with `sandboxFactory`, or with `createSandbox(agent.sandbox)` when there is none (`packages/core/src/runtime.ts:2398-2402`, `packages/core/src/runtime.ts:1747-1751`). A tool's thrown error becomes a failed result (`packages/core/src/types.ts:2150-2154`).
+`OmegaRuntime` builds the sandbox with `sandboxFactory`, or with `createSandbox(agent.sandbox)` when there is none (`packages/core/src/runtime.ts:2395-2399`, `packages/core/src/runtime.ts:1744-1748`). A tool's thrown error becomes a failed result (`packages/core/src/types.ts:2150-2154`).
 
 </details>
 
@@ -244,7 +244,7 @@ The read reached the `LocalSandbox`, so its root and protected paths still appli
 
 <details><summary>Source</summary>
 
-The interface (`packages/core/src/types.ts:2458-2537`). Which members each class implements (`packages/core/src/sandbox.ts:647-675`, `packages/core/src/sandbox.ts:1122`, `packages/core/src/sandbox.ts:1604-1893`, `packages/core/src/sandbox.ts:2855-2937`). The runtime disposes the sandbox after a run when asked (`packages/core/src/runtime.ts:10082-10108`).
+The interface (`packages/core/src/types.ts:2458-2537`). Which members each class implements (`packages/core/src/sandbox.ts:647-675`, `packages/core/src/sandbox.ts:1122`, `packages/core/src/sandbox.ts:1604-1893`, `packages/core/src/sandbox.ts:2855-2937`). The runtime disposes the sandbox after a run when asked (`packages/core/src/runtime.ts:10084-10110`).
 
 </details>
 

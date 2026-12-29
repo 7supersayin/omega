@@ -31,6 +31,7 @@ export function AccountsScreen({
   isInUse,
   env,
   named,
+  address,
   columns,
   rows,
   openedItself = false,
@@ -49,9 +50,9 @@ export function AccountsScreen({
         theme={theme}
         columns={columns}
         terminalRows={rows}
-        title={accountTitle(account)}
+        title={accountTitle(account, address?.(account.vendor))}
         afterEnter
-        rows={accountSteps(account, isInUse(account.vendor))}
+        rows={accountSteps(account, isInUse(account.vendor), address?.(account.vendor))}
         onPick={(step) => {
           onStep(account.vendor, step as AccountStep);
           return "closed";
@@ -66,7 +67,7 @@ export function AccountsScreen({
       columns={columns}
       terminalRows={rows}
       title={ACCOUNTS_TITLE}
-      rows={accountRows({ options, isInUse, env, ...(named !== undefined ? { named } : {}) })}
+      rows={accountRows({ options, isInUse, env, ...(named !== undefined ? { named } : {}), ...(address !== undefined ? { address } : {}) })}
       startAt={startAt}
       openedItself={openedItself}
       afterEnter

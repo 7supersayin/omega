@@ -25,8 +25,21 @@ export function pageHasFrames(on: boolean): void {
 }
 export const namesHang = (columns: number): boolean => !hasFrames && columns >= NAMES_HANG_FROM;
 
+/** On wide windows (>= 200 cols) where the right side panel lives, balance chat + panel without leaving a 50-col void on the left. */
+const WIDE_PAGE_COLUMNS = 148;
+/** Free gap (3) + max right-side panel (48) + trailing empty column (1). */
+const RIGHT_SIDE_BAND = 52;
+
 /** The free columns at the left and at the right of every surface. A wide window keeps the page in its middle, a narrow one has none. */
 function marginsOf(columns: number): readonly [number, number] {
+  if (!hasFrames && columns >= FROM_COLUMNS.rightSide) {
+    const least = NAME_MARGIN + 2;
+    const chat = Math.min(WIDE_PAGE_COLUMNS, columns - least - RIGHT_SIDE_BAND);
+    const spread = chat + RIGHT_SIDE_BAND - END_MARGIN;
+    const flushLeft = columns - chat - RIGHT_SIDE_BAND;
+    const left = flushLeft <= 24 ? Math.max(least, flushLeft) : Math.max(least, Math.floor((columns - spread) / 2));
+    return [left, columns - left - chat];
+  }
   const [least, end] = namesHang(columns) ? [NAME_MARGIN, END_MARGIN] : columns >= 80 ? [1, 1] : [0, 0];
   const rest = columns - Math.min(PAGE_COLUMNS, columns - least - end);
   const left = Math.max(least, Math.floor(rest / 2));
@@ -66,6 +79,9 @@ export const surfaceWidth = (columns: number): number => {
 /** The columns for words: inside a surface, and on the page between its margins. */
 export const insideMargins = (columns: number): number => Math.max(1, surfaceWidth(columns) - 2 * surfacePad(columns));
 
+/** The columns an answer is laid out in, given so many: in a very wide window the page is wider than its lines may be. */
+export const answerColumns = (columns: number): number => Math.min(insideMargins(Infinity), Math.max(1, Math.floor(columns)));
+
 /** The window whose words have so many columns: for parts that stand in a column of their own, beside a picture. */
 export function windowAround(words: number): number {
   for (let columns = words; columns <= words + 2 * NAME_MARGIN; columns += 1)
@@ -75,6 +91,8 @@ export function windowAround(words: number): number {
 
 /** From these columns of the window on. A part that has only a width asks here, never with a number of its own. */
 export const FROM_COLUMNS = {
+  /** What runs in the chat, listed beside it (right-side.ts). */
+  rightSide: 200,
   largeStar: 150,
   /** Names in the margin, four columns of a step, groups at the left of a list. */
   wide: NAMES_HANG_FROM,
@@ -86,6 +104,12 @@ export const FROM_COLUMNS = {
   /** The name of the person before the words of the message box. */
   nameInBox: 40,
 } as const;
+/**
+ * The column of the scroll bar, counted from 0. In a wide window it stands beside the chat, also when nothing is listed at the right: so it
+ * never moves. Else it is the last column.
+ */
+export const barColumn = (columns: number): number =>
+  columns >= FROM_COLUMNS.rightSide ? surfaceEdge(columns) + surfaceWidth(columns) + 1 : columns - 1;
 /** And from these rows on. */
 export const FROM_ROWS = { full: 40, airy: 30, medium: 24, twoRows: 16 } as const;
 
@@ -149,7 +173,7 @@ export const boxMargin = (columns: number): number => (columns < 60 ? 0 : 2);
  * and go with them, and the box would move while Omega works.
  */
 export const placeholderIn = (words: string, columns: number): string =>
-  cellWidth(words) <= columns ? words : words.split(/, | · /u, 1)[0]!;
+  cellWidth(words) <= columns ? words : words.split(/, | · | — /u, 1)[0]!;
 
 /**
  * A text in rows of at most `columns` cells, broken between its words; a word that is longer than a row is left to Ink. Ink puts the space
@@ -228,13 +252,24 @@ interface ToolWords {
   readonly summary?: string | undefined;
 }
 
-const unmarkedTool = <Tool extends ToolWords>(tool: Tool): Tool => ({
+const cleanTool = <Tool extends ToolWords>(tool: Tool): Tool => ({
   ...tool,
   ...(tool.detail === undefined ? {} : { detail: withoutMark(tool.detail) }),
   ...(tool.output === undefined ? {} : { output: linesWithoutMark(tool.output) }),
   ...(tool.raw === undefined ? {} : { raw: linesWithoutMark(tool.raw) }),
   ...(tool.summary === undefined ? {} : { summary: withoutMark(tool.summary) }),
 });
+
+/** Each step is cleaned once: it never changes, a step that went on is another one. The same step gives the same answer, so its row is not drawn anew. */
+const cleaned = new WeakMap<ToolWords, ToolWords>();
+const unmarkedTool = <Tool extends ToolWords>(tool: Tool): Tool => {
+  const before = cleaned.get(tool) as Tool | undefined;
+  if (before !== undefined) return before;
+  const clean = cleanTool(tool);
+  cleaned.set(tool, clean);
+  cleaned.set(clean, clean);
+  return clean;
+};
 
 /** {@link withoutMark} for the steps of a run. */
 export const unmarkedTools = <Tool extends ToolWords>(tools: readonly Tool[]): readonly Tool[] =>

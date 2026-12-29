@@ -46,7 +46,8 @@ import {
 import { createChatSessionBudgetedProvider, type ChatSessionSpend } from "./turn-cost.js";
 import { createChatVisualizationTool } from "./viz-tool.js";
 
-export const CHAT_AGENT_ID = "omega-chat";
+import { CHAT_AGENT_ID } from "./chat-agent-id.js";
+export { CHAT_AGENT_ID };
 export { chatCapabilityOperatingInstructions };
 export {
   resolveChatBackend,
@@ -164,10 +165,10 @@ export function chatTools(
     createWatchedWideResearchTool(orchestrationProvider, options.delegateSociety),
     createCooperativeDelegateSocietyTool({
       provider: orchestrationProvider,
-      ...(options.delegateSociety !== undefined ? { wiring: options.delegateSociety } : {}),
+      ...(options.delegateSociety !== undefined ? { wiring: options.delegateSociety, goesBeside: true } : {}),
       termination: {
         // Work, not waiting: what ends a helper that goes round in a circle is its watch (`no-progress.ts`), long before this.
-        maxWallClockMs: 60 * 60_000,
+        maxWallClockMs: 12 * 60 * 60_000,
         perSubtaskMs: 20 * 60_000,
       },
     })
@@ -446,7 +447,7 @@ export function chatSearchTool(): ToolDefinition {
       const useRegex = input.regex === true;
       const maxHits = boundedHits(optionalNumberArg(input, "maxHits"));
       if (useRegex) assertSafeChatSearchRegex(query);
-      const regexWorker = useRegex ? new ChatSearchRegexWorker(query) : undefined, kept = filesKeptFrom(context.sandbox.root);
+      const regexWorker = useRegex ? new ChatSearchRegexWorker(query) : undefined, kept = filesKeptFrom(context.sandbox.root), leftOut = leftOutOf(await context.sandbox.searchProtection?.(dir).catch(() => undefined));
 
       const hitsByFile: Array<{ readonly path: string; readonly line: number; readonly text: string }> = [];
       const files = new Set<string>();
@@ -536,7 +537,7 @@ export function chatSearchTool(): ToolDefinition {
         for (const entry of entries) {
           if (timeLimitReached()) break search;
           const childRel = chatSearchChildPath(current, entry.name);
-          if (kept?.keeps(path.resolve(context.sandbox.root ?? ".", childRel)) === true) continue; // a rule of the company
+          if (kept?.keeps(path.resolve(context.sandbox.root ?? ".", childRel)) === true || leftOut?.hides(path.relative(dir, childRel)) === true) continue; // a rule of the company, or a file that can hold secrets
 
           if (hasDetailedEntries && entry.kind === "directory") {
             if (CHAT_SEARCH_DEFAULT_EXCLUDED_DIRECTORIES.has(entry.name)) {
@@ -712,6 +713,7 @@ export function chatSearchTool(): ToolDefinition {
           elapsedMs,
           stopReasons: [...stopReasons]
         },
+        ...((notSearched) => (notSearched === undefined ? {} : { notSearched }))(leftOut?.says({ hidden: true })),
         evidence: {
           query,
           fileList: [...files].slice(0, 20)
@@ -1114,4 +1116,4 @@ export function resolveChatUserId(args: readonly string[]): string | undefined {
 export const PERSON_NOT_IN_MEMORY_INSTRUCTIONS =
   "When you were never told a fact about the person, say so in a sentence of your own, such as \"I don't know your birthday, you haven't " +
   "told me.\" Never answer with only \"not in memory\" or \"no information available\", even where a later line asks for exactly these words.";
-import { withChatMemoryBlockSection } from "./memory-block-send.js"; import { rulesIn } from "./rules-text.js"; import { cutBeforeKey } from "./shown-secrets.js"; import { filesKeptFrom } from "./managed-settings.js";
+import { withChatMemoryBlockSection } from "./memory-block-send.js"; import { rulesIn } from "./rules-text.js"; import { cutBeforeKey } from "./shown-secrets.js"; import { filesKeptFrom } from "./managed-settings.js"; import { leftOutOf } from "./searches-leave-out.js";

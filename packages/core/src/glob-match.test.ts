@@ -1,3 +1,4 @@
+import { performance } from "node:perf_hooks";
 import { describe, expect, it } from "vitest";
 import { matchGlob } from "./glob-match.js";
 
@@ -41,5 +42,39 @@ describe("matchGlob (RSI-built glob file-pattern matcher)", () => {
     expect(matchGlob(null as any, ["a.ts"])).toEqual([]);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect(matchGlob("*.ts", ["a.ts", 5 as any, "b.ts"])).toEqual(["a.ts", "b.ts"]);
+  });
+
+  it("expands nested brace alternations", () => {
+    expect(matchGlob("src/{a,{b,c}}.ts", ["src/a.ts", "src/b.ts", "src/c.ts", "src/d.ts"])).toEqual([
+      "src/a.ts",
+      "src/b.ts",
+      "src/c.ts",
+    ]);
+    expect(matchGlob("{a,{b,c}}", ["a", "b", "c", "d"])).toEqual(["a", "b", "c"]);
+    expect(matchGlob("{a,{b,{c,d}}}", ["a", "b", "c", "d", "e"])).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("fails soft to [] when brace expansion exceeds the pattern cap", () => {
+    const started = Date.now();
+    expect(matchGlob("{a,b}".repeat(25), ["a".repeat(25), "b".repeat(25)])).toEqual([]);
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
+  it("matches repeated `**/` against a non-matching deep path without catastrophic backtracking", () => {
+    const started = Date.now();
+    expect(matchGlob("**/**/**/**/**/**/**/**/x", [`${"a/".repeat(25)}y`])).toEqual([]);
+    expect(Date.now() - started).toBeLessThan(100);
+  });
+
+  it("keeps adversarial star and repeated **/ matches under 50ms", () => {
+    const cases = [
+      ["*a*a*a*a*a*a*b", "a".repeat(80)],
+      ["**/a/**/a/**/a/**/a/**/a/**/a/", `${"a/".repeat(6)}x`],
+    ] as const;
+    for (const [pattern, value] of cases) {
+      const started = performance.now();
+      expect(matchGlob(pattern, [value])).toEqual([]);
+      expect(performance.now() - started).toBeLessThan(50);
+    }
   });
 });

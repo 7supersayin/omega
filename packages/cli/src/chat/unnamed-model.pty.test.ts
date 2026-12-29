@@ -197,7 +197,7 @@ describe("line mode at a terminal with nothing saved (real PTY)", () => {
         ["wait", QUESTION, 60],
         ["sleep", 0.6],
         ["send", "\\r"],
-        ["wait", "with the key in OPENAI_API_KEY", 60],
+        ["wait", "asks first", 60], // the chat is ready
         ["sleep", 2],
         ["send", "hello"],
         ["send", "\\r"],
@@ -207,6 +207,7 @@ describe("line mode at a terminal with nothing saved (real PTY)", () => {
       [],
     );
     expect(yes.failedWait, yes.transcript).toBeNull();
+    expect(new Set(yes.keys)).toEqual(new Set(["fake-env-key"]));
     const no = await drive(
       newHome(),
       [

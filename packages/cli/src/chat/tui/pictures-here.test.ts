@@ -905,9 +905,9 @@ describe("all pictures of a chat", () => {
   });
 });
 
-it("is switched on nowhere: nothing in the chat asks a terminal for pictures or hands one over yet", () => {
+it("probes the terminal and creates picture caches only through chat/tui/inline-media.ts", () => {
   const source = path.resolve(import.meta.dirname, "../..");
-  const own = /(?:pictures-here|small-picture|components[\\/]Picture)\.tsx?$/u;
+  const own = /(?:pictures-here|small-picture|inline-media|components[\\/]Picture)\.tsx?$/u;
   const wakes =
     /import[^;]*\b(?:askForPictures|createPictures|smallPicture|Picture|PictureCells)\b[^;]*from "[^"]*\/(?:pictures-here|small-picture|Picture)\.js"/u;
   const users = readdirSync(source, { recursive: true, encoding: "utf8" })

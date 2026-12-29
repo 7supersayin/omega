@@ -6,10 +6,26 @@
 // frame says whether this omega dev's whole history is replayed.
 
 import { createContext, useContext, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import type { StudioSseFrame } from "@omega/studio-protocol/client";
 import { useConnection } from "../connection/ConnectionProvider.js";
+import { openSharedStream, type StreamCatchUp } from "../connection/shared-stream.js";
 import { applyDevEvent, devFrameReader, initialDevState, replayIsWhole, type DevState } from "./dev-state.js";
 
 const DevContext = createContext<DevState>(initialDevState(undefined));
+
+/** Keeps recent dev frames so a tab joining the shared dev stream replays them in order before live events. */
+export function devCatchUp(): StreamCatchUp {
+  const kept: StudioSseFrame[] = [];
+  let replayed = false;
+  return {
+    push: (frame) => {
+      if (frame.event === "studio.replayed") { replayed = true; return; }
+      if (frame.id !== undefined && kept.some((k) => k.id === frame.id)) return;
+      if (kept.push(frame) > 200) kept.shift();
+    },
+    frames: () => replayed ? [...kept, { id: undefined, event: "studio.replayed", data: "{}" }] : [...kept],
+  };
+}
 
 export function DevEventsProvider({ children }: { readonly children: ReactNode }): ReactElement {
   const { connection, gate, epoch } = useConnection();
@@ -34,9 +50,9 @@ export function DevEventsProvider({ children }: { readonly children: ReactNode }
     const controller = new AbortController();
     const read = devFrameReader();
     let first = true;
-    const stream = connection.api.streamDev({
+    const handlers = {
       signal: controller.signal,
-      onFrame: (frame) => {
+      onFrame: (frame: StudioSseFrame) => {
         if (first) {
           first = false;
           const whole = replayIsWhole(frame);
@@ -45,8 +61,11 @@ export function DevEventsProvider({ children }: { readonly children: ReactNode }
         // `next.live` was decided as this frame arrived; React runs the updater later, maybe after studio.replayed.
         const next = read(frame);
         if (next !== undefined) setState((current) => applyDevEvent(current, next.event, next.live));
-      }
-    });
+      },
+    };
+    const stream = typeof connection.streamGroup === "function"
+      ? openSharedStream({ name: connection.streamGroup("/studio/v1/dev/stream"), open: (h) => connection.api.streamDev(h), catchUp: devCatchUp, handlers })
+      : connection.api.streamDev(handlers);
     stream.done.catch((error: unknown) => { if (!controller.signal.aborted) connection.report(error); });
     const leave = () => controller.abort();
     window.addEventListener("pagehide", leave);

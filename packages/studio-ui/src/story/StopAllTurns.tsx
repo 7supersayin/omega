@@ -3,6 +3,7 @@
 // one turn is stopped by the composer's own Cancel.
 import { useEffect, useRef, useState } from "react";
 import { useConnection } from "../connection/ConnectionProvider.js";
+import type { StopOutcome } from "../runs/stop-outcome.js";
 
 export interface StopAllTurnsProps {
   readonly threadId: string;
@@ -13,9 +14,6 @@ export interface StopAllTurnsProps {
 }
 
 const turns = (count: number) => (count === 1 ? "1 turn" : `${count} turns`);
-const count = (result: unknown, field: "cancelled" | "skipped"): number =>
-  typeof result === "object" && result !== null && Object.hasOwn(result, field) && Array.isArray((result as Record<string, unknown>)[field])
-    ? ((result as Record<string, unknown[]>)[field] as unknown[]).length : 0;
 
 function stoppedNotice(cancelled: number, skipped: number): string {
   if (cancelled === 0) return "Nothing to stop. Those turns had already finished.";
@@ -39,15 +37,19 @@ export function StopAllTurns({ threadId, executing, onStopped }: StopAllTurnsPro
       (result) => {
         if (!active.current) return;
         setStopping(false);
-        setNotice(stoppedNotice(count(result, "cancelled"), count(result, "skipped")));
+        setNotice(stoppedNotice(result.cancelled.length, result.skipped.length));
         onStopped();
       },
       (error: unknown) => {
         if (!active.current) return;
         setStopping(false);
-        // The batch is not transactional: some turns may be stopped already, so the conversation is read again.
+        // Some turns may be stopped already, so the conversation is read again.
         const message = (error instanceof Error ? error.message : String(error)).replace(/\.$/, "");
-        setProblem(`Couldn't stop all the turns: ${message}. Some may already be stopped. Try again, or cancel a turn on its own.`);
+        // What came of each turn (runs/stop-outcome.ts), read here: the page's first view has a size budget.
+        const { cancelled = [], failed } = (error as { readonly details?: Partial<StopOutcome> }).details ?? {};
+        setProblem(failed === undefined
+          ? `Couldn't stop all the turns: ${message}. Some may already be stopped. Try again, or cancel a turn on its own.`
+          : `Stopped ${cancelled.length} of ${cancelled.length + failed.length}. ${message}.`);
         onStopped();
       }
     );

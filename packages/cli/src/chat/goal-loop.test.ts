@@ -859,4 +859,27 @@ describe("current correlated goal acceptance", () => {
     const result = start().recordSettledIteration(input(current));
     expect(result?.action).toBe("continue");
   });
+
+  it("restores a persisted goal checkpoint in paused state without auto-starting and resumes cleanly", () => {
+    const loop = createGoalLoop();
+    loop.restore({
+      objective: "move all 40 pages to the new cart",
+      budget: { maxIterations: 10 },
+      iterationsCompleted: 3,
+      tokensSpent: 42_000,
+      stopReason: "interrupted",
+    });
+    expect(loop.isActive()).toBe(false);
+    expect(loop.snapshot()).toEqual({
+      active: false,
+      objective: "move all 40 pages to the new cart",
+      budget: { maxIterations: 10 },
+      iterationsCompleted: 3,
+      tokensSpent: 42_000,
+      stopReason: "interrupted",
+    });
+    expect(loop.resume(50_000)).toBe(true);
+    expect(loop.isActive()).toBe(true);
+    expect(loop.nextIterationPrompt()).toContain("iteration 4 of at most 10");
+  });
 });

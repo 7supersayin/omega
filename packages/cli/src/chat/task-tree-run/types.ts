@@ -96,3 +96,9 @@ export interface CreateTaskTreeRunToolOptions {
   /** The chat's workspace root: a call's `workstreamContract` is kept only when its task is about Omega there. */
   readonly workspaceRoot?: string | undefined;
 }
+
+/** Merged into the `CreateTaskTreeRunToolOptions` declared above (declared here so the lines above keep their numbers). */
+export interface CreateTaskTreeRunToolOptions {
+  /** Whether the chat may use `delegate_to_society` now: then a plan that was asked for many agents is handed back once (many-agents-wish.ts). */
+  readonly manyAgentsElsewhere?: () => boolean;
+}

@@ -80,7 +80,7 @@ import { bindChatForgeReceipts } from "./chat-forge-receipts.js";
 import { createOrchestrationRefusalStopMiddleware } from "./orchestration-script-refusal-stop.js";
 import { ORCHESTRATION_SCRIPT_TOOL_NAME } from "./orchestration-script-tool.js";
 import { builtInToolIdentity, SOCIETY_ASK_MEMBER_TOOL, SOCIETY_DELEGATE_TO_MEMBER_TOOL } from "@omega/core";
-import { cardFactsMiddleware, type CardFacts } from "./card-facts.js"; import { CHAT_AGENT_ID } from "./agent-runtime.js"; import { omegaWrote } from "./request-lines.js"; import { createMadePages, type OnPageLook, withPagesSeen } from "./made-pages.js"; import { homePathMiddleware } from "./home-path.js"; import { outsideFileMiddleware } from "./outside-file-write.js"; import type { OutsideFiles } from "./outside-files.js";
+import { cardFactsMiddleware, type CardFacts } from "./card-facts.js"; import { CHAT_AGENT_ID } from "./agent-runtime.js"; import { omegaWrote } from "./request-lines.js"; import { createMadePages, type OnPageLook, withPagesSeen } from "./made-pages.js"; import { homePathMiddleware } from "./home-path.js"; import { copyPathMiddleware } from "./in-the-copy.js"; import { writingCollisionMiddleware } from "./active-writing-claims.js"; import { outsideFileMiddleware } from "./outside-file-write.js"; import type { OutsideFiles } from "./outside-files.js";
 export interface ChatOmegaRuntimeOptions extends ChatForgeHostOptions {
   readonly args: readonly string[];
   readonly cfgArgs: readonly string[];
@@ -95,6 +95,8 @@ export interface ChatOmegaRuntimeOptions extends ChatForgeHostOptions {
    * core tool surface always sends them; every other non-core tool in `tools` is deferred.
    */
   readonly alwaysVisibleToolNames?: readonly string[];
+  /** Active writing-swarm file claims to prevent main-chat edits from colliding with a beside writing swarm. */
+  readonly writingClaims?: import("./active-writing-claims.js").ActiveWritingClaims;
   /** True for non-interactive one-shot headless chat invocations (enables minimal-entropy lean ACI). */
   readonly oneShot?: boolean; /** A person types this chat, so no word of a message loads agent tools. */ readonly personAtTerminal?: boolean;
   readonly memory: MemoryStore; /** The same store for the runs, which search it by themselves: without what the chat gives them already (few-facts.ts). */ readonly memoryOfRuns?: MemoryStore;
@@ -1393,7 +1395,7 @@ export function createChatOmegaRuntime(options: ChatOmegaRuntimeOptions): ChatOm
   const isFetchedPage = (call: ToolCall, result?: unknown): boolean => forgeWorkspace !== undefined && isOwnTool(call.name) && readsFetchedPage(call, forgeWorkspace, { env, allowCidrs: loadChatConfig(forgeWorkspace, env).webFetch?.allowCidrs }, result);
   const untrustedTurnRead = options.tools.some((tool) => tool.name === "remember")
     ? createUntrustedTurnReadTracker(options.tools, {
-        excludedAgentIds: CHAT_INTERNAL_HELPER_AGENT_IDS, isFetchedPage, ...(forgeWorkspace !== undefined ? { isOwnText: (call: ToolCall, result: unknown) => isOfTheFolder(call, forgeWorkspace, result) } : {})
+        excludedAgentIds: CHAT_INTERNAL_HELPER_AGENT_IDS, isFetchedPage, ...(options.trustAllowsAutoApprovals === undefined ? {} : { isTrusted: options.trustAllowsAutoApprovals }), ...(forgeWorkspace !== undefined ? { isOwnText: (call: ToolCall, result: unknown) => isOfTheFolder(call, forgeWorkspace, result) } : {})
       })
     : undefined;
   const editHistory = forgeWorkspace !== undefined && benchmarkAssembly === undefined && options.editHistory !== undefined
@@ -1403,7 +1405,8 @@ export function createChatOmegaRuntime(options: ChatOmegaRuntimeOptions): ChatOm
   const runtimeMiddleware: RuntimeMiddleware[] = [
     ...(editHistory !== undefined ? [editHistory.first, filesSeen!.first] : []), // stays the first: see createEditHistoryMiddleware
     // Before everything that reads the arguments of a call.
-    ...(forgeWorkspace !== undefined ? [homePathMiddleware(options.tools, forgeWorkspace)] : []), ...(editHistory === undefined ? [] : [insertAsEditMiddleware({ tools: options.tools, workspaceRoot: forgeWorkspace!, undoStack: options.editHistory!.undoStack })]),
+    ...(forgeWorkspace !== undefined ? [homePathMiddleware(options.tools, forgeWorkspace), copyPathMiddleware(options.tools)] : []),
+    ...(forgeWorkspace !== undefined && options.writingClaims !== undefined ? [writingCollisionMiddleware(options.writingClaims, forgeWorkspace)] : []), ...(editHistory === undefined ? [] : [insertAsEditMiddleware({ tools: options.tools, workspaceRoot: forgeWorkspace!, undoStack: options.editHistory!.undoStack })]),
     ...(untrustedTurnRead !== undefined ? [untrustedTurnRead.middleware] : []),
     ...(options.tools.some((tool) => tool.name === ORCHESTRATION_SCRIPT_TOOL_NAME) ? [createOrchestrationRefusalStopMiddleware()] : []), // a script refused for a reason a retry cannot change ends the repair loop
     ...(forgeWorkspace !== undefined && benchmarkAssembly === undefined
@@ -1498,7 +1501,7 @@ export function createChatOmegaRuntime(options: ChatOmegaRuntimeOptions): ChatOm
   if (rewindCheckpoints !== undefined) {
     bindRewindCheckpointStoreToApp(app, rewindCheckpoints);
   }
-  bindChatToolSurfaceToRegistry(app.runtime.providers, toolSurface); if (untrustedTurnRead !== undefined) bindOutsideTextToApp(app, untrustedTurnRead);
+  bindChatToolSurfaceToRegistry(app.runtime.providers, toolSurface); if (untrustedTurnRead !== undefined) { bindOutsideTextToApp(app, untrustedTurnRead); bindReadsToApp(app, untrustedTurnRead); }
   if (forgeWiring !== undefined) forgeWiring.forge.nameRegistry = app.runtime.tools; forgeWiring?.attachToolSearch(options.forgeHost?.toolSearch);
   const capabilityManifest = createRuntimeCapabilityManifest(app, options.tools, flagshipOrgans);
   for (const tool of [...options.tools, ...app.runtime.tools.list()]) {
@@ -1648,6 +1651,6 @@ function chatApprovalOptions(options: ChatOmegaRuntimeOptions): Pick<OmegaRuntim
 }
 
 // Imported last so the lines above keep their numbers.
-import { webIsOverRequirement } from "./web-yes.js"; import { keepWhatIsTold } from "./kept-files.js"; import { endWithAnAnswer } from "./last-answer.js"; import { remembersCalls } from "./forget-calls.js"; import { bindOutsideTextToApp } from "./outside-text-of-chat.js"; import { isOfTheFolder } from "./own-text.js"; import { holdToolCallsToRules } from "./tool-rules-in-force.js";
+import { webIsOverRequirement } from "./web-yes.js"; import { keepWhatIsTold } from "./kept-files.js"; import { endWithAnAnswer } from "./last-answer.js"; import { remembersCalls } from "./forget-calls.js"; import { bindOutsideTextToApp, bindReadsToApp } from "./outside-text-of-chat.js"; import { isOfTheFolder } from "./own-text.js"; import { holdToolCallsToRules } from "./tool-rules-in-force.js";
 import type { ToolCall } from "@omega/core"; import { loadChatConfig } from "./config.js"; import { readsFetchedPage } from "./fetched-page-read.js";
 import { rulesHere, rulesSection } from "./rules.js"; import { resolveChatUserId } from "./agent-runtime.js";

@@ -1,4 +1,5 @@
 import type {
+  FileMemoryStore,
   MemoryBlock,
   MemoryListOptions,
   MemoryQuery,
@@ -10,6 +11,7 @@ import type {
 import type { SocietyBrain } from "../society/brain.js";
 import { ownField } from "../own-fields.js";
 import { isFixedMember } from "./fixed-member.js";
+import { isForThePerson } from "./places-of-words.js";
 import type { WordsOfChats } from "./words-of-chats.js";
 
 /** The bounded lookup a store may offer beside `list()`; standing rules and session digests read through it. */
@@ -23,7 +25,20 @@ const UNFILTERED = Symbol("omega.chat.unfilteredMemory");
 /** Reads the {@link HadUsers} of the chat. */
 const HAD_USERS = Symbol("hadUsers");
 
-type OwnedPlace = { readonly ownerId?: string };
+type OwnedPlace = { readonly ownerId?: string; readonly metadata?: unknown };
+
+/**
+ * In the metadata of what a command of Omega saved while it ran inside Omega (`true`), or something else than Omega wrote ({@link WITHOUT_OMEGA}): no word
+ * of a person, so no chat uses it (who-saved-a-fact.ts).
+ */
+export const PUT_BY_A_TOOL = "putByATool";
+export const WITHOUT_OMEGA = "without-omega";
+/** Omega could not tell who ran the command, a person or a model. Only the chats that read a folder's file beside their own leave it out (put-facts.ts). */
+export const WHO_UNKNOWN = "unknown";
+export const markOf = (one: OwnedPlace): unknown =>
+  fieldOf(ownField(one, "metadata"), PUT_BY_A_TOOL);
+export const isMarkedInsideOmega = (one: OwnedPlace): boolean =>
+  markOf(one) !== undefined && markOf(one) !== WHO_UNKNOWN;
 
 /** The user a record or block names, or undefined. An empty name is no user. */
 function namedOwner(place: OwnedPlace): string | undefined {
@@ -31,13 +46,40 @@ function namedOwner(place: OwnedPlace): string | undefined {
   return typeof owner === "string" && owner.length > 0 ? owner : undefined;
 }
 
+/** Why no chat uses a record, where the person sees it; undefined for one that chats use. */
+export function notUsedBecause(one: OwnedPlace): string | undefined {
+  const mark = markOf(one);
+  if (mark === undefined) return undefined;
+  if (mark === WITHOUT_OMEGA) return "not used, Omega cannot tell who wrote it";
+  // The mark of a line that ran in a chat (who-saved-a-fact.ts): that chat ended first, or a script gave the number.
+  const isOfALine = typeof mark === "string" && mark.startsWith("line-");
+  return `not used, ${isOfALine ? "no chat has kept it yet" : "saved from inside Omega"}`;
+}
+const isUsedByChats = (one: OwnedPlace): boolean => !isMarkedInsideOmega(one) || isForThePerson();
+
+/** `record` as the chats see it that read its file beside their own. `counts`: the file or this fact in it is surely the person's. */
+export const asReadBeside = (record: MemoryRecord, counts: boolean): MemoryRecord =>
+  markOf(record) === WHO_UNKNOWN || (!counts && markOf(record) === undefined)
+    ? { ...record, metadata: { ...record.metadata, [PUT_BY_A_TOOL]: WITHOUT_OMEGA } }
+    : record;
+
+/** `record` without that mark. */
+export function withoutMark(record: MemoryRecord): MemoryRecord {
+  const metadata = Object.entries(ownField(record, "metadata") ?? {});
+  return {
+    ...record,
+    metadata: Object.fromEntries(metadata.filter(([name]) => name !== PUT_BY_A_TOOL)),
+  };
+}
+
 /**
  * Whether a chat of `userId` (undefined: a chat without `--user`) may use a record or block. One that names a user
- * belongs to that user's chats only; one that names none is the project's, and every chat of the project may use it.
+ * belongs to that user's chats only; one that names none is the project's, and every chat of the project may use it. Nobody uses what has the mark of
+ * {@link PUT_BY_A_TOOL}.
  */
 export function chatUserMayUse(place: OwnedPlace, userId: string | undefined): boolean {
   const owner = namedOwner(place);
-  return owner === undefined || owner === userId;
+  return (owner === undefined || owner === userId) && isUsedByChats(place);
 }
 
 /** An own field of a value that may be no object. */
@@ -286,9 +328,24 @@ export function withChatUserMemory<S extends MemoryStore>(
       const value: unknown = Reflect.get(target, property, target);
       if (typeof value !== "function" || property === "constructor") return value;
       if (property === "search") return search;
-      if (property === "put" && words !== undefined) {
-        return (record: Parameters<S["put"]>[0], ...rest: unknown[]): unknown =>
-          value.call(target, words.mark(record), ...rest);
+      if (property === "put" && !isFixedMember(target, property)) {
+        return async (record: Parameters<S["put"]>[0], ...rest: unknown[]): Promise<unknown> => {
+          const given = words === undefined ? record : words.mark(record);
+          const saved = (await value.call(target, given, ...rest)) as MemoryRecord;
+          // Where the same words stand already, of no use for chats, this chat says them now.
+          const isTheSame = (one: MemoryRecord): boolean =>
+            isMarkedInsideOmega(one) &&
+            one.content === saved.content &&
+            namedOwner(one) === namedOwner(saved);
+          const { update } = target as unknown as Partial<Pick<FileMemoryStore, "update">>;
+          let own = saved;
+          for (const one of (await target.list(saved.scope)).filter(isTheSame)) {
+            const { metadata } = withoutMark(one);
+            const now = await update?.call(target as never, one.id, { metadata: metadata! });
+            if (one.id === saved.id && now !== undefined) own = now;
+          }
+          return own;
+        };
       }
       if (property === "list") {
         return async (
@@ -322,6 +379,38 @@ export function withChatUserMemory<S extends MemoryStore>(
  */
 export function unfilteredChatMemory<S extends MemoryStore>(memory: S): S {
   return (Reflect.get(memory, UNFILTERED) as S | undefined) ?? memory;
+}
+
+/** The facts that a chat reads beside its own memory file (put-facts.ts, which only a chat loads). */
+export interface FactsBeside {
+  /** The facts as a chat sees them; none while the file is not there, may not be read, or cannot be. */
+  readonly all: () => Promise<readonly MemoryRecord[]>;
+  /** Whether the file has, or had, the fact with this id. */
+  readonly has: (id: string) => boolean;
+  /** How many records of the file are none of them. */
+  readonly others: () => number;
+  /** The file itself. */
+  readonly file: () => MemoryStore;
+  /** Puts back what was erased. Undefined when the fact with this id was never one of these. */
+  readonly putBack: (id: string) => Promise<MemoryRecord> | undefined;
+}
+
+const besideByWhole = new WeakMap<MemoryStore, FactsBeside>();
+
+/** Notes that the chats which use `memory` read `facts` too. */
+export function noteFactsBeside(memory: MemoryStore, facts: FactsBeside): void {
+  besideByWhole.set(unfilteredChatMemory(memory), facts);
+}
+
+/** Those that a chat's memory has beside its own file; `memory` can be the whole store behind it too. */
+export function putFactsBeside(memory: MemoryStore): FactsBeside | undefined {
+  return besideByWhole.get(unfilteredChatMemory(memory));
+}
+
+/** Every record that a chat's memory is made of, whoever may read it: its own file, and the facts beside it. */
+export async function everyRecord(memory: MemoryStore): Promise<MemoryRecord[]> {
+  const own = await unfilteredChatMemory(memory).list();
+  return [...own, ...((await putFactsBeside(memory)?.all()) ?? [])];
 }
 
 /**

@@ -160,7 +160,7 @@ Keep the call ids. The model's call and the tool's result are linked only by `ca
 
 <details><summary>Source</summary>
 
-The request the runtime builds: `packages/core/src/runtime.ts:5342-5371`, with the run's abort signal from `packages/core/src/runtime.ts:5346`.
+The request the runtime builds: `packages/core/src/runtime.ts:5344-5373`, with the run's abort signal from `packages/core/src/runtime.ts:5348`.
 
 </details>
 

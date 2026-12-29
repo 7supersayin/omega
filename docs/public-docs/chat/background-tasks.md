@@ -14,7 +14,7 @@ In `omega chat`, one agent answers by default; teams work when requested. Read [
 ## When to use
 
 - **A task is big enough to split** across a researcher, coders and a reviewer ([A team works a task inside chat](#a-team-works-a-task-inside-chat)).
-- **Keep chatting while work runs** ([Run work in the background](#run-work-in-the-background)).
+- **Keep chatting while work runs** ([In the background](#run-work-in-the-background)).
 - **List and run saved workflows** ([`/workflows`](#find-and-run-a-saved-workflow)).
 - **Approve or reject a waiting workflow** ([Decide from `/tasks`](#decide-a-saved-workflow-approval-from-tasks)).
 - **Coders must not clash** ([Coder lanes get their own git worktree](#coder-lanes-get-their-own-git-worktree)).
@@ -58,13 +58,13 @@ Each command prints one JSON receipt. A script beside the session file prints th
 /tasks: bg-1 researcher done
 ```
 
-`/delegate` returns the sub-agent’s answer without a main-agent turn. `/background` returns a lane ID immediately. The offline `echo` backend repeats the task; a model can read and cite files.
+`/delegate` returns the sub-agent’s answer without a main-agent turn. `/background` returns a lane ID immediately.
 
 `/agent researcher` asks the main agent to stay within the researcher’s scope; it keeps its own tools. `/agent main` clears the preference.
 
 <details><summary>Source</summary>
 
-The two sub-agents and their instructions are `CHAT_SUBAGENTS` (`packages/cli/src/chat/subagents.ts:33-51`); a read-only sub-agent keeps only the tools annotated read-only whose claim counts (`packages/cli/src/chat/subagents.ts:82-84`; [Read-only tool sets](approvals-and-safety.md#read-only-tool-sets)). The default single-agent answer is `resolveDefaultSocietyRouting` (`packages/cli/src/chat/tui/live-controller.ts:986-1011`). `/agent` only sets the preference (`packages/cli/src/chat/agent-control-surface.ts:35-87`), which becomes a line in front of each message (`packages/cli/src/chat/operator-state.ts:348-350`).
+The two sub-agents and their instructions are `CHAT_SUBAGENTS` (`packages/cli/src/chat/subagents.ts:33-51`); a read-only sub-agent keeps only the tools annotated read-only whose claim counts (`packages/cli/src/chat/subagents.ts:82-84`; [Read-only tool sets](approvals-and-safety.md#read-only-tool-sets)). The default single-agent answer is `resolveDefaultSocietyRouting` (`packages/cli/src/chat/tui/live-controller.ts:1009-1034`). `/agent` only sets the preference (`packages/cli/src/chat/agent-control-surface.ts:35-87`), which becomes a line in front of each message (`packages/cli/src/chat/operator-state.ts:348-350`).
 
 </details>
 
@@ -83,7 +83,7 @@ The two sub-agents and their instructions are `CHAT_SUBAGENTS` (`packages/cli/sr
 | `/workflow-approve <task-id>` | [Decide a waiting approval](#decide-a-saved-workflow-approval-from-tasks). |
 | `/ps` | Show the foreground turn and every lane. |
 
-In the full-screen chat, running lanes stand in the row about the helpers above the input: `helper  Researcher works in the background · 1m 04s`. [`/team`](#see-who-does-what-team) opens them, and `x` stops one. Afterwards the row says how they ended. A tray above the status line lists the chat's own shell commands, MCP servers that are still connecting, and loading a session or connecting an MCP server once it takes more than a moment; what ends stays a few seconds as `✓ done after 1m 12s` or `✗ failed after 8s`. Its footer says how to stop one: `/ps` opens the process panel, where ↑ ↓ pick a row and `k` stops it.
+In the full-screen chat, each lane, team, workflow, plan and command that runs has one row below the message box. Down leads into the rows, Enter or a click opens one, and Esc goes back to writing. [`/team`](#see-who-does-what-team) opens the board, where `x` stops a lane; `/ps` opens the process panel, where `k` stops a command.
 
 | When a lane is done or fails | What the chat does |
 | --- | --- |
@@ -105,9 +105,9 @@ Run `/workflows` in `omega chat`:
   Save, run or fix a saved workflow: /workflows help
 ```
 
-The latest start must match command, file and scope. For `no run in this session`, use the `run` row. `bg-4 cancelled` or `bg-4 stale — stored run waiting for approval: release-approval (step approve)` is not a live wait. For `bg-4 failed at build`, inspect `/task bg-4`, fix the cause and rerun. An edited workflow file is validated and reloaded when you run `/<name>`; no chat restart is needed.
+For `no run in this session`, use the `run` row. `bg-4 cancelled` and `bg-4 stale — stored run waiting for approval: release-approval (step approve)` are not live waits. For `bg-4 failed at build`, inspect `/task bg-4`, fix the cause and rerun. Running `/<name>` reloads an edited file.
 
-With no saved workflow, the list prints `No saved workflows.` and where to save one, in the format `omega workflow run` accepts. For missing workflows, see [names and directory trust](#lane-tools-and-permissions).
+With none saved, the list prints `No saved workflows.` and where to save one. For missing workflows, see [names and directory trust](#lane-tools-and-permissions).
 
 ### Save and fix a workflow
 
@@ -120,7 +120,7 @@ In text-mode chat, `/workflows help` prints:
            $OMEGA_HOME/workflows/<name>.workflow.json (default ~/.omega),
            as the JSON that `omega workflow run` accepts; /exit and start
            omega chat again to register /<name>
-  Run      /<name> [input] prints "Started background workflow bg-1: ..."
+  Run      /<name> [input] starts it in the background; /tasks has its id
   Follow   /task bg-1 shows steps and errors; /tasks lists every task
   Approve  /workflow-approve bg-1 [--reject --reason <why>] decides one wait;
            with several waits, /task bg-1 lists them: add --approval <id>
@@ -138,14 +138,14 @@ In text-mode chat, `/workflows help` prints:
 | Row | What it means and what to do if it fails |
 | --- | --- |
 | `Save` | A non-default `OMEGA_PROFILE` adds `profiles/<slug>` to the Omega home. The file name is the command; see [names and directory trust](#lane-tools-and-permissions). |
-| `Run`, `Follow` | Input is text or a JSON object or array. The task ID is in the `Started` line. |
+| `Run`, `Follow` | Input is text or a JSON object or array. The line chat prints `Started background workflow bg-1: ...`; the full-screen chat says that it has begun and shows its steps by name. `/tasks` has the task ID in both. |
 | `Approve` | A decision takes effect at once. See [Decide a saved workflow approval](#decide-a-saved-workflow-approval-from-tasks). |
 | `Failed` | `/task <id>` shows step rows and the `error` row. Fix the cause, restart chat if you edited the file, and run `/<name>` again. |
 | `Refused` | No task starts. Most reasons end with a hint, such as `use omega workflow run`. |
 | `Fix` | Checks the JSON without running steps, not directory trust or chat refusals. |
 | `Missing` | Line-mode startup prints `workflows: skipped <file> (<scope>): <detail>`, or a count when the directory runs reduced: type `/trust` at a terminal, then restart chat; see [directory trust](sandbox-and-safety-trust.md#directory-trust). A file without the `.workflow.json` suffix gets no note. |
 
-`/recipe list` prints the setup guides as text. `/workflows --json` and `/workflows help --json` print the full receipt, with the `/diff` review loop and command categories. `Command not run: /workflows only accepts --json and help.` means use bare `help`, not `--help`.
+`/recipe list` prints the setup guides. `/workflows --json` and `/workflows help --json` print the full receipt.
 
 ### Decide a saved workflow approval from /tasks
 
@@ -153,15 +153,15 @@ Read the notice or `/tasks`, then inspect the task ID and decide:
 
 | What to run | What you see and what to do |
 | --- | --- |
-| `/tasks`, then `/task bg-4` | The notice says `bg-4 /fixture-flow is waiting for approval release-approval (step approve) — /workflow-approve bg-4 [--reject --reason <why>]`. `/tasks` shows `workflow: waiting for approval: release-approval (step approve)`; `/task bg-4` lists `approval release-approval (step approve)` and any reason. The suffix appears only for distinct IDs. |
-| `/workflow-approve bg-4` or `/workflow-approve bg-4 --reject --reason Needs review` | Approval prints `Approved release-approval: decision accepted; bg-4 is resuming. Follow it with /task bg-4.` If you see `bg-4 is not waiting for approval approve; it waits for release-approval (step approve).`, retry with `/workflow-approve bg-4 --approval release-approval`. Use the ID before the parentheses. For multiple approvals, `/task bg-4` lists the IDs and `--approval <id>` is required. |
+| `/tasks`, then `/task bg-4` | The notice says `bg-4 /fixture-flow is waiting for approval release-approval (step approve) — /workflow-approve bg-4 [--reject --reason <why>]`. `/tasks` shows `workflow: waiting for approval: release-approval (step approve)`; `/task bg-4` lists `approval release-approval (step approve)` and any reason. The suffix appears only for distinct IDs. The full-screen chat prints one line when a workflow needs you, `Fixture flow needs your yes before it goes on: “...” Answer with /workflow-approve bg-4 [--reject --reason <why>]`, and none for each step. |
+| `/workflow-approve bg-4` or `/workflow-approve bg-4 --reject --reason Needs review` | Approval prints `Approved release-approval: decision accepted; bg-4 is resuming. Follow it with /task bg-4.`, or in the full-screen chat `You said yes. Fixture flow goes on.` If you see `bg-4 is not waiting for approval approve; it waits for release-approval (step approve).`, retry with `/workflow-approve bg-4 --approval release-approval`. Use the ID before the parentheses. For multiple approvals, `/task bg-4` lists the IDs and `--approval <id>` is required. |
 | `/task bg-4` if cancelled or stale | Use its `omega workflow approve` line with the printed run ID and `--run-store` path. |
 | `/workflow-approve bg-4 --json` for refusal codes | `not_waiting` means the task has no pending approval. A failed scan, `workflow_changed`, or `workflow_file_changed` records no decision: chat compares the stored and saved definitions before claiming a run. Formatting and key order do not count. Restart `omega chat` and relaunch to use an edited file. |
 
 | To check | What to run and what you see |
 | --- | --- |
 | Delivered follow-ups | `/task <id>` shows attempts and a count such as `1 steer`, not the message. A missing `task.executionReceipt.attempts[].steersDelivered` in `/task <id> --json` does not confirm delivery. |
-| A denied tool | `bg-1 /cleanup: step clean done (1 attempt) (2/3 steps) · 1 tool denied: terminal_exec (approval) · /task bg-1 for details`. In `/task bg-1 --json`, `task.workflowRun.executionReceipt.tools` gives refusal codes, not arguments or outputs. |
+| A denied tool | `bg-1 /cleanup: step clean done (1 attempt) (2/3 steps) · 1 tool denied: terminal_exec (approval) · /task bg-1 for details`. In `/task bg-1 --json`, `task.workflowRun.executionReceipt.tools` gives refusal codes, not arguments or outputs. The full-screen chat says it at the step: `1 tool was not allowed: terminal_exec (approval)`. |
 | A workflow result | `/tasks` prints the result and `artifact: none (workflow lane; output above)`. Inspect steps and the stored run ID with `/task <id>`; there is nothing to merge. |
 
 ### Lane tools and permissions
@@ -197,9 +197,9 @@ Lanes use a strict tool allowlist. `OMEGA_BACKGROUND_LANE_VERIFY=1` opts into th
 
 <details><summary>Source</summary>
 
-The follow-up command is in `packages/cli/src/chat/background-lane-surface.ts`, its tool in `packages/cli/src/chat/background-continue-tool.ts`, the transcript in `packages/cli/src/chat/lane-transcript.ts`, and the steer framing `frameLaneSteer` in `packages/cli/src/chat/steer-delivery.ts`. Saved workflows load in `packages/cli/src/chat/saved-workflows.ts` and run in `packages/cli/src/chat/saved-workflow-lane.ts`; the per-step view is `packages/cli/src/chat/workflow-lane-progress.ts`. The loader stats a workflow file before it reads it at `packages/cli/src/chat/saved-workflows.ts:195-199`. The start check is `savedWorkflowStartRefusal` (`packages/cli/src/chat/saved-workflow-lane.ts:142-154`), and the walk it reads, with its depth and object budgets, is `scanSavedWorkflow` (`packages/cli/src/chat/saved-workflow-lane.ts:198-227`). A stored transcript is capped again at `packages/cli/src/chat/lane-transcript.ts:225-244`. The tools a lane is not offered are at `packages/cli/src/chat/tool-surface.ts:118-141`, the refusal inside a lane at `packages/cli/src/chat/background-continue-tool.ts:49-56`, and the settle hook runs outside the lane at `packages/cli/src/chat/background-runtime.ts:721-727`. A lane's approval at the chat's gate takes its origin at `packages/cli/src/chat/approval-gate.ts:2680-2682`, from `packages/cli/src/chat/lane-approval-origin.ts:24-70`.
+The follow-up command is in `packages/cli/src/chat/background-lane-surface.ts`, its tool in `packages/cli/src/chat/background-continue-tool.ts`, the transcript in `packages/cli/src/chat/lane-transcript.ts`, and the steer framing `frameLaneSteer` in `packages/cli/src/chat/steer-delivery.ts`. Saved workflows load in `packages/cli/src/chat/saved-workflows.ts` and run in `packages/cli/src/chat/saved-workflow-lane.ts`; the per-step view is `packages/cli/src/chat/workflow-lane-progress.ts`. The loader stats a workflow file before it reads it at `packages/cli/src/chat/saved-workflows.ts:195-199`. The start check is `savedWorkflowStartRefusal` (`packages/cli/src/chat/saved-workflow-lane.ts:142-154`), and the walk it reads, with its depth and object budgets, is `scanSavedWorkflow` (`packages/cli/src/chat/saved-workflow-lane.ts:198-227`). A stored transcript is capped again at `packages/cli/src/chat/lane-transcript.ts:225-244`. The tools a lane is not offered are at `packages/cli/src/chat/tool-surface.ts:118-141`, the refusal inside a lane at `packages/cli/src/chat/background-continue-tool.ts:49-56`, and the settle hook runs outside the lane at `packages/cli/src/chat/background-runtime.ts:727-733`. A lane's approval at the chat's gate takes its origin at `packages/cli/src/chat/approval-gate.ts:2806-2808`, from `packages/cli/src/chat/lane-approval-origin.ts:24-70`.
 
-The lane commands are `CHAT_TEAM_COMMAND_REFERENCE` (`packages/cli/src/chat/subagents.ts:53-68`). The allowlist and the verifier opt-in are `packages/cli/src/chat/background-runtime.ts:1244-1294`. The session's turn is `createBackgroundLaneGate` (`packages/cli/src/chat/background-lane-gate.ts:38-94`), taken around each lane attempt at `packages/cli/src/chat/background-runtime.ts:1259`.
+The lane commands are `CHAT_TEAM_COMMAND_REFERENCE` (`packages/cli/src/chat/subagents.ts:53-68`). The allowlist and the verifier opt-in are `packages/cli/src/chat/background-runtime.ts:1250-1300`. The session's turn is `createBackgroundLaneGate` (`packages/cli/src/chat/background-lane-gate.ts:38-94`), taken around each lane attempt at `packages/cli/src/chat/background-runtime.ts:1265`.
 
 </details>
 
@@ -215,17 +215,17 @@ The lane commands are `CHAT_TEAM_COMMAND_REFERENCE` (`packages/cli/src/chat/suba
 
 <details><summary>Source</summary>
 
-The receipt is formatted in `packages/cli/src/chat/background-lane-surface.ts:515-559`. The runtime checks whether a lane can continue in `packages/cli/src/chat/background-runtime.ts:2132-2166` and records a new attempt in `packages/cli/src/chat/background-runtime.ts:2179-2194`. The undelivered notice and cancellation exception are in `packages/cli/src/chat/background-runtime.ts:1231-1242`, and the delivery confirmation is in `packages/cli/src/chat/steer-delivery.ts:363-369`.
+The receipt is formatted in `packages/cli/src/chat/background-lane-surface.ts:515-559`. The runtime checks whether a lane can continue in `packages/cli/src/chat/background-runtime.ts:2140-2174` and records a new attempt in `packages/cli/src/chat/background-runtime.ts:2187-2202`. The undelivered notice and cancellation exception are in `packages/cli/src/chat/background-runtime.ts:1237-1248`, and the delivery confirmation is in `packages/cli/src/chat/steer-delivery.ts:369-375`.
 
 </details>
 
 ## Coder lanes get their own git worktree
 
-In git, coder lanes write in temporary worktrees on `omega/chat/<session>/<task>-<uuid>` branches, starting from `HEAD` without uncommitted changes. Task-tree lanes can start from [dependencies' work](#dependent-lanes), uncommitted files included. Your working tree changes only when you merge; finished coder nodes require merge review to settle.
+In git, coder lanes write in temporary worktrees on `omega/chat/<session>/<task>-<uuid>` branches, starting from `HEAD` without uncommitted changes, or from [dependencies' work](#dependent-lanes) in a task tree. Your working tree changes only when you merge.
 
-`/merge-task <id>` runs one governed turn in your main session. The agent reads the lane's artifact, inspects the workspace, and applies it with the normal tools, so the approval gate and the sandbox decide what lands. After the turn Omega [compares the files](sessions-and-context-details.md#a-merge-that-is-not-complete) and says when the merge is not complete.
+`/merge-task <id>` runs one governed turn in your main session. The agent applies the lane's artifact with the normal tools, so the approval gate and the sandbox decide what lands. Afterwards Omega [compares the files](sessions-and-context-details.md#a-merge-that-is-not-complete) and says when the merge is not complete.
 
-Chat removes a coder lane's worktree when nothing in it is unsaved and no other window has it. Cancel and exit first save uncommitted files as a patch in `.omega/background-recovery`. Unmerged commits, changed submodules, inner repositories and anything Git cannot read or check in time keep the worktree. Ignored files go. The receipt, exit line and `/tasks` name the patch or path.
+Chat removes a coder lane's worktree when nothing in it is unsaved and no other window has it. Cancel and exit first save uncommitted files as a patch in `.omega/background-recovery`; ignored files go. Unmerged commits, changed submodules, inner repositories and anything Git cannot check in time keep the worktree. `/tasks` names the patch or path.
 
 | Command | What you see and what to do |
 | --- | --- |
@@ -247,24 +247,23 @@ The branch and the path are `packages/cli/src/chat/background-worktrees.ts:214-2
 
 ## Plan a task tree
 
-`/task-tree run <task>` asks a planner for a dependency tree (at most 8 nodes, acyclic). Each node has an id, title, objective, role, lane, dependencies, success criteria and expected evidence.
+`/task-tree run <task>` asks a planner for an acyclic tree of at most 8 nodes. Each node has an objective, role, lane, dependencies, success criteria and expected evidence.
 
 - Roles: `researcher`, `coder`, `reviewer`, `integrator`, `memory_steward`, `critic` and `owner`.
 - Lanes: `researcher` and `coder` run in the background; `society` runs a team (elastic by default); `direct` decides without tools from dependencies' evidence.
-- A missing or unknown lane defaults from its role: `researcher` -> `researcher`, `coder` or `reviewer` -> `coder`, other roles -> `society`.
-- A dependency-free `direct` researcher, coder or reviewer moves to a tool lane; a `reviewer`, or a `critic` on `coder`, runs read-only as `researcher`.
+- A missing lane defaults from its role: `researcher` -> `researcher`, `coder` or `reviewer` -> `coder`, other roles -> `society`. A `reviewer` runs read-only.
 
-For an [Omega request](#choose-how-turns-run), chat adds missing review, outside-research or synthesis nodes. "Review safety and evidence" runs read-only and checks safety gates, test evidence and unsupported claims (or, across worktrees, outputs and merge state).
+For an [Omega request](#choose-how-turns-run), chat adds missing review, outside-research or synthesis nodes.
 
-The run dispatches the first ready wave, waits `--wait-ms`, then drives up to `--max-steps`, starting at most `--max-launches` unblocked lanes per step ([Options](#options)). It stops on completion, pending coder review, running lanes, blockage, failure or budget exhaustion. Only finished trees end `done`; others report `not done` with next steps.
+The run dispatches the first ready wave, then drives within its step and launch limits ([Options](#options)). Only finished trees end `done`; others report `not done` with next steps.
 
-`/task-tree drive` (or `continue`) resumes the latest tree without re-planning; it takes `run`'s flags, plus `--receipt-id <id>` for an earlier tree. `/task-tree` shows the latest state, or one tree with `--receipt-id <id>`.
+`/task-tree drive` (or `continue`) resumes the latest tree without re-planning, and `/task-tree` shows its state. Both take `--receipt-id <id>` for an earlier tree.
 
-A run does not re-plan, auto-merge or claim verification (`verified: false`). Every node records its lane and receipt, and coder edits wait for your merge.
+A run does not re-plan, auto-merge or claim verification (`verified: false`); coder edits wait for your merge.
 
 <details><summary>Source</summary>
 
-The plan schema is `packages/cli/src/chat/task-tree-tool.ts:30-60`, the node limit `packages/cli/src/chat/task-tree-tool.ts:91`, and the planner's reply is checked for ids, dependencies and cycles at `packages/cli/src/chat/task-tree-tool.ts:188-262`. The lanes are `packages/cli/src/chat/task-tree-plan-lanes.ts:10-64`: `laneForRole` picks a lane from the role, and `withExecutableDirectLanes` moves a dependency-free `direct` node, applied to every plan at `packages/cli/src/chat/task-tree-tool.ts:414-426`. The run's description and bounds are `packages/cli/src/chat/task-tree-run/tool.ts:21-78`, and the stop reasons `packages/cli/src/chat/task-tree-drive/types.ts:17-25`. The slash command's arguments are parsed at `packages/cli/src/chat/task-tree-surface/input.ts:55-298`: `drive` and `continue`, `--receipt-id` and the flags. Missing nodes are added to a draft tree about Omega only (`packages/cli/src/chat/task-tree-plan-fallback.ts:72-74`) at `packages/cli/src/chat/task-tree-plan-fallback.ts:167-300`. `/task-tree run` passes the request to the task-tree tool (`packages/cli/src/chat/slash-command-composition.ts:2539-2564`); the review node, its lane and its two objectives are `packages/cli/src/chat/task-tree-review.ts:30-95`. The plan becomes a `createAgentOrchestrationPlan` from `@omega/core` (`packages/cli/src/chat/task-tree-tool.ts:1-3`).
+The plan schema is `packages/cli/src/chat/task-tree-tool.ts:30-60`, the node limit `packages/cli/src/chat/task-tree-tool.ts:91`, and the planner's reply is checked for ids, dependencies and cycles at `packages/cli/src/chat/task-tree-tool.ts:188-262`. The lanes are `packages/cli/src/chat/task-tree-plan-lanes.ts:10-64`: `laneForRole` picks a lane from the role, and `withExecutableDirectLanes` moves a dependency-free `direct` node, applied to every plan at `packages/cli/src/chat/task-tree-tool.ts:414-426`. The run's description and bounds are `packages/cli/src/chat/task-tree-run/tool.ts:21-78`, and the stop reasons `packages/cli/src/chat/task-tree-drive/types.ts:17-25`. The slash command's arguments are parsed at `packages/cli/src/chat/task-tree-surface/input.ts:55-298`: `drive` and `continue`, `--receipt-id` and the flags. Missing nodes are added to a draft tree about Omega only (`packages/cli/src/chat/task-tree-plan-fallback.ts:72-74`) at `packages/cli/src/chat/task-tree-plan-fallback.ts:167-300`. `/task-tree run` passes the request to the task-tree tool (`packages/cli/src/chat/slash-command-composition.ts:2548-2573`); the review node, its lane and its two objectives are `packages/cli/src/chat/task-tree-review.ts:30-95`. The plan becomes a `createAgentOrchestrationPlan` from `@omega/core` (`packages/cli/src/chat/task-tree-tool.ts:1-3`).
 
 </details>
 
@@ -328,7 +327,7 @@ node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/chat
 
 <details><summary>Source</summary>
 
-The loop is `driveTaskTreeUntilDone` (`packages/cli/src/chat/task-tree-run/until-done.ts:169-222`), with its defaults at `packages/cli/src/chat/task-tree-run/until-done.ts:17-29` and its last lines at `packages/cli/src/chat/task-tree-run/until-done.ts:281-293`. Its `continue` line is `continueCommandFor` (`packages/cli/src/chat/task-tree-run/until-done.ts:360-408`), which after a `dependency_base_conflict` or a `dependency_worktree_missing` names each `/merge-task` first, and after a `dependency_new_files_missing` each lane's `/code <objective>` (`packages/cli/src/chat/task-tree-run/until-done.ts:457-461`), run from the repository root for a lane with a file outside a subfolder workspace (`packages/cli/src/chat/task-tree-run/until-done.ts:415-421`). The command runs it at `packages/cli/src/chat/task-tree-run/until-done-command.ts:169-271`, and the bounded run's end lines are `packages/cli/src/chat/task-tree-run/until-done-command.ts:123-148`; a run that saved no tree continues with `/tasks` when it was stopped after its lanes started (`packages/cli/src/chat/task-tree-run/until-done-command.ts:84-102`). The flags are parsed at `packages/cli/src/chat/task-tree-surface/input.ts:143-145` (drive) and `packages/cli/src/chat/task-tree-surface/input.ts:239-241` (run), and `--budget-ms` alone is refused at `packages/cli/src/chat/task-tree-surface/input.ts:202-204` and `packages/cli/src/chat/task-tree-surface/input.ts:283-285`. A review node's read-only lane is `taskTreeLaneAgentId` (`packages/cli/src/chat/background-worktree-base.ts:37-43`); where a lane starts is `taskTreeLaneBaseFor` (`packages/cli/src/chat/background-worktree-base.ts:94-143`), built by `commitTaskTreeLaneBase` (`packages/cli/src/chat/background-worktree-base.ts:267-306`) through `snapshotCheckout` (`packages/cli/src/chat/background-worktree-base.ts:309-326`), and applied when a lane starts at `packages/cli/src/chat/background-runtime.ts:1787-1796`. A merged lane's new files are its recorded `??` paths (`packages/cli/src/chat/background-worktree-base.ts:129-133`), looked for at `packages/cli/src/chat/background-worktree-base.ts:274-275` by `taskTreeMissingNewFiles` (`packages/cli/src/chat/background-worktree-base.ts:196-213`), each where its name points (`taskTreeWorkspacePath`, `packages/cli/src/chat/background-worktree-base.ts:186-189`), and named by `taskTreeNewFilesMissingReason` (`packages/cli/src/chat/background-worktree-base.ts:161-168`).
+The loop is `driveTaskTreeUntilDone` (`packages/cli/src/chat/task-tree-run/until-done.ts:169-222`), with its defaults at `packages/cli/src/chat/task-tree-run/until-done.ts:17-29` and its last lines at `packages/cli/src/chat/task-tree-run/until-done.ts:281-293`. Its `continue` line is `continueCommandFor` (`packages/cli/src/chat/task-tree-run/until-done.ts:360-408`), which after a `dependency_base_conflict` or a `dependency_worktree_missing` names each `/merge-task` first, and after a `dependency_new_files_missing` each lane's `/code <objective>` (`packages/cli/src/chat/task-tree-run/until-done.ts:457-461`), run from the repository root for a lane with a file outside a subfolder workspace (`packages/cli/src/chat/task-tree-run/until-done.ts:415-421`). The command runs it at `packages/cli/src/chat/task-tree-run/until-done-command.ts:169-271`, and the bounded run's end lines are `packages/cli/src/chat/task-tree-run/until-done-command.ts:123-148`; a run that saved no tree continues with `/tasks` when it was stopped after its lanes started (`packages/cli/src/chat/task-tree-run/until-done-command.ts:84-102`). The flags are parsed at `packages/cli/src/chat/task-tree-surface/input.ts:143-145` (drive) and `packages/cli/src/chat/task-tree-surface/input.ts:239-241` (run), and `--budget-ms` alone is refused at `packages/cli/src/chat/task-tree-surface/input.ts:202-204` and `packages/cli/src/chat/task-tree-surface/input.ts:283-285`. A review node's read-only lane is `taskTreeLaneAgentId` (`packages/cli/src/chat/background-worktree-base.ts:37-43`); where a lane starts is `taskTreeLaneBaseFor` (`packages/cli/src/chat/background-worktree-base.ts:94-143`), built by `commitTaskTreeLaneBase` (`packages/cli/src/chat/background-worktree-base.ts:267-306`) through `snapshotCheckout` (`packages/cli/src/chat/background-worktree-base.ts:309-326`), and applied when a lane starts at `packages/cli/src/chat/background-runtime.ts:1793-1802`. A merged lane's new files are its recorded `??` paths (`packages/cli/src/chat/background-worktree-base.ts:129-133`), looked for at `packages/cli/src/chat/background-worktree-base.ts:274-275` by `taskTreeMissingNewFiles` (`packages/cli/src/chat/background-worktree-base.ts:196-213`), each where its name points (`taskTreeWorkspacePath`, `packages/cli/src/chat/background-worktree-base.ts:186-189`), and named by `taskTreeNewFilesMissingReason` (`packages/cli/src/chat/background-worktree-base.ts:161-168`).
 
 </details>
 
@@ -347,7 +346,7 @@ This example runs the loop in a small git project whose tests run with `npm test
 /diff
 ```
 
-`team.ts` pipes the session into `omega chat --json` with a scripted model and prints receipt summaries, not screen output. The planner, lanes, worktree, approval gate and tools run.
+`team.ts` pipes the session into `omega chat --json` with a scripted model and prints receipt summaries. The planner, lanes, worktree, approval gate and tools are real.
 
 <!-- verified-by: examples/docs/chat/ch2/team.test.ts -->
 ```bash
@@ -375,16 +374,12 @@ node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/chat
 
 
 
-1. `/mode auto-edit` approves file edits; deletes and shell commands still ask.
-2. The planner split the work into `survey` (read-only researcher), `draft` (coder) and `check` (read-only reviewer) across three waves.
-3. The researcher read `package.json`; the coder wrote `CONTRIBUTING.md` in its worktree; the reviewer checked both and noted the draft was unmerged.
-4. The run stopped on `drive_merge_pending`: coder nodes wait for you.
-5. `/merge-task bg-2` ran a governed turn that wrote `CONTRIBUTING.md` through the approval gate.
-6. The tree finished with `verified: false`, and `/diff` shows the new file.
+1. The planner split the work into `survey` (read-only researcher), `draft` (coder) and `check` (read-only reviewer).
+2. The coder wrote `CONTRIBUTING.md` in its worktree; the reviewer noted that it was unmerged.
+3. The run stopped on `drive_merge_pending`: coder nodes wait for you.
+4. `/merge-task bg-2` wrote the file through the approval gate, and the tree finished.
 
-Without `/mode auto-edit`, both writes are refused because a piped session cannot ask for approval.
-
-For a live model, set `OMEGA_LIVE_MODEL` to `vendor:model` with its key, and merge using the IDs `/tasks` prints.
+Without `/mode auto-edit`, both writes are refused: a piped session cannot ask. For a live model, set `OMEGA_LIVE_MODEL` to `vendor:model` with its key.
 
 > [!CAUTION]
 > This calls the vendor's API and bills your account.
@@ -409,13 +404,13 @@ OMEGA_LIVE_MODEL=vertex:gemini-3.5-flash OMEGA_VERTEX_CREDS=/path/to/key.json \
 
 `/route last` prints the last routing receipt. Aliases: `single` (`direct`), `task-tree` (`organism`), `fixed` (`society`), `team` or `parallel` (`elastic`).
 
-On `auto`, [the model decides about agents](index.md#how-agents-work-together-inside-it). To be sure of agents at a terminal, run `/task-tree run <task>` or choose a route. In a script (piped input or `--json`), an explicit request such as "use the task tree" goes to it; negations, feature questions and code identifiers do not count. `OMEGA_CHAT_ORGANISM_AUTO=1` or `/route` (`organism`, `society`, `elastic`) opts into complexity routing.
+On `auto`, [the model decides about agents](index.md#how-agents-work-together-inside-it). To be sure of agents at a terminal, run `/task-tree run <task>` or choose a route. In a script (piped input or `--json`), an explicit request such as "use the task tree" goes to it.
 
-Starting a task tree needs consent. In the full-screen terminal, an explicit request, multi-agent route or team replies count as consent unless the directory runs reduced; otherwise a card asks. Piped sessions decline and require `/task-tree run`. Consent to plan does not approve lane edits or commands.
+Starting a task tree needs consent. In the full-screen terminal, an explicit request, a multi-agent route or team replies count as consent unless the directory runs reduced; otherwise a card asks. Consent to plan does not approve lane edits or commands.
 
 <details><summary>Source</summary>
 
-The routes, aliases and descriptions are `packages/cli/src/chat/workflow-route-override.ts:3-74`, and what line mode does on a team route is `packages/cli/src/chat/workflow-route-surface.ts:22-32`. Whether a request is about Omega is `taskTreeRequestConcernsOmega` (`packages/cli/src/chat/task-tree-planning-intent.ts:137-171`), with Omega's repository and the code-like forms of its module names at `packages/cli/src/chat/task-tree-omega-workspace.ts:67-122`; a tool call's contract is checked against its own task at `packages/cli/src/chat/task-tree-planning-intent.ts:173-186`, applied at `packages/cli/src/chat/task-tree-run/input.ts:89` and `packages/cli/src/chat/task-tree-dispatch/dispatch.ts:155-159`; the generic tree is `packages/cli/src/chat/task-tree-plan-fallback.ts:89-165`; the nodes the chat adds are labelled at `packages/cli/src/chat/task-tree-plan-origin.ts:44-75`, and line mode prints the plan at `packages/cli/src/chat-command/member-tool-bridge.ts:63-76` from `packages/cli/src/chat/task-tree-plan-origin.ts:83-101`. Parallel teams, named or derived, are chosen at `packages/cli/src/chat/task-tree-society-parallel-teams.ts:69-157`. The explicit-request rule is `packages/cli/src/chat/organism-workflow-choice/explicit-request.ts:4-25`, with the capability questions at `packages/cli/src/chat/organism-workflow-choice/explicit-request.ts:201-215`, and the signal opt-in, by variable or by route, `packages/cli/src/chat/organism-workflow-choice/auto-route.ts:1-23`, applied in line mode at `packages/cli/src/chat-command.ts:3084-3085` and in the full-screen terminal at `packages/cli/src/chat/tui/live-controller.ts:8921`. The orchestration consent is `packages/cli/src/chat/approval-gate.ts:487-548`, bound to the turn at `packages/cli/src/chat/tui/live-controller.ts:3871-3878`.
+The routes, aliases and descriptions are `packages/cli/src/chat/workflow-route-override.ts:3-74`, and what line mode does on a team route is `packages/cli/src/chat/workflow-route-surface.ts:22-32`. Whether a request is about Omega is `taskTreeRequestConcernsOmega` (`packages/cli/src/chat/task-tree-planning-intent.ts:137-171`), with Omega's repository and the code-like forms of its module names at `packages/cli/src/chat/task-tree-omega-workspace.ts:67-122`; a tool call's contract is checked against its own task at `packages/cli/src/chat/task-tree-planning-intent.ts:173-186`, applied at `packages/cli/src/chat/task-tree-run/input.ts:89` and `packages/cli/src/chat/task-tree-dispatch/dispatch.ts:155-159`; the generic tree is `packages/cli/src/chat/task-tree-plan-fallback.ts:89-165`; the nodes the chat adds are labelled at `packages/cli/src/chat/task-tree-plan-origin.ts:44-75`, and line mode prints the plan at `packages/cli/src/chat-command/member-tool-bridge.ts:64-77` from `packages/cli/src/chat/task-tree-plan-origin.ts:83-101`. Parallel teams, named or derived, are chosen at `packages/cli/src/chat/task-tree-society-parallel-teams.ts:69-157`. The explicit-request rule is `packages/cli/src/chat/organism-workflow-choice/explicit-request.ts:4-25`, with the capability questions at `packages/cli/src/chat/organism-workflow-choice/explicit-request.ts:201-215`, and the signal opt-in, by variable or by route, `packages/cli/src/chat/organism-workflow-choice/auto-route.ts:1-23`, applied in line mode at `packages/cli/src/chat-command.ts:3109-3110` and in the full-screen terminal at `packages/cli/src/chat/tui/live-controller.ts:9309`. The orchestration consent is `packages/cli/src/chat/approval-gate.ts:494-555`, bound to the turn at `packages/cli/src/chat/tui/live-controller.ts:3962-3969`.
 
 </details>
 
@@ -430,18 +425,35 @@ The routes, aliases and descriptions are `packages/cli/src/chat/workflow-route-o
 | `/talk <role>` | Directs messages to one member while keeping team replies on. Bare `/talk` lists members, and `/talk all` (`off`, `none`) resets. |
 | `/society-config depth <0-4>`, `/society-config agents <n>` | Cap split depth and member count. |
 
-- A fixed team runs `runSocietyTree` with a recalled, model-derived or default roster (`manager`, `researcher`, `implementer`, `critic`), stopping in-flight calls once the result is final (as in `delegate_to_society`).
+- A fixed team runs `runSocietyTree` with a recalled, model-derived or default roster (`manager`, `researcher`, `implementer`, `critic`).
 - An elastic team runs one member per independent part through `runElasticSociety`, then joins the answers.
 
-Short questions get a direct answer regardless of team mode. In the full screen, a zero-call check reads your words first. Messages of 14 words or fewer (like "What happened?", "status" or "how's it going?") go to one agent when they contain no file, link, `@` mention, work order, or planning/analysis words ("debug", "compare", "review", "pros and cons"); "What are the pros and cons of these two caching approaches?" does not. Under `/society-mode on|elastic` and team-mode `/route society|elastic` turns, chat prints `answered directly — conversational question — answered directly, no agents assigned. Say "use the team" to fan this one out anyway.` Under `/society-mode auto`, no notice appears. Recalled facts and added context do not count.
+Short questions get a direct answer in every team mode. Messages of 14 words or fewer (like "What happened?", "status" or "how's it going?") go to one agent when they contain no file, link, `@` mention, work order or analysis words; "What are the pros and cons of these two caching approaches?" does not. On a team route, chat then prints `answered directly — conversational question — answered directly, no agents assigned. Say "use the team" to fan this one out anyway.`
 
-Include "use the team", "fan this out", "in parallel" or "split this up" to lift the short-question check for that turn. Requests that edit files or run commands also go to one agent because team members are read-only, even if you ask for the team; chat prints `answered directly — this task changes files or runs commands, and team members can only read, so one agent does it.` instead. `delegate_to_society` applies the same check and refuses conversational tasks with `This is a conversational turn — answer it directly. delegate_to_society is for decomposable multi-lane work.`
+Include "use the team", "fan this out", "in parallel" or "split this up" to lift that check for one turn. The members of these team replies only read, unless a fixed team works in copies (`/society-config member-copies on`). So a request that changes files goes to one agent: `answered directly — this task changes files or runs commands, and team members can only read, so one agent does it.` That agent can still start a [team that writes](#agents-that-write-files) with `delegate_to_society`, which refuses small talk: `This is a conversational turn — answer it directly. delegate_to_society is for decomposable multi-lane work.`
 
-Through `delegate_to_society`, members use read-only tools, call `ask_member` and run in parallel waves (default 4, max 32, via `OMEGA_SOCIETY_FAN_OUT_CONCURRENCY`). Unrequested delegation asks first ("Delegate this to a team of agents: …") and declines in piped or `--json` sessions outside `full-access`. Member tool calls use the same approvals.
+In a delegated team, parts that name `files` write them and the others only read. 16 agents work at the same time, up to 32 when you ask for more, 4 under a cost limit, and they slow down together when the provider refuses calls. In a team of up to 8, agents can ask each other with `ask_member`. Unrequested delegation asks first, and is declined where nobody can answer outside `full-access`. Members use the same approvals.
+
+Before more than 10 agents start for one message, chat asks: how many, how many at the same time, and the cost where the price is known. From 21 agents on you can also start with 10 first. A no holds for every way of starting agents until you write again. Under `full-access`, scripts and `wide_research` start without the question. A run nobody can answer goes on and says so on stderr.
 
 A member's `FORGED_TOOL:` tool is saved after its offline, read-only tests pass and any approval card settles ([team tools](mcp-plugins-and-skills.md#let-the-agent-build-its-own-tools)).
 
-Teams recall prior verified solutions and save newly verified ones. Runnable code blocks are checked by exit code rather than model judgment: `node` runs confined, while `bash` and `python` require `OMEGA_SOCIETY_VERIFY_UNCONFINED` (below). Failed results are not saved; unchecked answers (no runnable code, or unrun `python`/`node` on Linux) stay unverified hints. A team without a usable plan says so and saves nothing (`brainContribution` records why).
+Teams recall prior verified solutions and save newly verified ones. Runnable code blocks are checked by exit code; `bash` and `python` require `OMEGA_SOCIETY_VERIFY_UNCONFINED` (below). Failed results are not saved, and unchecked answers stay unverified hints.
+
+### Agents that write files
+
+In `delegate_to_society`, a part that names `files` writes them, in a copy of the folder. No file belongs to two parts. Where edits ask when the agents are done, one question names every file before your folder changes. In plan mode nothing comes in.
+
+In the full-screen chat such a team works beside the chat, as a team that only reads does. You go on writing, ask how it is going, or start another team; its results come in a later turn.
+
+- While it works, the main agent and other teams cannot change its files.
+- It keeps the permissions it started with: a looser level that you choose later does not reach it, a stricter one does.
+- Under `--max-budget-usd` one team works after the other. In line mode, in scripts and with `-p`, a team holds the answer until it is done.
+- Tool rules apply to each file as it is read or written, by the name it has in your folder.
+- `PreToolUse` hooks run before each write in the copy, `PostToolUse` and `FileChanged` hooks once for each file that has arrived.
+- These agents run no commands: the chat runs the tests. `/undo` takes all files back together, and `/undo <file>` takes back one.
+- Files that you do not take are kept in `.omega/society-copies`, also after a stop or a crash. Write "bring them in" to see them again: no agent starts.
+- In a chat started in your home folder, such a team works in one folder below it: the one you name, or a new one such as `~/space-game`. Before it uses a folder of yours that you did not name, Omega asks, and the answer then waits for the team. Nothing else there is touched.
 
 ### See who does what: `/team`
 
@@ -456,19 +468,17 @@ Teams recall prior verified solutions and save newly verified ones. Runnable cod
 | The messages | A line below the list opens them, in order of time: tasks, questions between helpers, answers, results, failures. Down reads a long one to its end |
 | An opened helper | Its task, its steps with their output, its messages; below them "Write to it", "Stop it" and "Back", where possible. A stop asks first, No is marked. `?` lists the older keys, which still work |
 | An agent that needs your yes | Stands first, and its name is on the question. No question opens over the board: Enter on its row leads to it, and the board comes back after your answer. Its row says how long the question waits. The agent's time stands still until your answer, so it does not end while it waits for you, and it has the rest of its time after that |
-| Stopping | While helpers work, the first Esc in the chat asks and the second stops them all; a stopped helper cannot go on. Background lanes go on after Esc: `/team stop`, or `x` on one of them, stops them. For a fixed team (`/society-mode on`), `x` stops one helper, `m` writes to it and `p` lets it begin no new task: it goes on with the one it works on. On Omega's row `p` (or `H` anywhere) holds the whole team in the same way. `p` again lets them go on |
+| Stopping | While the answer waits for helpers, the first Esc in the chat asks and the second stops them all; a stopped helper cannot go on. Teams beside the chat and background lanes go on after Esc: `/team stop`, or `x` on one of them, stops them. For a fixed team (`/society-mode on`), `x` stops one helper, `m` writes to it and `p` lets it begin no new task: it goes on with the one it works on. On Omega's row `p` (or `H` anywhere) holds the whole team in the same way. `p` again lets them go on |
 | Afterwards | How each helper ended and why. One that says itself, in English, that it could not do its part is "could not" and not "done", with its own sentence. The board has all of this also in a chat you resume on another day. The team is kept in the chat's folder under `tool-output` and is deleted with the chat. A very long one is read while you can go on, and the board says how much of it is read |
-| Tried again | A task that an elastic team gives out once more keeps its row, with the number of tries |
+| Tried again | A helper that a recoverable error ends gets one automatic second try and goes on from what it had. A task that an elastic team gives out once more keeps its row, with the number of tries |
 | `wide_research` | Each item is one helper that can only report. Here and in an elastic team the board says how many tasks are done out of all, and after a stop or a time limit how many were never begun |
 | Background lanes | Stand on the board of the message that started them, with what they read at once below them, until the last one ends. They make their first request one after another: until its turn comes a lane is "waiting", and one that is stopped before that is "not begun". Lanes you start with `/background` have a board of their own; `t` goes from one board to the other |
 
-The plan checklist draws glyphs from task-tree receipts.
-
-Preview without a key via `omega chat --tui --demo`, `/society-mode on` and any prompt, or walk through a real change in the [terminal agent tutorial](../tutorials/terminal-agent.md). `/society` inspects team setup in both modes; `/society form --goal <text>` previews a formation without launching it.
+Preview without a key via `omega chat --tui --demo`, `/society-mode on` and any prompt, or follow the [terminal agent tutorial](../tutorials/terminal-agent.md). `/society` inspects team setup.
 
 <details><summary>Source</summary>
 
-The society launch defaults are `packages/cli/src/chat/tui/live-controller.ts:983-1008`; the gate is `packages/cli/src/society/engagement-gate.ts:1-9`. The roster is `packages/cli/src/society/roster.ts:1-24` and the static team wraps `runSocietyTree` (`packages/cli/src/society/run-society.ts:1-9`). The elastic team is `packages/cli/src/society/elastic-turn.ts:1-17` and calls `runElasticSociety` at `packages/cli/src/society/elastic-turn.ts:466`. `/society-mode` and `/talk` are parsed at `packages/cli/src/chat/tui/slash.ts:842-886`; `status` shows the route at `packages/cli/src/chat/tui/App.tsx:5830-5834`, and `/talk` is handled at `packages/cli/src/chat/tui/App.tsx:5889-5926`. The delegation wiring is `packages/cli/src/chat/delegate-society-wiring.ts:1-24` and `packages/cli/src/chat/delegate-society-wiring.ts:378`; the fan-out limits are `packages/core/src/fan-out-limits.ts:46-55`, and an out-of-range value throws at `packages/core/src/fan-out-limits.ts:69-78`. The shared brain is `packages/cli/src/society/brain.ts:1-10` and the execution check `packages/cli/src/society/execution-verifier.ts:1-15`; what a team saves, whether it is marked verified, and the skip of a substituted plan, is `packages/cli/src/society/society-turn.ts:536-592`, and for the elastic team `packages/cli/src/society/elastic-turn.ts:648-680`; the note on a substituted plan's answer is `packages/cli/src/society/society-turn.ts:594-598`, and the elastic team's `packages/cli/src/society/elastic-turn.ts:592-597` and `packages/cli/src/society/elastic-turn.ts:643`. The tool line and its tests: `packages/cli/src/society/society-turn.ts:310-319`, `packages/cli/src/chat/forged-tool-tests.ts:1-123` (the budget refusal at `:147-153`), `packages/cli/src/chat/forged-tools.ts:166-245`. The demo's scripted team run is `packages/cli/src/chat/tui/mock-controller.ts:68-111`. The views are `packages/cli/src/chat/tui/components/TodoPanel.tsx:2-6`, the team board `packages/cli/src/chat/tui/team-draw.ts:1-4` with its rows `packages/cli/src/chat/tui/team-rows.ts:1-9` and what is kept of it `packages/cli/src/chat/tui/team-log.ts:1-6`, and the ⌃A binding `packages/cli/src/chat/tui/keybindings.ts:60`. The short-question check is `isConversationalTurn` (`packages/cli/src/society/engagement-gate.ts:225-266`), with its 14-word limit at `packages/cli/src/society/engagement-gate.ts:181` and the phrases that lift it at `packages/cli/src/society/engagement-gate.ts:136-139`; the plan applies the read-only check and then the short-question check to the typed words at `packages/cli/src/society/engagement-gate.ts:276-299`, and the read-only check is `packages/cli/src/society/read-only-team-floor.ts:160-181`. The terminal builds the plan and prints the notice at `packages/cli/src/chat/tui/live-controller.ts:9472-9506`, and keeps a "use the team" turn under `/route society` or `/route elastic` in its own team at `packages/cli/src/chat/tui/workflow-task-tree-entry.ts:36-44`. The `delegate_to_society` refusal is `packages/cli/src/chat/delegate-society-wiring.ts:439-449`.
+The society launch defaults are `packages/cli/src/chat/tui/live-controller.ts:983-1008`; the gate is `packages/cli/src/society/engagement-gate.ts:1-9`. The roster is `packages/cli/src/society/roster.ts:1-24` and the static team wraps `runSocietyTree` (`packages/cli/src/society/run-society.ts:1-9`). The elastic team is `packages/cli/src/society/elastic-turn.ts:1-17` and calls `runElasticSociety` at `packages/cli/src/society/elastic-turn.ts:466`. `/society-mode` and `/talk` are parsed at `packages/cli/src/chat/tui/slash.ts:842-886`; `status` shows the route at `packages/cli/src/chat/tui/App.tsx:5847-5851`, and `/talk` is handled at `packages/cli/src/chat/tui/App.tsx:5906-5943`. The delegation wiring is `packages/cli/src/chat/delegate-society-wiring.ts:1-24` and `packages/cli/src/chat/delegate-society-wiring.ts:378`; the fan-out limits are `packages/core/src/fan-out-limits.ts:46-55`, and an out-of-range value throws at `packages/core/src/fan-out-limits.ts:69-78`. The shared brain is `packages/cli/src/society/brain.ts:1-10` and the execution check `packages/cli/src/society/execution-verifier.ts:1-15`; what a team saves, whether it is marked verified, and the skip of a substituted plan, is `packages/cli/src/society/society-turn.ts:536-592`, and for the elastic team `packages/cli/src/society/elastic-turn.ts:648-680`; the note on a substituted plan's answer is `packages/cli/src/society/society-turn.ts:594-598`, and the elastic team's `packages/cli/src/society/elastic-turn.ts:592-597` and `packages/cli/src/society/elastic-turn.ts:643`. The tool line and its tests: `packages/cli/src/society/society-turn.ts:310-319`, `packages/cli/src/chat/forged-tool-tests.ts:1-123` (the budget refusal at `:147-153`), `packages/cli/src/chat/forged-tools.ts:166-245`. The demo's scripted team run is `packages/cli/src/chat/tui/mock-controller.ts:68-111`. The views are `packages/cli/src/chat/tui/components/TodoPanel.tsx:2-6`, the team board `packages/cli/src/chat/tui/team-draw.ts:1-4` with its rows `packages/cli/src/chat/tui/team-rows.ts:1-9` and what is kept of it `packages/cli/src/chat/tui/team-log.ts:1-6`, and the ⌃A binding `packages/cli/src/chat/tui/keybindings.ts:60`. The short-question check is `isConversationalTurn` (`packages/cli/src/society/engagement-gate.ts:225-266`), with its 14-word limit at `packages/cli/src/society/engagement-gate.ts:181` and the phrases that lift it at `packages/cli/src/society/engagement-gate.ts:136-139`; the plan applies the read-only check and then the short-question check to the typed words at `packages/cli/src/society/engagement-gate.ts:276-299`, and the read-only check is `packages/cli/src/society/read-only-team-floor.ts:160-181`. The terminal builds the plan and prints the notice at `packages/cli/src/chat/tui/live-controller.ts:9472-9506`, and keeps a "use the team" turn under `/route society` or `/route elastic` in its own team at `packages/cli/src/chat/tui/workflow-task-tree-entry.ts:36-44`. The `delegate_to_society` refusal is `packages/cli/src/chat/delegate-society-wiring.ts:439-449`.
 
 </details>
 
@@ -478,13 +488,13 @@ In the full-screen terminal, `/schedule` runs a prompt later, on a repeat, or wh
 
 - `in <duration>` and `every <duration>`, with durations such as `30s`, `5m`, `2h` or `1d`, and `at <time>` with an ISO time.
 - `when-file <path>` fires once the file exists, and `when-url <url>` once the URL answers with a 2xx status.
-- `when <command> then <prompt>` fires once the command first exits 0. The sandbox and the [rules for tools](managed-settings.md) check the command when you create the schedule: a refused command is not scheduled, and a risky one, or one that a `tools.ask` rule names, asks you first. Each run checks it again, and a refusal stops the schedule.
+- `when <command> then <prompt>` fires once the command first exits 0. The sandbox and the [rules for tools](managed-settings.md) check the command when you create the schedule and at each run. A refused command is not scheduled, or stops its schedule; a risky one, or one that a `tools.ask` rule names, asks you first.
 - `on-event <name>` fires on `/schedule fire-event <name>`.
 - `list` shows the schedules, and `cancel <id>` removes one.
 
-A plain prompt that fires runs as a turn and sends a `schedule-fired` notification in full-screen chat. The foreground model can schedule through the approval-gated `schedule_task` tool (high risk). Line mode queues fired prompts for turns, not control answers.
+A plain prompt that fires runs as a turn and sends a `schedule-fired` notification in full-screen chat. The model can schedule with `schedule_task`, which asks first.
 
-Line mode stores `in`, `at`, `every` and `on-event` schedules in `.omega/scheduled-tasks.json`. It checks for due tasks at startup and at input boundaries. Plain prompts are queued for turns; a `workflow /<name>` target starts its lane directly. A buffered operator line can run between scheduled turns. Line mode has no monitors or `fire-event`.
+Line mode stores `in`, `at`, `every` and `on-event` schedules in `.omega/scheduled-tasks.json` and checks for due tasks at startup and between input lines. It has no monitors or `fire-event`.
 
 | What happens | What the chat does |
 | --- | --- |
@@ -498,9 +508,9 @@ Line mode stores `in`, `at`, `every` and `on-event` schedules in `.omega/schedul
 
 ### Scheduled tasks run prompt text only
 
-A schedule can target a saved workflow: put `workflow /<name> [input]` after the trigger, as in `/schedule every 1d workflow /nightly release notes`. Each fire checks that `/<name>` is still a loaded saved workflow, reloads its file and starts it as a background workflow lane; an invalid edit is refused for that run. Without an open chat, the workflow stays due.
+A schedule can target a saved workflow: put `workflow /<name> [input]` after the trigger, as in `/schedule every 1d workflow /nightly release notes`. Each fire reloads the file and starts it as a background lane; an invalid edit is refused for that run. Without an open chat, the workflow stays due.
 
-Otherwise the target is plain prompt text, never a slash command or a shell line.
+Otherwise the target is plain prompt text.
 
 | What to run | What you see and what to do |
 | --- | --- |
@@ -510,7 +520,7 @@ Otherwise the target is plain prompt text, never a slash command or a shell line
 
 <details><summary>Source</summary>
 
-The grammar is `parseScheduleCommand`, `packages/cli/src/chat/scheduler.ts:94-212`. Firing, and the sandboxed command run, are `packages/cli/src/chat/tui/live-controller.ts:3422-3503`; every schedule is created through `packages/cli/src/chat/tui/live-controller.ts:3522-3535`, which checks a command at `packages/cli/src/chat/schedule-monitor-admission.ts:94-130`. The model's tool is `packages/cli/src/chat/schedule-tool.ts:1-84`. Both terminals keep schedules in `.omega/scheduled-tasks.json` in a trusted folder; in any other folder they stay in memory for the session (`packages/cli/src/chat/tui/live-controller.ts:3407-3409`). Line mode writes the file, in a trusted folder only, in `packages/cli/src/chat/schedule-surface.ts:68-117`, checks it at `packages/cli/src/chat-command.ts:2329-2394`, and answers a bare `/schedule` with `packages/cli/src/chat/schedule-surface.ts:157-198`.
+The grammar is `parseScheduleCommand`, `packages/cli/src/chat/scheduler.ts:94-212`. Firing, and the sandboxed command run, are `packages/cli/src/chat/tui/live-controller.ts:3513-3594`; every schedule is created through `packages/cli/src/chat/tui/live-controller.ts:3613-3626`, which checks a command at `packages/cli/src/chat/schedule-monitor-admission.ts:94-130`. The model's tool is `packages/cli/src/chat/schedule-tool.ts:1-84`. Both terminals keep schedules in `.omega/scheduled-tasks.json` in a trusted folder; in any other folder they stay in memory for the session (`packages/cli/src/chat/tui/live-controller.ts:3498-3500`). Line mode writes the file, in a trusted folder only, in `packages/cli/src/chat/schedule-surface.ts:68-117`, checks it at `packages/cli/src/chat-command.ts:2354-2419`, and answers a bare `/schedule` with `packages/cli/src/chat/schedule-surface.ts:157-198`.
 
 </details>
 
@@ -532,8 +542,8 @@ The grammar is `parseScheduleCommand`, `packages/cli/src/chat/scheduler.ts:94-21
 | `OMEGA_WORKTREE_SWEEP_MAX_AGE_H` | hours | `24` | The age after which a worktree that holds no unsaved work is swept |
 | `OMEGA_CHAT_ORGANISM_AUTO` | `1` or unset | unset | `1` routes turns to the task tree on complexity signals, not only when you ask |
 | `--society-auto`, `OMEGA_SOCIETY_AUTO` | flag; `1` or `0` | off | Starts the full-screen terminal with team replies on `auto` |
-| `OMEGA_SOCIETY_FAN_OUT_CONCURRENCY` | whole number from 1 to 32 | `4` | How many team members run at once; any other value stops the chat at startup |
-| `OMEGA_SOCIETY_MAX_WALL_CLOCK_MS` | whole number of milliseconds from 1 to 2147483647 | `1800000` | The total time of a fixed team's reply: roster, members and synthesis; any other value fails the reply with an error that names the variable |
+| `OMEGA_SOCIETY_FAN_OUT_CONCURRENCY` | whole number from 1 to 32 | unset | Fixes how many agents of a team work at once. Any other value stops the chat at startup |
+| `OMEGA_SOCIETY_MAX_WALL_CLOCK_MS` | whole number of milliseconds from 1 to 2147483647 | `1800000` | The time of a fixed team's reply: roster, members and synthesis. It begins anew when a member finishes its part, and stands still while all who work wait for you or for the model; any other value fails the reply with an error that names the variable |
 | `OMEGA_SOCIETY_SHARE_TOOLS` | `1` or `0` | `0` | `1` lets a fixed team's members share a tool one of them writes on a `FORGED_TOOL:` line with its tests. The plane publishes the tool if its tests pass, even without `"publish": true`. Its tests and calls run confined, as the paragraph under this table says. The terminal passes no approval handler, so each call of a shared tool is refused, and a member that runs through the chat's tool runner sees it as advisory text only |
 | `OMEGA_SOCIETY_VERIFY_UNCONFINED` | `1` or `0` | `0` | `1` lets the execution check run `bash` and `python` answers, with no approval, and chat says so at startup (on stderr with `--json`). They inherit only `PATH`, `HOME` and temp variables, and have network. `bash` runs in the workspace: it reads any file you can (on macOS the kernel denies `~/.ssh`, `~/.aws`, `~/.gnupg` and `~/.config/gcloud`, unless `OMEGA_SHELL_CONFINEMENT=off`) and writes the workspace and temp folders on macOS (Seatbelt) and Linux 5.13+ (Landlock), or anywhere you can without kernel confinement (`OMEGA_SHELL_CONFINEMENT=off`). `python` runs on macOS only, in its own temp folder: it reads any file you can and writes only there and in temp folders. With `0`, empty or unset, they are not run and the answer stays unverified. `node` answers run either way, only confined: in their own temp folder, reading only it, with no network and only `PATH`, `HOME` and temp variables; where the host cannot hold that (Linux or Windows with Node older than 25) they are not run. Any other value is refused with an error that names the variable and the values it takes: line-mode chat stops at startup, and the full-screen chat says so at startup, fails a team run that would check its answers, and answers `TUI-BRIDGE-001` to the slash commands it runs offline when its session failed to start |
 | `OMEGA_SOCIETY_TREE` | set or unset | unset | Keeps the team above the input while it works |
@@ -554,21 +564,19 @@ The protected paths and the network rule: `packages/cli/src/society/share-tools-
 
 The run's other bounds: an elastic node gets 6 members by default and at most 8, runs 3 at a time by default and at most 6, and a delegated team recurses at most 4 levels deep.
 
-Team members ask each other. The fixed team (`/route society`, `/task-tree run --route society`, team replies) and a `delegate_to_society` delegation run with core's `askMember: true`: up to 2 asks per member per subtask, with up to 60 seconds to wait for each reply, or less if the subtask's time runs out first.
+Team members ask each other. The fixed team (`/route society`, `/task-tree run --route society`, team replies) and a `delegate_to_society` delegation run with core's `askMember: true`: up to 2 asks per member per subtask, with up to 60 seconds to wait for each reply, or less if the subtask's time runs out first. A member of these teams may work for 20 minutes. Time in which it waits for you or for the model does not count. After 2 hours it ends in any case; only the time it waited for you is added.
 
-The read-only member runner offers the ask as the `ask_member` tool, in line mode as in the full-screen terminal; a member that cannot ask is told why in one line. These teams run no peer review rounds (`maxPeerRounds: 0`). Elastic crew members do not ask each other, and are told so.
+The ask is the `ask_member` tool, in line mode as in the full-screen terminal; a member that cannot ask is told why in one line. These teams run no peer review rounds (`maxPeerRounds: 0`). Elastic crew members do not ask each other, and are told so.
 
 ## How it behaves under failure
 
 - Unknown sub-agents are refused: `/delegate reviewer <task>` returns `status: "unknown-agent"` with valid agent names.
-- Valid AgentSpec JSON files in `.omega/agents` join the roster under their `id` (listed by `/agents`, `/society`, `/society plan`, `/society form`). They share chat's model and sandbox, read-only unless `tools` names chat tools (which keep the approval gate). Duplicate `id`s are skipped, `.claude/agents` files are listed only, and loading requires a trusted directory.
-- Outside git, coder lanes run read-only (`worktreeUnavailableReason: "not_git_workspace"`, suggesting `git init`) and still need merge review.
-- Disallowed lane tool calls record `ok: false` with a reason (such as `approval`) while the lane continues.
+- Valid AgentSpec JSON files in `.omega/agents` join the roster under their `id` in a trusted directory. They share chat's model and sandbox, read-only unless `tools` names chat tools (which keep the approval gate). Duplicate `id`s are skipped, and `.claude/agents` files are listed only.
+- Outside git, coder lanes run read-only (`worktreeUnavailableReason: "not_git_workspace"`).
+- A disallowed lane tool call records `ok: false` with a reason, and the lane continues.
 - Invalid planner output (non-JSON, under two nodes, unknown dependency, cycle) falls back to a minimal inspect-then-integrate tree.
-- Piped sessions decline turn-triggered task trees (no approval channel); `/task-tree run` still works.
-- `OMEGA_SOCIETY_FAN_OUT_CONCURRENCY` outside 1–32 exits at startup with `OMEGA_SOCIETY_FAN_OUT_CONCURRENCY must be an integer between 1 and 32`.
-
-Docs tests cover these cases with the offline backend or scripted model.
+- Piped sessions decline task trees that a turn starts; `/task-tree run` still works.
+- `OMEGA_SOCIETY_FAN_OUT_CONCURRENCY` that is no whole number from 1 to 32 exits at startup with `OMEGA_SOCIETY_FAN_OUT_CONCURRENCY must be an integer between 1 and 32`.
 
 ## Limits
 

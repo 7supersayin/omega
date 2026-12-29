@@ -93,7 +93,7 @@ export function finishedStepsOf(
     for (const call of calls) {
       const answer = answerOf(rows, index, call.id);
       const end = answer === undefined ? "none" : endOfStep(answer);
-      if (end === "none") continue;
+      if (end === "none" || goesOnBeside(call.name, answer)) continue;
       if (held === undefined) {
         counted.set(call.name, (counted.get(call.name) ?? 0) + 1);
         continue;
@@ -127,6 +127,13 @@ export function finishedStepsOf(
     },
     MOST_CHAT_CHARS,
   );
+}
+
+/** A swarm that goes on beside the chat (swarm-beside.ts): it was started, and is no step that is done. */
+function goesOnBeside(tool: string, answer: string | undefined): boolean {
+  const said =
+    tool !== "delegate_to_society" || answer === undefined ? undefined : fieldsIn(answer);
+  return said !== undefined && ownField(said, "started") === true;
 }
 
 /** The keys that this process holds. Undefined once one of them was refused: what cannot be masked for certain is only counted then. */
@@ -440,9 +447,22 @@ function endInWords(
   const said = fieldsIn(answer);
   const isRepeat = said !== undefined && ownField(said, "repeated") === true;
   if (isRepeat && ownField(said!, "protocol") === OWN_REPEAT) return undefined; // answered without making the call
-  if (said !== undefined && ownField(said, "approval") === "rejected") return "refused, not run";
+  if (said !== undefined && ownField(said, "approval") === "rejected") {
+    const refusedBy = ownField(said, "refusedBy");
+    const reason = ownField(said, "reason");
+    if (
+      refusedBy === "operator" ||
+      (refusedBy === undefined &&
+        typeof reason === "string" &&
+        regExpTest(/\b(?:the operator chose deny|the person said no to)\b/u, reason))
+    ) {
+      return DECLINED_BY_PERSON;
+    }
+    return "refused, not run";
+  }
   const end = endOfStep(answer);
   if (line === undefined) {
+    if (goesOnBeside(tool, answer)) return STARTED;
     if (end !== "done") return end === "none" ? "failed" : NOT_SEEN;
     if (isOwn(tool)) return "ok";
     const isYet = ["status", "state"].some((name) =>
@@ -579,6 +599,25 @@ export function commandInShort(command: string): string {
 const nameOf = (file: string, held: readonly string[]): string =>
   `"${ends(masked(file, held).replace(/[\p{Cc}\p{Zl}\p{Zp}"`]+/gu, " "), MOST_NAME_CHARS - 4)}"`;
 
+/**
+ * How many agents of a team worked, and how many at the same time, as the program counted them (swarm-numbers.ts, writing-team.ts).
+ * Asked about it in the next message, a model that was not told said the numbers of a setting.
+ */
+function teamInShort(answer: string | undefined): string {
+  const said = answer === undefined ? undefined : fieldsIn(answer);
+  for (const name of ["agents", "parts"]) {
+    const counted = said === undefined ? undefined : ownField(said, name);
+    if (counted === null || typeof counted !== "object") continue;
+    const [worked, most] = ["worked", "mostAtTheSameTime"].map((field) =>
+      ownField(counted as Fields, field),
+    );
+    if (isCount(worked) && isCount(most) && worked > 0)
+      return `\`${worked} agent${worked === 1 ? "" : "s"} worked; at most ${most} at the same time\``;
+  }
+  return "";
+}
+const TEAM_IN_SHORT = /^`\d+ agents? worked; at most \d+ at the same time`$/u;
+
 /** What a step was about in a few words, or "": the file, or what the command was to do. */
 function aboutOf(
   given: JsonObject | undefined,
@@ -606,6 +645,7 @@ export function withWhatItDid(row: Message, steps: readonly Message[]): Message 
     readonly subject: string | undefined;
     readonly given: JsonObject | undefined;
     readonly isCommand: boolean;
+    readonly team: string;
   }[] = [];
   steps.forEach((step, at) => {
     for (const { id, name, arguments: given } of step.role === "assistant"
@@ -617,12 +657,20 @@ export function withWhatItDid(row: Message, steps: readonly Message[]): Message 
       const end = endInWords(name, answer, line);
       const isCommand = line !== undefined;
       if (end !== undefined)
-        ended.push({ tool: name, end, subject: subjectOf(given, isCommand), given, isCommand });
+        ended.push({
+          tool: name,
+          end,
+          subject: subjectOf(given, isCommand),
+          given,
+          isCommand,
+          team: name === "delegate_to_society" ? teamInShort(answer) : "",
+        });
     }
   });
   if (ended.length === 0) return row;
   const isMadeGood = ({ tool, end, subject }: (typeof ended)[number], at: number): boolean =>
     end !== "ok" &&
+    end !== DECLINED_BY_PERSON &&
     subject !== undefined &&
     ended
       .slice(at + 1)
@@ -635,10 +683,12 @@ export function withWhatItDid(row: Message, steps: readonly Message[]): Message 
   const held = heldNow();
   // The kind that came last stands last: "ok" behind "exit code 1" says that the second try went well.
   const kinds = new Map<string, { tool: string; end: string; times: number; names: string[] }>();
-  for (const { tool, end, given, isCommand } of ended.filter((one, at) => !isMadeGood(one, at))) {
+  for (const { tool, end, given, isCommand, team } of ended.filter(
+    (one, at) => !isMadeGood(one, at),
+  )) {
     const key = JSON.stringify([tool, end]);
     const kind = kinds.get(key) ?? { tool, end, times: 0, names: [] };
-    const name = aboutOf(given, held, isCommand);
+    const name = team || aboutOf(given, held, isCommand);
     kinds.delete(key);
     kinds.set(key, {
       ...kind,
@@ -653,16 +703,23 @@ export function withWhatItDid(row: Message, steps: readonly Message[]): Message 
       others: Math.max(0, names.length - MOST_NAMES_TOLD),
     }),
   );
-  didBy.set(row, [
-    { steps: all.slice(-MOST_TOOLS_TOLD), older: Math.max(0, all.length - MOST_TOOLS_TOLD) },
-  ]);
+  didBy.set(row, [keepMostTools(all)]);
   return row;
 }
 
 /** The row that takes the place of `rows` (`/compact`) has what they did. */
 export function didInTheirPlace(row: Message, rows: readonly Message[]): Message {
   const done = rows.flatMap((one) => didBy.get(one) ?? []);
-  if (done.length > 0) didBy.set(row, done.slice(-MOST_MESSAGES_KEPT));
+  if (done.length === 0) return row;
+  if (done.length <= MOST_MESSAGES_KEPT) {
+    didBy.set(row, done);
+    return row;
+  }
+  const olderDeclined = mergeDeclined(done.slice(0, done.length - MOST_MESSAGES_KEPT));
+  didBy.set(row, [
+    ...(olderDeclined === undefined ? [] : [olderDeclined]),
+    ...done.slice(-MOST_MESSAGES_KEPT),
+  ]);
   return row;
 }
 
@@ -689,11 +746,10 @@ export function noteTakenBack(
     about: names.slice(0, MOST_NAMES_TOLD),
     others: Math.max(0, names.length - MOST_NAMES_TOLD),
   };
-  const steps = [...last.steps, step];
-  const left = Math.max(0, steps.length - MOST_TOOLS_TOLD);
+  const kept = keepMostTools([...last.steps, step]);
   didBy.set(row, [
     ...didBy.get(row)!.slice(0, -1),
-    { steps: steps.slice(left), older: last.older + left },
+    { steps: kept.steps, older: last.older + kept.older },
   ]);
   return true;
 }
@@ -722,8 +778,9 @@ const isShortLine = (value: unknown, most: number): value is string =>
   value.length <= most &&
   !regExpTest(/[\p{Cc}\p{Zl}\p{Zp}]/u, value);
 const TOOL_NAME = /^[\w./:-]{1,128}$/u;
+const DECLINED_BY_PERSON = "declined by the person, not run";
 const KNOWN_END =
-  /^(?:ok(?: \(its last (?:search found nothing|comparison found a difference)\))?|answered|failed|refused, not run|(?:started, )?not known how it ended|ended with exit code -?\d{1,10}|(?:taken back|put in again) by the person)$/u;
+  /^(?:ok(?: \(its last (?:search found nothing|comparison found a difference)\))?|answered|failed|(?:refused|declined by the person), not run|(?:started, )?not known how it ended|ended with exit code -?\d{1,10}|(?:taken back|put in again) by the person)$/u;
 /** A name as `aboutOf` writes it: the name of a file in quotes, or programs. */
 const KNOWN_NAME = /^(?:"[^"`]+"|`[\w./:+ ;|&…-]+`)$/u;
 const listIn = (value: unknown, most: number): readonly unknown[] =>
@@ -777,12 +834,73 @@ export function didBefore(history: readonly Message[]): string {
   const left = done.length - MOST_TOLD;
   // A name comes from outside: from the person, a repository or a mail. So a row with one is not marked as Omega's own words.
   const rowOf = (one: DoneFor): string =>
-    one.steps.every(({ about }) => about.length === 0) ? omegaWrote(lineOf(one)) : lineOf(one);
+    one.steps.every(({ about }) => about.every((name) => regExpTest(TEAM_IN_SHORT, name)))
+      ? omegaWrote(lineOf(one))
+      : lineOf(one);
   const older = `- (tools ran for ${left} older message${left === 1 ? "" : "s"}, too)`;
+  const olderDeclined = left > 0 ? mergeDeclined(done.slice(0, left)) : undefined;
   const rows = [
     DID_BEFORE,
     ...(left > 0 ? [omegaWrote(older)] : []),
+    ...(olderDeclined === undefined ? [] : [rowOf(olderDeclined)]),
     ...done.slice(-MOST_TOLD).map(rowOf),
   ].join("\n");
   return `${rows}\n\n`;
+}
+
+/** Keeps up to `MOST_TOOLS_TOLD` steps in chronological order without evicting user permission denials. */
+function keepMostTools(all: readonly Did[]): DoneFor {
+  if (all.length <= MOST_TOOLS_TOLD) return { steps: [...all], older: 0 };
+  const declinedIndexes: number[] = [];
+  const otherIndexes: number[] = [];
+  for (let index = 0; index < all.length; index += 1) {
+    if (all[index]!.end === DECLINED_BY_PERSON) declinedIndexes.push(index);
+    else otherIndexes.push(index);
+  }
+  const keptDeclined = declinedIndexes.slice(-MOST_TOOLS_TOLD);
+  const remaining = MOST_TOOLS_TOLD - keptDeclined.length;
+  const keptOther = remaining > 0 ? otherIndexes.slice(-remaining) : [];
+  const chosen = [...keptDeclined, ...keptOther].sort((a, b) => a - b);
+  return {
+    steps: chosen.map((index) => all[index]!),
+    older: all.length - chosen.length,
+  };
+}
+
+/** Rolls user permission denials from pruned older turns into one compact marker so the model never claims they did not happen. */
+function mergeDeclined(done: readonly DoneFor[]): DoneFor | undefined {
+  const byTool = new Map<string, { tool: string; times: number; names: string[]; others: number }>();
+  for (const one of done) {
+    for (const step of one.steps) {
+      if (step.end !== DECLINED_BY_PERSON) continue;
+      const existing = byTool.get(step.tool) ?? { tool: step.tool, times: 0, names: [], others: 0 };
+      const names = [...existing.names];
+      let dropped = existing.others + step.others;
+      for (const name of step.about) {
+        const prev = names.indexOf(name);
+        if (prev >= 0) names.splice(prev, 1);
+        names.push(name);
+      }
+      if (names.length > MOST_NAMES_TOLD) {
+        dropped += names.length - MOST_NAMES_TOLD;
+        names.splice(0, names.length - MOST_NAMES_TOLD);
+      }
+      byTool.delete(step.tool);
+      byTool.set(step.tool, {
+        tool: step.tool,
+        times: existing.times + step.times,
+        names,
+        others: dropped,
+      });
+    }
+  }
+  if (byTool.size === 0) return undefined;
+  const steps: Did[] = [...byTool.values()].slice(-MOST_TOOLS_TOLD).map(({ tool, times, names, others }) => ({
+    tool,
+    end: DECLINED_BY_PERSON,
+    times,
+    about: names,
+    others,
+  }));
+  return { steps, older: 0 };
 }

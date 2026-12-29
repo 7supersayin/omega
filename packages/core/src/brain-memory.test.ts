@@ -552,4 +552,34 @@ describe("BrainMemoryBackend exportState / importState", () => {
     expect(state2.totalWrites).toBe(state1.totalWrites);
     expect(state2.totalReinforcements).toBe(state1.totalReinforcements);
   });
+
+  it("pre-tokenized lexical recall matches lexicalSimilarityPort scores exactly across distinct queries", async () => {
+    const fixedNow = () => 1_700_000_000_000;
+    const fast = new BrainMemoryBackend({ now: fixedNow });
+    const ref = new BrainMemoryBackend({
+      now: fixedNow,
+      similarity: { id: "ref-lexical", similarity: (a, b) => lexicalSimilarityPort.similarity(a, b) },
+    });
+    const docs = [
+      "pricing engine tax rules for european invoices",
+      "postgres connection pool timeout and retry policy",
+      "terminal keyboard scrolling frame pacing latency",
+    ];
+    for (const [idx, doc] of docs.entries()) {
+      await fast.store(item(doc, { id: `doc-${idx}` }));
+      await ref.store(item(doc, { id: `doc-${idx}` }));
+    }
+    for (const q of [
+      "european invoices tax pricing",
+      "postgres retry timeout pool",
+      "keyboard scrolling frame latency",
+    ]) {
+      const a = await fast.retrieve(q, 3);
+      const b = await ref.retrieve(q, 3);
+      expect(a.map((h) => h.content)).toEqual(b.map((h) => h.content));
+      for (let i = 0; i < a.length; i += 1) {
+        expect(a[i]!.score).toBeCloseTo(b[i]!.score, 12);
+      }
+    }
+  });
 });

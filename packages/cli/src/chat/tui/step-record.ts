@@ -1,5 +1,6 @@
 /** A step of the agent as the row that is kept of it (step-source.ts), and that row as a card for the reader of the whole chat. */
 import { screenFailure } from "./plain-screen.js";
+import { shorterReason } from "./turn-error-copy.js";
 import type { StepRow } from "./step-source.js";
 import {
   STEP_WORDS,
@@ -105,6 +106,8 @@ export function finishedRow(
 /** The right edge of a step in the list, the longest form first: "failed · 212 lines · 6.1s". */
 function rightWords(end: StepEnd, elapsedMs: number | undefined): readonly string[] {
   const took = elapsedMs === undefined || end.lines === undefined ? undefined : stepTime(elapsedMs);
+  if (end.state === "notRun" && end.result !== "")
+    return [end.result, shorterReason(end.result)].filter((form) => form !== undefined);
   const failed =
     end.state === "failed" ? "failed" : end.state === "unclear" ? end.result : undefined;
   const lines = end.lines === undefined || end.lines === 0 ? undefined : plural(end.lines, "line");

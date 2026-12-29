@@ -250,3 +250,8 @@ it("asks for the file behind a name that git made of its content, and for an add
   expect(looksAt("git remote -v")).toBeUndefined();
   git("remote", "remove", "origin");
 });
+
+it("treats a newline in a private file name as left out", () => {
+  expect(looksAt("cat '.env\nfoo'")).toBeUndefined();
+  expect(looksAt("cat 'foo\n.env'")).toBeUndefined();
+});

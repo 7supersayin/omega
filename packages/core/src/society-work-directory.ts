@@ -725,8 +725,8 @@ export async function createSocietyWorkDirectoryCopy(
       for (const relative of snapshot.skipped) {
         if (entryName(relative) === ".git") continue;
         const target = under(snapshot.root, relative);
-        await symlink(target, under(path, relative));
-        given.set(relative, { kind: "symlink", target });
+        await linkEntry(target, under(path, relative));
+        given.set(relative, await readEntry(under(path, relative)) ?? { kind: "symlink", target });
       }
     }
     return {
@@ -1393,4 +1393,10 @@ async function hashWalkedFiles(
     sizes.set(relative, size);
   });
   return sizes;
+}
+
+/** Links to an entry of the work directory. On Windows a link to a folder needs a right that most people do not have; a junction needs none. */
+async function linkEntry(target: string, link: string): Promise<void> {
+  const isFolder = process.platform === "win32" && (await stat(target).catch(() => undefined))?.isDirectory() === true;
+  await symlink(target, link, isFolder ? "junction" : undefined);
 }

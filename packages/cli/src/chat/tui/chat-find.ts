@@ -6,7 +6,7 @@
  * the search goes on when it turns out not to show them.
  */
 import { bidiVisualText } from "./bidi.js";
-import { placesOf, type DrawnRows, type TextPoint } from "./drawn-text.js";
+import { lineAt, placesOf, type DrawnRows, type TextPoint } from "./drawn-text.js";
 import type { TuiMessage } from "./types.js";
 
 /** Layouts that a message gets to be drawn. */
@@ -23,8 +23,6 @@ export interface SearchedChat {
   readonly lastSeen: () => { readonly id: string; readonly row: number } | undefined;
   /** Puts this row of a message into the window. True when it was there, false when something had to move for it. */
   readonly show: (id: string, row: number) => boolean;
-  /** Whether what has come since stands over this row now, although nobody has scrolled. */
-  readonly isCovered?: (id: string, row: number) => boolean;
   /** What it returns goes back to where the window stands now. */
   readonly remember: () => () => void;
   /** Nothing that arrives moves the chat meanwhile. `stays`: it is let go where it stands, not at its end. */
@@ -50,6 +48,9 @@ interface Place {
   readonly from: TextPoint;
   readonly to: TextPoint;
 }
+
+/** The same inside one message. */
+type PlaceInRows = ReturnType<typeof placesOf>[number];
 
 interface Search {
   /** The message that is looked at, by its place in the chat. */
@@ -167,8 +168,6 @@ export class ChatFind {
 
   /** After every layout: the message that was asked for may be drawn now, or the place that was found stand elsewhere than expected. */
   placed(): void {
-    const { place } = this;
-    if (this.toSettle === 0 && place !== undefined && this.chat.isCovered?.(place.from.id, place.from.row) === true) this.toSettle = LAYOUTS_TO_WAIT;
     if (this.search === undefined && this.toSettle === 0) return;
     queueMicrotask(() => {
       if (this.search !== undefined) this.goOn();
@@ -238,12 +237,9 @@ export class ChatFind {
         this.chat.show(id, 0);
         return; // the next layout goes on
       }
-      const places = this.placesIn(rows).filter(({ from, to }) =>
-        id !== beyond.id ? true : step < 0 ? isBefore(to, beyond) : isBefore(beyond, from),
-      );
-      const found = step < 0 ? places.at(-1) : places[0];
+      const found = this.nearestIn(rows, step, id === beyond.id ? beyond : undefined);
       if (found === undefined) {
-        this.isFolded ||= places.length === 0 && this.holds(messages[search.at]);
+        this.isFolded ||= this.holds(messages[search.at]);
         continue;
       }
       this.search = undefined;
@@ -260,22 +256,42 @@ export class ChatFind {
 
   /** Its message shows the words once, and no other can. Whoever is told so need not look for more. */
   private isOnly({ from: { id } }: Place): boolean {
-    const running = this.chat.ids().at(-1)!;
-    const shown = [...new Set([id, running])].map((one) => this.chat.textOf(one));
+    if (this.chat.messages().some((message) => message.id !== id && this.mayShow(message))) return false;
     let count = 0;
-    for (const rows of shown) count += rows === undefined ? 2 : this.placesIn(rows).length;
-    return (
-      count === 1 &&
-      this.chat.messages().every((message) => message.id === id || !this.mayShow(message))
-    );
+    for (const one of new Set([id, this.chat.ids().at(-1)!])) {
+      const rows = this.chat.textOf(one);
+      if (rows === undefined) return false;
+      const places = this.placesFrom(rows, 1);
+      while (places.next().done !== true) if ((count += 1) > 1) return false;
+    }
+    return count === 1;
   }
 
-  private placesIn(rows: DrawnRows): ReturnType<typeof placesOf> {
+  /** The first place in this direction, of those beyond a point when there is one. */
+  private nearestIn(rows: DrawnRows, step: 1 | -1, beyond?: TextPoint): PlaceInRows | undefined {
+    for (const place of this.placesFrom(rows, step, beyond?.row))
+      if (beyond === undefined || (step < 0 ? isBefore(place.to, beyond) : isBefore(beyond, place.from))) return place;
+    return undefined;
+  }
+
+  /**
+   * The places one after the other, from the line of `row` on. Only the lines up to the place that is wanted are looked through: to count the
+   * cells of thousands of lines takes seconds, and nobody could type meanwhile.
+   */
+  private *placesFrom(rows: DrawnRows, step: 1 | -1, row = step < 0 ? Infinity : 0): Generator<PlaceInRows, void> {
     const { words } = this.state;
-    const places = placesOf(rows, words);
     // Hebrew and Arabic are drawn in the order in which they are seen.
     const seen = bidiVisualText(words);
-    return places.length > 0 || seen === words ? places : placesOf(rows, seen);
+    for (let at = Math.min(row, rows.length - 1); at >= 0 && at < rows.length; ) {
+      const line = lineAt(rows, at);
+      const its = rows.slice(line.from, line.to + 1);
+      const asTyped = placesOf(its, words);
+      const places = asTyped.length > 0 || seen === words ? asTyped : placesOf(its, seen);
+      const inOrder = step < 0 ? [...places].reverse() : places;
+      for (const { from, to } of inOrder)
+        yield { from: { ...from, row: line.from + from.row }, to: { ...to, row: line.from + to.row } };
+      at = step < 0 ? line.from - 1 : line.to + 1;
+    }
   }
 
   /** Whether it is worth drawing: its letters hold those of the words, whatever Markdown stands between them. */

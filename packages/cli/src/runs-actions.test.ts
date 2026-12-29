@@ -692,4 +692,87 @@ describe("omega runs actions: review follow-ups", () => {
     expect(frames).toEqual([{ id: "1", event: "slow", data: "y".repeat(1_000_000) }]);
     expect(() => { for (let i = 0; i < 2_000; i++) parser.push(`data: ${"z".repeat(1000)}\n`); }).toThrow("oversize");
   });
+  it("RA-43 cancel waits past the 31 s shared-store deadline (45 s timeout) and reports where a 409 run executes", async () => {
+    const timeouts: number[] = [];
+    const origTimeout = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms: number) => {
+      timeouts.push(ms);
+      return origTimeout(ms);
+    });
+    const where = "Run run-slow is executing in another omega dev process (pid 4321); cancel it there.";
+    const f409 = await fixture((_req, res) => json(res, 409, { error: { code: "run_not_cancellable", message: where } }));
+    const res409 = await f409.remote("cancel", "run-slow");
+    expect(res409.code).toBe(1);
+    expect(res409.err).toContain(where);
+    expect(f409.seen).toHaveLength(1);
+    expect(timeouts.at(-1)).toBeGreaterThanOrEqual(45_000);
+
+    // Fallback when a 409 carries no message body.
+    const fEmpty = await fixture((_req, res) => json(res, 409, { error: { code: "run_not_cancellable" } }));
+    const resEmpty = await fEmpty.remote("cancel", "run-empty");
+    expect(resEmpty.code).toBe(1);
+    expect(resEmpty.err).toContain("Run run-empty has already ended, or it executes in another omega dev process (HTTP 409).");
+  });
+  it("RA-44 cancel waits cleanly past 31.5 s (shared-store 31 s window) and still times out at 45 s", async () => {
+    const f = await fixture((_req, res) => json(res, 200, view("run-31s", "cancelled")));
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(AbortSignal, "timeout").mockImplementation((ms: number) => {
+        const controller = new AbortController();
+        setTimeout(() => controller.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError")), ms);
+        return controller.signal;
+      });
+      let delayMs = 31_500;
+      let status = 200;
+      let body: unknown = view("run-31s", "cancelled");
+      let notifyFetch = () => undefined as void;
+      const waitForFetch = () => new Promise<void>((resolve) => { notifyFetch = resolve; });
+      const origFetch = globalThis.fetch;
+      vi.spyOn(globalThis, "fetch").mockImplementation((_input, init) => {
+        notifyFetch();
+        return new Promise((resolve, reject) => {
+          const signal = init?.signal;
+          const onAbort = () => reject(signal?.reason ?? new DOMException("Timed out", "TimeoutError"));
+          if (signal?.aborted) { onAbort(); return; }
+          const timer = setTimeout(() => {
+            signal?.removeEventListener("abort", onAbort);
+            resolve(new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
+          }, delayMs);
+          signal?.addEventListener("abort", () => { clearTimeout(timer); onAbort(); }, { once: true });
+        });
+      });
+      void origFetch;
+      // 1) Server answers 200 at 31.5 s (past the old 30 s CLI limit): succeeds cleanly.
+      let fetched = waitForFetch();
+      const okPending = f.remote("cancel", "run-31s");
+      await fetched;
+      await vi.advanceTimersByTimeAsync(31_600);
+      const ok = await okPending;
+      expect(ok.code).toBe(0);
+      expect(ok.text).toContain("cancelled run-31s");
+
+      // 2) Server answers 409 at 31.5 s (older server on shared run store URL): prints exact PID message.
+      status = 409;
+      body = { error: { code: "run_not_cancellable", message: "Run run-31s is executing in another omega dev process (pid 9876); cancel it there." } };
+      fetched = waitForFetch();
+      const conflictPending = f.remote("cancel", "run-31s");
+      await fetched;
+      await vi.advanceTimersByTimeAsync(31_600);
+      const conflict = await conflictPending;
+      expect(conflict.code).toBe(1);
+      expect(conflict.err).toContain("pid 9876");
+
+      // 3) Hung server past 45 s still times out cleanly.
+      delayMs = 60_000;
+      fetched = waitForFetch();
+      const hungPending = f.remote("cancel", "run-31s");
+      await fetched;
+      await vi.advanceTimersByTimeAsync(45_100);
+      const hung = await hungPending;
+      expect(hung.code).toBe(1);
+      expect(hung.err).toContain("timed out");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

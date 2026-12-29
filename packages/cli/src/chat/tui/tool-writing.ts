@@ -5,6 +5,7 @@
  */
 import type { ModelProvider, ModelRequest, ToolCallDelta } from "@omega/core";
 import { isFileWriterTool } from "./tool-diff-evidence.js";
+import { runsAgents } from "./step-words.js";
 import type { TuiToolWriting } from "./types.js";
 
 /** Fields of a call that name its file. */
@@ -16,6 +17,9 @@ const PATH_FIELDS: ReadonlySet<string> = new Set([
   "file",
 ]);
 const PATH_CHARS = 1_000;
+/** The field with the parts of a team, and the one that every part has. */
+const PARTS_FIELD = "children";
+const PART_FIELD = "goal";
 const ESCAPES: ReadonlyMap<string, string> = new Map([
   ["n", "\n"],
   ["r", "\r"],
@@ -30,6 +34,9 @@ export function createToolWritingReader(id = 0): (delta: ToolCallDelta) => TuiTo
   let name = "";
   let file: string | undefined;
   let chars = 0;
+  let parts: number | undefined;
+  /** The field of the call itself in which it stands. */
+  let ofCall = "";
   /** Where the next character stands: in a text, behind a backslash, in the four digits of `\u0041`. */
   let inText = false;
   let escaped = false;
@@ -59,7 +66,11 @@ export function createToolWritingReader(id = 0): (delta: ToolCallDelta) => TuiTo
     } else if (char === "\\") escaped = true;
     else if (char === '"') {
       inText = false;
-      if (isField) field = word;
+      if (isField) {
+        field = word;
+        if (around.length === 1) ofCall = word;
+      } else if (around.length === 3 && ofCall === PARTS_FIELD && field === PART_FIELD)
+        parts = (parts ?? 0) + 1;
       else if (around.length === 1 && PATH_FIELDS.has(field)) file = word;
     } else put(char);
   };
@@ -81,8 +92,8 @@ export function createToolWritingReader(id = 0): (delta: ToolCallDelta) => TuiTo
     if (delta.index !== index) {
       index = delta.index;
       id += 1;
-      name = field = word = "";
-      file = digits = undefined;
+      name = field = word = ofCall = "";
+      file = digits = parts = undefined;
       chars = 0;
       inText = escaped = isField = false;
       around = [];
@@ -94,6 +105,7 @@ export function createToolWritingReader(id = 0): (delta: ToolCallDelta) => TuiTo
       name,
       chars,
       ...(file !== undefined && isFileWriterTool(name) ? { file } : {}),
+      ...(parts !== undefined && runsAgents(name) ? { parts } : {}),
     };
   };
 }
@@ -119,12 +131,28 @@ export function hearToolWriting(
   leaf.stream = async function* (request) {
     if (!options.listens(request)) return yield* stream.call(leaf, request);
     const read = createToolWritingReader((answers += 1) * 1_000);
+    let wroteCall = false;
     options.writes(undefined);
-    for await (const event of stream.call(leaf, request)) {
-      if (event.kind !== "model.stream.started") options.alive();
-      if (event.kind === "model.stream.tool_call_delta" && event.toolCallDelta !== undefined)
-        options.writes(read(event.toolCallDelta));
-      yield event;
+    try {
+      for await (const event of stream.call(leaf, request)) {
+        if (event.kind !== "model.stream.started") options.alive();
+        if (event.kind === "model.stream.tool_call_delta" && event.toolCallDelta !== undefined) {
+          wroteCall = true;
+          options.writes(read(event.toolCallDelta));
+        } else if (
+          wroteCall &&
+          (event.kind === "model.stream.completed" ||
+            event.kind === "model.stream.retracted" ||
+            event.kind === "model.stream.reasoning" ||
+            (event.kind === "model.stream.delta" && String(event.content ?? "") !== ""))
+        ) {
+          wroteCall = false;
+          options.writes(undefined);
+        }
+        yield event;
+      }
+    } finally {
+      if (wroteCall) options.writes(undefined);
     }
   };
 }

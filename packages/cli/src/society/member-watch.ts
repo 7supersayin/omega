@@ -55,6 +55,36 @@ interface Ask {
 /** The "run" of a plan: its tasks are background tasks and teams. */
 export const PLAN_RUN = "background";
 
+/** One part of a run, told before anybody has begun it. */
+export interface NamedPart {
+  /** The id of the part: by it the agent that gets it is known. */
+  readonly id: string;
+  /** The first line of what it asks for, whole: the screen makes a name of it once the text was cleaned. */
+  readonly name: string;
+  /** The file it is about, where the part names one. */
+  readonly file?: string;
+}
+
+/** What a run says of itself when it tells its tasks. */
+export interface ToldRun {
+  readonly names?: readonly NamedPart[];
+  /** Two or three words for the whole, chosen by the model. */
+  readonly job?: string;
+  /** What the whole is for. */
+  readonly about?: string;
+}
+
+/** The background tasks that belong together: those of one script, of one plan, or of a swarm beside the chat. */
+export interface LaneGroup {
+  /** `osr-...` for a script, {@link PLAN_JOB} for a plan. */
+  readonly id: string;
+  readonly kind: "workflow" | "plan" | "swarm";
+  readonly name?: string;
+}
+
+/** A message has one plan at the most: its background tasks and its teams belong to it. */
+export const PLAN_JOB = "plan";
+
 export type TeamWatchEvent =
   /** A team is being put together: which way, and the limits that way sets, so the screen never has to know one by itself. */
   | {
@@ -74,17 +104,29 @@ export type TeamWatchEvent =
       readonly lane?: string;
       /** It does one task of a plan. */
       readonly planned?: true;
+      /** Which one, by its id in the plan. */
+      readonly node?: string;
+      /** How many of them may work at the same time. */
+      readonly atOnce?: number;
+      /** It goes on beside the chat when its message is over: the id of the background task that holds it. */
+      readonly beside?: string;
     }
+  /** The person let only the first agents of a team start, of `asked` in all (chat/swarm-question.ts). */
+  | { readonly kind: "first-only"; readonly at: number; readonly asked: number }
+  /** The person said no to agents, or to more of them. */
+  | { readonly kind: "said-no"; readonly at: number }
   /** The work announced as `way` is over: a team that has not begun by now never will, and its limits are nobody's. */
   | { readonly kind: "forming-over"; readonly at: number; readonly way: string }
   /** A run has cut its job into this many tasks; a new cut takes the place of the one before. {@link PLAN_RUN} for a plan. */
-  | {
+  | ({
       readonly kind: "tasks";
       readonly at: number;
       readonly runId: string;
       readonly tasks: number;
       readonly lane?: string;
-    }
+      /** As in `forming`. */
+      readonly beside?: string;
+    } & ToldRun)
   /** A background task begins, or begins again. It goes on when the message that started it has ended. */
   | {
       readonly kind: "lane";
@@ -94,6 +136,14 @@ export type TeamWatchEvent =
       readonly task: string;
       /** Who started it: `you` with a command, or Omega for your message. */
       readonly by: "you" | "omega";
+      /** Without it the task stands for itself. */
+      readonly group?: LaneGroup;
+      /** What its agent is called; without it by its task. */
+      readonly name?: string;
+      /** The step of its workflow or plan that it does. */
+      readonly node?: string;
+      /** The background task in whose run it works, when it is none itself. */
+      readonly within?: string;
     }
   /** The background tasks of a chat make their first request one after the other: now it is the turn of this one. */
   | { readonly kind: "lane-turn"; readonly at: number; readonly id: string }
@@ -120,14 +170,21 @@ export type TeamWatchEvent =
       readonly text: string;
     }
   /**
-   * Where its request to the model is: `sent`, and no word has come back yet; `answers`, words come in, told every few seconds;
+   * Where its request to the model is: `in line`, held back because the provider wants fewer; `sent`, and no word has come back yet; `answers`, words come in, told every few seconds;
    * `over`. Never kept: afterwards nobody asks.
    */
   | {
       readonly kind: "asks";
       readonly at: number;
       readonly of: WatchedHelper;
-      readonly is: "sent" | "answers" | "over";
+      readonly is: "in line" | "sent" | "answers" | "over";
+    }
+  /** The helper failed on a recoverable error and automatically starts another try with what it already found. */
+  | {
+      readonly kind: "retry";
+      readonly at: number;
+      readonly of: WatchedHelper;
+      readonly attempt: number;
     }
   /** What the provider reported for one request; without `of` it was one of Omega itself. */
   | {
@@ -143,7 +200,63 @@ export type TeamWatchEvent =
       readonly usd?: number;
       /** A sign-in pays for it. */
       readonly planPays?: true;
+    }
+  /**
+   * A workflow or a plan, with its steps by name: all of them when it begins, later only those that changed. `id` is the
+   * background task of a saved workflow, the run of a script, or {@link PLAN_JOB}.
+   */
+  | {
+      readonly kind: "job";
+      readonly at: number;
+      readonly id: string;
+      /** Only when it begins, or begins again. */
+      readonly what?: "workflow" | "plan";
+      readonly name?: string;
+      /** `4 steps, one after the other`. */
+      readonly about?: string;
+      /** Where a script says that it is. */
+      readonly stage?: string;
+      readonly steps: readonly ToldStep[];
+      readonly end?: { readonly how: "done" | "failed" | "stopped"; readonly text: string };
+    }
+  /**
+   * The same answer asked for more than one swarm, and this one waits for the one before it: nothing of it was sent. Never
+   * kept: when the chat is opened again there is nothing of it to show.
+   */
+  | {
+      readonly kind: "in-line";
+      readonly at: number;
+      /** The call that asks for it. */
+      readonly id: string;
+      /** Two or three words for the whole, when the model gave them. */
+      readonly name?: string;
+      readonly about: string;
+      /** How many parts it names; 0 when Omega still has to cut the job up. */
+      readonly tasks: number;
+    }
+  /** It does not wait any more: its turn has come, or it will never begin. */
+  | {
+      readonly kind: "in-line-over";
+      readonly at: number;
+      readonly id: string;
+      readonly begins: boolean;
     };
+
+/** How a step of a workflow or a plan stands. */
+export type JobStepIs = "waiting" | "working" | "needs you" | "done" | "failed" | "stopped";
+
+export interface ToldStep {
+  readonly id: string;
+  /** Only when the job begins. */
+  readonly name?: string;
+  /** An agent will do it. */
+  readonly byAgent?: true;
+  readonly is: JobStepIs;
+  /** What came out of it, or why it failed. */
+  readonly found?: string;
+  /** What it asks the person, and the command that answers it. */
+  readonly asks?: { readonly text: string; readonly command: string };
+}
 
 export type TeamWatch = (event: TeamWatchEvent) => void;
 
@@ -166,6 +279,14 @@ export function asHelper<T>(
 ): T {
   const lane = of.lane ?? currentHelper()?.lane;
   return running.run({ of: lane === undefined ? of : { ...of, lane }, ends, asks }, run);
+}
+
+/**
+ * From here on the code that runs belongs to `of`, until its own async function ends: for a run that somebody else starts
+ * right behind a hook. Its open questions still end with their own signal and not with this one.
+ */
+export function enterHelper(of: WatchedHelper): void {
+  running.enterWith({ of });
 }
 
 /** The provider of the chat says here that a request goes out: whoever waits for this helper to be ready hears it. */
@@ -305,6 +426,11 @@ export function tellResult(watch: TeamWatch | undefined, of: WatchedHelper, text
   }
 }
 
+/** Tells the screen that a helper is starting an automatic retry attempt (e.g. try 2). */
+export function tellRetry(watch: TeamWatch | undefined, of: WatchedHelper, attempt: number): void {
+  tell(watch, { kind: "retry", at: Date.now(), of, attempt });
+}
+
 /** Tells the screen something; the work goes on when it cannot hear. */
 function tell(watch: TeamWatch | undefined, event: TeamWatchEvent): void {
   try {
@@ -330,8 +456,13 @@ export function announceTeam(
 }
 
 /** How many parts the task of a run was cut into, where that is known before all of them have begun. */
-export function tellTasks(watch: TeamWatch | undefined, runId: string, tasks: number): void {
-  tell(watch, { kind: "tasks", at: Date.now(), runId, tasks });
+export function tellTasks(
+  watch: TeamWatch | undefined,
+  runId: string,
+  tasks: number,
+  told: ToldRun = {},
+): void {
+  tell(watch, { kind: "tasks", at: Date.now(), runId, tasks, ...told });
 }
 
 /** The hooks a helper's run is given so that a watcher hears of its steps. */

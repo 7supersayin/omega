@@ -94,8 +94,8 @@ import {
   type TaskTreeNodeArtifactInput,
   type TaskTreeNodeArtifactResult
 } from "./task-tree-node-artifacts.js";
-import { chatSandboxPolicy } from "./sandbox-policy.js"; import { guardCompileCacheFrom } from "./compile-cache-guard.js";
-import { createLaneEnvironment } from "./lane-environment.js"; import { createLaneContainers, QUIT_DOCKER_MS, SWEEP_DOCKER_MS, tellingCommands } from "./lane-compose.js";
+import { chatSandboxPolicy } from "./sandbox-policy.js"; import { leavingSecretsOut } from "./helper-searches.js"; import { guardCompileCacheFrom } from "./compile-cache-guard.js";
+import { createLaneEnvironment } from "./lane-environment.js"; import { createLaneContainers, QUIT_DOCKER_MS, SWEEP_DOCKER_MS, tellingCommands } from "./lane-compose.js"; import { searchingNoOwnStores } from "./own-stores.js";
 import {
   CHAT_SESSION_METADATA_KEY, persistBackgroundArtifacts,
   persistBackgroundTaskRecords,
@@ -203,7 +203,7 @@ export interface ChatBackgroundRuntimeInput {
   readonly orgPolicy?: OrgModelPolicy;
   /** Called after a lane has been assigned its worktree and entered the running state. */
   readonly onTaskStarted?: (task: ChatBackgroundTask) => void;
-  readonly onTaskSettled?: ChatBackgroundTaskSettlementHandler; /** Hears of each step a background task really takes. */ readonly onTeamWatch?: TeamWatch;
+  readonly onTaskSettled?: ChatBackgroundTaskSettlementHandler; /** Hears of each step a background task really takes. */ readonly onTeamWatch?: TeamWatch; /** The full-screen chat: it shows a workflow with its steps, so the chat gets no line for each of them. To hear of the steps is not enough for that. */ readonly showsJobs?: boolean;
   readonly onBackgroundMerged?: ChatBackgroundMergedHandler;
   /**
    * SOC-S2 — told the usage of each model response a lane's run gets (every attempt, also one that later fails or
@@ -299,7 +299,7 @@ export interface ChatBackgroundRuntime {
   /** Starts a lane whose body is not an agent run (a saved workflow). It is listed, cancelled and persisted like any lane. */
   readonly startExternalLane: (spec: ChatBackgroundExternalLaneSpec) => Promise<ChatBackgroundExternalLaneStart>;
   /** Runs an external lane body again on an existing, non-running task record. */
-  readonly relaunchExternalLane: (id: string, spec: ChatBackgroundExternalLaneSpec) => Promise<ChatBackgroundExternalLaneStart>;
+  readonly relaunchExternalLane: (id: string, spec: ChatBackgroundExternalLaneSpec) => Promise<ChatBackgroundExternalLaneStart>; /** The screen shows a workflow with its steps, so the chat needs no line for each of them. */ readonly showsJobs?: true;
   /** `/resume-task` on a stale or failed external lane of `target` asks this resumer for the lane body. */
   readonly registerExternalLaneResumer: (target: string, resumer: ChatBackgroundExternalLaneResumer) => void;
 }
@@ -361,6 +361,10 @@ export interface ChatBackgroundExternalLaneContext {
   readonly checkpoint: () => Promise<void>;
   /** Writes a lane notice to the runtime io (stderr under --json). */
   readonly notify: (text: string) => void;
+  /** Tells whoever watches the steps of a workflow and the agents that do them. */
+  readonly job?: WorkflowReports;
+  /** The steps stand on the screen by name. */
+  readonly isShown?: true;
 }
 
 export interface ChatBackgroundExternalLaneOutcome {
@@ -374,6 +378,8 @@ export interface ChatBackgroundExternalLaneSpec {
   readonly target: string;
   readonly task: string;
   readonly workflowRun?: ChatBackgroundWorkflowRunRef;
+  /** For each step of a workflow those that it waits for. */
+  readonly after?: ReadonlyMap<string, readonly string[]>;
   readonly run: (ctx: ChatBackgroundExternalLaneContext) => Promise<ChatBackgroundExternalLaneOutcome>;
 }
 
@@ -1999,6 +2005,8 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
       };
     }
 
+    const how = ownField(artifactInput, "status") ?? "done";
+    tellPlanStep(input.onTeamWatch, artifactInput.node, how, how === "failed" ? ownField(artifactInput, "error") : taskTreeNodeArtifactAnswer(formatTaskTreeNodeArtifact(artifactInput)));
     const id = `bg-${numberAtOnce() ?? await nextTaskNumber()}`;
     const now = new Date().toISOString();
     const carriedTurns = input.getHistory().filter((message) => message.role === "user").length;
@@ -2322,11 +2330,15 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
 
   const runExternalLane = (record: ChatBackgroundTask, spec: ChatBackgroundExternalLaneSpec): void => {
     const signal = laneAborts.register(record.id);
+    const job = input.onTeamWatch === undefined || record.workflowRun === undefined ? undefined : new WorkflowReports(input.onTeamWatch, record, record.workflowRun, signal);
+    if (job === undefined) tellTurn(input.onTeamWatch, record.id); else job.began(spec.after);
     const ctx: ChatBackgroundExternalLaneContext = {
       taskId: record.id,
       signal,
+      ...(job === undefined ? {} : { job }), ...(input.showsJobs === true ? { isShown: true as const } : {}),
       update: (patch) => {
-        if (patch.workflowRun !== undefined) record.workflowRun = patch.workflowRun;
+        if (patch.workflowRun === undefined) return;
+        record.workflowRun = patch.workflowRun; job?.changed(patch.workflowRun);
       },
       checkpoint: checkpointBackgroundTasks,
       notify: (text) => {
@@ -2347,6 +2359,7 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
       .then(async (outcome) => {
         laneAborts.release(record.id);
         if (detachedForExit) return;
+        job?.ended(record.status === "cancelled" ? "stopped" : outcome.status, outcome.error ?? "");
         if (outcome.workflowRun !== undefined) record.workflowRun = outcome.workflowRun;
         if (record.status === "cancelled") {
           await checkpointBackgroundTasks();
@@ -2367,6 +2380,7 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
       .catch(async (error: unknown) => {
         laneAborts.release(record.id);
         if (detachedForExit) return;
+        job?.ended(record.status === "cancelled" ? "stopped" : "failed", record.status === "cancelled" ? "" : (error instanceof Error ? error.message : String(error)).slice(0, 200));
         if (record.status === "cancelled") {
           await checkpointBackgroundTasks();
           return;
@@ -2377,6 +2391,16 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
         await checkpointBackgroundTasks();
         emitTaskSettled(record, "failed");
       });
+  };
+
+  /** Whoever watches hears of it before its first step. */
+  const externalLaneBegins = (record: ChatBackgroundTask, spec: ChatBackgroundExternalLaneSpec): void => {
+    try {
+      input.onTaskStarted?.(record);
+    } catch {
+      // Watching must never keep a lane from running.
+    }
+    runExternalLane(record, spec);
   };
 
   const startExternalLane = async (spec: ChatBackgroundExternalLaneSpec): Promise<ChatBackgroundExternalLaneStart> => {
@@ -2393,7 +2417,7 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
       ...(spec.workflowRun !== undefined ? { workflowRun: spec.workflowRun } : {})
     };
     keepTask(record);
-    runExternalLane(record, spec);
+    externalLaneBegins(record, spec);
     await checkpointBackgroundTasks();
     return { ok: true, id: record.id };
   };
@@ -2410,7 +2434,7 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
     delete record.result;
     delete record.error;
     if (spec.workflowRun !== undefined) record.workflowRun = spec.workflowRun;
-    runExternalLane(record, spec);
+    externalLaneBegins(record, spec);
     await checkpointBackgroundTasks();
     return { ok: true, id: record.id };
   };
@@ -2424,7 +2448,7 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
     getBackgroundTasks: () => backgroundTasks,
     housekeepingNotes: () => housekeepingNotes,
     continueBackgroundTask,
-    startExternalLane,
+    startExternalLane, ...(input.showsJobs === true ? { showsJobs: true as const } : {}),
     relaunchExternalLane,
     registerExternalLaneResumer,
     waitForRunningBackgroundTasks,
@@ -2728,11 +2752,11 @@ function createBackgroundApp(input: CreateBackgroundAppInput): CreatedBackground
   // forge tool in a REDUCED directory, and the lane settles failed with the stop's message (reduced-run-stop.ts).
   const laneNobodyCanAnswer = chatNobodyCanAnswer(input.io, interactive);
   const permissionMode = input.permissionMode;
-  const untrustedTurnRead = createUntrustedTurnReadTracker(input.sub.tools);
+  const untrustedTurnRead = createUntrustedTurnReadTracker(input.sub.tools, { isTrusted: input.trustAllowsAutoApprovals });
   const trifectaEgress = trifectaEgressGate(permissionMode ?? (() => "default"), untrustedTurnRead, laneNobodyCanAnswer === undefined ? undefined : input.io);
   const backgroundApp = createOmega({
     providers: [input.provider],
-    sandboxFactory: () => guardCompileCacheFrom(tellingCommands(new LocalSandbox(chatSandboxPolicy(input.sandboxRoot, { laneEnvironment: input.laneEnvironment })), input.onCommand)),
+    sandboxFactory: () => guardCompileCacheFrom(tellingCommands(leavingSecretsOut(searchingNoOwnStores(new LocalSandbox(chatSandboxPolicy(input.sandboxRoot, { laneEnvironment: input.laneEnvironment })), input.sandboxRoot), input.sandboxRoot, () => input.permissionMode?.() === "full-access"), input.onCommand)),
     // A sandbox per run (each retry is a run), disposed when the run ends, so its private temp directory goes when the task settles.
     disposeSandboxAfterRun: true,
     middleware: [homePathMiddleware(input.sub.tools, input.sandboxRoot), untrustedTurnRead.middleware],
@@ -2788,3 +2812,5 @@ import { laneHelper } from "./tui/team-lanes.js";
 import { LOOKED_AT_RUNS } from "./interactive-verification.js";
 import { hasNoRecord, savedUnder } from "./session-saves.js"; import { isOfDeletedChat } from "./erased-chats.js"; import { chatFileOf } from "./session-tool-approvals.js";
 import { callsOfChat } from "./forget-calls.js";
+import { tellPlanStep, WorkflowReports } from "./workflow-job.js";
+import { taskTreeNodeArtifactAnswer } from "./task-tree-node-artifacts/index.js";

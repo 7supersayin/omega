@@ -27,6 +27,7 @@ import { StudioRunIndex, StudioRunNotices, type StudioRunEventsOptions } from ".
 import type { PostgresStudioCronOptions, PostgresStudioCronStore } from "../runs/postgres-crons.js";
 import type { StudioRunStore } from "../runs/run-store.js";
 import { SqliteStudioRunStore } from "../runs/sqlite-run-store.js";
+import { runWishesAreSqlite } from "../runs/run-wishes.js";
 import { SqliteStudioRunRecords } from "../runs/sqlite-run-store-records.js";
 import type { StudioRunRecordsStore } from "../runs/run-store-records.js";
 import { SqliteStudioRuntimeLeases } from "../runs/sqlite-runtime-leases.js";
@@ -201,6 +202,7 @@ export class StudioDevStore {
       };
     } else {
       this.runStore = new SqliteStudioRunStore(index, events, runtimeLeaseLiveness ? { leases: new SqliteStudioRuntimeLeases(db) } : {});
+      runWishesAreSqlite(this.runStore.index, db);
       const records = new SqliteStudioRunRecords({ db, threads, idempotency, writeKeys: this.writeKeys, notices });
       this.records = { index: this.runStore.index, events: this.runStore.events, ...records };
     }

@@ -12,6 +12,7 @@
 // (runs/async-checkpoint-persistence.ts). The package exports it only from its testing entry.
 
 import { postgresAskedRuns, type StudioAskedRunStore } from "./asked-run-store.js";
+import { runWishesArePostgres } from "./run-wishes.js";
 import { revisionOverlapEnabled } from "../store/revision-work.js";
 import { barrierPool, openPostgresPool, postgresAdmin, postgresSchemaName, type PostgresContentBarrier, type PostgresPool } from "./postgres-connection.js";
 import { PostgresStudioCronStore, type PostgresStudioCronOptions } from "./postgres-crons.js";
@@ -100,6 +101,7 @@ export class PostgresStudioRunStore implements StudioRunStore, StudioRunRecords 
     const clock = options.clock ?? (() => new Date());
     this.notices = new PostgresStudioRunNoticeStore(pool, options.environment, options.runEvents);
     this.index = new PostgresStudioRunIndexStore(pool, revisionOverlap, this.notices);
+    runWishesArePostgres(this.index, pool);
     this.askedRuns = postgresAskedRuns(pool);
     this.events = new PostgresStudioRunEventStore(pool);
     this.threads = new PostgresStudioThreadsStore(pool);

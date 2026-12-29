@@ -3,7 +3,7 @@ import { beginsWithFile, resolveActiveTurnInputLine, type ChatActiveTurnInputDec
 import { commandPaletteRecords, renderUnknownSlashCommand } from "./command-palette.js"; import { keysAsDots } from "./hidden-on-line.js";
 import type { ChatBufferedLineQueueController } from "./input-source.js";
 import { detectCorrection } from "./learning-workflow.js";
-import type { ChatSlashRuntimeContext } from "./slash-command-runtime.js";
+import type { ChatSlashRuntimeContext } from "./slash-runtime-context.js";
 import type { ChatCommandIo } from "./types.js";
 import { writeOut } from "./utils.js";
 

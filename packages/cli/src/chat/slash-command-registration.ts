@@ -4,23 +4,14 @@ import type {
 } from "../chat-slash-registry.js";
 import { createProjectInitSlashCommand } from "./project-init-command.js";
 import type { ProjectInitSlashCommandInput } from "./project-init-surface.js";
-import {
-  createBuildAgentSlashCommand,
-  type BuildAgentSlashCommandInput
-} from "./build-agent-surface.js";
+import type { BuildAgentSlashCommandInput } from "./build-agent-surface.js";
 import {
   createHelpSlashCommand,
   createQuickstartSlashCommand,
   type ChatHelpSlashCommandInput
 } from "./help-surface.js";
-import {
-  createHomeSlashCommand,
-  type HomeSlashCommandInput
-} from "./home-surface.js";
-import {
-  createNowSlashCommand,
-  type NowSlashCommandInput
-} from "./now-surface.js";
+import type { HomeSlashCommandInput } from "./home-surface.js";
+import type { NowSlashCommandInput } from "./now-surface.js";
 import { createActivitySlashCommand, type ActivitySlashCommandInput } from "./activity-surface.js";
 import { createQueueSlashCommand, type QueueSlashCommandInput } from "./queue-surface.js";
 import { createTurnActionsSlashCommand, type TurnActionsSlashCommandInput } from "./turn-actions-surface.js";
@@ -33,44 +24,19 @@ import {
   createRecapSlashCommand,
   type HandoffSlashCommandInput
 } from "./handoff-surface.js";
-import {
-  createTerminalSetupSlashCommand,
-  type TerminalSetupSlashCommandInput
-} from "./terminal-setup-surface.js";
+import type { TerminalSetupSlashCommandInput } from "./terminal-setup-surface.js";
 import {
   createConnectionSlashCommand,
   type ConnectionSlashCommandInput
 } from "./connection-surface.js";
-import {
-  createChannelsSlashCommand,
-  type ChannelsSlashCommandInput
-} from "./channels-surface.js";
-import {
-  createNotificationsSlashCommand,
-  type NotificationsSlashCommandInput
-} from "./notifications-surface.js";
-import {
-  createBugSlashCommand,
-  type BugSlashCommandInput
-} from "./bug-surface.js";
-import { createChangelogSlashCommand } from "./changelog-surface.js";
-import { createRemoteManagedSlashCommands } from "./remote-managed-surface.js";
-import { createRetryStartSlashCommand } from "./retry-start-surface.js";
+import type { ChannelsSlashCommandInput } from "./channels-surface.js";
+import type { NotificationsSlashCommandInput } from "./notifications-surface.js";
+import type { BugSlashCommandInput } from "./bug-surface.js";
 import { createScheduleSlashCommand } from "./schedule-surface.js";
-import { createProfilesSlashCommand } from "./profile-surface.js";
-import {
-  createPrCommentsSlashCommand,
-  type PrCommentsSlashCommandInput
-} from "./pr-comments-surface.js";
-import { createPrSlashCommand, type PrSlashCommandInput } from "./pr-surface.js";
-import {
-  createVerificationSlashCommand,
-  type VerificationSlashCommandInput
-} from "./verification-surface.js";
-import {
-  createDogfoodSlashCommand,
-  type DogfoodSlashCommandInput
-} from "./dogfood-surface.js";
+import type { PrCommentsSlashCommandInput } from "./pr-comments-surface.js";
+import type { PrSlashCommandInput } from "./pr-surface.js";
+import type { VerificationSlashCommandInput } from "./verification-surface.js";
+import type { DogfoodSlashCommandInput } from "./dogfood-surface.js";
 import type { ChatExternalPlatformSlashCommands } from "./external-platform-surface.js";
 import {
   createCompactSlashCommand,
@@ -86,7 +52,26 @@ import {
   type ChatSetupSlashCommandInput
 } from "./setup-surface.js";
 import type { WorkflowGuideSlashCommandInput } from "./workflow-guide-surface.js";
-import { readinessCommandsLater, workflowGuideCommandLater, workflowsCommandLater } from "./commands-later.js";
+import {
+  bugCommandLater,
+  buildAgentCommandLater,
+  changelogCommandLater,
+  channelsCommandLater,
+  dogfoodCommandLater,
+  homeCommandLater,
+  notificationsCommandLater,
+  nowCommandLater,
+  prCommandLater,
+  prCommentsCommandLater,
+  profilesCommandLater,
+  readinessCommandsLater,
+  remoteManagedCommandsLater,
+  retryStartCommandLater,
+  terminalSetupCommandLater,
+  verificationCommandLater,
+  workflowGuideCommandLater,
+  workflowsCommandLater
+} from "./commands-later.js";
 import type { ReadinessSlashCommandInput } from "./readiness-surface.js";
 import type { ChatCapabilitySlashCommands } from "./capability-surface.js";
 import type { ChatHealthSlashCommands } from "./health-surface.js";
@@ -219,9 +204,9 @@ export function createBuiltinSlashCommands<Ctx>(
       };
   return [
     createProjectInitSlashCommand<Ctx>(input.projectInit),
-    ...(input.build !== undefined ? [createBuildAgentSlashCommand<Ctx>(input.build)] : []),
-    createHomeSlashCommand<Ctx>(input.home),
-    createNowSlashCommand<Ctx>(input.now),
+    ...(input.build !== undefined ? [buildAgentCommandLater<Ctx>(input.build)] : []),
+    homeCommandLater<Ctx>(input.home),
+    nowCommandLater<Ctx>(input.now),
     createActivitySlashCommand<Ctx>(input.activity),
     createQueueSlashCommand<Ctx>(input.queue),
     createTurnActionsSlashCommand<Ctx>(input.turnActions),
@@ -238,11 +223,11 @@ export function createBuiltinSlashCommands<Ctx>(
       json: input.help.json,
       ...(input.help.getLastWorkflowReceipt !== undefined ? { getLastWorkflowReceipt: input.help.getLastWorkflowReceipt } : {})
     }),
-    createChangelogSlashCommand<Ctx>({ io: input.help.io, json: input.help.json }),
+    changelogCommandLater<Ctx>({ io: input.help.io, json: input.help.json }),
     // OMEGA-QA-041 / OMEGA-QA-048 — names the catalog advertises must resolve to something honest
     // everywhere, not just in the mode that implements them.
-    ...createRemoteManagedSlashCommands<Ctx>({ io: input.help.io, json: input.help.json }),
-    createRetryStartSlashCommand<Ctx>({ io: input.help.io, json: input.help.json }),
+    ...remoteManagedCommandsLater<Ctx>({ io: input.help.io, json: input.help.json }),
+    retryStartCommandLater<Ctx>({ io: input.help.io, json: input.help.json }),
     // OMEGA-QA-012 — the TUI resolves /schedule to its own scheduler before this registry is
     // reached; line mode gets an honest answer rather than an advertised name that cannot run.
     createScheduleSlashCommand<Ctx>({
@@ -252,20 +237,20 @@ export function createBuiltinSlashCommands<Ctx>(
       ...(input.scheduleUserId !== undefined ? { userId: input.scheduleUserId } : {}), ...(input.schedulePlace !== undefined ? { place: input.schedulePlace } : {}),
       ...(input.isReservedWorkflowCommand !== undefined ? { isReservedWorkflowCommand: input.isReservedWorkflowCommand } : {})
     }),
-    createProfilesSlashCommand<Ctx>({ io: input.help.io, json: input.help.json }),
+    profilesCommandLater<Ctx>({ io: input.help.io, json: input.help.json }),
     createProjectInstructionSlashCommand<Ctx>(input.projectInstructions),
     createHandoffSlashCommand<Ctx>(input.handoff),
     createRecapSlashCommand<Ctx>(input.handoff),
-    createTerminalSetupSlashCommand<Ctx>(input.terminalSetup),
+    terminalSetupCommandLater<Ctx>(input.terminalSetup),
     createConnectionSlashCommand<Ctx>(input.connection),
-    createChannelsSlashCommand<Ctx>(input.channels),
-    createNotificationsSlashCommand<Ctx>(input.notifications),
+    channelsCommandLater<Ctx>(input.channels),
+    notificationsCommandLater<Ctx>(input.notifications),
     input.auth.login,
-    createBugSlashCommand<Ctx>(input.bug),
-    ...(input.pr !== undefined ? [createPrSlashCommand<Ctx>(input.pr)] : []),
-    createPrCommentsSlashCommand<Ctx>(input.prComments),
-    createVerificationSlashCommand<Ctx>(input.verification),
-    createDogfoodSlashCommand<Ctx>(input.dogfood),
+    bugCommandLater<Ctx>(input.bug),
+    ...(input.pr !== undefined ? [prCommandLater<Ctx>(input.pr)] : []),
+    prCommentsCommandLater<Ctx>(input.prComments),
+    verificationCommandLater<Ctx>(input.verification),
+    dogfoodCommandLater<Ctx>(input.dogfood),
     ...input.externalPlatform,
     input.cost,
     ...input.health.usage,

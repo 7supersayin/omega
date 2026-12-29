@@ -47,7 +47,8 @@ export function withKnownCredentialMemoryWrites<S extends MemoryStore>(
   });
 }
 
-function containsKnownCredential(value: unknown, values: readonly string[], seen = new Set<object>()): boolean {
+/** Whether a key that Omega holds stands in `value`, or in anything within it. */
+export function containsKnownCredential(value: unknown, values: readonly string[], seen = new Set<object>()): boolean {
   if (typeof value === "string") return values.some((secret) => secret.length > 0 && value.includes(secret));
   if (value === null || typeof value !== "object" || seen.has(value)) return false;
   seen.add(value);

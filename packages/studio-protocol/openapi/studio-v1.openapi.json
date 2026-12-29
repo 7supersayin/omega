@@ -1529,7 +1529,7 @@
             }
           },
           "409": {
-            "description": "A run cannot be cancelled or rolled back; earlier cancellations are not undone.",
+            "description": "A run cannot be cancelled or rolled back; earlier cancellations are not undone. An interrupt still stops every other run: details names the cancelled, skipped and failed runs.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3713,7 +3713,7 @@
             }
           },
           "409": {
-            "description": "The run already ended, or executes in another omega dev process.",
+            "description": "The run already ended, or executes in another omega dev process that did not take the stop within 25 s (31 s with a run store URL).",
             "content": {
               "application/json": {
                 "schema": {

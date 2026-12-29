@@ -10,15 +10,20 @@
 import { authoredObjectiveText, SOCIETY_FAILURE_ARTIFACT_MARKERS } from "@omega/core";
 import type { SocietyBoardEvent } from "@omega/studio-protocol";
 import {
+  type LaneGroup,
+  PLAN_JOB,
   PLAN_RUN,
   type StepWords,
   type TeamWatchEvent,
   type WatchedHelper,
 } from "../../society/member-watch.js";
 import type { SocietyTree } from "../../society/contract.js";
+import { BoardJobs } from "./board-jobs.js";
 import { TeamFeed, type TeamMessage, type TeamParty } from "./team-feed.js";
-import { helperName, nameKey, roleOfId } from "./team-names.js";
+import { helperName, jobName, nameKey, roleOfId, taskName } from "./team-names.js";
 import { ownField } from "../../own-fields.js";
+import { agentsWished } from "../approval-orchestration.js";
+import type { AgentsWished } from "../agents-wished.js";
 import { teamRow, teamText } from "./error-safety.js";
 import {
   AGENT,
@@ -60,8 +65,6 @@ const NAMED_IN_A_SENTENCE = 5;
 const STEP_TIME_AFTER_MS = 5_000;
 /** Two helpers of one role that come within this time get names from their tasks. */
 const SAME_MOMENT_MS = 500;
-/** Background tasks are begun one after the other. */
-const BACKGROUND_MOMENT_MS = 10_000;
 const TASK_CHARS = 400;
 const LINE_CHARS = 200;
 
@@ -130,6 +133,8 @@ export interface TeamHelper {
   stoppedBy?: string;
   /** Its newest words, in a chat that is sent the tree of the team only. */
   says?: string;
+  /** Clean live status text from `agent.task.progress`, cleared when a real step starts or the helper ends. */
+  activity?: { readonly text: string; readonly at: number };
   /** Its question to you that is open. */
   needs?: { readonly id: string; readonly what: string; readonly at: number };
   /** How long its questions to you were open in all: meanwhile it did nothing. */
@@ -142,6 +147,10 @@ export interface TeamHelper {
   unanswered?: number;
   /** The background task in whose run it works; that task itself has it too. It goes on when the message has ended. */
   readonly lane: string | undefined;
+  /** The file its part named. */
+  readonly file?: string;
+  /** The background task of its swarm, when that goes on beside the chat after its message has ended. */
+  readonly beside?: string;
   /** The helpers this one put to work. */
   readonly teams: TeamGroup[];
   /** How often its task was given to it, once that was more than once, and since when the newest try runs. */
@@ -156,7 +165,11 @@ export interface TeamHelper {
   /** All of its result, when its run handed it over. */
   whole?: string;
   /** Its request to the model is open: since when, or when the last words of the answer came. */
-  asks?: { readonly is: "sent" | "answers"; readonly at: number };
+  asks?: { readonly is: "in line" | "sent" | "answers"; readonly at: number };
+  /** When the current model request started, and total ms waited on models so active-work endsIn stays honest. */
+  askedSince?: number;
+  modelWaitedMs?: number;
+  modelWaitedBefore?: number;
   /** Its open questions to others, by step. */
   readonly asking: Map<
     string,
@@ -178,6 +191,8 @@ export interface TeamGroup {
   readonly name: string;
   /** What it is for, when that was said. */
   readonly about: string;
+  /** Right below Omega: the script or the plan it belongs to. */
+  readonly job?: Pick<LaneGroup, "id" | "kind">;
   readonly at: number;
   /** 1 for the first try. */
   readonly attempt: number;
@@ -220,6 +235,17 @@ export interface TeamCounts {
 }
 
 /** `closed`: Omega was closed, or killed, while the team worked. */
+/** A swarm of the same answer that waits for the one before it. */
+export interface SwarmInLine {
+  readonly id: string;
+  readonly at: number;
+  readonly name: string | undefined;
+  readonly about: string;
+  readonly tasks: number;
+  /** Its turn has come, and its first agent is not there yet. */
+  begins?: true;
+}
+
 export type TeamEndHow = "ended" | "stopped by you" | "failed" | "closed";
 
 /** The run and the group in which background tasks stand. */
@@ -228,6 +254,16 @@ const YOU_STOPPED = "you stopped it";
 /** Before the number of a team that does a task of the plan; background tasks have an id there. */
 const A_TEAM = "team ";
 
+/** A part of a run that was told before anybody had it. */
+interface ToldPart {
+  /** The id of its first helper, given now: who opens it while it waits still has it open when it begins. */
+  readonly id: TeamParty;
+  readonly name: string;
+  readonly task: string;
+  readonly file?: string;
+  waits?: TeamHelper;
+}
+type Tasks = Extract<TeamWatchEvent, { kind: "tasks" }>;
 type Way = Extract<TeamWatchEvent, { kind: "forming" }>;
 type Asked = Omit<Extract<TeamWatchEvent, { kind: "ask" }>, "kind">;
 
@@ -251,6 +287,8 @@ export class TeamBoardModel {
   readonly helpers = new Map<TeamParty, TeamHelper>();
   /** Who has changed a file, or does so now, by its path. */
   readonly writers = new Map<string, Set<TeamHelper>>();
+  /** Swarms that wait for their turn, in the order they get it. */
+  readonly inLine: SwarmInLine[] = [];
   /** Set once Omega began to put a team together. */
   formingAt?: number;
   /** When the model last answered anybody of this message, or was first asked. */
@@ -266,6 +304,19 @@ export class TeamBoardModel {
   planPays = false;
   /** Counts every change, so a drawing knows when it is old. */
   version = 0;
+  /** The most of them that worked at the same time. */
+  mostAtOnce = 0;
+  /** How many may work at the same time, as the newest team said it. */
+  atOnce?: number;
+  /** The person let only the first ones start, of so many. */
+  firstOf?: number;
+  /** They said no to agents, or to more of them. */
+  saidNo = false;
+  private readonly openRows = new Set<TeamHelper>();
+  /** Its workflows, plans and scripts, with their steps. */
+  readonly jobs = new BoardJobs((what, name) =>
+    what === "plan" ? this.planName : this.jobCalled(name, "Script", true),
+  );
 
   private readonly groups = new Map<string, TeamGroup>();
   private readonly groupById = new Map<TeamParty, TeamGroup>();
@@ -287,11 +338,30 @@ export class TeamBoardModel {
   >();
   private readonly ways: Way[] = [];
   private readonly runWays = new Map<string, Way | undefined>();
+  /** The ways of swarms that go on beside the chat and are not over. */
+  private readonly besides = new Map<string, Way>();
   /** Into how many tasks a run has cut its job, and the helpers that began one. */
   private readonly plans = new Map<
     string,
     { readonly tasks: number; readonly begun: Set<string> }
   >();
+  /** What a run has told of its parts and of itself, by its id. */
+  private readonly runsTold = new Map<
+    string,
+    {
+      readonly parts: ReadonlyMap<string, ToldPart>;
+      readonly job?: string;
+      readonly about?: string;
+    }
+  >();
+  private partsTold = 0;
+  /** The names of the jobs of this message, each as {@link nameKey}. */
+  private readonly jobNames = new Set<string>();
+  private planCalled?: string;
+  /** The runs whose work is over: no second try comes any more. */
+  private readonly runsOver = new Set<string>();
+  /** The plan that Omega laid aside for another team. It counts again when somebody works on it again. */
+  private aside?: { readonly tasks: number; readonly begun: Set<string> };
   /** Parts of a run that began before it said how many there are. */
   private readonly early = new Map<string, Set<string>>();
   /** The try that is under way, with the number of its message in the feed. */
@@ -312,6 +382,33 @@ export class TeamBoardModel {
     return this.over !== undefined && this.endedAt !== undefined && this.endedAt > this.over.at;
   }
 
+  /** How many agents the person asked for, in the message that began this team. */
+  get wished(): AgentsWished | undefined {
+    if (this.byHand) return undefined;
+    this.asked ??= { wish: agentsWished(this.job) };
+    return this.asked.wish;
+  }
+  private asked?: { readonly wish: AgentsWished | undefined };
+
+  /** The tasks of the plan, by their ids, on which a team works now. A background task has a state of its own. */
+  private readonly planned = new Map<string, string>();
+  get inHand(): readonly string[] {
+    return [...this.planned.values()];
+  }
+
+  /** Omega cut the work into tasks itself, before it gave any of them out. */
+  get hasPlan(): boolean {
+    return this.plans.has(PLAN_RUN);
+  }
+
+  /** True to the rows after every change of one: who works now counts, whoever waits for its turn does not. */
+  private counted(row: TeamHelper | undefined): void {
+    if (row === undefined) return;
+    if (row.end !== undefined || row.queued === true) this.openRows.delete(row);
+    else this.openRows.add(row);
+    this.mostAtOnce = Math.max(this.mostAtOnce, this.openRows.size);
+  }
+
   /** Whether there is anything of a team to show. */
   get exists(): boolean {
     return this.formingAt !== undefined || this.helpers.size > 0;
@@ -324,8 +421,58 @@ export class TeamBoardModel {
     return left;
   }
 
+  /** How many tasks of one run are known and have not begun. */
+  toBeginOf(runId: string): number {
+    const plan = this.plans.get(runId);
+    return plan === undefined ? 0 : Math.max(0, plan.tasks - plan.begun.size);
+  }
+
+  /** The parts of the run of `group` that nobody has begun, as those who will do them. They stand in no list of this board. */
+  *waitingIn(group: TeamGroup): Generator<TeamHelper> {
+    const begun = this.plans.get(group.runId)?.begun;
+    for (const [partId, part] of this.runsTold.get(group.runId)?.parts ?? [])
+      if (begun?.has(partId) !== true) yield (part.waits ??= waitingRow(part, partId, group));
+  }
+
+  /** What a run says that all of it is for. */
+  aboutOf(group: TeamGroup): string {
+    return this.runsTold.get(group.runId)?.about ?? "";
+  }
+
+  /** The name of the plan of this message, also before anybody works on it. */
+  get planName(): string {
+    this.planCalled ??= this.jobCalled(this.byHand ? "" : this.job, "Plan");
+    return this.planCalled;
+  }
+
+  /** Whether nothing more comes from the work `group` belongs to: no second try, and no other task of its plan. */
+  isOver({ runId, job }: Pick<TeamGroup, "runId" | "job">): boolean {
+    if (this.endedAt !== undefined) return true;
+    if (job?.kind === "plan") return this.over !== undefined && this.toBeginOf(PLAN_RUN) === 0;
+    // A swarm beside the chat is over when its own run is, not with the message.
+    const way = this.runWays.get(runId);
+    if (way?.beside !== undefined && way.way !== undefined && this.besides.has(way.way))
+      return this.runsOver.has(runId);
+    return this.over !== undefined || this.runsOver.has(runId);
+  }
+
+  /** Whether a swarm of it goes on beside the chat. */
+  get goesOnBeside(): boolean {
+    return this.besides.size > 0;
+  }
+
+  /** Whether the team announced as `way` belongs here. */
+  isMade(way: string): boolean {
+    return this.besides.has(way);
+  }
+
   helper(id: TeamParty): TeamHelper | undefined {
     return this.helpers.get(id);
+  }
+
+  /** The announcement that a team came from. */
+  wayOf({ runId }: TeamGroup): string | undefined {
+    return this.runWays.get(runId)?.way;
   }
 
   /** Whether the helper of a run stands here. */
@@ -386,8 +533,13 @@ export class TeamBoardModel {
     };
     const memberId = text("memberId");
     const lane = text("lane");
-    // After the message only its background tasks can give out work.
-    if (this.over !== undefined && lane === undefined && event.kind === "agent.task.delegated")
+    // After the message only its background tasks and the swarms beside the chat can give out work.
+    if (
+      this.over !== undefined &&
+      lane === undefined &&
+      text("beside") === undefined &&
+      event.kind === "agent.task.delegated"
+    )
       return;
     switch (event.kind) {
       case "agent.society.expanded":
@@ -414,10 +566,13 @@ export class TeamBoardModel {
           );
         return;
       case "agent.task.progress": {
-        // The words in it can be pieces, the name of a tool, or an answer that another helper asked for: a sign of life only.
         const row =
           memberId === undefined ? undefined : this.openRow(event, memberId, text("subtaskId"));
-        if (row !== undefined) row.heardAt = Math.max(row.heardAt, at);
+        if (row !== undefined) {
+          row.heardAt = Math.max(row.heardAt, at);
+          const line = progressActivity(text("text") ?? text("detail") ?? text("line"));
+          if (line !== undefined) row.activity = { text: line, at };
+        }
         return;
       }
       case "agent.task.completed": {
@@ -456,17 +611,68 @@ export class TeamBoardModel {
   /** What the runs of the helpers themselves report. */
   watch(event: TeamWatchEvent): void {
     this.version += 1;
+    if (event.kind === "job") {
+      this.jobs.tell(event);
+      if (event.end !== undefined)
+        this.closeWhenDone(event.at, event.end.how === "stopped" ? "stopped by you" : "ended");
+      return;
+    }
     if (event.kind === "forming") {
+      this.jobs.teamBegins(event.way, event.node, event.at);
       if (event.lane === undefined) this.formingAt ??= event.at;
       this.heardAt = Math.max(this.heardAt ?? 0, event.at);
       this.ways.push(event);
-      const plan = event.planned === true ? this.plans.get(PLAN_RUN) : undefined;
-      plan?.begun.add(`${A_TEAM}${plan.begun.size}`);
+      if (event.beside !== undefined && event.way !== undefined) this.besides.set(event.way, event);
+      if (event.atOnce !== undefined) this.atOnce = event.atOnce;
+      if (event.node !== undefined && event.way !== undefined)
+        this.planned.set(event.way, event.node);
+      if (event.planned === true && this.aside !== undefined && !this.hasPlan) {
+        this.plans.set(PLAN_RUN, this.aside);
+        delete this.aside;
+      }
+      const plan = this.plans.get(PLAN_RUN);
+      if (event.planned === true) plan?.begun.add(`${A_TEAM}${plan.begun.size}`);
+      // Another team begins: Omega has laid its plan aside, and nobody comes for the tasks of it that are left.
+      else if (event.lane === undefined && plan !== undefined) {
+        this.aside = plan;
+        this.plans.delete(PLAN_RUN);
+      }
+      return;
+    }
+    if (event.kind === "first-only") {
+      this.firstOf = event.asked;
+      return;
+    }
+    if (event.kind === "in-line") {
+      this.inLine.push({
+        id: event.id,
+        at: event.at,
+        name: event.name === undefined ? undefined : teamRow(event.name, LINE_CHARS),
+        about: teamRow(purposeOf(event.about), LINE_CHARS),
+        tasks: event.tasks,
+      });
+      return;
+    }
+    if (event.kind === "in-line-over") {
+      const at = this.inLine.findIndex(({ id }) => id === event.id);
+      if (at === -1) return;
+      // Its row stays until its first agent takes the place.
+      if (event.begins) this.inLine[at]!.begins = true;
+      else this.inLine.splice(at, 1);
+      return;
+    }
+    if (event.kind === "said-no") {
+      this.saidNo = true;
       return;
     }
     if (event.kind === "forming-over") {
+      this.planned.delete(event.way);
+      this.jobs.teamOver(event.way);
+      this.besides.delete(event.way);
       const at = this.ways.findIndex((one) => one.way === event.way);
       if (at === -1) {
+        for (const [runId, way] of this.runWays)
+          if (way?.way === event.way) this.runsOver.add(runId);
         // It did come to be. Whoever of it has reported no end by now will not any more.
         for (const row of this.helpers.values())
           if (this.runWays.get(row.team.runId)?.way === event.way)
@@ -476,7 +682,9 @@ export class TeamBoardModel {
       }
       // It never came to be, and nobody is put together now unless another one was announced.
       this.ways.splice(at, 1);
+      this.nextIsHere();
       if (this.helpers.size === 0 && this.ways.length === 0) delete this.formingAt;
+      this.closeWhenDone(event.at, "ended");
       return;
     }
     if (event.kind === "tasks") {
@@ -485,25 +693,41 @@ export class TeamBoardModel {
         begun: this.early.get(event.runId) ?? new Set(),
       });
       this.early.delete(event.runId);
+      this.hears(event);
       return;
     }
     if (event.kind === "lane") {
-      const group = this.groupFor(BACKGROUND, BACKGROUND, event.at);
+      const group = this.groupFor(
+        BACKGROUND,
+        event.group?.id ?? BACKGROUND,
+        event.at,
+        undefined,
+        "",
+        false,
+        undefined,
+        event.group,
+      );
       const key = rowKey(BACKGROUND, BACKGROUND, event.id, undefined);
       this.plans.get(PLAN_RUN)?.begun.add(event.id);
       this.give(key, group, event.at, {
         memberId: event.id,
         objective: event.task,
         role: event.role,
-        lane: event.id,
+        lane: event.within ?? event.id,
+        called: event.name,
       });
       const row = this.newest.get(key);
-      if (row !== undefined) row.queued = true;
+      if (row !== undefined) {
+        row.queued = true;
+        this.jobs.joins(row, event);
+      }
+      this.counted(row);
       return;
     }
     if (event.kind === "lane-turn") {
       const row = this.newest.get(rowKey(BACKGROUND, BACKGROUND, event.id, undefined));
       if (row !== undefined && row.end === undefined) begins(row, event.at);
+      this.counted(row);
       return;
     }
     if (event.kind === "lane-end") {
@@ -517,6 +741,7 @@ export class TeamBoardModel {
       const helper = event.of === undefined ? undefined : this.watchedRow(event.of);
       if (helper !== undefined) {
         begins(helper, event.at);
+        this.counted(helper);
         helper.tokens = added(helper.tokens, event);
         helper.model = event.model;
         helper.heardAt = Math.max(helper.heardAt, event.at);
@@ -526,14 +751,30 @@ export class TeamBoardModel {
     const row = this.watchedRow(event.of);
     if (row === undefined) return;
     begins(row, event.at);
+    this.counted(row);
     if (event.kind === "asks") {
-      if (event.is === "over") delete row.asks;
-      else row.asks = { is: event.is, at: event.at };
+      if (event.is === "over") {
+        if (row.askedSince !== undefined) {
+          row.modelWaitedMs = (row.modelWaitedMs ?? 0) + Math.max(0, event.at - row.askedSince);
+          delete row.askedSince;
+        }
+        delete row.asks;
+      } else {
+        row.askedSince ??= event.at;
+        row.asks = { is: event.is, at: event.at };
+        clocksMayStand(row.team);
+      }
       // That a request goes out is nothing that was heard of the helper.
-      if (event.is === "sent") return;
+      if (event.is === "sent" || event.is === "in line") return;
     }
     row.heardAt = Math.max(row.heardAt, event.at);
     if (event.kind === "asks") return;
+    if (event.kind === "retry") {
+      row.tries = Math.max(row.tries ?? 1, event.attempt);
+      delete row.asks;
+      delete row.askedSince;
+      return;
+    }
     if (event.kind === "result") {
       row.whole = event.text;
       return;
@@ -556,6 +797,7 @@ export class TeamBoardModel {
       });
     const file = event.file === undefined ? undefined : teamRow(event.file, LINE_CHARS);
     if (event.kind === "step") {
+      delete row.activity;
       if (file !== undefined) this.writersOf(file).add(row);
       return;
     }
@@ -566,6 +808,68 @@ export class TeamBoardModel {
     if (event.ok) row.changed.add(file);
     if (row.changed.has(file)) this.writersOf(file).add(row);
     else this.writersOf(file).delete(row);
+  }
+
+  /** The names of all parts are given at once, when they are told, and nobody is called something else later. */
+  private hears({ runId, names = [], job, about }: Tasks): void {
+    if (runId === PLAN_RUN) {
+      this.planCalled ??= this.jobCalled(job ?? about ?? this.job, "Plan", job !== undefined);
+      return;
+    }
+    if (names.length === 0 && this.runsTold.has(runId)) return;
+    const taken = new Set<string>();
+    const parts = new Map<string, ToldPart>();
+    let before: string | undefined;
+    for (const { id, name: task, file } of names) {
+      const name = helperName(
+        {
+          task,
+          part: teamText(id),
+          taken,
+          ...(file !== undefined ? { file } : {}),
+          ...(before !== undefined ? { taskBefore: before } : {}),
+        },
+        false,
+      );
+      taken.add(nameKey(name));
+      before = task;
+      this.partsTold += 1;
+      parts.set(id, {
+        id: `p${this.partsTold}`,
+        name,
+        task,
+        ...(file !== undefined ? { file } : {}),
+      });
+    }
+    this.runsTold.set(runId, {
+      parts,
+      ...(job !== undefined ? { job } : {}),
+      ...(about !== undefined ? { about } : {}),
+    });
+  }
+
+  private jobCalled(text: string, otherwise: string, isChosen = false): string {
+    const name = jobName(text, this.jobNames, otherwise, isChosen);
+    this.jobNames.add(nameKey(name));
+    return name;
+  }
+
+  /** What the work right below Omega is called, from its first moment on. */
+  private nameOfRoot(runId: string, about: string, job: LaneGroup | undefined): string {
+    const known = this.jobs.get(job?.id ?? "");
+    if (known !== undefined) return known.name;
+    if (job?.kind === "plan") {
+      this.planCalled ??= this.jobCalled(job.name ?? (this.byHand ? "" : this.job), "Plan");
+      return this.planCalled;
+    }
+    if (job !== undefined) return this.jobCalled(job.name ?? "", "Script", true);
+    if (runId === BACKGROUND) return "In the background";
+    const told = this.runsTold.get(runId);
+    return this.jobCalled(
+      told?.job ?? told?.about ?? (about === "" ? this.job : about),
+      "Swarm",
+      told?.job !== undefined,
+    );
   }
 
   private writersOf(file: string): Set<TeamHelper> {
@@ -649,6 +953,8 @@ export class TeamBoardModel {
     this.version += 1;
     this.over = { at, how };
     delete this.omegaAsks;
+    // Omega has answered without it. After a stop or a failure it stays: the person asked for it and it never began.
+    if (how === "ended") this.inLine.length = 0;
     // Omega began no background task of its plan and has answered: it laid the plan aside, and nothing of it is left over.
     // Nor is it when all helpers were done before the answer: the rest was in its own hands, and no helper is missing.
     const plan = this.plans.get(PLAN_RUN);
@@ -659,11 +965,12 @@ export class TeamBoardModel {
       )
         this.plans.delete(PLAN_RUN);
     for (const row of this.helpers.values()) {
-      if (row.lane === undefined) this.settle(row, at, how);
+      if (goesOnAlone(row)) continue;
+      this.settle(row, at, how);
       // It ended with the stop a moment before the message did.
-      if (how === "stopped by you" && row.lane === undefined && row.reason === IT_WAS_STOPPED)
-        row.reason = YOU_STOPPED;
+      if (how === "stopped by you" && row.reason === IT_WAS_STOPPED) row.reason = YOU_STOPPED;
     }
+    this.jobs.messageEnded(at, how);
     if (answer !== undefined && answer !== "") {
       this.answer = teamRow(firstSentence(answer), LINE_CHARS);
       const [, notice = ""] = /^\s*(_[^_\n]+_)[ \t]*\n/u.exec(answer) ?? [];
@@ -691,13 +998,21 @@ export class TeamBoardModel {
     this.version += 1;
     delete this.omegaAsks;
     this.over ??= { at, how: "closed" };
+    this.besides.clear();
     for (const row of this.helpers.values()) this.settle(row, at, "closed");
+    this.jobs.close(at);
     this.closeWhenDone(at, "closed");
   }
 
   /** The team ends with its last helper once the message is over. */
   private closeWhenDone(at: number, how: TeamEndHow): void {
-    if (this.over === undefined || this.endedAt !== undefined) return;
+    if (
+      this.over === undefined ||
+      this.endedAt !== undefined ||
+      this.jobs.goOn ||
+      this.goesOnBeside
+    )
+      return;
     for (const row of this.helpers.values()) if (row.end === undefined) return;
     this.endedAt = Math.max(at, this.over.at);
     this.endedHow = how;
@@ -719,6 +1034,7 @@ export class TeamBoardModel {
     if (how === "stopped") row.stoppedBy ??= YOU_STOPPED;
     if (how === "stopped" && row.queued === true) {
       neverBegan(row, at, YOU_STOPPED);
+      this.counted(row);
       this.closeWhenDone(at, "stopped by you");
       return;
     }
@@ -730,6 +1046,12 @@ export class TeamBoardModel {
     else this.finish(row, at, false, `executor-error:${how === "stopped" ? "cancelled" : text}`);
   }
 
+  /** The person has asked to stop a workflow, and everybody in it. */
+  stoppingJob(id: string): void {
+    this.version += 1;
+    this.jobs.stopping(id);
+  }
+
   /** The person has asked to stop a background task: its end is a stop then, and so is that of its helpers. */
   stopping(helper: TeamHelper): void {
     this.version += 1;
@@ -739,6 +1061,7 @@ export class TeamBoardModel {
   /** What stands at a helper that reported no end. A report that comes later still counts. */
   private settle(row: TeamHelper, at: number, how: TeamEndHow): void {
     if (row.end !== undefined) return;
+    this.openRows.delete(row);
     if (row.queued === true) {
       neverBegan(
         row,
@@ -864,6 +1187,7 @@ export class TeamBoardModel {
     about = "",
     again = false,
     lane?: string,
+    laneGroup?: LaneGroup,
   ): TeamGroup {
     const key = `${runId} ${nodeId}`;
     const known = this.groups.get(key);
@@ -889,14 +1213,26 @@ export class TeamBoardModel {
         ? undefined
         : this.newest.get(rowKey(BACKGROUND, BACKGROUND, lane, undefined));
     const siblings = parent?.teams ?? of?.teams ?? this.roots;
+    const isFor = teamRow(purposeOf(about), LINE_CHARS);
+    const job: LaneGroup | undefined =
+      siblings !== this.roots
+        ? undefined
+        : way?.planned === true
+          ? { id: PLAN_JOB, kind: "plan" }
+          : laneGroup;
     const group: TeamGroup = {
       id: `t${this.groupById.size + 1}`,
       runId,
       nodeId,
       parent,
       of,
-      name: before?.name ?? `Team ${siblings.length + 1}`,
-      about: before?.about ?? teamRow(purposeOf(about), LINE_CHARS),
+      name:
+        before?.name ??
+        (siblings === this.roots
+          ? this.nameOfRoot(runId, isFor, job)
+          : `Team ${siblings.length + 1}`),
+      about: before?.about ?? isFor,
+      ...(job !== undefined ? { job: { id: job.id, kind: job.kind } } : {}),
       at,
       attempt: (before?.attempt ?? 0) + 1,
       ...(before !== undefined ? { before } : {}),
@@ -912,9 +1248,16 @@ export class TeamBoardModel {
     this.groups.set(key, group);
     this.groupById.set(group.id, group);
     const place = before === undefined ? -1 : siblings.indexOf(before);
+    if (!inBackground && siblings === this.roots && before === undefined) this.nextIsHere();
     if (place === -1) siblings.push(group);
     else siblings[place] = group;
     return group;
+  }
+
+  /** The swarm whose turn has come has agents of its own now, or none will come: nobody stands twice. */
+  private nextIsHere(): void {
+    const at = this.inLine.findIndex(({ begins }) => begins === true);
+    if (at !== -1) this.inLine.splice(at, 1);
   }
 
   private expand(
@@ -975,6 +1318,7 @@ export class TeamBoardModel {
     if (plan === undefined) this.early.set(event.runId, begun);
     const key = rowKey(event.runId, event.nodeId, memberId, partId);
     this.give(key, group, at, { memberId, partId, taskId, objective, role, lane });
+    this.counted(this.newest.get(key));
   }
 
   /** A task is given to a helper: a new row, or the row of its last try when that gave nothing. */
@@ -989,6 +1333,7 @@ export class TeamBoardModel {
       objective,
       role,
       lane,
+      called,
     }: {
       readonly memberId: string;
       readonly partId?: string | undefined;
@@ -996,6 +1341,8 @@ export class TeamBoardModel {
       readonly objective: string;
       readonly role: string | undefined;
       readonly lane: string | undefined;
+      /** The name it was given, for a background task. */
+      readonly called?: string | undefined;
     },
   ): void {
     this.formingAt ??= at;
@@ -1009,7 +1356,7 @@ export class TeamBoardModel {
     if (repeated) tryAgain(last, at, taskId);
     const row = repeated
       ? last
-      : this.open(key, group, memberId, partId, taskId, at, objective, role, lane);
+      : this.open(key, group, memberId, partId, taskId, at, objective, role, lane, called);
     this.feed.addTask(
       at,
       this.bossOf(group),
@@ -1035,15 +1382,24 @@ export class TeamBoardModel {
     objective: string,
     role: string | undefined,
     lane?: string,
+    called?: string,
   ): TeamHelper {
     const authored = authoredObjectiveText(objective).trim();
     // An id is never cleaned, so the role inside it is.
     const idRole = roleOfId(memberId);
     const ownRole = role ?? (idRole === undefined ? undefined : teamText(idRole));
     const before = team.helpers.at(-1);
+    // Its name was given when its part was told, and a background task is called by its task: neither ever gets another one.
+    const told =
+      partId === undefined ? undefined : this.runsTold.get(team.runId)?.parts.get(partId);
+    const isTask = lane === memberId || called !== undefined;
     // Several of one role at the same moment: all of them are called by what they work on.
-    const moment = lane === memberId ? BACKGROUND_MOMENT_MS : SAME_MOMENT_MS;
-    const twins = before !== undefined && before.role === ownRole && at - before.handedAt <= moment;
+    const twins =
+      !isTask &&
+      told === undefined &&
+      before !== undefined &&
+      before.role === ownRole &&
+      at - before.handedAt <= SAME_MOMENT_MS;
     const named = (
       task: string,
       part: string | undefined,
@@ -1068,19 +1424,30 @@ export class TeamBoardModel {
       team.names.delete(nameKey(before.name));
       before.name = named(before.task, before.partId, false, authored);
     }
+    const name =
+      told?.name ??
+      (isTask
+        ? called === undefined
+          ? taskName(authored, team.names)
+          : jobName(called, team.names, "Agent", true)
+        : named(authored, partId, !twins && !team.roles.has(ownRole ?? "")));
+    team.names.add(nameKey(name));
+    const beside = this.runWays.get(team.runId)?.beside;
     const row: TeamHelper = {
-      id: `h${this.helpers.size + 1}`,
+      ...(beside === undefined ? {} : { beside }),
+      id: told !== undefined && !this.helpers.has(told.id) ? told.id : `h${this.helpers.size + 1}`,
       team,
       memberId,
       partId,
       taskId,
-      name: named(authored, partId, !twins && !team.roles.has(ownRole ?? "")),
+      name,
       role: ownRole,
       task: teamRow(authored, TASK_CHARS),
       may: mayOf(objective.slice(authoredObjectiveText(objective).length)),
       handedAt: at,
       heardAt: at,
       lane,
+      ...(told?.file !== undefined ? { file: told.file } : {}),
       teams: [],
       steps: [],
       stepCount: 0,
@@ -1089,7 +1456,7 @@ export class TeamBoardModel {
       asked: new Map(),
       answered: new Map(),
     };
-    if (!twins) this.namedByRole.add(row);
+    if (!twins && !isTask && told === undefined) this.namedByRole.add(row);
     if (ownRole !== undefined) team.roles.add(ownRole);
     team.helpers.push(row);
     this.helpers.set(row.id, row);
@@ -1156,18 +1523,18 @@ export class TeamBoardModel {
         ? row.whole.trim()
         : withoutReceipt(summary);
     delete row.whole;
+    delete row.activity;
     const stoppedBy =
       kind === "failed" || reason === IT_WAS_STOPPED
         ? (this.stopperOf(row) ??
-          (reason === IT_WAS_STOPPED &&
-          row.lane === undefined &&
-          this.over?.how === "stopped by you"
+          (reason === IT_WAS_STOPPED && !goesOnAlone(row) && this.over?.how === "stopped by you"
             ? YOU_STOPPED
             : undefined))
         : undefined;
     const gave = kind === "done" || kind === "unconfirmed";
     const held = gave ? couldNotDo(text) : undefined;
     row.end = stoppedBy !== undefined ? "stopped" : held !== undefined ? "could not" : kind;
+    this.openRows.delete(row);
     delete row.reason;
     const why = stoppedBy ?? (held === undefined ? reason : teamRow(held, LINE_CHARS));
     if (why !== undefined) row.reason = why;
@@ -1237,6 +1604,7 @@ export class TeamBoardModel {
       row.stoppedBy = actor === "user" ? YOU_STOPPED : "Omega stopped it";
       if (action === "stopping" || row.end !== undefined) return;
       row.end = "stopped";
+      this.openRows.delete(row);
       row.endedAt = at;
       row.reason = row.stoppedBy;
       row.assumed = true;
@@ -1366,6 +1734,37 @@ export class TeamBoardModel {
   }
 }
 
+/** Who will do a part that nobody has begun: whole like any other, so that whoever shows agents can show this one. */
+function waitingRow(
+  { id, name, task, file }: ToldPart,
+  partId: string,
+  team: TeamGroup,
+): TeamHelper {
+  return {
+    id,
+    team,
+    memberId: "",
+    partId,
+    taskId: undefined,
+    name,
+    role: undefined,
+    task,
+    may: undefined,
+    handedAt: team.at,
+    queued: true,
+    heardAt: team.at,
+    lane: undefined,
+    ...(file !== undefined ? { file } : {}),
+    teams: [],
+    steps: [],
+    stepCount: 0,
+    changed: new Set(),
+    asking: new Map(),
+    asked: new Map(),
+    answered: new Map(),
+  };
+}
+
 function strangerOf(group: TeamGroup, memberId: string): TeamParty {
   return `x ${group.id} ${memberId}`;
 }
@@ -1392,6 +1791,7 @@ function tryAgain(row: TeamHelper, at: number, taskId: string | undefined): void
   if (row.end !== "not begun") row.tries = (row.tries ?? 1) + 1;
   row.triedAt = at;
   row.waitedBefore = row.waitedMs ?? 0;
+  row.modelWaitedBefore = row.modelWaitedMs ?? 0;
   row.heardAt = at;
   row.taskId = taskId;
   delete row.end;
@@ -1402,6 +1802,17 @@ function tryAgain(row: TeamHelper, at: number, taskId: string | undefined): void
   delete row.unanswered;
   delete row.whole;
   delete row.asks;
+  delete row.askedSince;
+}
+
+/** Human-readable status text from `agent.task.progress`; ignores raw JSON, tiny fragments, and bare internal tool ids. */
+function progressActivity(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  if (trimmed === "" || trimmed.startsWith("{") || trimmed.startsWith("[")) return undefined;
+  if (/^[a-z][a-z0-9_.-]*$/u.test(trimmed)) return undefined;
+  const line = teamRow(firstSentence(trimmed), LINE_CHARS);
+  return /[\p{L}]{3}/u.test(line) ? line : undefined;
 }
 
 function added(
@@ -1468,7 +1879,10 @@ function purposeOf(goal: string): string {
 function mayOf(added: string): string | undefined {
   const scope = /Authorized scope:\s*(.*?)\.?\s*(?:\n|$)/u.exec(added)?.[1];
   if (scope === undefined) return undefined;
-  return `${/Read-only lane:/u.test(added) ? "only read, " : ""}in ${scope}`;
+  const onlyReads = /Read-only lane:/u.test(added);
+  // A part without files has its own number there (named-parts.ts), which tells a person nothing.
+  if (/^part-\d+(?:-b)*$/u.test(scope)) return onlyReads ? "only read" : undefined;
+  return `${onlyReads ? "only read, " : ""}in ${scope}`;
 }
 
 /** With a checker core writes about its receipt in front of the helper's own words, which then are not all there. */
@@ -1500,7 +1914,7 @@ function waitedForYou({ needs, unanswered }: TeamHelper, at: number): boolean {
 export function stateOf(helper: TeamHelper): HelperState {
   if (helper.end !== undefined) return helper.end;
   if (helper.needs !== undefined) return "needs you";
-  if (helper.queued === true) return "waiting";
+  if (helper.queued === true || helper.asks?.is === "in line") return "waiting";
   return helper.asking.size > 0 && helper.steps.every((step) => step.endedAt !== undefined)
     ? "waiting"
     : "working";
@@ -1538,11 +1952,15 @@ export function hasBegun(helper: TeamHelper): boolean {
  * still (society/person-wait.ts), so nothing is counted down, and it has the rest of its time after your answer.
  */
 export function endsIn(helper: TeamHelper, now: number): number | undefined {
-  if (helper.end !== undefined || helper.needs !== undefined) return undefined;
+  if (helper.end !== undefined || helper.needs !== undefined || helper.asks !== undefined) return undefined;
   const never = Number.POSITIVE_INFINITY;
   const { helperLimitMs = never, endsAt = never, hasWaited } = helper.team;
   const from = helper.triedAt ?? helper.handedAt;
-  const stoodMs = (helper.waitedMs ?? 0) - (helper.waitedBefore ?? 0);
+  const stoodMs =
+    (helper.waitedMs ?? 0) -
+    (helper.waitedBefore ?? 0) +
+    (helper.modelWaitedMs ?? 0) -
+    (helper.modelWaitedBefore ?? 0);
   const own = helper.belowWaited === true ? never : from + helperLimitMs + stoodMs;
   const end = Math.min(own, hasWaited === true ? never : endsAt);
   if (!Number.isFinite(end)) return undefined;
@@ -1678,6 +2096,7 @@ function doingNowOf(board: TeamBoardModel, helper: TeamHelper, now: number): str
   switch (stateOf(helper)) {
     case "waiting": {
       if (helper.queued === true) return "for its turn, one begins after another";
+      if (helper.asks?.is === "in line") return `until the provider takes more requests${tail}`;
       const [question] = helper.asking.values();
       return question === undefined
         ? tail
@@ -1718,4 +2137,9 @@ function doingNowOf(board: TeamBoardModel, helper: TeamHelper, now: number): str
     default:
       return helper.reason ?? "";
   }
+}
+
+/** Whether it goes on when its message is over: a background task, or an agent of a swarm beside the chat. */
+export function goesOnAlone({ lane, beside }: TeamHelper): boolean {
+  return lane !== undefined || beside !== undefined;
 }

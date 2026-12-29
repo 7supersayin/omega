@@ -158,8 +158,13 @@ function Frame({
   );
 }
 
-async function mountFrame(columns: number, cursor: boolean, kind: Terminals) {
-  const stdout = new ResizableStdout(columns, kind);
+async function mountFrame(
+  columns: number,
+  cursor: boolean,
+  kind: Terminals,
+  Stdout = ResizableStdout,
+) {
+  const stdout = new Stdout(columns, kind);
   const stream = stdout as unknown as NodeJS.WriteStream;
   const instance = inkRender(<Frame status="ready" cursor={cursor} />, {
     stdout: stream,
@@ -243,6 +248,42 @@ describe.each([
     expect(rows.at(-1)).toMatch(/^working/u);
   });
 });
+
+/** A terminal says its size whenever it is asked, also before it has told the program of a new one. */
+class AskableStdout extends ResizableStdout {
+  _refreshSize(): void {
+    if (this.columns !== this.terminal.cols) this.tellProgram();
+  }
+}
+
+describe.each([
+  ["cursor on its text", true],
+  ["cursor on its row", true],
+  ["no wrapping", true],
+  ["cursor on its row", false],
+] as const)(
+  "a frame that is drawn before the program was told of a narrower window (%s, cursor option %s)",
+  (kind, cursor) => {
+    it.each([[80], [60], [41]])(
+      "stands where it stands when it was told in time: %i columns",
+      async (columns) => {
+        const after = async (isTold: boolean): Promise<string[]> => {
+          const { stdout, instance } = await mountFrame(110, cursor, kind, AskableStdout);
+          await stdout.resizeWindow(columns);
+          if (isTold) stdout.tellProgram();
+          instance.rerender(<Frame status="working" cursor={cursor} />);
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          await settled(stdout);
+          if (!isTold) stdout.tellProgram(); // the signal comes at last
+          return settled(stdout);
+        };
+        const rows = await after(false);
+        expect(rows.at(-1)).toMatch(/^working/u);
+        expect(rows).toEqual(await after(true));
+      },
+    );
+  },
+);
 
 it.each([true, false])(
   "a list above the input that closes takes no answer with it (cursor option %s)",

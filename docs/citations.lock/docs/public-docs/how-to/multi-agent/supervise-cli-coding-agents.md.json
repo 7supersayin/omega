@@ -15,16 +15,16 @@
       "packages/core/src/sandbox.ts:7163-7199": [{ "text": "}", "sha": "e2d9eda1d08b" }],
       "packages/core/src/sandbox.ts:751-764": [{ "text": "this.shellConfinementInput = {", "sha": "9408264f3191" }],
       "packages/core/src/sandbox.ts:9-49": [{ "text": "* - **LocalSandbox** (`mode:\"local\"`): a governed wrapper over host", "sha": "82efbe18715f" }],
-      "packages/core/src/subagents.ts:1030-1040": [{ "text": "", "sha": "ec4066263c11" }],
-      "packages/core/src/subagents.ts:1039": [{ "text": "const timeoutMs = input.timeoutMs ?? input.profile.timeoutMs ?? this.defaultTimeoutMs;", "sha": "1a1f09a0444c" }],
-      "packages/core/src/subagents.ts:1107": [{ "text": "};", "sha": "df3982fd6101" }],
-      "packages/core/src/subagents.ts:1111-1115": [{ "text": "const effectiveTimeoutMs = commandResult.timeoutMs ?? timeoutMs;", "sha": "e54d2eeedfc5" }],
-      "packages/core/src/subagents.ts:1171-1193": [{ "text": "return result;", "sha": "24df075b0235" }],
-      "packages/core/src/subagents.ts:1807-1835": [{ "text": "", "sha": "a0e2b69c93a1" }],
-      "packages/core/src/subagents.ts:1922-1925": [{ "text": "", "sha": "e0ccb8f40b26" }],
-      "packages/core/src/subagents.ts:2020-2042": [{ "text": "}", "sha": "c5bfdd9c2cdf" }],
-      "packages/core/src/subagents.ts:782-894": [{ "text": "", "sha": "59dae8e87679" }],
-      "packages/core/src/subagents.ts:916-937": [{ "text": "", "sha": "d3d8d363dd3f" }]
+      "packages/core/src/subagents.ts:1106-1116": [{ "text": "", "sha": "ec4066263c11" }],
+      "packages/core/src/subagents.ts:1115": [{ "text": "const timeoutMs = input.timeoutMs ?? input.profile.timeoutMs ?? this.defaultTimeoutMs;", "sha": "1a1f09a0444c" }],
+      "packages/core/src/subagents.ts:1183": [{ "text": "};", "sha": "df3982fd6101" }],
+      "packages/core/src/subagents.ts:1187-1191": [{ "text": "const effectiveTimeoutMs = commandResult.timeoutMs ?? timeoutMs;", "sha": "e54d2eeedfc5" }],
+      "packages/core/src/subagents.ts:1247-1269": [{ "text": "return result;", "sha": "24df075b0235" }],
+      "packages/core/src/subagents.ts:1883-1911": [{ "text": "", "sha": "a0e2b69c93a1" }],
+      "packages/core/src/subagents.ts:1998-2001": [{ "text": "", "sha": "e0ccb8f40b26" }],
+      "packages/core/src/subagents.ts:2096-2118": [{ "text": "}", "sha": "c5bfdd9c2cdf" }],
+      "packages/core/src/subagents.ts:858-970": [{ "text": "", "sha": "59dae8e87679" }],
+      "packages/core/src/subagents.ts:992-1013": [{ "text": "", "sha": "d3d8d363dd3f" }]
     }
   }
 }

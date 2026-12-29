@@ -902,8 +902,11 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
     if (!onlyLooks(name) && (end.state === "notRun" || (isFileWork(kind) && end.state !== "cut")))
       run.unseen -= 1;
     if (isOwnStep(name)) return;
+    // How a team ended stands in its own row.
+    if (!isTeamStep(name) && !runsAgents(name)) run.leftOpen.note(done);
     if (end.state === "notRun") {
       run.notRun += 1;
+      if (run.whyNotRunAll.size < 2) run.whyNotRunAll.add(end.result);
       if (end.tail[0] !== undefined) {
         run.whyNotRun = end.tail[0];
         run.lastRefused = done;
@@ -1104,7 +1107,8 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
         if (s.run === undefined && s.busy && s.side === undefined) begin();
         const { id, chars } = writing;
         const since = s.call?.id === id ? s.call.since : now();
-        s.call = { id, chars, since, what: writtenCall(writing.name, writing.file) };
+        const { parts } = writing;
+        s.call = { id, chars, since, what: writtenCall(writing.name, writing.file), ...(parts === undefined ? {} : { parts }) };
         s.heardAt = now();
       }
       changed();

@@ -707,7 +707,7 @@ export interface CodexHttpSessionFallbackFetchOptions {
 export function createCodexHttpSessionFallbackFetch(
   options: CodexHttpSessionFallbackFetchOptions = {}
 ): typeof fetch {
-  const pooledFetch = options.fetch ?? fetch;
+  const pooledFetch = modelRequestFetch(options.fetch);
   const http1Fetch = options.http1Fetch ?? (options.fetch === undefined ? codexHttp1Fetch : undefined);
   let preferFreshHttp1 = options.forceHttp1 === true;
 
@@ -958,7 +958,7 @@ export async function resolveConnectBackend(
       return { ok: false, reason: `No ${vendor} OAuth credential found. Run \`omega auth login --provider ${vendor} --oauth\`.` };
     }
     const tokenManager = createOAuthTokenManager(vendor, storedUsable, options);
-    const baseFetch = options.fetch ?? fetch;
+    const baseFetch = modelRequestFetch(options.fetch);
     const oauthFetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const signal = init?.signal ?? undefined;
       await tokenManager.ensureFresh(signal);
@@ -1076,7 +1076,7 @@ export async function resolveConnectBackend(
       : undefined;
     return {
       ok: true,
-      provider: withProviderCredential(routed.provider, source === "local" ? undefined : { vendor, source, authMode: credential.authMode, place, held, meta: credential.meta, ...(credential.authMode === "oauth" ? { ...(vendor === "github-copilot" ? { models: async () => await (await import("./copilot-models.js")).copilotModels(credential, env, options.fetch ?? fetch) } : {}), elsewhere: otherServerFor(vendor, env, credential.meta), renewalCutOff: () => cutOffRenewals.has(credential) } : { models: async () => await (await import("./model-list-refresh.js")).modelsForKey({ vendor, baseUrl: vendorBaseUrl(vendor, VENDOR_PROFILES[vendor], env, credential), key: credential.secret.reveal() }, env, options.fetch ?? fetch) }), ...(place === "connect" ? endedRecord(store, vendor, credential, held) : {}) }),
+      provider: withProviderCredential(routed.provider, source === "local" ? undefined : { vendor, source, authMode: credential.authMode, place, held, meta: credential.meta, ...(credential.authMode === "oauth" ? { ...(vendor === "github-copilot" ? { models: async () => await (await import("./copilot-models.js")).copilotModels(credential, env, options.fetch ?? fetch) } : {}), elsewhere: otherServerFor(vendor, env, credential.meta), renewalCutOff: () => cutOffRenewals.has(credential) } : { models: async () => await (await import("./provider-model-list.js")).modelsForKey({ vendor, baseUrl: vendorBaseUrl(vendor, VENDOR_PROFILES[vendor], env, credential), key: credential.secret.reveal() }, env, options.fetch ?? fetch) }), ...(place === "connect" ? endedRecord(store, vendor, credential, held) : {}) }),
       authMode: credential.authMode,
       source,
       model,
@@ -1574,7 +1574,7 @@ function buildProvider(
             }
           : {})
       }) ?? CONNECT_OAUTH_PROVIDERS[vendor];
-      const fetchImpl = options.fetch ?? fetch;
+      const fetchImpl = options.fetch ?? fetch, modelFetch = modelRequestFetch(options.fetch); // a sign-in is renewed with the first, the model asked with the second
       let refreshInFlight: {
         readonly promise: Promise<boolean>;
         readonly controller: AbortController;
@@ -1701,7 +1701,7 @@ function buildProvider(
             const useFreshHttp1 = preferFreshHttp1 && http1Fetch !== undefined;
             try {
               const requestInit = withCurrentAuthorization(init, token);
-              return await (useFreshHttp1 ? http1Fetch : fetchImpl)(input, requestInit);
+              return await (useFreshHttp1 ? http1Fetch : modelFetch)(input, requestInit);
             } catch (error) {
               if (isAbortFailure(error, signal)) throw abortReason(signal, error);
               if (!useFreshHttp1 && shouldRetirePooledSession(error)) {
@@ -1854,7 +1854,7 @@ function buildProvider(
   const compatBaseUrl = oauthRoute?.baseUrl ?? configuredOAuth?.inferenceBaseUrl ?? vendorBaseUrl(vendor, profile, effectiveEnv, credential);
   if (credential.authMode === "oauth") {
     const tokenManager = createOAuthTokenManager(vendor, credential, options);
-    const baseFetch = options.fetch ?? fetch;
+    const baseFetch = modelRequestFetch(options.fetch);
     const oauthFetch = fetchWithSignIn(tokenManager, baseFetch);
     return withVendorToolChoiceNoneRecovery(vendor, new ChatCompletionsCompatibleProvider({
       id: model,
@@ -1886,7 +1886,7 @@ function buildProvider(
           ensureFresh: async () => undefined,
           refreshOnUnauthorized: async () => false
         },
-        baseFetch: options.fetch ?? fetch,
+        baseFetch: modelRequestFetch(options.fetch),
         compatBaseUrl,
         instanceUrl: credential.meta?.gitlabInstanceUrl?.trim() || effectiveEnv["GITLAB_INSTANCE_URL"]?.trim() || "https://gitlab.com"
       })
@@ -1935,7 +1935,7 @@ export { DEFAULT_MODELS, API_KEY_ENV };
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { ownField, regExpTest } from "../own-fields.js";
 // The stream first-byte pause for the pre-header retry wait in fetchWithRefresh.
-import { globalModelFetch, pauseModelStreamFirstByte } from "@omega/core";
+import { globalModelFetch, pauseModelStreamFirstByte } from "@omega/core"; import { modelRequestFetch } from "./model-request-fetch.js";
 // The GitHub Copilot OAuth route sends chat requests with a Copilot API token exchanged for the stored GitHub token.
 import { createCopilotOAuthFetch } from "./copilot-token-exchange.js";
 import {
@@ -2030,7 +2030,7 @@ export async function accountSignIn(
       : accountSignInCredential(vendor, account.id, material, stores.accounts);
     if (credential?.authMode !== "oauth") return undefined;
     const tokenManager = createOAuthTokenManager(vendor, credential, { ...options, vendor, store: stores.connect });
-    return { ...tokenManager, fetch: fetchWithSignIn(tokenManager, options.fetch ?? fetch) };
+    return { ...tokenManager, fetch: fetchWithSignIn(tokenManager, modelRequestFetch(options.fetch)) };
   } catch {
     return undefined; // Without the addresses to renew it at, the stored token is sent as it is.
   }

@@ -2,6 +2,7 @@ import { partGoals } from "./delegate-parts.js";
 import { builtInToolCallName, type JsonObject, type ToolApprovalRequest } from "@omega/core";
 import { ownField } from "../own-fields.js";
 import { OMEGA_TASK_TREE_ORGANISM_ENTRYPOINT_TOOLS } from "./task-tree-core-catalog.js";
+import { agentsWishedIn, mayNameNumber, type AgentsWished } from "./agents-wished.js";
 import { mayAskForHelpers, sentenceAsksForHelpers } from "./asks-for-helpers.js";
 import type { CardYes } from "./types.js";
 import { parseTaskTreeBackgroundContinuationPrompt, taskTreeBackgroundContinuationPrompt } from "./task-tree-continuation-hint.js";
@@ -133,6 +134,8 @@ export function taskTreeOrchestrationSummary(request: ToolApprovalRequest): stri
         ? withTask("Delegate this to a team of agents")
         : `Delegate this to a team of ${goals.length} agents: ${clipAtWord(goals.join("; "), SUMMARY_TASK_CHARS)}`;
     }
+    case "start_background_task":
+      return task === undefined ? "Start an agent in the background" : clipAtWord(task, SUMMARY_TASK_CHARS);
     default:
       return withTask("Do a part of the plan");
   }
@@ -142,7 +145,7 @@ export function taskTreeOrchestrationSummary(request: ToolApprovalRequest): stri
 const GOES_ON: ReadonlySet<string> = new Set(["drive_task_tree", "advance_task_tree", "continue_task_tree"]);
 
 /** The card when nobody asked for helpers. `forTheChat`: a yes for the whole chat can be given here. */
-export function helpersCard(request: ToolApprovalRequest, forTheChat: boolean, /** An agent of a team may start a team of its own. */ mayGrow = false): CardYes {
+export function helpersCard(request: ToolApprovalRequest, forTheChat: boolean, /** An agent of a team may start a team of its own. */ mayGrow = false, /** What they do when they write files. */ writers?: string): CardYes {
   // The number stands here only when no more than that can start: a team whose parts this call names, one agent for each. Any other plan is made later, or grows.
   const named = builtInToolCallName(request) === "delegate_to_society" && !mayGrow ? ownField(request.arguments, "children") : undefined;
   const count = Array.isArray(named) ? named.length : 0;
@@ -154,10 +157,11 @@ export function helpersCard(request: ToolApprovalRequest, forTheChat: boolean, /
     ...(goesOn ? { isSaid: true as const, ...(besides === "" ? {} : { fields: besides }) } : {}),
     about: "task",
     because: "agents cost more than Omega alone",
+    ...(writers === undefined ? {} : { warns: writers }),
     inBothChats: true as const,
     ...(forTheChat
       ? {
-        again: "don't ask again about agents until you close Omega",
+        again: `don't ask again about agents${writers === undefined ? "" : ", also those that write files,"} until you close Omega`,
         brief: "agents on my messages",
         note: "What an agent wants to change or run is still a question of its own.",
       }
@@ -287,6 +291,17 @@ export function orchestrationVocabularyRequested(text: string): boolean {
  */
 export function helpersRequested(message: string): boolean {
   return mayAskForHelpers(message) && anySentenceAsks(message, sentenceAsksForHelpers);
+}
+
+/** A longer message holds text from somewhere else. */
+const LONGEST_WISH = 1_500;
+
+/** How many agents the person asks for in this message; undefined when it names no number. */
+export function agentsWished(message: string): AgentsWished | undefined {
+  if (message.length > LONGEST_WISH || !mayNameNumber(message)) return undefined;
+  let wished: AgentsWished | undefined;
+  anySentenceAsks(message, (asked, sentence) => (wished = agentsWishedIn(asked, sentence)) !== undefined);
+  return wished;
 }
 
 function anySentenceAsks(text: string, isAsk: IsAsk): boolean {

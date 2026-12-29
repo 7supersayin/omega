@@ -328,12 +328,16 @@ export async function runElasticSociety(options: ElasticSocietyOptions): Promise
           roundController.abort(new Error("deadline"));
         }
       } else {
-        clearDeadline = currentWorkClock().after(remainingMs, () => {
+        const teamClock = currentWorkClock();
+        const onRoundDeadline = () => {
           roundDeadlineExpired = true;
           if (!roundController.signal.aborted) {
             roundController.abort(new Error("deadline"));
           }
-        });
+        };
+        clearDeadline = remainingMs >= TEAM_MODEL_PAUSE_MIN_MS
+          ? teamClock.after(remainingMs, onRoundDeadline)
+          : teamClock.afterWall(remainingMs, onRoundDeadline);
       }
     }
 
@@ -388,24 +392,76 @@ export async function runElasticSociety(options: ElasticSocietyOptions): Promise
           return undefined;
         }
         const attempt = replicate ? { attempt: run.attempt } : {};
-        let memberPromise: Promise<string>; let refused = true; // until it starts: a member canceled while it waits, or whose turn came after the run stopped admitting members, never ran
+        let memberPromise: Promise<string>; let finished: string | undefined; let refused = true; // until it starts: a member canceled while it waits, or whose turn came after the run stopped admitting members, never ran
         try {
-          memberPromise = runLimiter.run(() => { if (options.blockReason?.() !== undefined) return Promise.resolve(""); refused = false; return onWorkClock("member", now, () =>
-            options.solveMember(run.unit, {
-              index,
-              total: memberRuns.length,
-              round,
-              attempt: run.attempt,
-              attempts: run.attempts,
-              signal: roundController.signal,
-            }),
-          ); }, roundController.signal, options.blockReason);
+          memberPromise = runLimiter.run(() => {
+            if (options.blockReason?.() !== undefined) return Promise.resolve("");
+            refused = false;
+            const memberClock = new WorkClock("member", now);
+            const memberController = new AbortController();
+            const memberSignal = AbortSignal.any([roundController.signal, memberController.signal]);
+            memberClock.after(DEFAULT_ELASTIC_MEMBER_WORK_MS, () => {
+              if (!memberController.signal.aborted) {
+                memberController.abort(new Error(`member execution timed out after ${DEFAULT_ELASTIC_MEMBER_WORK_MS}ms`));
+              }
+            });
+            memberClock.afterWall(MAX_AGENT_WALL_CLOCK_MS, () => {
+              if (!memberController.signal.aborted) {
+                memberController.abort(new Error(`member execution exceeded hard wall-clock ceiling of ${MAX_AGENT_WALL_CLOCK_MS}ms`));
+              }
+            });
+            const cleanup = () => {
+              memberClock.stop();
+            };
+            const work = new Promise<string>((resolve, reject) => {
+              let done = false;
+              const onMemberAbort = () => {
+                if (done) return;
+                done = true;
+                reject(memberSignal.reason ?? new Error("member execution timed out"));
+              };
+              if (memberSignal.aborted) {
+                onMemberAbort();
+                return;
+              }
+              memberSignal.addEventListener("abort", onMemberAbort, { once: true });
+              let inner: Promise<string>;
+              try {
+                inner = Promise.resolve(memberClock.run(() =>
+                  options.solveMember(run.unit, {
+                    index,
+                    total: memberRuns.length,
+                    round,
+                    attempt: run.attempt,
+                    attempts: run.attempts,
+                    signal: memberSignal,
+                  }),
+                ));
+              } catch (err) {
+                memberSignal.removeEventListener("abort", onMemberAbort);
+                done = true;
+                reject(err);
+                return;
+              }
+              inner.then(
+                (v) => {
+                  memberSignal.removeEventListener("abort", onMemberAbort); if (!memberController.signal.aborted) finished = v; // also when the run was canceled in the same step
+                  if (!done) { done = true; resolve(v); }
+                },
+                (err) => {
+                  memberSignal.removeEventListener("abort", onMemberAbort);
+                  if (!done) { done = true; reject(err); }
+                },
+              );
+            });
+            return work.finally(cleanup);
+          }, roundController.signal, options.blockReason);
         } catch (e) {
           return { unit: run.unit, output: "", error: e instanceof Error ? e.message : String(e), ...attempt };
         }
         const outcome = await raceWithRoundSignal(memberPromise); if (refused) return undefined;
-        if (outcome.ok) {
-          return { unit: run.unit, output: outcome.value, ...attempt };
+        if (outcome.ok || finished !== undefined) { // an answer that was given counts, whatever ended the round meanwhile
+          return { unit: run.unit, output: outcome.ok ? outcome.value : finished!, ...attempt };
         }
         if (outcome.aborted) {
           return { unit: run.unit, output: "", error: outcome.reason, ...attempt };
@@ -534,4 +590,5 @@ import {
   societyRunStartsInsideTurn,
   type SocietyRunLimiter,
 } from "./society-run-limiter.js";
-import { currentWorkClock, onWorkClock } from "./work-clock.js";
+import { currentWorkClock, MAX_AGENT_WALL_CLOCK_MS, TEAM_MODEL_PAUSE_MIN_MS, WorkClock } from "./work-clock.js";
+const DEFAULT_ELASTIC_MEMBER_WORK_MS = 20 * 60_000;

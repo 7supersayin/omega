@@ -2,12 +2,14 @@ import type {
   CustomProviderCapabilities,
   CustomProviderDef,
   CustomProviderKind,
+  CustomProviderReasoningEffort,
   CustomProviderReasoningField,
   CustomProviderTokenParameter,
 } from "./types.js";
 
 const VALID_KINDS: ReadonlySet<string> = new Set<CustomProviderKind>(["anthropic", "openai-compatible"]);
 const VALID_TOKEN_PARAMETERS: ReadonlySet<string> = new Set<CustomProviderTokenParameter>(["max_tokens", "max_completion_tokens", "max_output_tokens"]);
+const VALID_REASONING_EFFORTS: ReadonlySet<string> = new Set<CustomProviderReasoningEffort>(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
 const VALID_REASONING_FIELDS: ReadonlySet<string> = new Set<CustomProviderReasoningField>(["reasoning_effort", "reasoning", "none"]);
 
 function nonEmptyString(v: unknown): v is string {
@@ -22,17 +24,28 @@ function normalizeCapabilities(raw: unknown): CustomProviderCapabilities | null 
   const tokenParameter = r.tokenParameter;
   const toolChoice = r.toolChoice;
   const strictTools = r.strictTools;
+  const reasoning = r.reasoning;
   const reasoningField = r.reasoningField;
   if (temperature !== undefined && typeof temperature !== "boolean") return null;
   if (tokenParameter !== undefined && (typeof tokenParameter !== "string" || !VALID_TOKEN_PARAMETERS.has(tokenParameter))) return null;
   if (toolChoice !== undefined && typeof toolChoice !== "boolean") return null;
   if (strictTools !== undefined && strictTools !== null && typeof strictTools !== "boolean") return null;
+  if (
+    reasoning !== undefined &&
+    typeof reasoning !== "boolean" &&
+    (!Array.isArray(reasoning) ||
+      reasoning.length === 0 ||
+      !reasoning.every((level) => typeof level === "string" && VALID_REASONING_EFFORTS.has(level)))
+  ) {
+    return null;
+  }
   if (reasoningField !== undefined && (typeof reasoningField !== "string" || !VALID_REASONING_FIELDS.has(reasoningField))) return null;
   return {
     ...(temperature !== undefined ? { temperature } : {}),
     ...(tokenParameter !== undefined ? { tokenParameter: tokenParameter as CustomProviderTokenParameter } : {}),
     ...(toolChoice !== undefined ? { toolChoice } : {}),
     ...(strictTools !== undefined ? { strictTools } : {}),
+    ...(reasoning !== undefined ? { reasoning: reasoning as boolean | readonly CustomProviderReasoningEffort[] } : {}),
     ...(reasoningField !== undefined ? { reasoningField: reasoningField as CustomProviderReasoningField } : {}),
   };
 }

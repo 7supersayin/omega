@@ -8,7 +8,7 @@
  * `forge`, the theme that is actually copper.
  */
 export const TUI_THEME_OPERATOR_GLOSSES: Readonly<Record<string, string>> = {
-  "future-agi": "dark titanium — electric cobalt and emerald accents",
+  "future-agi": "First Light × Cutlight ink — neutral surfaces and periwinkle accent",
   "midnight-obsidian": "minimal monochrome high-contrast obsidian",
   "tokyo-night": "classic developer IDE indigo and cyan on midnight",
   "catppuccin-mocha": "warm pastel dark mocha — lavender and sapphire",

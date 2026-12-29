@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { DoctorCheckResult } from "../doctor/checks.js";
 import { renderCommandPalette, renderUnknownSlashCommand } from "./command-palette.js";
 import {
-  doctorForPerson,
   noChangesForPerson,
   settingsForPerson,
   startedForPerson,
@@ -99,7 +97,7 @@ describe("/help <word>", () => {
   });
 });
 
-describe("/usage, /settings, /doctor", () => {
+describe("/usage and /settings", () => {
   const cost = { inputTokens: 9100, outputTokens: 40, usd: 0, priced: false };
 
   it("/usage says what was used and what is left, and no zeros", () => {
@@ -163,47 +161,6 @@ describe("/usage, /settings, /doctor", () => {
     expect(said).toContain("model: gpt-4o from openai, high effort · /model and /effort change it");
     expect(said).toContain("Omega asks first · /mode changes that");
     isPlain(said);
-  });
-
-  const status = { toolCount: 56, mcpNotes: [] } as unknown as Parameters<
-    typeof doctorForPerson
-  >[0];
-  const check = (
-    label: string,
-    state: "ok" | "warn",
-    measured: string,
-    fixCommand?: string,
-  ): DoctorCheckResult => ({
-    id: label,
-    group: "core",
-    label,
-    status: state,
-    measured,
-    expected: "",
-    ...(fixCommand === undefined ? {} : { fixCommand }),
-  });
-
-  it("/doctor puts first what needs the person, and counts the rest", () => {
-    const said = doctorForPerson(status, [
-      check("Node.js", "ok", "Node v22"),
-      check("browser tools", "ok", "not ready: no Chromium. Run npx playwright install"),
-      check("AI connection", "warn", "none connected", "omega login"),
-    ]);
-    expect(
-      said
-        .trim()
-        .split("\n")
-        .slice(0, 4)
-        .map((row) => row.trim()),
-    ).toEqual([
-      "One thing needs a look:",
-      "AI connection: none connected · omega login repairs it",
-      "not there: browser tools, no Chromium. Run npx playwright install",
-      "in order: 1 other check of the model, this folder, the settings and MCP",
-    ]);
-    expect(doctorForPerson(status, [check("Node.js", "ok", "Node v22")])).toContain(
-      "Everything works.",
-    );
   });
 });
 

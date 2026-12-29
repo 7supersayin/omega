@@ -2,7 +2,7 @@
  * model-stream-stall.ts — the stream-idle guard of one streaming model call: its two limits, the status line its
  * one automatic retry shows, and the error a second stall fails the call with.
  *
- * - `firstByteTimeoutMs` (default 60,000 ms): the streaming call is aborted when no byte of the answer body has
+ * - `firstByteTimeoutMs` (default 540,000 ms): the streaming call is aborted when no byte of the answer body has
  *   arrived this long after the request was sent (headers alone do not count).
  * - `streamIdleTimeoutMs` (default 180,000 ms): the streaming call is aborted when the body has sent nothing for this
  *   long while the provider waits on it. A stream that keeps sending bytes, however slowly, is not a stall.
@@ -32,7 +32,7 @@ export const DEFAULT_MODEL_STREAM_IDLE_TIMEOUT_MS = 180_000;
 /** Local/self-hosted `streamIdleTimeoutMs`: 300 seconds of silence inside a streaming answer. */
 export const DEFAULT_LOCAL_MODEL_STREAM_IDLE_TIMEOUT_MS = 300_000;
 
-/** Default `firstByteTimeoutMs`: 60 seconds from the request to the first byte of a model answer. */
+/** The default `firstByteTimeoutMs` until 1.15.3, for programs that read it. Omega itself waits for 540 seconds now, because services send nothing while a model thinks. */
 export const DEFAULT_MODEL_FIRST_BYTE_TIMEOUT_MS = 60_000;
 
 /** Local/self-hosted `firstByteTimeoutMs`: 300 seconds for cold model loading and prompt processing. */
@@ -244,7 +244,7 @@ export interface ModelStreamStallOptions {
    * The first-byte limit of a streaming call, in milliseconds: the call is aborted when no byte of the answer body
    * has arrived this long after the request was sent. 0 or less turns it off.
    *
-   * @default 60000 for hosted routes, 300000 for local/self-hosted routes
+   * @default 540000 for hosted routes, 300000 for local/self-hosted routes
    */
   readonly firstByteTimeoutMs?: number;
   /**
@@ -325,7 +325,7 @@ export function resolveModelStreamStallLimits(
 ): ModelStreamStallLimits {
   const local = route.local === true;
   return {
-    firstByteMs: limitMs(options.firstByteTimeoutMs ?? envMs(MODEL_FIRST_BYTE_TIMEOUT_ENV), local ? DEFAULT_LOCAL_MODEL_FIRST_BYTE_TIMEOUT_MS : DEFAULT_MODEL_FIRST_BYTE_TIMEOUT_MS),
+    firstByteMs: limitMs(options.firstByteTimeoutMs ?? envMs(MODEL_FIRST_BYTE_TIMEOUT_ENV), local ? DEFAULT_LOCAL_MODEL_FIRST_BYTE_TIMEOUT_MS : HOSTED_MODEL_FIRST_BYTE_TIMEOUT_MS),
     idleMs: limitMs(options.streamIdleTimeoutMs ?? envMs(MODEL_STREAM_IDLE_TIMEOUT_ENV), local ? DEFAULT_LOCAL_MODEL_STREAM_IDLE_TIMEOUT_MS : DEFAULT_MODEL_STREAM_IDLE_TIMEOUT_MS)
   };
 }
@@ -419,3 +419,18 @@ export function resolveModelTotalTimeoutMs(option: number | undefined): number |
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { maskKnownCredentialValues } from "./provider-secret-mask.js";
+
+/**
+ * @internal The limits of silence in one call that nobody chose. The answer has not begun as long as the service sends nothing, or only
+ * says that its model thinks: then the longer first-byte limit holds in place of a shorter default. A limit that a person set stays.
+ */
+export function silenceBeforeAnswer(options: ModelStreamStallOptions & { readonly timeoutMs?: number }, limits: ModelStreamStallLimits, streaming = false): { readonly call: number; readonly stream: number } {
+  const firstByteSetting = options.firstByteTimeoutMs ?? envMs(MODEL_FIRST_BYTE_TIMEOUT_ENV);
+  const firstByteOff = streaming && typeof firstByteSetting === "number" && firstByteSetting <= 0;
+  const wait = limits.firstByteMs ?? (firstByteOff ? Number.POSITIVE_INFINITY : 0);
+  const isStreamLimitSet = options.streamIdleTimeoutMs !== undefined || envMs(MODEL_STREAM_IDLE_TIMEOUT_ENV) !== undefined;
+  return { call: options.timeoutMs === undefined ? wait : 0, stream: isStreamLimitSet ? 0 : wait };
+}
+
+/** @internal Default `firstByteTimeoutMs`: 540 seconds to the first byte. The 10 minutes that Omega's clients give a whole call come later. */
+export const HOSTED_MODEL_FIRST_BYTE_TIMEOUT_MS = 540_000;

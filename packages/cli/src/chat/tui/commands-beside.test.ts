@@ -1,3 +1,4 @@
+import { sumOf, sumWords } from "./agent-groups.js";
 import { expect, it } from "vitest";
 import {
   aggregateProcesses,
@@ -14,6 +15,9 @@ import { NOTHING_RUNS, runningNow, type RunningNow } from "./bottom-rows.js";
 import { runningName } from "./command-words.js";
 import { commandRow, type CommandOfProcess } from "./commands-beside.js";
 import type { GovernedCommandRow } from "./governed-process-groups.js";
+
+/** No agent works. */
+const NOBODY = sumOf([]);
 
 /** What Omega really starts for `npm test` on Linux: a program of its own that watches over it. */
 const WATCHER =
@@ -41,7 +45,8 @@ function atTheBottom(looks: readonly (readonly SnapshotShellJob[])[]): readonly 
     const { works, ended }: RunningNow = runningNow({
       tray,
       onBoard: () => false,
-      helpers: 0,
+      numbers: NOBODY.numbers,
+      sum: sumWords(NOBODY),
       teams: [],
       cardsHidden: 0,
       cardShown: false,

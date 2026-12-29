@@ -82,7 +82,7 @@ describe("/workflows help leads with saved-workflow tasks", () => {
     at("the JSON that `omega workflow run` accepts");
     at("/exit and start");
     // Run and follow: the slash command, what it prints, and the task commands saved-workflow-lane.ts names.
-    const runLine = at("/<name> [input] prints \"Started background workflow bg-1: ...\"");
+    const runLine = at("/<name> [input] starts it in the background; /tasks has its id");
     at("/task bg-1 shows steps and errors");
     at("/tasks lists every task");
     // Approve: the one-wait form, how to reject, and --approval when several approvals wait (saved-workflow-lane.ts).

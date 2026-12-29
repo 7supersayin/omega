@@ -1578,6 +1578,55 @@ describe("runtime adversarial verify (confident-wrong fix)", () => {
     expect(commands).toHaveLength(0);
   });
 
+  it("extracts the contract of an executed_spec run once, not again for every repair", async () => {
+    const task = "Run `omega --dry-run`; for input `unchanged`, stdout must be exactly `unchanged`.";
+    let extractions = 0;
+    let answers = 0;
+    const provider: ModelProvider = {
+      id: "extract-once-provider",
+      supports: ["text"],
+      async generate(request) {
+        if (!request.messages.some((message) => typeof message.content === "string" && message.content.includes("verification-contract extractor"))) {
+          answers += 1;
+          return { content: "done" };
+        }
+        extractions += 1;
+        return {
+          content: JSON.stringify({
+            deliverables: [],
+            statedCheck: null,
+            properties: [{ kind: "io_example", driver: "omega --dry-run", input: "unchanged", expectedOutput: "unchanged" }],
+            requiredMechanisms: [task],
+            mechanismGroundings: [{ mechanism: task, check: { kind: "property", index: 0 } }],
+            sizeLimits: []
+          })
+        };
+      }
+    };
+    const sandbox: Sandbox = {
+      mode: "docker",
+      async run() { return { exitCode: 1, stdout: "wrong", stderr: "", timedOut: false }; },
+      async readFile() { return ""; },
+      async writeFile() {},
+      async listFiles() { return []; },
+      async beginExecutedVerificationAttempt() { return { sandbox, workspaceRoot: "/app", dispose: async () => {} }; }
+    };
+    const runtime = new OmegaRuntime({
+      providers: new ProviderRegistry().register(provider),
+      tools: new ToolRegistry(),
+      sandboxFactory: () => sandbox,
+      adversarialVerify: { mode: "executed_spec", maxRetries: 2 }
+    });
+
+    await runtime.run(
+      { ...agent, model: provider.id, sandbox: { mode: "docker", image: "test", root: "/tmp" } },
+      { input: task, sessionId: "extract-once" }
+    ).catch(() => undefined);
+
+    expect(answers).toBe(3);
+    expect(extractions).toBe(1);
+  });
+
   it("emits one sanitized run.failed after sandboxFactory rejects", async () => {
     const constructionSecret = "SANDBOX_FACTORY_SECRET_31bc80";
     const constructionFailure = new Error(`provider construction failed: ${constructionSecret}`);

@@ -4,8 +4,12 @@ import { OutputMaskStream } from "../output-mask-stream.js";
 import {
   createChatActivityIndicator,
   describeChatActivity,
-  renderChatActivityFrame
+  renderChatActivityFrame,
+  terminalWrapsOnNarrow
 } from "./activity-indicator.js";
+
+/** A terminal that can redraw a line, whatever terminal the tests run in: TERM=dumb gets no activity line. */
+const TERMINAL = { ...process.env, TERM: "xterm-256color" };
 
 function capture(): { readonly stdout: { write(value: string): boolean }; readonly text: () => string } {
   const chunks: string[] = [];
@@ -191,7 +195,7 @@ describe("chat activity indicator", () => {
     const out = capture();
     let clock = 10_000;
     const indicator = createChatActivityIndicator({
-      io: { stdout: out.stdout },
+      io: { stdout: out.stdout, env: TERMINAL },
       enabled: true,
       label: "thinking fixture",
       hint: "Ctrl-C to interrupt",
@@ -213,7 +217,7 @@ describe("chat activity indicator", () => {
     const mask = new OutputMaskStream({ always: [], triggers: [], gated: () => [], placeholder: "[redacted]", candidateRuns: true });
     let screen = "";
     const indicator = createChatActivityIndicator({
-      io: { stdout: { write: (text: string) => { screen += mask.push(text); return true; } } },
+      io: { stdout: { write: (text: string) => { screen += mask.push(text); return true; } }, env: TERMINAL },
       enabled: true,
       label: "starting omega chat"
     });
@@ -274,5 +278,103 @@ describe("chat activity indicator", () => {
     indicator.stop();
 
     expect(out.text()).toBe("");
+  });
+
+  it("rewinds wrapped rows when a reflowing terminal narrows mid-think, without moving up on non-reflowing terminals", () => {
+    const chunks: string[] = [];
+    let resizeHandler: (() => void) | undefined;
+    const stdout = {
+      columns: 100,
+      rows: 24,
+      write(value: string): boolean {
+        chunks.push(value);
+        return true;
+      },
+      on(event: string, listener: () => void): void {
+        if (event === "resize") resizeHandler = listener;
+      },
+      off(event: string, listener: () => void): void {
+        if (event === "resize" && resizeHandler === listener) resizeHandler = undefined;
+      },
+    };
+    const indicator = createChatActivityIndicator({
+      io: { stdout, env: { TERM_PROGRAM: "iTerm.app" } },
+      platform: "darwin",
+      enabled: true,
+      label: "Opus 5.6 is thinking · last sign 10s ago",
+      hint: "Ctrl-C stops · waiting for first token",
+      intervalMs: 60_000,
+      now: () => 0,
+    });
+
+    indicator.start();
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]).not.toContain("\u001b[1A");
+
+    // Narrow 100 -> 40: previous ~87-cell line wrapped onto 3 physical rows (2 extra rows above cursor).
+    stdout.columns = 40;
+    resizeHandler?.();
+    expect(chunks).toHaveLength(2);
+    expect(chunks[1]).toContain("\r\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K");
+
+    // Narrow again 40 -> 20 before stop: previous 40-cell line wrapped onto 2 physical rows (1 extra row).
+    stdout.columns = 20;
+    indicator.stop();
+    expect(chunks[2]).toContain("\r\u001b[2K\u001b[1A\u001b[2K");
+    expect(resizeHandler).toBeUndefined();
+
+    // Non-reflowing terminal (e.g. plain xterm or Windows): never emits cursor-up on narrow.
+    const plainChunks: string[] = [];
+    const plainOut = {
+      columns: 100,
+      rows: 24,
+      write(value: string): boolean {
+        plainChunks.push(value);
+        return true;
+      },
+    };
+    const plain = createChatActivityIndicator({
+      io: { stdout: plainOut, env: { TERM: "xterm" } },
+      platform: "linux",
+      enabled: true,
+      label: "Opus 5.6 is thinking · last sign 10s ago",
+      hint: "Ctrl-C stops",
+      intervalMs: 60_000,
+      now: () => 0,
+    });
+    plain.start();
+    plainOut.columns = 40;
+    plain.stop();
+    expect(plainChunks.join("")).not.toContain("\u001b[1A");
+
+    const winChunks: string[] = [];
+    const winOut = {
+      columns: 100,
+      rows: 24,
+      write(value: string): boolean {
+        winChunks.push(value);
+        return true;
+      },
+    };
+    const winInd = createChatActivityIndicator({
+      io: { stdout: winOut, env: { TERM_PROGRAM: "iTerm.app" } },
+      platform: "win32",
+      enabled: true,
+      label: "Opus 5.6 is thinking · last sign 10s ago",
+      hint: "Ctrl-C stops",
+      intervalMs: 60_000,
+      now: () => 0,
+    });
+    winInd.start();
+    winOut.columns = 40;
+    winInd.stop();
+    expect(winChunks.join("")).not.toContain("\u001b[1A");
+
+    expect(terminalWrapsOnNarrow({ TERM_PROGRAM: "Ghostty" }, "darwin")).toBe(true);
+    expect(terminalWrapsOnNarrow({ TERM: "xterm-kitty" }, "linux")).toBe(true);
+    expect(terminalWrapsOnNarrow({ TERM_PROGRAM: "iTerm.app" }, "win32")).toBe(false);
+    expect(terminalWrapsOnNarrow({ TERM: "xterm" }, "linux")).toBe(false);
+    expect(terminalWrapsOnNarrow({ STY: "1234.pts-0.host", TERM_PROGRAM: "iTerm.app" }, "darwin")).toBe(false);
+    expect(terminalWrapsOnNarrow({ STY: "1234.pts-0.host", TMUX: "/tmp/t,1,0" }, "linux")).toBe(true);
   });
 });

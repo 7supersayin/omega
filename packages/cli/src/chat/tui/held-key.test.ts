@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { enterThrownAway, FIRST_REPEAT_MS, keyRuns, REPEAT_MS } from "./held-key.js";
+import { enterThrownAway, FIRST_REPEAT_MS, LONGEST_DELAY_MS, keyRuns, REPEAT_MS } from "./held-key.js";
 import { queryTerminalBackground } from "./terminal-background.js";
 
 const ENTER = "\r";
@@ -69,7 +69,7 @@ describe("which presses are one held key", () => {
     expect(runs.current()).toBeUndefined();
     press(ENTER);
     expect(runs.current()).not.toBe(run);
-    pass(FIRST_REPEAT_MS);
+    pass(LONGEST_DELAY_MS);
     expect(vi.getTimerCount()).toBe(0);
   });
 

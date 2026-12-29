@@ -8,7 +8,7 @@ import {
   sanitizeExternalTerminalText,
 } from "./terminal-text-sanitizer.js";
 import type { Message } from "@omega/core";
-import { opensTranscriptTurn, syntheticTurnTag } from "./transcript-turns.js";
+import { goalPromptKind, opensTranscriptTurn, syntheticTurnTag } from "./transcript-turns.js";
 import { TURN_LOST } from "./turn-work-done.js";
 
 /** The longest first user message a session summary carries (the picker shows about 60 of it). */
@@ -83,7 +83,10 @@ function askedLine(entry: unknown): string | undefined {
     !opensTranscriptTurn({ role: "user", content })
   )
     return undefined;
-  const line = replaceControlCharsWithSpaces(sanitizeExternalTerminalText(content))
+  const goalPrompt = goalPromptKind(content);
+  if (goalPrompt?.kind === "round") return undefined;
+  const visible = goalPrompt?.kind === "start" ? goalPrompt.objective : content;
+  const line = replaceControlCharsWithSpaces(sanitizeExternalTerminalText(visible))
     .replace(MARK_OF_A_FILE, " ")
     .replace(/\s+/gu, " ")
     .trim();

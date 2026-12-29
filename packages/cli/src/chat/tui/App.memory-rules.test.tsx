@@ -27,7 +27,11 @@ const STATUS: TuiStatus = {
   statusLabel: "ready",
 };
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-const flat = (frame: string | undefined): string => (frame ?? "").replace(/[│╭╮╰╯─]/gu, " ").replace(/\s+/gu, " ").trim();
+const flat = (frame: string | undefined): string =>
+  (frame ?? "")
+    .replace(/[│╭╮╰╯─]/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
 const DOWN = "\u001b[B";
 
 const GERMAN: Rule = { id: "1", name: "aaaaaa", words: "always answer me in German" };
@@ -120,6 +124,23 @@ describe("/memory", () => {
     await press("\u001b");
     await seen("What should we do?");
     expect(flat(lastFrame())).not.toContain("What Omega remembers");
+  });
+
+  it("says of a fact that no chat uses it, in the list and when it is opened", async () => {
+    const facts = ["my dog is called Bello", "the gate code is with Ann"];
+    const { lastFrame, seen, press, type } = open({
+      recallUserFacts: async () => facts,
+      unusedFacts: async () => new Map([[facts[1]!, "not used, saved from inside Omega"]]),
+    });
+    await type("/memory");
+    await seen("What Omega remembers");
+    const rows = (lastFrame() ?? "").split("\n").map((row) => row.trim());
+    const row = (words: string): string | undefined => rows.find((one) => one.includes(words));
+    expect(row("Bello")).toMatch(/ used when it fits/u);
+    expect(row("gate code")).toMatch(/ not used, saved from inside Omega/u);
+    for (let at = 0; at < 3; at += 1) await press(DOWN);
+    await press("\r");
+    await seen("Leave it as it is not used, saved from inside Omega");
   });
 
   it("Enter on a rule asks, with No marked: two Enters in a row take nothing away", async () => {

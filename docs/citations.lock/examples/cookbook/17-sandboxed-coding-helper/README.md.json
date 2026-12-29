@@ -6,8 +6,8 @@
       "packages/core/src/agent-toolkit.ts:215": [{ "text": "export function createFullAccessAgentToolkit(options: FullAccessToolkitOptions = {}): FullAccessToolkit {", "sha": "5f519f5e9cb2" }],
       "packages/core/src/agent-toolkit.ts:217-226": [{ "text": "const accessOverrides: Partial<FullAccessToolkitOptions> = fullAccess", "sha": "66ef9d908318" }],
       "packages/core/src/baseline-bash-tools.ts:108": [{ "text": "* Must be bounded/cancellable via context.signal and must not mutate files or reacquire their locks. */", "sha": "caccb147f1fd" }],
-      "packages/core/src/runtime.ts:2398-2402": [{ "text": "private readonly availabilityExemptForgeTools = new Map<string, ToolDefinition>();", "sha": "7a0b16769a9b" }],
-      "packages/core/src/runtime.ts:5744-5760": [{ "text": "toolGuidance.nonReadOnlyActionCalls > 0 &&", "sha": "9da72fb19e6e" }],
+      "packages/core/src/runtime.ts:2395-2399": [{ "text": "private readonly availabilityExemptForgeTools = new Map<string, ToolDefinition>();", "sha": "7a0b16769a9b" }],
+      "packages/core/src/runtime.ts:5746-5762": [{ "text": "toolGuidance.nonReadOnlyActionCalls > 0 &&", "sha": "9da72fb19e6e" }],
       "packages/core/src/sandbox-shell-confinement.ts:487": [{ "text": "if (platform !== \"darwin\") {", "sha": "eead83ce3cf3" }],
       "packages/core/src/sandbox.ts:1008-1022": [{ "text": "/**", "sha": "357e6205a127" }],
       "packages/core/src/sandbox.ts:1154": [{ "text": "const unconfined = this.shellConfinement.requested !== \"required\" ? undefined", "sha": "dc1e348d1639" }],
@@ -19,7 +19,7 @@
       "packages/core/src/sandbox.ts:778-790": [{ "text": "private shellConfinementInputFor(directory: string | undefined): SandboxShellConfinementInput {", "sha": "adfb80949f04" }],
       "packages/core/src/sandbox.ts:844": [{ "text": "describeConfinement(): SandboxConfinementReport {", "sha": "65421bd0ef04" }],
       "packages/core/src/types.ts:1356": [{ "text": "export interface SandboxPolicy {", "sha": "a94add566a53" }],
-      "packages/core/src/worker-command-approval.ts:948": [{ "text": "function matchesCommandRule(rule: string, command: string, wholeWords = false): boolean {", "sha": "f9157f502988" }]
+      "packages/core/src/worker-command-approval.ts:1124": [{ "text": "function matchesCommandRule(rule: string, command: string, wholeWords = false): boolean {", "sha": "f9157f502988" }]
     }
   }
 }

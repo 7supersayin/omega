@@ -463,7 +463,7 @@ export async function codeWorkerProviderFromArgs(
     ...start,
     place,
     listed: async () => {
-      const { modelsForKey } = await import("./connect/model-list-refresh.js");
+      const { modelsForKey } = await import("./connect/provider-model-list.js");
       const bearer = tokenFile ? readFileSync(tokenFile, "utf8").trim() : (key ?? "none"); // a server without keys takes any
       return await modelsForKey({ vendor: "openai", baseUrl, key: bearer }, { ...env, OPENAI_BASE_URL: baseUrl }, io.fetch ?? fetch);
     },

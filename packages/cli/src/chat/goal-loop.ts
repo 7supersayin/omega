@@ -166,6 +166,14 @@ export interface GoalLoop {
   readonly recordSettledIteration: (input: GoalLoopSettleInput) => GoalLoopSettleResult | undefined;
   /** Goes on with a goal that paused or was stopped before it was met; false when there is none. */
   readonly resume: (tokensNow: number) => boolean;
+  /** Hydrates a persisted goal checkpoint in its paused/stopped state without starting a turn. */
+  readonly restore: (checkpoint: {
+    readonly objective: string;
+    readonly budget: GoalLoopBudget;
+    readonly iterationsCompleted: number;
+    readonly tokensSpent: number;
+    readonly stopReason: GoalLoopStopReason;
+  }) => void;
   /** Manual/Esc stop; the receipt when a loop was running, else undefined (a no-op stop). */
   readonly stop: (reason: GoalLoopStopReason) => GoalLoopStopReceipt | undefined;
 }
@@ -472,6 +480,22 @@ export function createGoalLoop(): GoalLoop {
       }
       s.stopReason = reason;
       return { iteration, action: "stop", stop: stopReceipt(s, reason) };
+    },
+    restore(checkpoint) {
+      if (checkpoint.objective.trim().length === 0) {
+        state = undefined;
+        return;
+      }
+      state = {
+        objective: checkpoint.objective,
+        budget: checkpoint.budget,
+        iterationsCompleted: Math.max(0, Math.floor(checkpoint.iterationsCompleted)),
+        tokensBaseline: 0,
+        tokensSpent: Math.max(0, Math.floor(checkpoint.tokensSpent)),
+        consecutiveZeroToolCalls: 0,
+        roundsWithoutNews: 0,
+        stopReason: checkpoint.stopReason,
+      };
     },
     resume(tokensNow) {
       if (state?.stopReason === undefined || state.stopReason === "objective-met") return false;
