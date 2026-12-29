@@ -135,8 +135,8 @@ describe("account pool refresh isolation and persisted 429 state", () => {
       const statuses = await listPooledAccountStatuses(reloaded, { providerId: "openrouter", now });
       expect(statuses.find((status) => status.id === primary.id)).toMatchObject({
         status: "exhausted",
-        resetAt: quotaAt,
-        resetInMs: quotaAt - now,
+        cooldownUntil: quotaAt,
+        quotaExhaustedUntil: quotaAt,
       });
       expect(statuses.find((status) => status.id === spare.id)?.status).toBe("ok");
 
