@@ -581,7 +581,7 @@ export function createToolCapableSocietyMemberRunner(
               subtaskId: input.subtaskId,
               objective: input.objective,
               call,
-              ...(identity !== undefined ? { identity } : {}),
+              ...(identity !== undefined ? { identity } : {}), ...worktreeIn(options, input.subtaskId),
             });
           }
         },
@@ -602,10 +602,10 @@ export function createToolCapableSocietyMemberRunner(
             subtaskId: input.subtaskId,
             objective: input.objective,
             result: observedResult,
-            ...(identity !== undefined ? { identity } : {}),
+            ...(identity !== undefined ? { identity } : {}), ...worktreeIn(options, input.subtaskId),
           });
           // A steer queued for this member reaches its next model call, after this turn's tool results.
-          const steers = input.context.takeSteers?.(turnsBefore + (context?.turn ?? 0) + 2).map(saidToMember), stop = options.toolCallBudget === undefined ? undefined : noProgressStop(noProgress, context?.call, result, undefined, context?.runId), question = noProgressQuestion(noProgress);
+          const steers = input.context.takeSteers?.(turnsBefore + (context?.turn ?? 0) + 2).map(saidToMember), stop = options.toolCallBudget === undefined ? undefined : noProgressStop(noProgress, context?.call, result, undefined, context?.runId), question = [...(options.memberCopies?.board?.newsFor(input.subtaskId) ?? []), ...noProgressQuestion(noProgress)];
           return stop === undefined ? (question.length === 0 ? steers : [...(steers ?? []), ...question]) : { ...stop, messages: [...(steers ?? []), ...stop.messages] };
         },
       })), input.signal, () => options.onAsks?.(input.subtaskId)),
@@ -671,12 +671,12 @@ function memberCopyDirectory(workspaceRoot: string, workDirectory: unknown, copi
  * approval policy, so the session's approval card still fires), run against a sandbox rooted in the member's copy.
  * Undefined, so the member keeps `memberSafeTools`, without `memberCopies` or without a copy directory.
  */
-function memberCopyScope(
+function memberFileScope(
   memberCopies: SocietyMemberCopyTools | undefined,
   context: FixedSocietyMemberRunnerInput["context"],
-): { readonly root: string; readonly tools: readonly ToolDefinition[]; readonly note: string; readonly role?: string } | undefined {
+): MemberCopyScope | undefined {
   if (memberCopies === undefined) return undefined;
-  const root = memberCopyDirectory(memberCopies.workspaceRoot, context.workDirectory, memberCopies.copiesDirectory);
+  const lane = openLane(memberCopies, context), root = lane?.root ?? memberCopyDirectory(memberCopies.workspaceRoot, context.workDirectory, memberCopies.copiesDirectory);
   if (root === undefined) return undefined;
   const part = memberCopies.forPart?.(context.subtask), tools = (part?.tools ?? memberCopies.tools)
     .filter((tool) => SOCIETY_MEMBER_COPY_TOOL_NAMES.includes(tool.name))
@@ -691,7 +691,7 @@ function memberCopyScope(
         }
       },
     }));
-  if (tools.length === 0) return undefined; if (part !== undefined) return { root, tools, note: part.note, role: part.role };
+  if (tools.length === 0) return undefined; if (part !== undefined) return { root, tools, note: lane === undefined ? part.note : `${lane.note} ${part.note}`, role: part.role }; if (lane !== undefined) return { root, tools, note: lane.note, role: SOCIETY_WORKTREE_ROLE };
   return {
     root,
     tools,
@@ -901,3 +901,68 @@ async function runMemberWithSecondTry<T>(params: {
     return await params.runOnce(secondTryRunInput(params.initialInput, kept));
   }
 }
+
+// Worktrees and messages, declared here so the lines above do not move.
+import type { SocietyMemberWorktree } from "./contract.js";
+import type { SocietyBoard } from "./society-board.js";
+import type { SocietyWorktreeLane } from "./society-worktrees.js";
+
+interface MemberCopyScope {
+  readonly root: string;
+  readonly tools: readonly ToolDefinition[];
+  readonly note: string;
+  readonly role?: string;
+}
+
+/** Worktrees and messages, merged into the `SocietyMemberCopyTools` declared above. */
+export interface SocietyMemberCopyTools {
+  /**
+   * The worktree that is open for a part now (`SocietyWorktrees.laneOf`): with it as its work directory the member's tools are
+   * rooted there. A part without one keeps what it has.
+   */
+  readonly worktreeOf?: (partId: string) => SocietyWorktreeLane | undefined;
+  /** Lets the members send each other messages while they work, those that only read too. */
+  readonly board?: SocietyBoard;
+}
+
+/** Where the member works, merged into the events declared above. */
+export interface SocietyMemberToolEvent {
+  readonly worktree?: SocietyMemberWorktree;
+}
+export interface SocietyMemberToolCallEvent {
+  readonly worktree?: SocietyMemberWorktree;
+}
+
+function worktreeIn(options: CreateToolCapableSocietyMemberRunnerOptions, partId: string): { readonly worktree?: SocietyMemberWorktree } {
+  const lane = options.memberCopies?.worktreeOf?.(partId);
+  return lane === undefined ? {} : { worktree: lane.identity };
+}
+
+/** The worktree of a member. It lies outside of the workspace, so it counts only when the swarm itself opened it for this very part. */
+function openLane({ worktreeOf }: SocietyMemberCopyTools, { subtask, workDirectory }: FixedSocietyMemberRunnerInput["context"]): SocietyWorktreeLane | undefined {
+  const lane = worktreeOf?.(subtask.id);
+  return lane !== undefined && workDirectory !== undefined && path.resolve(workDirectory) === lane.root ? lane : undefined;
+}
+
+/** What a member has for its files, and with a board the tools for messages. */
+function memberCopyScope(
+  memberCopies: SocietyMemberCopyTools | undefined,
+  context: FixedSocietyMemberRunnerInput["context"],
+): MemberCopyScope | undefined {
+  const scope = memberFileScope(memberCopies, context), board = memberCopies?.board, { subtask } = context;
+  if (board === undefined) return scope;
+  const note = board.noteFor(subtask.id);
+  return {
+    root: "",
+    ...scope,
+    tools: [...(scope?.tools ?? []), ...board.toolsFor(subtask.id)],
+    note: scope === undefined ? note : `${scope.note} ${note}`,
+  };
+}
+
+/** A member that writes: the usual role says that it must not. */
+const SOCIETY_WORKTREE_ROLE = omegaWrote(
+  "You are one member of an Omega society, and you build your part of the work yourself. " +
+  "Complete ONLY your assigned subtask: write whole files, build and test them, and repair what fails. " +
+  "Return a short report of what you changed and how you checked it.",
+);

@@ -6,7 +6,7 @@ import {
   EMPTY_SOCIETY_TREE,
   NOTHING_RUNNABLE_REASON,
   type SocietyEvent,
-  type SocietyMeshLine,
+  type SocietyMemberWorktree, type SocietyMeshLine,
   type SocietyStatus,
   type SocietyWorkState,
   type SocietyTree,
@@ -25,7 +25,7 @@ interface MutableAgent {
   lastToolOk?: boolean;
   startedAt?: number;
   endedAt?: number;
-  attempts?: number;
+  attempts?: number; worktree?: SocietyMemberWorktree;
   endReason?: ChildEndReason;
 }
 
@@ -244,6 +244,9 @@ class MutableSocietyTreeFold implements SocietyTreeFold {
         }
         break;
       }
+      case "agent.worktree":
+        this.updateAgent(event.nodeId, event.agentId, (agent) => { agent.worktree = event.worktree; });
+        break;
       case "rollup": {
         const node = this.nodes.get(event.nodeId);
         if (node !== undefined) {
