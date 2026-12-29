@@ -101,7 +101,7 @@ it.skipIf(process.platform === "win32")(
     await vi.waitFor(() =>
       expect(screen()).toContain("Press Down, then Enter: your browser opens."),
     );
-    await vi.waitFor(() => expect(screen()).toMatch(/· Down: more *\n/u));
+    await vi.waitFor(() => expect(screen()).toMatch(/· Down: more {2,}/u));
     expect(screen()).not.toContain("Down: open");
     await press(DOWN);
     await vi.waitFor(() =>

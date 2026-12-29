@@ -7,8 +7,8 @@ import type { RunningProcess } from "../process-registry.js";
 import type { ChatTuiController, TuiEventHandlers, TuiStatus } from "./types.js";
 
 /**
- * The two rows at the bottom stand on every screen of the chat: a person looks there for what Omega may do, what runs, how
- * much context is left and which model it is. Whatever is open, and at 80 and at 40 columns.
+ * What stands at the bottom is there on every screen of the chat: a person looks there for what Omega may do, what runs, how much
+ * context is left and which model it is. Whatever is open: in one row at 80 columns, and in two at 40.
  */
 vi.mock("../reusable-login.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../reusable-login.js")>()),
@@ -85,14 +85,21 @@ async function open(columns: number, rows = 30, processes: readonly RunningProce
 }
 
 const FIRST: Readonly<Record<number, string>> = {
-  80: "asks first · npm run dev, 12m · 62% of context left",
+  // One row: the place and the model stand before the context, whose long words give way to what runs.
+  80: "asks first · npm run dev, 12m · shop, main · Opus 5.6 · 62% left",
   40: "asks first · 1 running · 62% left",
 };
 const SECOND = "shop, main · Opus 5.6";
+/** The row that says what runs. */
+const rowAt = (columns: number): -1 | -2 => (columns === 80 ? -1 : -2);
 
 describe.each([80, 40])("the rows at the bottom, %i columns", (columns) => {
   const standThere = async (lines: () => readonly string[], second = SECOND, whole = FIRST[columns]!): Promise<void> => {
     await vi.waitFor(() => {
+      if (columns === 80) {
+        expect(lines().at(-1)?.replace(" · Down: more", "")).toBe(whole);
+        return;
+      }
       const [first = "", ...last] = lines().slice(-2);
       // How the list behind the rows opens goes first when there is no room, and while the message is not empty.
       expect(first.replace(" · Down: more", "")).toBe(whole);
@@ -103,9 +110,9 @@ describe.each([80, 40])("the rows at the bottom, %i columns", (columns) => {
   it("stand under the empty input, and nothing between them and it", async () => {
     const { lines } = await open(columns);
     await standThere(lines);
-    expect(lines().at(-2)?.includes(" · Down: more")).toBe(columns === 80);
-    expect(lines().at(-3)).toMatch(/^▀+$/u); // the lower edge of the message box
-    expect(lines().at(-4)).toMatch(/^▍? ?What should we do\?$/u);
+    const at = rowAt(columns);
+    expect(lines().at(at - 1)).toMatch(/^▀+$/u); // the lower edge of the message box
+    expect(lines().at(at - 2)).toMatch(/^▍? ?What should we do\?$/u);
   });
 
   it("stay while Omega works", async () => {
@@ -123,7 +130,7 @@ describe.each([80, 40])("the rows at the bottom, %i columns", (columns) => {
     handlers().onTool({ id: "t1", name: "shell", state: "ok", detail: "npm run dev" });
     handlers().onTool({ id: "t2", name: "shell", state: "running", detail: "npm test" });
     await vi.waitFor(
-      () => expect(lines().at(-2)?.replace(" · Down: more", "")).toBe(FIRST[columns]),
+      () => expect(lines().at(rowAt(columns))?.replace(" · Down: more", "")).toBe(FIRST[columns]),
       { timeout: 6_000 },
     );
   });
@@ -132,10 +139,10 @@ describe.each([80, 40])("the rows at the bottom, %i columns", (columns) => {
     const started = { ...SERVER, id: "job_1", startedAt: new Date(Date.now() - 6_000).toISOString() };
     const processes: RunningProcess[] = [started];
     const { lines } = await open(columns, 30, processes);
-    await vi.waitFor(() => expect(lines().at(-2)).toContain(columns === 80 ? "npm run dev" : "1 running"));
+    await vi.waitFor(() => expect(lines().at(rowAt(columns))).toContain(columns === 80 ? "npm run dev" : "1 running"));
     processes[0] = { ...started, status: "failed" };
     const over = columns === 80 ? /· npm run dev failed after [678]s ·/u : /^asks first · 62%(?: of)? (?:context )?left$/u;
-    await vi.waitFor(() => expect(lines().at(-2)?.replace(/ · Down: more$/u, "")).toMatch(over), { timeout: 2_000 });
+    await vi.waitFor(() => expect(lines().at(rowAt(columns))?.replace(/ · Down: more$/u, "")).toMatch(over), { timeout: 2_000 });
   });
 
   it("name at once what a command of the answer left running", async () => {
@@ -144,7 +151,7 @@ describe.each([80, 40])("the rows at the bottom, %i columns", (columns) => {
     handlers().onStatus({ busy: true, statusLabel: "thinking" });
     processes.push(SERVER);
     handlers().onTool({ id: "t1", name: "shell", state: "ok", detail: "npm run dev" });
-    await vi.waitFor(() => expect(lines().at(-2)).toContain(columns === 80 ? "npm run dev" : "1 running"), { timeout: 300 });
+    await vi.waitFor(() => expect(lines().at(rowAt(columns))).toContain(columns === 80 ? "npm run dev" : "1 running"), { timeout: 300 });
   });
 
   it("stay beside a question", async () => {
@@ -152,7 +159,7 @@ describe.each([80, 40])("the rows at the bottom, %i columns", (columns) => {
     handlers().onStatus({ busy: true, statusLabel: "thinking" });
     handlers().onApproval({ id: "a-1", command: "npm install", risk: "high" });
     await vi.waitFor(() => expect(lines().join("\n")).toContain("npm install"));
-    await standThere(lines, SECOND, columns === 80 ? "asks first · waiting for your answer · 1 running · 62% of context left" : FIRST[40]);
+    await standThere(lines, SECOND, columns === 80 ? "asks first · waiting for your answer · 1 running · Opus 5.6 · 62% left" : FIRST[40]);
   });
 
   it("stay while the menu is open", async () => {
@@ -165,8 +172,8 @@ describe.each([80, 40])("the rows at the bottom, %i columns", (columns) => {
   it("stay after the chat was made shorter, with the new number", async () => {
     const { lines, handlers } = await open(columns);
     handlers().onStatus({ contextUsed: 10_000 });
-    await vi.waitFor(() => expect(lines().at(-2)).toMatch(/95% (?:of context )?left(?: · Down: more)?$/u));
-    expect(lines().at(-1)).toContain(SECOND);
+    await vi.waitFor(() => expect(lines().at(rowAt(columns))).toMatch(/95% (?:of context )?left(?: · Down: more)?$/u));
+    expect(lines().at(-1)).toContain("Opus 5.6");
   });
 
   it("stay in a chat that was opened again", async () => {

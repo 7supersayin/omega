@@ -92,15 +92,15 @@ async function open(processes: RunningProcess[], more: Partial<ChatTuiController
     ...more,
   };
   const view = render(
-    <Box width={100}>
-      <ChatApp controller={controller} initialStatus={STATUS} columns={100} rows={40} env={{}} />
+    <Box width={120}>
+      <ChatApp controller={controller} initialStatus={STATUS} columns={120} rows={40} env={{}} />
     </Box>,
   );
   const screen = (): string =>
     // eslint-disable-next-line no-control-regex
     (view.lastFrame() ?? "").replace(/\u001b\[[0-9;]*m/gu, "")
       // The bar and the room between the two ends of a row say nothing here.
-      .split("\n").map((line) => /^ *│/u.test(line) || / {3,}(?:~?\d+% |Opus)/u.test(line)
+      .split("\n").map((line) => /^ *│/u.test(line) || / {3,}(?:~?\d+% |Opus|shop|main)/u.test(line)
         ? line.replace(/^[│ ]*/u, "").replace(/[│ ]+$/u, "").replace(/ {2}[━·]{8,20}$/u, "").replace(/ {3,}/gu, " · ")
         : line).join("\n");
   const press = async (...keys: string[]): Promise<void> => {
@@ -133,7 +133,7 @@ describe("Down from the message", () => {
       ),
     );
     expect(screen()).toMatch(
-      /asks first · npm run dev, 12m · 62% of context left\nshop, main · Opus 5\.6/u,
+      /asks first · npm run dev, 12m · (?:shop, )?main · Opus 5\.6 · 62% of context left/u,
     );
   });
 
@@ -190,7 +190,7 @@ describe("Down from the message", () => {
 
   it("is named in the row while the message is empty, and no longer once the person has opened it three times", async () => {
     const { screen, press } = await open([server()]);
-    const named = /asks first · npm run dev, 12m · Down: more · 62% of context left\n/u;
+    const named = /asks first · npm run dev, 12m · Down: more · (?:shop, )?main · Opus 5\.6 · 62% of context left$/mu;
     expect(screen()).toMatch(named);
     await press("a");
     await vi.waitFor(() => expect(screen()).not.toContain("Down: more"));
@@ -204,7 +204,7 @@ describe("Down from the message", () => {
       await vi.waitFor(() => expect(screen()).not.toContain("Running now"));
       if (time < 3) await vi.waitFor(() => expect(screen()).toMatch(named));
     }
-    expect(screen()).toMatch(/62% of context left\n/u);
+    expect(screen()).toMatch(/62% of context left$/mu);
   });
 
   it("is not named while older messages are searched, where Down goes to the next one", async () => {
@@ -310,7 +310,7 @@ describe("Down from the message", () => {
     await press(ENTER);
     await vi.waitFor(() => expect(screen()).toContain("npm install"));
     expect(answers).toEqual([]);
-    expect(screen()).toMatch(/asks first · waiting for your answer · (?:npm run dev, 12m|1 running) · 62% of context left/u);
+    expect(screen()).toMatch(/asks first · waiting for your answer · (?:npm run dev, 12m|1 running) · (?:(?:shop, )?main · )?Opus 5\.6 · 62% (?:of context )?left/u);
   });
 
   it("comes back to the message with Esc or Up, and the message is as it was", async () => {
