@@ -2684,7 +2684,7 @@ export class OmegaRuntime {
   ): Promise<RunOutput> {
     // A provider may share a response object across concurrent runs with different route schemas.
     const capturedResponseHandoffs: ResponseHandoffCaptures = new WeakMap();
-    const requestedModel = ownField(options, "model"); const inputAuthoredByOwner = ownDataTrueOption(options, "inputAuthoredByOwner"); // read before any copy of the options can turn an accessor into data
+    const requestedModel = ownField(options, "model"); const inputAuthoredByOwner = ownDataTrueOption(options, "inputAuthoredByOwner"), typedInput = ownDataTextOption(options, "typedInput"), savesTurnNotes = turnNotesDecision(options); // read before any copy of the options can turn an accessor into data
     const toolErrors = ownField(options, "toolErrors");
     const toolRetry = runtimeToolRetryUnderLimits(this, ownField(options, "toolRetry"), (name) => this.tools.get(name)); // leaves a 429 to toolRateLimits (at the end of this file)
     const onModelRefusal = ownField(options, "onModelRefusal");
@@ -10295,7 +10295,7 @@ export class OmegaRuntime {
       // stores nothing, whatever its write flags say.
       const automaticMemoryWrites = agent.memory?.enabled === true;
       const automaticWriteScope = automaticMemoryWrites ? automaticConversationWriteScope(agent.memory, runScope) : "session"; const automaticSessionBound = automaticWriteScope === "session" || !automaticWriteNamesUser(ownField(runScope, "userId")); const ownDataField = (holder: unknown, key: string): unknown => { if (holder === null || typeof holder !== "object") return undefined; const desc = Object.getOwnPropertyDescriptor(holder, key); return desc !== undefined && Object.hasOwn(desc, "value") ? desc.value : undefined; }; const automaticTurnRole = (role: "user" | "assistant"): { readonly turnRole?: "user" | "assistant" } => ownDataField(ownDataField(agent.memory, "retrieval"), "echoDemotion") === false ? {} : { turnRole: role }; // a record at a scope other than `session` that names its owner keeps the run's session in `metadata.sessionId`, not on the record, so the owner's later conversations recall it; a run that names no user, or names the empty string, writes as at BASE (round 2: it carries `metadata.omegaAutomaticWrite: true`, and the admission law admits it only to a query naming the same owner; round 3: "" names no user); echo demotion reads it (own data echoDemotion: false writes none)
-      if (automaticMemoryWrites && agent.memory?.writeUserMessages) {
+      const userNote = typedInput === undefined ? semanticGoal : hostTextUnchecked(inputGuard, agent, pendingToolTurn !== undefined) ? "" : projectSemanticGoal(typedInput); if (automaticMemoryWrites && agent.memory?.writeUserMessages && savesTurnNotes() && (typedInput === undefined || userNote !== "")) {
         await gatedPut({
           scope: automaticWriteScope,
           agentId: agent.id,
@@ -10303,7 +10303,7 @@ export class OmegaRuntime {
           ...(ownField(runScope, "userId") !== undefined ? { ownerId: ownField(runScope, "userId")! } : {}),
           ...(ownField(runScope, "orgId") !== undefined ? { orgId: ownField(runScope, "orgId")! } : {}),
           ...(ownField(runScope, "workspaceId") !== undefined ? { workspaceId: ownField(runScope, "workspaceId")! } : {}),
-          content: semanticGoal,
+          content: userNote,
           tags: agent.memory.tags ?? ["conversation"],
           importance: 0.3,
           metadata: { runId, ...(automaticSessionBound ? {} : { sessionId, omegaAutomaticWrite: true }), ...automaticTurnRole("user"), ...(sourceTimestamps && inputAcceptedAtMs !== undefined ? { source: { timestamp: new Date(inputAcceptedAtMs).toISOString() } } : {}) }
@@ -10329,7 +10329,7 @@ export class OmegaRuntime {
         await terminalStream.release({ ...finalResponse, content: qualifiedContent });
       }
 
-      if (automaticMemoryWrites && agent.memory?.writeAssistantMessages && finalResponse) {
+      if (automaticMemoryWrites && agent.memory?.writeAssistantMessages && finalResponse && savesTurnNotes()) {
         await gatedPut({
           scope: automaticWriteScope,
           agentId: agent.id,
@@ -14992,3 +14992,54 @@ async function resumedTurnRecord(step: {
 import { failureLimitField } from "./run-failure-limit.js"; // last, so the lines above keep their numbers
 
 import { pauseWorkClockForModel } from "./work-clock.js";
+
+export interface OmegaRuntimeRunOptions {
+  /**
+   * What the person typed, for a host that adds text of its own to the run's input (facts from memory, a file's
+   * content, a posture). The automatic memory of the user's message (`MemoryPolicy.writeUserMessages`) then holds this
+   * text and not the input, so nothing the host added is stored a second time. An empty string stores no such memory,
+   * and neither does a run whose input an input guardrail redacted, since this text was not checked by it. The memory
+   * write gate reads this text as it reads any other. Only an own data string counts. A run that goes on from a
+   * `pendingToolTurn` does not ask the input guardrails again, so with an agent that has guardrails it stores none.
+   *
+   * @default the run's input is stored
+   */
+  readonly typedInput?: string;
+  /**
+   * Asked after the run has its answer, right before each automatic memory of the turn (the user's message and the
+   * answer) would be written. `false` leaves it out: for a turn whose own text must not come back, such as one in which
+   * the person had a memory erased. A function that throws counts as `false`.
+   *
+   * @default both are written, as the agent's `MemoryPolicy` says
+   */
+  readonly saveTurnNotes?: () => boolean;
+}
+
+/** The host's answer to {@link OmegaRuntimeRunOptions.saveTurnNotes}; without an own function the turn is saved. */
+function turnNotesDecision(options: unknown): () => boolean {
+  const ask: unknown = options === null || typeof options !== "object" ? undefined : Object.getOwnPropertyDescriptor(options, "saveTurnNotes")?.value;
+  if (typeof ask !== "function") return () => true;
+  return () => {
+    try {
+      return ask() !== false;
+    } catch {
+      return false;
+    }
+  };
+}
+
+/** An own data string of the run options; anything else is absent. */
+function ownDataTextOption(options: unknown, key: string): string | undefined {
+  if (options === null || typeof options !== "object") return undefined;
+  const value: unknown = Object.getOwnPropertyDescriptor(options, key)?.value;
+  return typeof value === "string" ? value : undefined;
+}
+
+/**
+ * Whether a text that the host names beside the input was not checked: an input check redacted the input, or the run
+ * goes on from a tool turn, where the checks are not asked again and what they said before is not known.
+ */
+function hostTextUnchecked(guard: GuardrailStageResult | undefined, agent: AgentSpec, resumed: boolean): boolean {
+  if (resumed && agent.guardrails !== undefined && agent.guardrails.length > 0) return true;
+  return guard?.outcomes.some((outcome) => outcome.stage === "input" && outcome.action === "redacted") === true;
+}
