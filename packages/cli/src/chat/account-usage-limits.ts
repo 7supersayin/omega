@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { profileConnectStore } from "./profiles.js";
 import { readCodexCredential } from "../connect/foreign-readers.js";
 import { RedactedSecret } from "../connect/redacted-secret.js";
@@ -68,6 +69,9 @@ export interface FetchAccountUsageLimitsOptions {
 const CACHE_TTL_MS = 30_000;
 const MAX_TIMEOUT_MS = 5_000;
 const MAX_RESPONSE_BYTES = 1_048_576;
+const MAX_RESET_MS = 366 * 24 * 60 * 60 * 1000;
+const MAX_BODY_DEPTH = 8;
+const MAX_BODY_ENTRIES = 200;
 const cache = new Map<string, { at: number; value: AccountUsageLimitsSnapshot }>();
 
 function nonEmpty(value: unknown): string | undefined {
@@ -95,22 +99,50 @@ function hostOf(url: string): string {
     return "configured proxy";
   }
 }
-function isoReset(value: unknown): string | undefined {
+function boundedDate(value: number, now = Date.now()): string | undefined {
+  if (!Number.isFinite(value) || value < 0 || value > now + MAX_RESET_MS) return undefined;
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return undefined;
+  return date.toISOString();
+}
+function isoReset(value: unknown, now = Date.now()): string | undefined {
   const s = nonEmpty(value);
   if (s !== undefined) {
-    const d = new Date(s);
-    if (!Number.isNaN(d.valueOf())) return d.toISOString();
+    const date = new Date(s);
+    return boundedDate(date.getTime(), now);
   }
   const n = finite(value);
+  if (n === undefined) return undefined;
+  const epoch = n < 100_000_000_000 ? n * 1000 : n;
+  return Number.isFinite(epoch) ? boundedDate(epoch, now) : undefined;
+}
+function durationMs(value: unknown): number | undefined {
+  const n = finite(value);
   if (n !== undefined) {
-    const d = new Date(n < 100_000_000_000 ? n * 1000 : n);
-    if (!Number.isNaN(d.valueOf())) return d.toISOString();
+    const duration = n * 1000;
+    return Number.isFinite(duration) && duration >= 0 && duration <= MAX_RESET_MS
+      ? duration
+      : undefined;
   }
-  return undefined;
+  if (typeof value !== "string") return undefined;
+  if (!/^(?:\s*\d+(?:\.\d+)?\s*(?:ms|s|m|h|d))+\s*$/iu.test(value)) return undefined;
+  let total = 0;
+  for (const [, amount, rawUnit] of value.matchAll(/(\d+(?:\.\d+)?)\s*(ms|s|m|h|d)/giu)) {
+    const unit = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }[
+      rawUnit?.toLowerCase() as "ms" | "s" | "m" | "h" | "d"
+    ];
+    total += Number(amount) * unit;
+    if (!Number.isFinite(total) || total > MAX_RESET_MS) return undefined;
+  }
+  return Number.isFinite(total) && total >= 0 ? total : undefined;
 }
 function percent(value: unknown): number | undefined {
   const n = finite(value);
   return n === undefined ? undefined : Math.max(0, Math.min(100, n));
+}
+function nonNegative(value: unknown): number | undefined {
+  const n = finite(value);
+  return n === undefined ? undefined : Math.max(0, n);
 }
 function bearerHeaders(
   token: string | undefined,
@@ -118,8 +150,36 @@ function bearerHeaders(
 ): Record<string, string> {
   return token === undefined ? { ...extra } : { Authorization: `Bearer ${token}`, ...extra };
 }
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+const PROVIDER_HOSTS: Record<string, readonly string[]> = {
+  openai: ["chatgpt.com", "api.openai.com"],
+  anthropic: ["api.anthropic.com"],
+  openrouter: ["openrouter.ai"],
+};
+function validateUrl(raw: string, allowedHosts: readonly string[]): URL | undefined {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return undefined;
+  }
+  if (!(url.protocol === "http:" || url.protocol === "https:")) return undefined;
+  if (url.username || url.password || url.search || url.hash || url.hostname === "")
+    return undefined;
+  const host = url.hostname.toLowerCase().replace(/\.$/u, "");
+  const loopback = LOOPBACK_HOSTS.has(host);
+  if (!loopback && !allowedHosts.some((allowed) => host === allowed)) return undefined;
+  if (!loopback && url.port && url.port !== (url.protocol === "https:" ? "443" : "80"))
+    return undefined;
+  return url;
+}
 function endpoint(base: string, path: string): string {
   return `${base.replace(/\/$/u, "")}${path}`;
+}
+function credentialFingerprint(token: string | undefined): string {
+  return token === undefined
+    ? "none"
+    : createHash("sha256").update(token, "utf8").digest("hex").slice(0, 16);
 }
 function providerName(
   provider: string | undefined,
@@ -136,47 +196,76 @@ async function jsonRequest(
   init: RequestInit,
   fetchImpl: typeof globalThis.fetch,
   timeoutMs: number,
+  allowedHosts: readonly string[],
 ): Promise<{ response?: Response; body?: unknown; error?: string }> {
+  const first = validateUrl(url, allowedHosts);
+  if (first === undefined) return { error: "account usage request rejected invalid URL" };
   const controller = new AbortController();
   const timer = setTimeout(
     () => controller.abort(),
     Math.min(MAX_TIMEOUT_MS, Math.max(1, timeoutMs)),
   );
+  let current = first;
+  const headers = new Headers(init.headers);
   try {
-    const response = await fetchImpl(url, { ...init, signal: controller.signal });
-    let body: unknown;
-    try {
-      const declaredLength = Number(response.headers.get("content-length"));
-      if (Number.isFinite(declaredLength) && declaredLength > MAX_RESPONSE_BYTES)
-        throw new Error("response too large");
-      if (response.body === null) body = undefined;
-      else {
-        const reader = response.body.getReader();
-        const chunks: Uint8Array[] = [];
-        let total = 0;
-        for (;;) {
-          const part = await reader.read();
-          if (part.done) break;
-          total += part.value.byteLength;
-          if (total > MAX_RESPONSE_BYTES) {
-            await reader.cancel();
-            throw new Error("response too large");
-          }
-          chunks.push(part.value);
+    for (let redirects = 0; redirects <= 5; redirects += 1) {
+      const response = await fetchImpl(current.toString(), {
+        ...init,
+        headers,
+        redirect: "manual",
+        signal: controller.signal,
+      });
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get("location");
+        if (location === null) return { response, error: safeStatus(response.status) };
+        let next: URL;
+        try {
+          next = new URL(location, current);
+        } catch {
+          return { response, error: "account usage request rejected invalid redirect" };
         }
-        const bytes = new Uint8Array(total);
-        let offset = 0;
-        for (const chunk of chunks) {
-          bytes.set(chunk, offset);
-          offset += chunk.byteLength;
-        }
-        body = JSON.parse(new TextDecoder().decode(bytes));
+        const validated = validateUrl(next.toString(), allowedHosts);
+        if (validated === undefined)
+          return { response, error: "account usage request rejected invalid redirect" };
+        if (validated.origin !== current.origin) headers.delete("authorization");
+        current = validated;
+        continue;
       }
-    } catch {
-      body = undefined;
+      let body: unknown;
+      try {
+        const declaredLength = Number(response.headers.get("content-length"));
+        if (Number.isFinite(declaredLength) && declaredLength > MAX_RESPONSE_BYTES)
+          throw new Error("response too large");
+        if (response.body === null) body = undefined;
+        else {
+          const reader = response.body.getReader();
+          const chunks: Uint8Array[] = [];
+          let total = 0;
+          for (;;) {
+            const part = await reader.read();
+            if (part.done) break;
+            total += part.value.byteLength;
+            if (total > MAX_RESPONSE_BYTES) {
+              await reader.cancel();
+              throw new Error("response too large");
+            }
+            chunks.push(part.value);
+          }
+          const bytes = new Uint8Array(total);
+          let offset = 0;
+          for (const chunk of chunks) {
+            bytes.set(chunk, offset);
+            offset += chunk.byteLength;
+          }
+          body = JSON.parse(new TextDecoder().decode(bytes));
+        }
+      } catch {
+        body = undefined;
+      }
+      if (!response.ok) return { response, body, error: safeStatus(response.status) };
+      return { response, body };
     }
-    if (!response.ok) return { response, body, error: safeStatus(response.status) };
-    return { response, body };
+    return { error: "account usage request followed too many redirects" };
   } catch (error) {
     return {
       error:
@@ -289,9 +378,9 @@ function parseOpenRouter(creditsBody: unknown, keyBody: unknown): UsageAccount {
   const limit = finite(key.limit) ?? totalCredits;
   const currency = nonEmpty(credits.currency);
   const creditValue: UsageCredits = {
-    ...(remaining === undefined ? {} : { balance: remaining }),
-    ...(limit === undefined ? {} : { limit }),
-    ...(totalUsage === undefined ? {} : { used: totalUsage }),
+    ...(remaining === undefined ? {} : { balance: nonNegative(remaining) }),
+    ...(limit === undefined ? {} : { limit: nonNegative(limit) }),
+    ...(totalUsage === undefined ? {} : { used: nonNegative(totalUsage) }),
     ...(currency === undefined ? {} : { currency }),
   };
   const windows: UsageWindow[] = [];
@@ -304,7 +393,7 @@ function parseOpenRouter(creditsBody: unknown, keyBody: unknown): UsageAccount {
       .map((field) => finite(credits[field] ?? key[field]))
       .find((entry) => entry !== undefined);
     if (value !== undefined) {
-      const usedPercent = limit && limit > 0 ? Math.min(100, (value / limit) * 100) : undefined;
+      const usedPercent = limit && limit > 0 ? percent((value / limit) * 100) : undefined;
       windows.push({ name: label, ...(usedPercent === undefined ? {} : { usedPercent }) });
     }
   }
@@ -319,15 +408,24 @@ function parseOpenRouter(creditsBody: unknown, keyBody: unknown): UsageAccount {
 }
 
 function parseBodyCooldown(body: unknown, now = Date.now()): string | undefined {
-  const root = object(body);
-  if (root === undefined) return undefined;
-  const seconds = finite(root.resets_in_seconds ?? root.reset_in_seconds ?? root.retry_after);
-  if (seconds !== undefined && seconds >= 0) return new Date(now + seconds * 1000).toISOString();
-  const direct = isoReset(root.resets_at ?? root.reset_at ?? root.reset);
-  if (direct !== undefined) return direct;
-  for (const value of Object.values(root)) {
-    const nested = parseBodyCooldown(value, now);
-    if (nested !== undefined) return nested;
+  const stack: Array<{ value: unknown; depth: number }> = [{ value: body, depth: 0 }];
+  const visited = new WeakSet<object>();
+  let entries = 0;
+  while (stack.length > 0 && entries < MAX_BODY_ENTRIES) {
+    const current = stack.pop();
+    if (current === undefined) continue;
+    const root = object(current.value);
+    if (root === undefined || visited.has(root)) continue;
+    visited.add(root);
+    entries += 1;
+    const duration = durationMs(
+      root.resets_in_seconds ?? root.reset_in_seconds ?? root.retry_after,
+    );
+    if (duration !== undefined) return boundedDate(now + duration, now);
+    const direct = isoReset(root.resets_at ?? root.reset_at ?? root.reset, now);
+    if (direct !== undefined) return direct;
+    if (current.depth >= MAX_BODY_DEPTH) continue;
+    for (const value of Object.values(root)) stack.push({ value, depth: current.depth + 1 });
   }
   return undefined;
 }
@@ -343,8 +441,10 @@ function mergeRateLimitBody(rate: UsageRateLimits, body: unknown, status: number
 function headerReset(value: string | undefined, now = Date.now()): string | undefined {
   if (value === undefined) return undefined;
   const numeric = finite(value);
-  if (numeric !== undefined && numeric < 1_000_000_000)
-    return new Date(now + numeric * 1000).toISOString();
+  if (numeric !== undefined && numeric < 1_000_000_000) {
+    const duration = durationMs(numeric);
+    return duration === undefined ? undefined : boundedDate(now + duration, now);
+  }
   const trimmed = value.trim();
   if (/^(?:\s*\d+(?:\.\d+)?\s*(?:ms|s|m|h|d))+\s*$/iu.test(trimmed)) {
     let totalMs = 0;
@@ -354,9 +454,9 @@ function headerReset(value: string | undefined, now = Date.now()): string | unde
       const unit = { ms: 1, s: 1000, m: 60000, h: 3600000, d: 86400000 }[unitName];
       totalMs += Number(amount) * unit;
     }
-    if (Number.isFinite(totalMs)) return new Date(now + totalMs).toISOString();
+    if (Number.isFinite(totalMs) && totalMs <= MAX_RESET_MS) return boundedDate(now + totalMs, now);
   }
-  return isoReset(value);
+  return isoReset(value, now);
 }
 
 function parseHeaderRateLimits(headers: Headers, provider: string): UsageRateLimits {
@@ -504,9 +604,11 @@ function cacheKey(
   options: FetchAccountUsageLimitsOptions,
   credential: ConnectCredential | undefined,
   env: NodeJS.ProcessEnv,
+  token: string | undefined,
 ): string {
-  const accountId = options.accountId ?? credential?.meta?.chatgptAccountId ?? "";
-  return `${providerName(options.provider, credential)}|${options.baseUrl ?? ""}|${options.model ?? ""}|${accountId}|${localOnly(env) ? "local" : "remote"}`;
+  const accountId =
+    options.accountId ?? credential?.meta?.chatgptAccountId ?? credential?.meta?.accountId ?? "";
+  return `${providerName(options.provider, credential)}|${options.baseUrl ?? ""}|${options.model ?? ""}|${accountId}|credential:${credentialFingerprint(token)}|${localOnly(env) ? "local" : "remote"}`;
 }
 
 /** Fetch account quota only when explicitly called. Results are cached for 30 seconds unless refresh is set. */
@@ -561,7 +663,14 @@ export async function fetchAccountUsageLimits(
       : rawProvider.toLowerCase().includes("openai") || rawProvider.toLowerCase().includes("codex")
         ? "openai"
         : rawProvider;
-  const key = cacheKey(options, credential, env);
+  const token = reveal(
+    options.token ??
+      credential?.secret ??
+      (envOpenRouterKey === undefined
+        ? undefined
+        : new RedactedSecret(envOpenRouterKey, "env:OPENROUTER_API_KEY")),
+  );
+  const key = cacheKey(options, credential, env, token);
   const cached = cache.get(key);
   if (!options.refresh && cached !== undefined && now() - cached.at < CACHE_TTL_MS)
     return cached.value;
@@ -615,13 +724,6 @@ export async function fetchAccountUsageLimits(
     cache.set(key, { at: now(), value });
     return value;
   }
-  const token = reveal(
-    options.token ??
-      credential?.secret ??
-      (envOpenRouterKey === undefined
-        ? undefined
-        : new RedactedSecret(envOpenRouterKey, "env:OPENROUTER_API_KEY")),
-  );
   const accountId = options.accountId ?? credential?.meta?.chatgptAccountId;
   const timeoutMs = Math.min(MAX_TIMEOUT_MS, options.timeoutMs ?? MAX_TIMEOUT_MS);
   let value: AccountUsageLimitsSnapshot;
@@ -651,6 +753,7 @@ export async function fetchAccountUsageLimits(
       { headers: bearerHeaders(token, accountId ? { "ChatGPT-Account-Id": accountId } : {}) },
       fetchImpl,
       timeoutMs,
+      PROVIDER_HOSTS.openai,
     );
     const rate = result.response
       ? preferRateLimits(
@@ -682,6 +785,7 @@ export async function fetchAccountUsageLimits(
       { headers: bearerHeaders(token, { "anthropic-beta": "oauth-2025-04-20" }) },
       fetchImpl,
       timeoutMs,
+      PROVIDER_HOSTS.anthropic,
     );
     const rate = result.response
       ? preferRateLimits(
@@ -711,8 +815,20 @@ export async function fetchAccountUsageLimits(
       options.baseUrl ?? nonEmpty(env.OPENROUTER_BASE_URL) ?? "https://openrouter.ai/api/v1";
     const headers = bearerHeaders(token);
     const [credits, keyResult] = await Promise.all([
-      jsonRequest(endpoint(base, "/credits"), { headers }, fetchImpl, timeoutMs),
-      jsonRequest(endpoint(base, "/key"), { headers }, fetchImpl, timeoutMs),
+      jsonRequest(
+        endpoint(base, "/credits"),
+        { headers },
+        fetchImpl,
+        timeoutMs,
+        PROVIDER_HOSTS.openrouter,
+      ),
+      jsonRequest(
+        endpoint(base, "/key"),
+        { headers },
+        fetchImpl,
+        timeoutMs,
+        PROVIDER_HOSTS.openrouter,
+      ),
     ]);
     const headerResponse = credits.response ?? keyResult.response;
     const rate = headerResponse
@@ -782,10 +898,11 @@ export function formatAccountUsageLimitsText(snapshot: AccountUsageLimitsSnapsho
     `Account / Plan Limits (${snapshot.account.provider}${snapshot.account.plan ? ` · ${snapshot.account.plan}` : ""})`,
   ];
   for (const window of snapshot.account.windows) {
-    const used =
-      window.usedPercent === undefined ? "unknown" : `${Math.round(window.usedPercent)}% used`;
+    const safePercent = percent(window.usedPercent);
+    const used = safePercent === undefined ? "unknown" : `${Math.round(safePercent)}% used`;
     const reset = resetText(window.resetAt);
-    const filled = window.usedPercent === undefined ? 0 : Math.round(window.usedPercent / 10);
+    const filled =
+      safePercent === undefined ? 0 : Math.max(0, Math.min(10, Math.round(safePercent / 10)));
     lines.push(
       `${window.name.padEnd(16)} [${"█".repeat(filled)}${"░".repeat(10 - filled)}] ${used} · ${reset}`,
     );
@@ -814,7 +931,7 @@ export function formatAccountUsageLimitsText(snapshot: AccountUsageLimitsSnapsho
         bucket.remaining !== undefined || bucket.limit !== undefined
           ? `${bucket.remaining ?? "?"}/${bucket.limit ?? "?"}`
           : bucket.usedPercent !== undefined
-            ? `${Math.round(bucket.usedPercent)}% used`
+            ? `${Math.round(percent(bucket.usedPercent) ?? 0)}% used`
             : "?";
       lines.push(
         `  ${bucket.name}: ${summary}${bucket.resetAt ? ` · ${resetText(bucket.resetAt)}` : ""}`,
@@ -833,5 +950,6 @@ export const __testing = {
   parseOpenRouter,
   parseHeaderRateLimits,
   parseBodyCooldown,
+  validateUrl,
   clearCache: () => cache.clear(),
 };

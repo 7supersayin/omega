@@ -117,12 +117,12 @@ describe("account usage limits", () => {
 
   it("uses api/codex path for non-backend OpenAI base", async () => {
     const fetchMock = vi.fn<typeof fetch>(async (url) => {
-      expect(String(url)).toBe("http://proxy.test/api/codex/usage");
+      expect(String(url)).toBe("http://127.0.0.1:8787/api/codex/usage");
       return new Response(JSON.stringify({ plan_type: "proxy" }), { status: 200 });
     });
     const result = await fetchAccountUsageLimits({
       provider: "openai",
-      baseUrl: "http://proxy.test",
+      baseUrl: "http://127.0.0.1:8787",
       token: "t",
       fetch: fetchMock,
       refresh: true,
@@ -487,4 +487,127 @@ it("verifies Codex wham/usage 5h/7d windows and OpenRouter /credits+/key against
       server.close((err) => (err ? reject(err) : resolve())),
     );
   }
+});
+
+it("rejects SSRF, metadata, userinfo, query, and invalid-port base URLs before fetch", async () => {
+  const fetchMock = vi.fn<typeof fetch>();
+  for (const baseUrl of [
+    "http://169.254.169.254",
+    "http://10.0.0.8",
+    "http://attacker.example",
+    "http://user:pass@127.0.0.1:bad",
+    "http://127.0.0.1:8787/?secret=1",
+  ]) {
+    const result = await fetchAccountUsageLimits({
+      provider: "openai",
+      baseUrl,
+      token: "secret",
+      fetch: fetchMock,
+      refresh: true,
+    });
+    expect(result.account.unavailableReason).toMatch(/invalid URL/);
+  }
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it("uses manual redirects, validates Location, and drops bearer credentials on origin changes", async () => {
+  const seen: Array<{
+    url: string;
+    authorization: string | null;
+    redirect: RequestRedirect | undefined;
+  }> = [];
+  const fetchMock = vi.fn<typeof fetch>(async (url, init) => {
+    const headers = new Headers(init?.headers);
+    seen.push({
+      url: String(url),
+      authorization: headers.get("Authorization"),
+      redirect: init?.redirect,
+    });
+    if (seen.length === 1)
+      return new Response(null, {
+        status: 302,
+        headers: { location: "http://localhost:18081/final" },
+      });
+    return new Response(JSON.stringify({ plan_type: "redirected" }), { status: 200 });
+  });
+  const result = await fetchAccountUsageLimits({
+    provider: "openai",
+    baseUrl: "http://localhost:18080",
+    token: "redirect-secret",
+    fetch: fetchMock,
+    refresh: true,
+  });
+  expect(result.account.plan).toBe("redirected");
+  expect(seen).toEqual([
+    {
+      url: "http://localhost:18080/api/codex/usage",
+      authorization: "Bearer redirect-secret",
+      redirect: "manual",
+    },
+    { url: "http://localhost:18081/final", authorization: null, redirect: "manual" },
+  ]);
+
+  const blocked = await fetchAccountUsageLimits({
+    provider: "openai",
+    baseUrl: "http://localhost:18080",
+    token: "redirect-secret",
+    fetch: async () =>
+      new Response(null, { status: 302, headers: { location: "http://169.254.169.254/latest" } }),
+    refresh: true,
+  });
+  expect(blocked.account.unavailableReason).toMatch(/invalid redirect/);
+});
+
+it("isolates the 30-second cache by credential fingerprint when accounts switch", async () => {
+  const fetchMock = vi.fn<typeof fetch>(async (_url, init) => {
+    const token = new Headers(init?.headers).get("Authorization");
+    return new Response(JSON.stringify({ plan_type: token?.endsWith("one") ? "one" : "two" }), {
+      status: 200,
+    });
+  });
+  const common = {
+    provider: "openai" as const,
+    baseUrl: "http://127.0.0.1:8787",
+    fetch: fetchMock,
+    now: () => 1000,
+  };
+  const first = await fetchAccountUsageLimits({ ...common, token: "account-one", refresh: true });
+  const second = await fetchAccountUsageLimits({ ...common, token: "account-two" });
+  expect(first.account.plan).toBe("one");
+  expect(second.account.plan).toBe("two");
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+it("bounds malformed cooldowns and clamps negative OpenRouter usage before formatting", () => {
+  expect(__testing.parseBodyCooldown({ resets_in_seconds: -1 }, 1_700_000_000_000)).toBeUndefined();
+  expect(
+    __testing.parseBodyCooldown({ resets_in_seconds: "Infinity" }, 1_700_000_000_000),
+  ).toBeUndefined();
+  expect(
+    __testing.parseBodyCooldown({ resets_in_seconds: "999999999d" }, 1_700_000_000_000),
+  ).toBeUndefined();
+  let nested: unknown = { resets_in_seconds: 9 };
+  for (let i = 0; i < 20; i += 1) nested = { nested };
+  expect(__testing.parseBodyCooldown(nested, 1_700_000_000_000)).toBeUndefined();
+  const account = __testing.parseOpenRouter(
+    {
+      total_credits: -10,
+      total_usage: -2,
+      daily_spend: -3,
+      weekly_spend: Number.POSITIVE_INFINITY,
+    },
+    { limit: -5, limit_remaining: -8 },
+  );
+  expect(account.credits).toMatchObject({ balance: 0, limit: 0, used: 0 });
+  expect(
+    account.windows.every(
+      (window) => (window.usedPercent ?? 0) >= 0 && (window.usedPercent ?? 0) <= 100,
+    ),
+  ).toBe(true);
+  const text = formatAccountUsageLimitsText({
+    account: { ...account, windows: [{ name: "bad", usedPercent: -100 }] },
+    rateLimits: { buckets: [] },
+    fetchedAt: "2026-12-29T00:00:00Z",
+  });
+  expect(text).toContain("[░░░░░░░░░░]");
 });

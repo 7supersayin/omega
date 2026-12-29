@@ -22,6 +22,9 @@ export interface ProviderRateLimitSnapshot {
 
 const snapshots = new Map<string, ProviderRateLimitSnapshot>();
 const MAX_RESPONSE_BYTES = 1_048_576;
+const MAX_RESET_MS = 366 * 24 * 60 * 60 * 1000;
+const MAX_BODY_DEPTH = 8;
+const MAX_BODY_ENTRIES = 200;
 
 const finiteNonNegative = (value: unknown): number | undefined => {
   const n =
@@ -41,7 +44,10 @@ function unixMs(value: unknown): number | undefined {
 
 function durationMs(value: unknown): number | undefined {
   const n = finiteNonNegative(value);
-  if (n !== undefined) return n * 1000;
+  if (n !== undefined) {
+    const duration = n * 1000;
+    return Number.isFinite(duration) && duration <= MAX_RESET_MS ? duration : undefined;
+  }
   if (typeof value !== "string") return undefined;
   if (!/^(?:\s*\d+(?:\.\d+)?\s*(?:ms|s|m|h|d))+\s*$/iu.test(value)) return undefined;
   let total = 0;
@@ -59,8 +65,27 @@ function durationMs(value: unknown): number | undefined {
               ? 3_600_000
               : 86_400_000;
     total += Number(amount) * multiplier;
+    if (!Number.isFinite(total) || total > MAX_RESET_MS) return undefined;
   }
   return matched && Number.isFinite(total) ? total : undefined;
+}
+function httpDate(value: string): number | undefined {
+  if (
+    !/^[A-Za-z]{3},\s+\d{1,2}\s+[A-Za-z]{3}\s+\d{4}\s+\d{2}:\d{2}(?::\d{2})?\s+GMT$/u.test(
+      value.trim(),
+    )
+  )
+    return undefined;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+function validResetAt(value: number): number | undefined {
+  return Number.isFinite(value) && value >= 0 && Number.isFinite(new Date(value).getTime())
+    ? value
+    : undefined;
+}
+function boundedReset(value: number, now: number): number | undefined {
+  return validResetAt(value) !== undefined && value <= now + MAX_RESET_MS ? value : undefined;
 }
 
 function headerNumber(headers: Headers, names: readonly string[]): number | undefined {
@@ -75,10 +100,11 @@ function headerNumber(headers: Headers, names: readonly string[]): number | unde
 function resetFromHeaders(headers: Headers, now: number): number | undefined {
   const retry = headers.get("retry-after");
   const retryDuration = durationMs(retry);
-  if (retryDuration !== undefined) return now + retryDuration;
+  if (retryDuration !== undefined) return boundedReset(now + retryDuration, now);
   if (retry !== null && retry.trim() !== "") {
-    const retryDate = Date.parse(retry);
-    if (Number.isFinite(retryDate)) return retryDate;
+    const retryDate = httpDate(retry);
+    const bounded = boundedReset(retryDate ?? Number.NaN, now);
+    if (bounded !== undefined) return bounded;
   }
   const reset = headerNumber(headers, [
     "x-ratelimit-reset-at",
@@ -93,8 +119,9 @@ function resetFromHeaders(headers: Headers, now: number): number | undefined {
     "x-codex-secondary-reset-after-seconds",
   ]);
   if (reset !== undefined) {
-    if (reset >= 1_000_000_000) return unixMs(reset);
-    return now + reset * 1000;
+    if (reset >= 1_000_000_000) return boundedReset(unixMs(reset) ?? Number.NaN, now);
+    const duration = durationMs(reset);
+    return duration === undefined ? undefined : boundedReset(now + duration, now);
   }
   for (const name of [
     "retry-after",
@@ -105,37 +132,50 @@ function resetFromHeaders(headers: Headers, now: number): number | undefined {
   ]) {
     const value = headers.get(name);
     const duration = durationMs(value);
-    if (duration !== undefined) return now + duration;
+    if (duration !== undefined) return boundedReset(now + duration, now);
     if (value !== null && value.trim() !== "") {
-      const date = Date.parse(value);
-      if (Number.isFinite(date)) return date;
+      const date = httpDate(value);
+      const bounded = boundedReset(date ?? Number.NaN, now);
+      if (bounded !== undefined) return bounded;
     }
   }
   return undefined;
 }
 
 function bodyReset(body: unknown, now: number): number | undefined {
-  if (body === null || typeof body !== "object") return undefined;
-  for (const [key, value] of Object.entries(body)) {
-    const normalized = key.toLowerCase().replace(/[- ]/gu, "_");
-    if (
-      normalized === "resets_in_seconds" ||
-      normalized === "reset_in_seconds" ||
-      normalized === "retry_after"
-    ) {
-      const duration = durationMs(value);
-      if (duration !== undefined) return now + duration;
+  const stack: Array<{ value: unknown; depth: number }> = [{ value: body, depth: 0 }];
+  const visited = new WeakSet<object>();
+  let entries = 0;
+  while (stack.length > 0 && entries < MAX_BODY_ENTRIES) {
+    const current = stack.pop();
+    if (current === undefined || current.value === null || typeof current.value !== "object")
+      continue;
+    const value = current.value as object;
+    if (visited.has(value)) continue;
+    visited.add(value);
+    entries += 1;
+    for (const [key, nestedValue] of Object.entries(value)) {
+      const normalized = key.toLowerCase().replace(/[- ]/gu, "_");
+      if (
+        normalized === "resets_in_seconds" ||
+        normalized === "reset_in_seconds" ||
+        normalized === "retry_after"
+      ) {
+        const duration = durationMs(nestedValue);
+        if (duration !== undefined) return boundedReset(now + duration, now);
+      }
+      if (normalized === "resets_at" || normalized === "reset_at" || normalized === "reset") {
+        const at =
+          unixMs(nestedValue) ??
+          (typeof nestedValue === "string" ? httpDate(nestedValue) : undefined);
+        if (at !== undefined) {
+          const bounded = boundedReset(at, now);
+          if (bounded !== undefined) return bounded;
+        }
+      }
+      if (current.depth < MAX_BODY_DEPTH && nestedValue !== null && typeof nestedValue === "object")
+        stack.push({ value: nestedValue, depth: current.depth + 1 });
     }
-    if (normalized === "resets_at" || normalized === "reset_at" || normalized === "reset") {
-      const at =
-        unixMs(value) ??
-        (typeof value === "string" && Number.isFinite(Date.parse(value))
-          ? Date.parse(value)
-          : undefined);
-      if (at !== undefined) return at;
-    }
-    const nested = bodyReset(value, now);
-    if (nested !== undefined) return nested;
   }
   return undefined;
 }
@@ -156,11 +196,15 @@ function bucket(
       if (value === null || value.trim() === "") return undefined;
       const numeric = finiteNonNegative(value);
       if (numeric !== undefined)
-        return numeric >= 1_000_000_000 ? unixMs(numeric) : now + numeric * 1000;
+        return numeric >= 1_000_000_000
+          ? boundedReset(unixMs(numeric) ?? Number.NaN, now)
+          : (() => {
+              const duration = durationMs(numeric);
+              return duration === undefined ? undefined : boundedReset(now + duration, now);
+            })();
       const duration = durationMs(value);
-      if (duration !== undefined) return now + duration;
-      const date = Date.parse(value);
-      return Number.isFinite(date) ? date : undefined;
+      if (duration !== undefined) return boundedReset(now + duration, now);
+      return boundedReset(httpDate(value) ?? Number.NaN, now);
     })
     .find((value): value is number => value !== undefined);
   if (limit === undefined && remaining === undefined && resetAt === undefined) return undefined;
@@ -183,12 +227,13 @@ export function captureProviderRateLimitSnapshot(
   response: Response,
   now = Date.now(),
 ): ProviderRateLimitSnapshot | undefined {
+  const capturedAt = Number.isFinite(now) ? now : Date.now();
   const headers = response.headers;
   const buckets: ProviderRateLimitBucket[] = [];
   const requests = bucket(
     "requests",
     headers,
-    now,
+    capturedAt,
     [
       "x-ratelimit-limit-requests",
       "x-ratelimit-limit-requests-1h",
@@ -213,7 +258,7 @@ export function captureProviderRateLimitSnapshot(
   const tokens = bucket(
     "tokens",
     headers,
-    now,
+    capturedAt,
     [
       "x-ratelimit-limit-tokens",
       "x-ratelimit-limit-tokens-1h",
@@ -241,7 +286,7 @@ export function captureProviderRateLimitSnapshot(
   const anthropicInput = bucket(
     "input-tokens",
     headers,
-    now,
+    capturedAt,
     ["anthropic-ratelimit-input-tokens-limit"],
     ["anthropic-ratelimit-input-tokens-remaining"],
     ["anthropic-ratelimit-input-tokens-reset"],
@@ -249,7 +294,7 @@ export function captureProviderRateLimitSnapshot(
   const anthropicOutput = bucket(
     "output-tokens",
     headers,
-    now,
+    capturedAt,
     ["anthropic-ratelimit-output-tokens-limit"],
     ["anthropic-ratelimit-output-tokens-remaining"],
     ["anthropic-ratelimit-output-tokens-reset"],
@@ -277,11 +322,16 @@ export function captureProviderRateLimitSnapshot(
         ? undefined
         : numericReset !== undefined
           ? numericReset < 1_000_000_000
-            ? now + numericReset * 1000
-            : unixMs(resetValue)
+            ? (() => {
+                const duration = durationMs(numericReset);
+                return duration === undefined
+                  ? undefined
+                  : boundedReset(capturedAt + duration, capturedAt);
+              })()
+            : boundedReset(unixMs(resetValue) ?? Number.NaN, capturedAt)
           : durationReset !== undefined
-            ? now + durationReset
-            : Date.parse(resetValue);
+            ? boundedReset(capturedAt + durationReset, capturedAt)
+            : boundedReset(httpDate(resetValue) ?? Number.NaN, capturedAt);
     if (raw !== undefined || resetAt !== undefined) {
       const usedPercent =
         raw === undefined ? undefined : Math.max(0, Math.min(100, raw <= 1 ? raw * 100 : raw));
@@ -300,7 +350,14 @@ export function captureProviderRateLimitSnapshot(
       ...(codexPrimaryUsed !== undefined
         ? { usedPercent: Math.max(0, Math.min(100, codexPrimaryUsed)) }
         : {}),
-      ...(codexPrimaryReset !== undefined ? { resetAt: now + codexPrimaryReset * 1000 } : {}),
+      ...(codexPrimaryReset !== undefined
+        ? (() => {
+            const duration = durationMs(codexPrimaryReset);
+            const resetAt =
+              duration === undefined ? undefined : boundedReset(capturedAt + duration, capturedAt);
+            return resetAt === undefined ? {} : { resetAt };
+          })()
+        : {}),
     });
   const codexSecondaryUsed = headerNumber(headers, ["x-codex-secondary-used-percent"]);
   const codexSecondaryReset = headerNumber(headers, ["x-codex-secondary-reset-after-seconds"]);
@@ -310,16 +367,23 @@ export function captureProviderRateLimitSnapshot(
       ...(codexSecondaryUsed !== undefined
         ? { usedPercent: Math.max(0, Math.min(100, codexSecondaryUsed)) }
         : {}),
-      ...(codexSecondaryReset !== undefined ? { resetAt: now + codexSecondaryReset * 1000 } : {}),
+      ...(codexSecondaryReset !== undefined
+        ? (() => {
+            const duration = durationMs(codexSecondaryReset);
+            const resetAt =
+              duration === undefined ? undefined : boundedReset(capturedAt + duration, capturedAt);
+            return resetAt === undefined ? {} : { resetAt };
+          })()
+        : {}),
     });
-  const cooldown = response.status === 429 ? resetFromHeaders(headers, now) : undefined;
+  const cooldown = response.status === 429 ? resetFromHeaders(headers, capturedAt) : undefined;
   let snapshot: ProviderRateLimitSnapshot | undefined =
     buckets.length === 0 && cooldown === undefined
       ? undefined
       : Object.freeze({
           provider,
           model,
-          capturedAt: now,
+          capturedAt,
           buckets: Object.freeze(buckets),
           ...(cooldown !== undefined ? { cooldownUntil: cooldown } : {}),
         });
@@ -351,14 +415,14 @@ export function captureProviderRateLimitSnapshot(
         offset += chunk.byteLength;
       }
       const body = JSON.parse(new TextDecoder().decode(bytes));
-      const reset = bodyReset(body, now);
+      const reset = bodyReset(body, capturedAt);
       if (reset === undefined) return;
       const current = snapshots.get(`${provider}\0${model}`);
       if (current === undefined) {
         snapshot = Object.freeze({
           provider,
           model,
-          capturedAt: now,
+          capturedAt,
           buckets: Object.freeze(buckets),
           cooldownUntil: reset,
         });

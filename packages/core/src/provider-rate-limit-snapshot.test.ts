@@ -160,3 +160,29 @@ it("parses December HTTP-date Retry-After without mistaking 29 Dec for 29 days",
   expect(JSON.stringify(snapshot)).not.toContain("should-never-be-stored");
   expect(JSON.stringify(snapshot)).not.toContain("secret-cookie");
 });
+
+it("rejects negative, infinite, and overflowing reset values and bounds nested body traversal", async () => {
+  const response = new Response(JSON.stringify({ resets_in_seconds: -1 }), {
+    status: 429,
+    headers: {
+      "retry-after": "Infinity",
+      "x-codex-primary-reset-after-seconds": "Infinity",
+      "x-codex-secondary-reset-after-seconds": "999999999d",
+    },
+  });
+  const snapshot = captureProviderRateLimitSnapshot(
+    "openai",
+    "malformed",
+    response,
+    1_700_000_000_000,
+  );
+  expect(snapshot).toBeUndefined();
+  let nested: unknown = { resets_in_seconds: 9 };
+  for (let i = 0; i < 20; i += 1) nested = { nested };
+  const deep = new Response(JSON.stringify(nested), { status: 429 });
+  expect(
+    captureProviderRateLimitSnapshot("openai", "deep", deep, 1_700_000_000_000),
+  ).toBeUndefined();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(getProviderRateLimitSnapshot("openai", "deep")).toBeUndefined();
+});
