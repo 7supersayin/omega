@@ -32,8 +32,7 @@ export const CLAUDE_CODE_DEFAULT_PERMISSION_MODE = "default";
 
 /**
  * Variables removed from Claude Code's environment. With either one set, Claude Code authenticates
- * with that key or token instead of the user's own Claude sign-in, which is not what this route is for.
- * They stay when `ANTHROPIC_BASE_URL` names a proxy of the user's: the key is for that server.
+ * with that key or token instead of the user's own Claude sign-in, which is not what this route is for. They stay when `ANTHROPIC_BASE_URL` names a proxy.
  */
 export const CLAUDE_CODE_WORKER_REMOVED_ENV = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"] as const;
 
@@ -190,8 +189,7 @@ export function claudeCodeWorkerArgs(options: ClaudeCodeWorkerArgsOptions = {}):
 
 /** A copy of `env` without {@link CLAUDE_CODE_WORKER_REMOVED_ENV}, or with them when `ANTHROPIC_BASE_URL` names a proxy of the user's. */
 export function claudeCodeWorkerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const copy: NodeJS.ProcessEnv = { ...env };
-  if (namesProxy(env.ANTHROPIC_BASE_URL)) return copy;
+  const copy: NodeJS.ProcessEnv = { ...env }; if (namesProxy(env.ANTHROPIC_BASE_URL)) return copy;
   for (const name of CLAUDE_CODE_WORKER_REMOVED_ENV) delete copy[name];
   return copy;
 }

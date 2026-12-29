@@ -58,7 +58,11 @@ describe("discoverLocalToolProxies: Claude Code", () => {
       },
     ]);
     expect(proxies[0]!.key?.reveal()).toBe(TOKEN);
-    for (const shown of [JSON.stringify(proxies), inspect(proxies, { depth: 9 }), String(proxies[0]!.key)])
+    for (const shown of [
+      JSON.stringify(proxies),
+      inspect(proxies, { depth: 9 }),
+      String(proxies[0]!.key),
+    ])
       expect(shown).not.toContain(TOKEN);
   });
 
@@ -137,7 +141,7 @@ notify = [
 ]
 created = 2026-12-11 10:00:00
 
-[projects."/home/some.body/x"]
+[projects."/srv/some.body/x"]
 trust_level = "trusted"
 
 [model_providers.unused]
@@ -175,7 +179,9 @@ ${more}
     const mark = path.join(home, "started");
     const program = write("bin/get-key", `#!/bin/sh\ntouch ${mark}\necho ${TOKEN}\n`);
     chmodSync(program, 0o755);
-    codex(provider(`[model_providers.cliproxyapi.auth]\ncommand = "${program}"\nargs = ["${TOKEN}"]`));
+    codex(
+      provider(`[model_providers.cliproxyapi.auth]\ncommand = "${program}"\nargs = ["${TOKEN}"]`),
+    );
     expect(one()).toMatchObject({ keyProgram: "get-key" });
     expect(JSON.stringify(found())).not.toContain(TOKEN);
     expect(existsSync(mark)).toBe(false);
@@ -241,7 +247,9 @@ describe("proxyWayOutOf", () => {
       return { host: "127.0.0.1:8317" };
     });
     expect(reads).toBe(0);
-    expect(proxyWayOutOf("Model provider made-up-model failed: 429 {}")?.host).toBe("127.0.0.1:8317");
+    expect(proxyWayOutOf("Model provider made-up-model failed: 429 {}")?.host).toBe(
+      "127.0.0.1:8317",
+    );
     expect(proxyWayOutOf("Model provider made-up-model-2 failed: 429 {}")).toBeUndefined();
     expect(proxyWayOutOf("made-up-model failed")).toBeUndefined();
     noteSignInRoute("made-up-model", () => {

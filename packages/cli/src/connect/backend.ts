@@ -1087,7 +1087,10 @@ export async function resolveConnectBackend(
   // Tier 1: stored OAUTH (see the precedence note on the docstring above).
   // When an explicit OPENAI_BASE_URL + OPENAI_API_KEY override is active, honor it instead of
   // routing traffic to chatgpt.com/backend-api/codex via stored OAuth.
-  const explicitOpenAiBaseUrlOverride = hasOwnOpenAiServer(vendor, env); const keyBesideAccount = agreedKeyBeside(store.dir, vendor, storedUsable, env);
+  const explicitOpenAiBaseUrlOverride =
+    // The same question decides the usual model above: a sign-in that is not
+    // sent says nothing about the models of the server that gets the request.
+    hasOwnOpenAiServer(vendor, env); const keyBesideAccount = agreedKeyBeside(store.dir, vendor, storedUsable, env);
   if (storedUsable !== undefined && storedUsable.authMode === "oauth" && !explicitOpenAiBaseUrlOverride && !keyBesideAccount) {
     return credentialResolution(storedUsable, "store");
   }

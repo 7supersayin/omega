@@ -49,11 +49,10 @@ import { isSettledResultsRow } from "./settled-lane-results.js";
  *   Claude.ai OAuth token, and NEVER sends a spoofed identity to `api.anthropic.com`.
  * - Auth state is probed strictly through `claude auth status --json` and initiated through
  *   `claude auth login --claudeai` when interactive.
- * - A proxy that the person set up for Claude Code stays in use: `--setting-sources ""` leaves out the settings that
- *   name it, so its address and key, and nothing else of them, go into the child's environment ({@link claudeCodeChatEnv}).
- * - Without one, each turn spawns `claude -p --output-format stream-json --verbose --include-partial-messages`
+ * - Each turn spawns `claude -p --output-format stream-json --verbose --include-partial-messages`
  *   with `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, and `CLAUDECODE` removed from its child
- *   environment so the user's Claude subscription owns auth cleanly even inside nested sessions.
+ *   environment so the user's Claude subscription owns auth cleanly even inside nested sessions. Only behind a
+ *   proxy that the person set up for Claude Code do its address and key go in ({@link claudeCodeChatEnv}).
  * - Subsequent turns for the same agent with an exact matching system prompt and message prefix
  *   resume the Claude Code session via `--resume <id>`, and start fresh automatically on `/new`,
  *   `/resume` of another conversation, system-prompt changes, or a failed turn.
@@ -697,14 +696,12 @@ function formatClaudeTurnError(input: {
   readonly signal: NodeJS.Signals | null;
   readonly resultText?: string;
   readonly errors?: readonly string[];
-  readonly stderrTail: string;
-  readonly proxy?: ClaudeCodeProxy | undefined;
+  readonly stderrTail: string; readonly proxy?: ClaudeCodeProxy | undefined;
 }): string {
   const said = [...(input.errors ?? []), input.resultText?.trim() ?? "", input.stderrTail.trim()]
     .filter((part) => part.length > 0)
     .join(" — ");
-  const detail = withoutProxyKey(said, input.proxy);
-  if (input.proxy !== undefined && looksLikeClaudeAuthFailure(detail)) return proxyRefusal(input.proxy, detail);
+  const detail = withoutProxyKey(said, input.proxy); if (input.proxy !== undefined && looksLikeClaudeAuthFailure(detail)) return proxyRefusal(input.proxy, detail);
 
   if (looksLikeClaudeAuthFailure(detail)) {
     return (
@@ -869,8 +866,7 @@ export function createClaudeCodeChatProvider(
       `--append-system-prompt=${built.systemPrompt !== undefined ? `${built.systemPrompt}\n\n` : ""}${CLAUDE_CODE_NO_TOOLS_NOTE}`,
     ];
 
-    const proxy = permittedClaudeCodeProxy(options.env);
-    const child = spawnFn(options.claudePath, args, {
+    const proxy = permittedClaudeCodeProxy(options.env); const child = spawnFn(options.claudePath, args, {
       cwd: options.cwd,
       env: withClaudeCodeProxy(claudeCodeSignInEnv(options.env), proxy),
       stdio: ["pipe", "pipe", "pipe"],
@@ -1096,8 +1092,7 @@ export function createClaudeCodeChatProvider(
               ? { resultText: resultEvent.resultText }
               : {}),
             ...(resultEvent?.errors !== undefined ? { errors: resultEvent.errors } : {}),
-            stderrTail,
-            proxy,
+            stderrTail, proxy,
           });
           enqueue({
             __done: true,
@@ -1284,8 +1279,7 @@ export async function resolveClaudeCodeChatBackend(
   }
 
   const asked = options.model?.trim() || undefined;
-  const proxy = permittedClaudeCodeProxy(env);
-  const standard = proxy === undefined ? CLAUDE_CODE_DEFAULT_MODEL : proxyModel(proxy);
+  const proxy = permittedClaudeCodeProxy(env), standard = proxy === undefined ? CLAUDE_CODE_DEFAULT_MODEL : proxyModel(proxy);
   const wanted = asked ?? standard;
   if (!isValidClaudeModel(wanted)) {
     return {
