@@ -265,7 +265,7 @@ function wrongIn(picture: Picture, whole: Whole, hangs: boolean): readonly strin
   // The own message and the empty row below it, unless the next one begins right there.
   const from = !hasOwn ? 0 : words(picture[1]!) === "" ? 2 : 1;
   /** The one row in which a name may stand that the chat itself does not have there. */
-  const stands = !hasOwn ? -1 : hangs ? from : from === 2 ? 1 : -1;
+  const stands = hasOwn && hangs ? from : -1;
   for (let at = hasOwn ? 1 : 0; at < picture.length; at += 1) {
     const row = picture[at]!;
     const inChat = at < from ? "" : (whole.rows[top + at] ?? "");

@@ -97,13 +97,13 @@ describe("the name of Omega", () => {
       }
   });
 
-  it("in a wide window it stands in the margin beside the first row of a sentence, and takes no row", () => {
+  it("in a wide window its star stands in the margin beside the first row of a sentence, and takes no row", () => {
     expect(
       drawChat([row("user", "go"), row("assistant", "Done.")])
         .split("\n")
         .slice(2)
         .map((line) => line.trimEnd()),
-    ).toEqual(["", " ◆ Omega     Done."]);
+    ).toEqual(["", "  ◆     Done."]);
   });
 
   it.each([100, 60, 40])(

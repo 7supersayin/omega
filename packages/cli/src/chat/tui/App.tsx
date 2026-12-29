@@ -15,7 +15,7 @@ import { isClaudeCodeRoute } from "../claude-code-chat-only.js";
 import { TuiCrashBoundary } from "./components/TuiCrashBoundary.js";
 import { Transcript } from "./components/Transcript.js";
 import { FindBar } from "./components/FindBar.js";
-import { FullscreenTranscript } from "./components/FullscreenTranscript.js";
+import { FullscreenTranscript, JumpToBottom, type JumpPill } from "./components/FullscreenTranscript.js";
 import { useFullscreenTranscript } from "./use-fullscreen-transcript.js"; import type { WaysDown } from "./scroll-rows.js"; import { stepsInWords, usualRows } from "./wheel-step.js"; import { ScrollSpeedList, type ScrollSpeedChoice } from "./components/ScrollSpeedList.js"; import { onlyWheelsHere } from "./pointing-devices.js";
 import { createWorkFrames } from "./work-frames.js";
 import { aroundAQuestion } from "./keys-at-once.js";
@@ -3516,6 +3516,12 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       onDrawn: sideOnDrawn,
     },
   });
+  const jumpPill = useRef<JumpPill | null>(null), toLatestRef = useRef(fsTranscript.toLatest);
+  toLatestRef.current = fsTranscript.toLatest;
+  const jumpToBottom = useCallback(() => toLatestRef.current(), []);
+  // The running answer has a store of its own, and the App is not drawn for its words: the pill listens to it.
+  const answerIsWritten = useMemo(() => ({ subscribe: liveStreamStore.subscribe, isOn: () => liveStreamStore.getSnapshot().streaming !== "" }), [liveStreamStore]);
+  const saidCount = useMemo(() => ownScreenMessages.reduce((count, { role }) => (role === "user" || role === "assistant" ? count + 1 : count), 0), [ownScreenMessages]);
   // Whatever comes meanwhile waits behind the search: a letter that was meant for it must never answer a question.
   const findIsOpen = fullscreen && bottomPage?.kind === "find", [findWaits, setFindWaits] = useState(false), openFindRef = useRef<() => FindAnswer>(() => "not here");
   openFindRef.current = () => {
@@ -3605,6 +3611,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         fsTranscript.wheelBy(-rowsOfReport(), speedIsUsual());
       }
       const button = parseMouseButton(event);
+      if (button !== undefined && jumpPill.current?.clicked(button) === true) return true;
       if (button !== undefined && fsTranscript.clicked(button)) return true;
       const did = button === undefined ? undefined : fsTranscript.selection.mouse(button);
       // The message box stands beside the chat, where nothing is marked: a press there puts its cursor to that place.
@@ -7746,7 +7753,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   );
   // On a page the box has the height that it had in the chat. One row of words more or less is known from the words, a menu over it is gone.
   const boxNow = keptMessages(waitingLines, rows), boxRows = composerDraft.hasNonWhitespace() ? boxHeight.current : RESTING_ROWS + boxNow.length;
-  const pageRows = Math.max(4, rows - boxRows - rowsBelowBox - (rows >= TWO_ROWS_FROM ? 2 : 1));
+  const pageRows = Math.max(4, rows - boxRows - rowsBelowBox - bottomRowCount(rows, cols, isRaw));
   const agentRowsHere = rowsStand ? (
     <Box flexDirection="column" flexShrink={0} height={rowsBelowBox}>
       <AgentRows theme={theme} below={agentRows.below} height={agentRows.height} columns={cols} marked={agentRows.marked} hasStar={!composerBusy} motion={motionLevel} boxRef={agentRows.boxRef} />
@@ -7929,7 +7936,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
               - (ctrlCExitHint || pasteIsSlow ? 1 : 0)
               - (scheduleDaemonArmed && verbose ? 1 : 0)
               // One row for the bottom of the screen is in the card's own count.
-              - (rows >= TWO_ROWS_FROM ? 1 : 0)
+              - (bottomRowCount(rows, cols, isRaw) - 1)
               - (runRowsShown ? runRows + 1 : 0)
               - (waitsBelowCard ? 1 : 0)
           }
@@ -8935,7 +8942,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           startsAtEnd
           word={pagerWord}
           raw={rawMode}
-          rows={Math.max(6, rows - (rows >= TWO_ROWS_FROM ? 9 : 8))}
+          rows={Math.max(6, rows - 7 - bottomRowCount(rows, cols, isRaw))}
           columns={cols}
           onClose={() => { setPagerSource(undefined); if (cameFrom.current === "whole") backToBottomList(); }} {...(pagerFinds ? { finds: () => findDoor.opened() } : {})}
           onToggleRaw={() => setRawSourceMode((v) => !v)}
@@ -8952,7 +8959,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           working={state.status.busy}
           allOpen={verbose}
           columns={cols}
-          rows={Math.max(12, rows - (rows >= TWO_ROWS_FROM ? 5 : 4))}
+          rows={Math.max(12, rows - 3 - bottomRowCount(rows, cols, isRaw))}
           isLow={isLowWindow(rows)}
           onClose={() => { setStepsRequested(undefined); backToBottomList(); }}
           onText={(text, isPaste) => { cameFrom.current = undefined; setStepsRequested(undefined); takeForMessage(text, isPaste); }}
@@ -9128,7 +9135,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           {cardIsAbove && hasRowAbove ? (lastChatsCard === undefined ? <CardGap /> : <Box marginTop={1} flexShrink={0}>{lastChatsCard}</Box>)
             : nobodySpoke && hasRowAbove && !cardIsBeside && !isStartPage ? <StartGap theme={theme} columns={cols} isFirst={firstStart && !hasSpokenRef.current} mayHaveLastChat={looksForLastChat && !hasSpokenRef.current} lastChat={lastChat === undefined || hasSpokenRef.current ? undefined : lastChatRow(lastChat, pageColumns(insideMargins(cols)))} /> : null}
           {pendingLogin.view === undefined || (pendingLogin.view.flow !== "browser" && signInCard.nextTryAt === undefined) ? null : <Box paddingX={marginOf(cols)} marginTop={1}><SignInWait theme={theme} view={pendingLogin.view} isOpened={signInCard.browser?.isOpened} nextTryAt={signInCard.nextTryAt} note={signInCard.browser?.note} escStops={!vimEnabled} columns={cols} motion={motionLevel} /></Box>}
-          <Box ref={boxInChat} flexDirection="column" flexShrink={0}><RowsForStar.Provider value={isStartPage ? rowsForStar(rows) : 0}><Composer
+          <Box ref={boxInChat} flexDirection="column" flexShrink={0}>{fullscreen && !isRead ? <JumpToBottom theme={theme} isUp={!fsTranscript.atEnd()} said={saidCount} writing={answerIsWritten} drawn={fsTranscript.gap === 0 ? fsTranscript.visible : undefined} columns={cols} onScrollToBottom={jumpToBottom} pillRef={jumpPill} viewportRef={fsTranscript.viewportRef} contentRef={fsTranscript.contentRef} /> : null}<RowsForStar.Provider value={isStartPage ? rowsForStar(rows) : 0}><Composer
           key={slashQuestion?.id ?? "composer"}
           theme={theme}
           answeringQuestion={slashQuestion !== undefined}
@@ -9293,7 +9300,7 @@ import { dotenvKeyLine } from "./first-run-login.js";
 import { NO_PENDING_LOGIN_LINE, isLoginCancelRequest } from "./pending-login.js";
 import { wordToCopy } from "../../copy-line.js"; import { isServiceAddress, ONLY_THE_ADDRESS, shownCommand } from "../../connect/service-address.js"; import { addedAddress, forgetAdded, type GivenAddress, isKeylessServer, removeKeyless, testAdded } from "./added-servers.js"; import { PendingLoginLine } from "./components/PendingLoginLine.js"; import { type AccountStep, connectedAccounts, hasAccounts, isOnlyKeys, namesOfSaved, signInName, withSavedSignIns } from "./account-rows.js"; import { SignInWait } from "./components/SignInWait.js"; import { signInWaitRows } from "./sign-in-wait-rows.js"; import { LOGIN_STOPPED } from "./pending-login.js"; import { foundLoginWords } from "./connect-rows.js"; import { accountName } from "../ended-access.js";
 // Imported last for the same reason: the live activity line, its settled summary and the background tray.
-import { wantsAnotherModel } from "./model-wish.js"; import { levelChanged, levelWords, LIST_KNOWN_AFTER, TWO_ROWS_FROM } from "./bottom-rows.js"; import { signInWords } from "./use-bottom-running.js"; import { useEscAgain } from "./esc-again.js"; import { useBoxSaying } from "./box-saying.js"; import { useChangeLast } from "./change-last.js"; import { ranSinceMessage } from "./up-lines.js"; import { BottomLists, useBottomList } from "./use-bottom-list.js";
+import { wantsAnotherModel } from "./model-wish.js"; import { bottomRowCount, levelChanged, levelWords, LIST_KNOWN_AFTER, TWO_ROWS_FROM } from "./bottom-rows.js"; import { signInWords } from "./use-bottom-running.js"; import { useEscAgain } from "./esc-again.js"; import { useBoxSaying } from "./box-saying.js"; import { useChangeLast } from "./change-last.js"; import { ranSinceMessage } from "./up-lines.js"; import { BottomLists, useBottomList } from "./use-bottom-list.js";
 import { useLiveActivity } from "./use-live-activity.js";
 import { useChatOnlyNote } from "./use-chat-only-note.js"; import { FindDoor, WORD_IS_OVER_MS, type FindAnswer } from "./find-door.js"; import { firstModelWords } from "../newest-model-of-key.js"; import { NO_SIGN_IN_SAVED } from "../plain-answers.js"; import { cardFitsBelow, hasRoomBelow, hasStartPage, ROWS_OF_A_MENU, rowsAboveStart, starSize, startLook, startMoves, type StartShow, RowsForStar, rowsForStar } from "./start-picture.js"; import { starIsStill } from "./components/StartStar.js"; import { tuiColourDepth } from "./theme.js"; import { LastChats } from "./components/LastChats.js"; import { cardPlace, CHATS_IN_CARD, mayHaveChats, type ChatsInCard } from "./last-chats-card.js"; import { useLastChatsKeys, type LastChatsKeys } from "./use-last-chats.js"; import { chatsForCard, chatsOpenNow, LAST_CHAT_WAIT_MS, lastChatRow, LAST_CHAT_READABLE_MS, lastChatOf, lastSpoken, leftInTheMiddle, SAME_ENTER_MS, type LastChat } from "./last-chat.js"; import { drawnOnOwnScreen, drawsNothing, safetyAtStart } from "./plain-screen.js"; import { CHAT_TELEMETRY_NOTICE, maybeConsumeFirstRunTelemetryNotice, telemetryNoticeIsDue } from "../../telemetry/config.js"; import { chatAtWorkElsewhere, isOpenElsewhere } from "../live-sessions.js"; import { otherWindowRow, useOtherWindow, type OtherWindow } from "./use-other-window.js"; import { fromTheStart } from "./fullscreen-scroll.js"; import { insideMargins, isLowWindow, marginOf, pageColumns, wordMargins, sizesOf } from "./page.js";
 import { inPieces } from "./long-run.js";

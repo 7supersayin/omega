@@ -132,7 +132,7 @@ it.skipIf(process.platform === "win32").each([false, true])(
     handlers!.onStatus({ busy: false, statusLabel: "ready" });
     await vi.waitFor(() => expect(works()).toBe("Omega is done"), 5_000);
     handlers!.onStatus({ busy: true, statusLabel: "thinking" });
-    await vi.waitFor(() => expect(works()).toMatch(/^(?:Thinking|Asking|Omega works)/u), 5_000);
+    await vi.waitFor(() => expect(works()).toMatch(/^(?:Thinking|Asking|Waiting for|Omega works)/u), 5_000);
     handlers!.onStatus({ busy: false, statusLabel: "failed" });
     await vi.waitFor(() => expect(works()).toMatch(/^Omega stopped/u), 5_000);
     if (fullscreen)

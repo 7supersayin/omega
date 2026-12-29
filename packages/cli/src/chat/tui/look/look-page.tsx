@@ -11,7 +11,7 @@ import { cellWidth, padToCells, tailOf } from "../../cell-width.js";
 import { ownField } from "../../../own-fields.js";
 import { nameOnScreen } from "../../terminal-text-sanitizer.js";
 import type { FileLines, FileOfChat, FilesOfChat } from "../answer-files.js";
-import { TWO_ROWS_FROM } from "../bottom-rows.js";
+import { bottomRowCount } from "../bottom-rows.js";
 import { SECOND_TAP_MS } from "../held-key.js";
 import type { MotionLevel } from "../motion.js";
 import type { FileChoice, NoScreen } from "../open-file.js";
@@ -180,8 +180,8 @@ export interface LookPageProps extends WithTheme {
 }
 
 /** Where the terminal scrolls the chat, one row of the window has to stay free. */
-const rowsFor = ({ rows, onFind }: Pick<LookPageProps, "rows" | "onFind">): number =>
-  rows - (rows >= TWO_ROWS_FROM ? 2 : 1) - (onFind === undefined ? 0 : 1);
+const rowsFor = ({ rows, columns, onFind }: Pick<LookPageProps, "rows" | "columns" | "onFind">): number =>
+  rows - bottomRowCount(rows, columns) - (onFind === undefined ? 0 : 1);
 
 export function LookPage({ page, ...props }: LookPageProps) {
   const hasFailed = /failed/u.test(ownField(props, "status")?.statusLabel ?? "");
@@ -220,7 +220,7 @@ function Reading({
   const name = nameOnScreen(page.file.name);
   const filled = (color: string | undefined) =>
     color === undefined ? {} : { backgroundColor: color };
-  const height = Math.max(3, rowsFor({ rows, onFind }));
+  const height = Math.max(3, rowsFor({ rows, columns, onFind }));
   const keys = [
     ...(isLong ? ["The disk with this file does not answer yet · Esc back"] : []),
     "Reading … · Esc back",
@@ -318,7 +318,7 @@ function OpenFile({
       theme={theme}
       look={look}
       columns={columns}
-      rows={rowsFor({ rows, onFind })}
+      rows={rowsFor({ rows, columns, onFind })}
       motion={motion}
       choices={choicesAt}
       place={{

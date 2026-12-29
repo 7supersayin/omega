@@ -79,16 +79,15 @@ When a swarm, a workflow or an agent works, the full-screen chat has rows direct
 
 A question of Omega takes the place of the message box and of these rows; the row at the bottom goes on counting. A chat without the full screen has one such row.
 
-## The rows at the bottom
+## The row at the bottom
 
-Two rows below the input are always there in the full-screen chat: from its start, while Omega works, and beside questions and lists.
+One row below the input is always there in the full-screen chat: from its start, while Omega works, and beside questions and lists.
 
 ```text
-  asks first · npm run dev, 12m · 62% of context left
-  shop, main · Opus 5.6 · effort high · $1.84
+  asks first · npm run dev, 12m      shop, main · Opus 5.6 · effort high · $1.84 · 62% of context left
 ```
 
-The first row begins with what Omega may do:
+It begins with what Omega may do:
 
 | The row says | Omega |
 | --- | --- |
@@ -102,13 +101,13 @@ The first row begins with what Omega may do:
 
 Then comes what runs beside the answer: who needs you, then all agents in one sentence, such as `2 swarms, 1 workflow, 13 agents working`, with the same numbers as the rows of the agents. A command or background task stands there by its name and with its time, several as a number, each counted once; while agents work commands are only counted. A sign-in that waits, schedules, and what ended a moment ago stand there too.
 
-The row ends with how much context is left. `~` marks an estimate. When nothing says how large the model's window is, the row says how much is used, such as `12k of context used`; `omega models edit <id> --context 200k` sets it. `/compact` makes room. While your message is empty, `Down: more` stands behind it, until you have opened the list of the Down key three times. After an answer that made a page, or a picture, table or document that it names, `Down: open index.html` stands there.
+The row ends with how much context is left. `~` marks an estimate. When nothing says how large the model's window is, the row says how much is used, such as `12k of context used`; `omega models edit <id> --context 200k` sets it. `/compact` makes room. While your message is empty, `Down: more` stands behind what runs, until you have opened the list of the Down key three times. After an answer that made a page, or a picture, table or document that it names, `Down: open index.html` stands there.
 
-The second row has the folder and the branch, the model with its effort when it is not the ordinary one, and what the chat has cost with its helpers; where the price is not known, the tokens. It begins with a warning when a connected tool does not answer, or when less than $1 of credit is left.
+At its right end, before the context, stand the folder and the branch, the model with its effort when it is not the ordinary one, and what the chat has cost with its helpers; where the price is not known, the tokens. A warning stands behind what runs when a connected tool does not answer, or when less than $1 of credit is left.
 
-Down below the last line of your message opens the list behind these rows, or leads first to the rows of the agents while they stand there; the message stays as it is. Up and Down move, Enter opens the marked line, Esc goes back. The list names everything that runs, each with a line that stops it, the steps of the chat, its files, the model, what Omega may do, the context (what fills it, and `Shorten the chat`), and your cost limit. In it a model counts as $0 when Omega finds its file on this disk, also when the address is a tunnel to another computer with the same file. What the last answer has made stands first, below what runs: Enter opens it with your computer's own program. Under `Files of this chat` Enter on a text file shows the file itself, with colours and line numbers, at the first line that Omega changed: Up and Down read, letters look for words, a number goes to that line, and Enter shows what you can do with the file, such as opening it in your own program or asking about the lines on the screen. The mouse marks and copies there as your terminal does it. The last row says what Omega does meanwhile. A log opens at its end and shows new lines as they come, the End key goes back there, and `Only the errors` puts equal ones together. Nothing that you look at goes to the model, keys are hidden as everywhere, a protected file such as `.env` stays closed, and after a question of Omega you are back on the same line. A file on a disk that does not answer holds nothing up: Esc leads back. A page, a picture or a document has `Open it` as its first line instead, and its changed lines behind that. Over SSH, in Linux inside Windows and on a computer without a screen nothing can open: the page of the file then says what to do and gives the path to copy. A file that can run something is looked at or shown in its folder, and never started. Enter on the model opens the list of `/model`, and Esc comes back. A message that only asks for it, such as `I want to use another model`, opens the same list; Esc brings your words back, and Enter then sends them.
+Down below the last line of your message opens the list behind this row, or leads first to the rows of the agents while they stand there; the message stays as it is. Up and Down move, Enter opens the marked line, Esc goes back. The list names everything that runs, each with a line that stops it, the steps of the chat, its files, the model, what Omega may do, the context (what fills it, and `Shorten the chat`), and your cost limit. In it a model counts as $0 when Omega finds its file on this disk, also when the address is a tunnel to another computer with the same file. What the last answer has made stands first, below what runs: Enter opens it with your computer's own program. Under `Files of this chat` Enter on a text file shows the file itself, with colours and line numbers, at the first line that Omega changed: Up and Down read, letters look for words, a number goes to that line, and Enter shows what you can do with the file, such as opening it in your own program or asking about the lines on the screen. The mouse marks and copies there as your terminal does it. The last row says what Omega does meanwhile. A log opens at its end and shows new lines as they come, the End key goes back there, and `Only the errors` puts equal ones together. Nothing that you look at goes to the model, keys are hidden as everywhere, a protected file such as `.env` stays closed, and after a question of Omega you are back on the same line. A file on a disk that does not answer holds nothing up: Esc leads back. A page, a picture or a document has `Open it` as its first line instead, and its changed lines behind that. Over SSH, in Linux inside Windows and on a computer without a screen nothing can open: the page of the file then says what to do and gives the path to copy. A file that can run something is looked at or shown in its folder, and never started. Enter on the model opens the list of `/model`, and Esc comes back. A message that only asks for it, such as `I want to use another model`, opens the same list; Esc brings your words back, and Enter then sends them.
 
-In a narrow window a name becomes a number, and branch, effort, money and folder go; the level, the number, the context and the model stay. A window below 22 rows has one row. `/statusline off` hides them, but never `rarely asks`.
+In a narrow window the folder, the effort, the branch and the money go, in this order, and a name becomes a number; the level, the number, the context and the model stay. Below 60 columns they stand in two rows, unless the window has fewer than 22 rows. `/statusline off` hides them, but never `rarely asks`.
 
 ## When a message ends
 

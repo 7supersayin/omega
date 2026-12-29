@@ -83,7 +83,7 @@ const CODE_ANSWER = "Here is code:\n\n```js\n"
 
 const ESC = String.fromCharCode(27);
 /** The one line about what came below while one reads further up. */
-const NEWS = /^ *New message$/mu;
+const NEWS = /^ *↓ New messages \u00b7 Jump to bottom \(End\) *$/mu;
 const PAGE_UP = `${ESC}[5~`;
 const PAGE_DOWN = `${ESC}[6~`;
 const END = `${ESC}[4~`;
@@ -761,6 +761,23 @@ describe("--fullscreen settled transcript (F35)", () => {
       expect(text(harness)).not.toMatch(NEWS);
     });
 
+    it("the way back stands there without any news too, takes no row, and a click on it goes to the end", async () => {
+      const harness = await twoTurns(100, 34, []);
+      const boxAt = (): number => find(screen(harness.terminal));
+      const before = boxAt();
+      expect(text(harness)).not.toContain("↓");
+      harness.stdin.type(`${ESC}[1;2A`);
+      await vi.waitFor(() => expect(text(harness)).toMatch(/^ *↓ Jump to bottom \(End\) *$/mu));
+      expect(boxAt()).toBe(before);
+      const row = screen(harness.terminal).findIndex((line) => line.includes("↓ Jump"));
+      const col = screen(harness.terminal)[row]!.indexOf("Jump") + 1;
+      harness.stdin.type(mouse(0, col, row + 1));
+      await pause(10);
+      harness.stdin.type(mouse(0, col, row + 1, true));
+      await vi.waitFor(() => expect(text(harness)).not.toContain("↓"));
+      expect(boxAt()).toBe(before);
+    });
+
     it("stands there while Omega asks, and neither the click nor the key answers", async () => {
       const decided: string[] = [];
       const harness = await twoTurns(100, 34, [], (id, decision) => { decided.push(`${id} ${decision}`); });
@@ -819,11 +836,14 @@ describe("--fullscreen settled transcript (F35)", () => {
       await send(harness, mouse(0, from.col, from.row), mouse(32, from.col + 4, from.row), mouse(32, to.col + 3, to.row));
       expect(reversed(harness).startsWith("session cookie"), reversed(harness)).toBe(true);
       expect(copied).toEqual([]);
+      const before = screen(harness.terminal).at(-1)!;
       await send(harness, mouse(0, to.col + 3, to.row, true));
       expect(copied).toEqual([PROSE.slice(PROSE.indexOf("session"), PROSE.indexOf(" back."))]);
       const rows = screen(harness.terminal);
       expect(rows.at(-1), "below the message box, over no text").toMatch(/\S · Copied(?: |$)/u);
       expect(rows.filter((row) => row.includes("Copied"))).toHaveLength(1);
+      const [first, last] = [/^ *\S+/u.exec(before)![0], before.trimEnd().split(/ {2,}| \u00B7 /u).at(-1)!];
+      expect([rows.at(-1)!.startsWith(first), rows.at(-1)!.trimEnd().endsWith(last)], `${before}\n${rows.at(-1)}`).toEqual([true, true]);
       // The next key takes the mark away and is an ordinary key.
       await send(harness, "x");
       expect(reversed(harness)).not.toContain("session");
@@ -1142,7 +1162,7 @@ describe("--fullscreen settled transcript (F35)", () => {
       const lines = Array.from({ length: 200 }, (_, i) => `- point ${i}`).join("\n");
       const harness = await answered([], lines, 30, "point 199");
       const report = mouse(64, 60, 20);
-      const box = (): string => screen(harness.terminal).slice(-5).join("\n"); // the empty row, the box, the row below it
+      const box = (): string => screen(harness.terminal).slice(-4).join("\n"); // the box and the row below it
       const before = box();
       for (const wait of [1, 15, 60]) for (let cut = 1; cut < report.length; cut += 1) {
         for (const piece of [report.slice(0, cut), report.slice(cut)]) { harness.stdin.type(piece); await pause(wait); }

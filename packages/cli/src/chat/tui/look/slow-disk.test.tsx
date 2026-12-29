@@ -141,7 +141,7 @@ describe("a disk that does not answer", () => {
     await vi.waitFor(() =>
       expect(list.rows().at(-1)).toMatch(/^ +Reading … · Esc back {3,}Running npm test · 9s/u),
     );
-    expect([list.rows().length, list.rows()[0]?.trim()]).toEqual([24, "far.txt"]);
+    expect([list.rows().length, list.rows()[0]?.trim()]).toEqual([25, "far.txt"]);
     await list.press(ESC);
     expect(list.rows()).toEqual(["files"]);
     // What comes too late does not come over what somebody does by then.
@@ -150,7 +150,7 @@ describe("a disk that does not answer", () => {
     expect(list.rows()).toEqual(["files"]);
     await list.press(ENTER);
     await vi.waitFor(() => expect(list.rows()[1]).toMatch(/^ +1 {2}one/u));
-    expect(list.rows()).toHaveLength(24);
+    expect(list.rows()).toHaveLength(25);
   });
 
   it("shows the file by itself when it comes after all, and a card not under a key that is pressed", async () => {
