@@ -99,8 +99,12 @@ async function readWord(call: CompanysCall, place: Place): Promise<CompanysWord 
   );
 }
 
-const denied = ({ reason }: CompanysWord): string =>
-  `Blocked by managed settings: ${reason} It is a rule of the company: do not try to do the same in another way.`;
+/** The words for a call that Omega could not read: no rule names it, and the reason says all of it. */
+const notRead = new WeakSet<CompanysWord>();
+const denied = (word: CompanysWord): string =>
+  notRead.has(word)
+    ? word.reason
+    : `Blocked by managed settings: ${word.reason} It is a rule of the company: do not try to do the same in another way.`;
 const wantsQuestion = ({ reason }: CompanysWord): string =>
   `Managed settings require approval: ${reason}`;
 
@@ -221,7 +225,9 @@ export const companysWord: typeof readWord = async (...given) => {
   try {
     return await readWord(...given);
   } catch (error) {
-    return { decision: "deny", reason: whyNotRead(error) };
+    const word: CompanysWord = { decision: "deny", reason: whyNotRead(error) };
+    notRead.add(word);
+    return word;
   }
 };
 import { whyNotRead } from "./tool-rule-commands.js"; // last, so the lines above keep their numbers
