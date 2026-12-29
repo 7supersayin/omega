@@ -108,7 +108,7 @@ export function createWebApprovalQueue(): WebApprovalQueue {
     close() {
       for (const [id, item] of pending) {
         pending.delete(id);
-        item.resolve({ approved: false, reason: item.question.reason + " The web server stopped." });
+        item.resolve({ approved: false, reason: `${item.question.reason} The web server stopped.` });
       }
     },
   };

@@ -59,7 +59,11 @@ export function createWebSessionLimits<Session extends { readonly history: reado
   const checkHeap = (): void => {
     if (heapPressurePct <= 0 || heapPressurePct > 1) return;
     let usage: NodeJS.MemoryUsage;
-    try { usage = heapUsage(); } catch { return; }
+    try {
+      usage = heapUsage();
+    } catch {
+      return;
+    }
     if (usage.heapTotal <= 0 || usage.heapUsed / usage.heapTotal < heapPressurePct) return;
     onHeapPressure?.(usage);
     // Reclaim cold sessions in LRU order. Active requests are always retained.
