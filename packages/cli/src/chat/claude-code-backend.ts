@@ -513,11 +513,7 @@ export async function runClaudeCodeAuthLogin(
     options.method === "console" ? "--console" : options.method === "sso" ? "--sso" : "--claudeai";
   const spawnLogin = options.spawnLogin ?? defaultSpawnClaudeLogin;
   const run = await spawnLogin(found.path, ["auth", "login", methodFlag], {
-<<<<<<< HEAD
-    env: claudeCodeSignInEnv(env),
-=======
     env: claudeCodeChatEnv(commandEnv),
->>>>>>> 04cf7cd903 (Add isolated Claude Code subscription profiles)
   });
   const status = await probeClaudeCodeAuthStatus({
     env: commandEnv,

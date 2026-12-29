@@ -1158,9 +1158,8 @@ describe("a proxy that the person set up for Claude Code", () => {
     const { env: child } = await turn(env());
     expect(child["ANTHROPIC_AUTH_TOKEN"]).toBeUndefined();
     expect(child["ANTHROPIC_BASE_URL"]).toBeUndefined();
-
-
-
+  });
+});
 
 describe("Claude Code profile isolation", () => {
   it("creates private slugged profile directories and injects CLAUDE_CONFIG_DIR", async () => {

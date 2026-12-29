@@ -1,3 +1,4 @@
+import type { PooledAccountStatus } from "./providers/account-pool.js";
 import {
   fetchAccountUsageLimits,
   formatAccountUsageLimitsText,
@@ -8,11 +9,21 @@ export interface UsageLimitsCommandIo {
   readonly stdout?: Pick<NodeJS.WriteStream, "write">;
   readonly stderr?: Pick<NodeJS.WriteStream, "write">;
   readonly env?: NodeJS.ProcessEnv;
+  readonly getPooledAccounts?: (env: NodeJS.ProcessEnv) => Promise<readonly PooledAccountStatus[]>;
 }
 
 const write = (io: UsageLimitsCommandIo, text: string): void => {
   (io.stdout ?? process.stdout).write(text);
 };
+
+function formatPooledAccountsText(accounts: readonly Record<string, unknown>[]): string {
+  if (accounts.length === 0) return "Accounts\n  none\n";
+  const rows = accounts.map((row) => {
+    const reset = typeof row.resetInMs === "number" ? ` reset in ${Math.ceil(Math.max(0, row.resetInMs) / 1000)}s` : "";
+    return `  ${String(row.label)} (${String(row.id)}) ${String(row.provider)} ${String(row.authMethod)} ${String(row.health)}${row.active === true ? " active" : ""} ${String(row.strategy)}${reset}`;
+  });
+  return `Accounts\n${rows.join("\n")}\n`;
+}
 
 function parseArgs(args: readonly string[]): {
   readonly json: boolean;
@@ -48,7 +59,34 @@ export async function usageLimitsCommand(
   }
   const env = io.env ?? process.env;
   const report = await fetchAccountUsageLimits({ refresh: parsed.refresh, env });
-  const stableReport = { session: report.session ?? {}, ...report };
+  const pooled = io.getPooledAccounts === undefined
+    ? await (async () => {
+        const [{ OmegaProviderStore }, { listPooledAccountStatuses }] = await Promise.all([
+          import("./providers/provider-store.js"),
+          import("./providers/account-pool.js"),
+        ]);
+        return await listPooledAccountStatuses(new OmegaProviderStore({ env }));
+      })()
+    : await io.getPooledAccounts(env);
+  const now = Date.now();
+  const accounts = pooled.map((row) => {
+    const cooldownUntil = row.cooldownUntil;
+    const quotaExhaustedUntil = row.quotaExhaustedUntil;
+    const resetAt = Math.max(cooldownUntil ?? 0, quotaExhaustedUntil ?? 0) || undefined;
+    return {
+      id: row.id,
+      label: row.label,
+      provider: row.providerId,
+      authMethod: row.authMethod,
+      active: row.active,
+      health: row.status,
+      strategy: row.strategy,
+      ...(cooldownUntil !== undefined ? { cooldownUntil } : {}),
+      ...(quotaExhaustedUntil !== undefined ? { quotaExhaustedUntil } : {}),
+      ...(resetAt !== undefined ? { resetAt, resetInMs: Math.max(0, resetAt - now) } : {}),
+    };
+  });
+  const stableReport = { session: report.session ?? {}, ...report, accounts };
   if (parsed.json) {
     write(io, `${JSON.stringify(stableReport)}\n`);
   } else {
@@ -57,7 +95,7 @@ export async function usageLimitsCommand(
       typeof session.inputTokens === "number" || typeof session.outputTokens === "number"
         ? `tokens in ${session.inputTokens ?? 0} · out ${session.outputTokens ?? 0}`
         : "tokens unavailable";
-    write(io, `Session\n  ${sessionTokens}\n${formatAccountUsageLimitsText(stableReport)}\n`);
+    write(io, `Session\n  ${sessionTokens}\n${formatAccountUsageLimitsText(stableReport)}\n${formatPooledAccountsText(accounts)} `);
   }
   return 0;
 }

@@ -538,6 +538,8 @@ export function createChatSlashComposition(
         refresh
       });
       const { getProviderRateLimitSnapshot } = await import("@omega/core");
+      const { OmegaProviderStore } = await import("../providers/provider-store.js");
+      const { listPooledAccountStatuses } = await import("../providers/account-pool.js");
       const passive = getProviderRateLimitSnapshot(provider, model);
       const passiveRateLimits = passive === undefined ? undefined : {
         buckets: passive.buckets.map((bucket) => ({
@@ -552,7 +554,19 @@ export function createChatSlashComposition(
       const rateLimits = report.rateLimits.buckets.length > 0 || report.rateLimits.cooldownUntil !== undefined
         ? report.rateLimits
         : passiveRateLimits ?? report.rateLimits;
-      return { account: report.account, rateLimits, fetchedAt: report.fetchedAt };
+      const pooled = await listPooledAccountStatuses(new OmegaProviderStore({ env: io.env ?? process.env }));
+      const now = Date.now();
+      const accounts = pooled.map((row) => {
+        const resetAt = Math.max(row.cooldownUntil ?? 0, row.quotaExhaustedUntil ?? 0) || undefined;
+        return {
+          id: row.id, label: row.label, provider: row.providerId, authMethod: row.authMethod,
+          active: row.active, health: row.status, strategy: row.strategy,
+          ...(row.cooldownUntil !== undefined ? { cooldownUntil: row.cooldownUntil } : {}),
+          ...(row.quotaExhaustedUntil !== undefined ? { quotaExhaustedUntil: row.quotaExhaustedUntil } : {}),
+          ...(resetAt !== undefined ? { resetAt, resetInMs: Math.max(0, resetAt - now) } : {}),
+        };
+      });
+      return { account: report.account, rateLimits, fetchedAt: report.fetchedAt, accounts };
     }),
     ...(input.getGatewayMonthlyQuota !== undefined ? { getGatewayMonthlyQuota: input.getGatewayMonthlyQuota } : {}),
     ...(input.getSocietyLanes !== undefined ? { getSocietyLanes: input.getSocietyLanes } : {}),

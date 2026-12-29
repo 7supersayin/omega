@@ -2988,6 +2988,7 @@ export interface ChatUsageStatusInput {
   /** Passive response-header limits captured by the core provider. */
   readonly rateLimits?: ChatUsageRateLimitsStatus;
   readonly fetchedAt?: string;
+  readonly accounts?: readonly PooledAccountStatus[];
   readonly health?: ChatHealthSnapshot;
 }
 
@@ -2995,6 +2996,19 @@ export type ChatUsageAccountWindowStatus = import("./account-usage-limits.js").U
 export type ChatUsageAccountStatus = UsageAccount;
 export type ChatUsageRateBucketStatus = import("./account-usage-limits.js").RateLimitBucket;
 export type ChatUsageRateLimitsStatus = UsageRateLimits;
+export interface PooledAccountStatus {
+  readonly id: string;
+  readonly label: string;
+  readonly provider: string;
+  readonly authMethod: string;
+  readonly active: boolean;
+  readonly health: "ok" | "cooldown" | "exhausted" | "revoked";
+  readonly strategy: string;
+  readonly cooldownUntil?: number;
+  readonly quotaExhaustedUntil?: number;
+  readonly resetAt?: number;
+  readonly resetInMs?: number;
+}
 
 function sumUsageBuckets(buckets: readonly ChatUsageBucket[]): ChatUsageBucket {
   return buckets.reduce((sum, bucket) => ({
@@ -3036,6 +3050,7 @@ export function formatUsageStatus(input: ChatUsageStatusInput): string {
     ...(input.account !== undefined ? { account: input.account } : {}),
     ...(input.rateLimits !== undefined ? { rateLimits: input.rateLimits } : {}),
     ...(input.fetchedAt !== undefined ? { fetchedAt: input.fetchedAt } : {}),
+    ...(input.accounts !== undefined ? { accounts: input.accounts } : {}),
     session: {
       inputTokens: input.cost.inputTokens,
       outputTokens: input.cost.outputTokens,
@@ -3049,7 +3064,7 @@ export function formatUsageStatus(input: ChatUsageStatusInput): string {
     } : {})
   };
   if (input.json) {
-    return `${JSON.stringify({ usage, session: usage.session, ...(input.account !== undefined ? { account: input.account } : {}), ...(input.rateLimits !== undefined ? { rateLimits: input.rateLimits } : {}), ...(input.fetchedAt !== undefined ? { fetchedAt: input.fetchedAt } : {}) })}\n`;
+    return `${JSON.stringify({ usage, session: usage.session, ...(input.account !== undefined ? { account: input.account } : {}), ...(input.rateLimits !== undefined ? { rateLimits: input.rateLimits } : {}), ...(input.fetchedAt !== undefined ? { fetchedAt: input.fetchedAt } : {}), ...(input.accounts !== undefined ? { accounts: input.accounts } : {}) })}\n`;
   }
   const cost = `${input.cost.inputTokens} tok in · ${input.cost.outputTokens} out` +
     (input.cost.priced ? ` · ${withVoiceNote(`~$${input.cost.usd.toFixed(2)}`, input.cost)}` : ` · ${unpricedCostReason(input.cost) ?? "price unknown"}`);
@@ -3071,6 +3086,7 @@ export function formatUsageStatus(input: ChatUsageStatusInput): string {
       : []),
     ...(input.health !== undefined ? [`    health            : ${input.health.status} · ${input.health.healthId}`] : []),
     ...(input.account !== undefined ? formatAccountUsageLines(input.account) : []),
+    ...(input.accounts !== undefined ? formatPooledAccountLines(input.accounts) : []),
     ...(input.rateLimits !== undefined ? formatRateLimitLines(input.rateLimits) : []),
     ""
   ].join("\n");
@@ -3098,6 +3114,14 @@ function formatAccountCreditsValue(credits: NonNullable<ChatUsageAccountStatus["
   }
   if (credits.used !== undefined && credits.limit !== undefined) return `${credits.used}/${credits.limit}${suffix} used`;
   return "unavailable";
+}
+
+function formatPooledAccountLines(accounts: readonly PooledAccountStatus[]): readonly string[] {
+  if (accounts.length === 0) return ["    pooled accounts   : none"];
+  return ["    pooled accounts   :", ...accounts.map((row) => {
+    const reset = row.resetInMs === undefined ? "" : ` · resets in ${waitInWords(row.resetInMs)}`;
+    return `      ${row.label} (${row.id}) · ${row.provider} · ${row.authMethod} · ${row.health}${row.active ? " · active" : ""} · ${row.strategy}${reset}`;
+  })];
 }
 
 function formatAccountUsageLines(account: ChatUsageAccountStatus): readonly string[] {

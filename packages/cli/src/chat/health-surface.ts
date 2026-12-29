@@ -122,6 +122,7 @@ export function createHealthSlashCommands<Ctx>(
         ...(accountUsage?.account !== undefined ? { account: accountUsage.account } : {}),
         ...(accountUsage?.rateLimits !== undefined ? { rateLimits: accountUsage.rateLimits } : {}),
         ...(accountUsage?.fetchedAt !== undefined ? { fetchedAt: accountUsage.fetchedAt } : {}),
+        ...(accountUsage?.accounts !== undefined ? { accounts: accountUsage.accounts } : {}),
         health: await input.buildHealthSnapshot()
       }));
     }

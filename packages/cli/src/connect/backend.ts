@@ -997,7 +997,6 @@ export async function resolveConnectBackend(
     vendor,
     explicitModel ?? configuredOAuthForModel?.defaultModel ?? await (await import("./local-server-probe.js")).installedLocalDefaultModel(vendor, options) ?? defaultModelForVendor(vendor, hasOwnOpenAiServer(vendor, env) ? undefined : storedUsable?.authMode)
   );
- d3af3e21ab (fix(cli): preserve pool billing anchor after explicit key consent)
 
   if (vendor === "vertex") {
     const storedVertex = storedUsable?.authMode === "oauth" ? storedUsable : undefined;
@@ -1284,7 +1283,6 @@ export async function resolveConnectBackend(
     const principal = options.includeCredentialPrincipal === true
       ? credentialPrincipal(vendor, credential)
       : undefined;
- d3af3e21ab (fix(cli): preserve pool billing anchor after explicit key consent)
     return {
       ok: true,
       provider: withProviderCredential(
@@ -1343,7 +1341,6 @@ export async function resolveConnectBackend(
     // sent says nothing about the models of the server that gets the request.
     hasOwnOpenAiServer(vendor, env); const keyBesideAccount = agreedKeyBeside(store.dir, vendor, storedUsable, env);
   if (storedUsable !== undefined && !hasPooledAccounts && storedUsable.authMode === "oauth" && !explicitOpenAiBaseUrlOverride && !keyBesideAccount) {
- d3af3e21ab (fix(cli): preserve pool billing anchor after explicit key consent)
     return credentialResolution(storedUsable, "store");
   }
 
