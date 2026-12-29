@@ -52,9 +52,10 @@ const whole = (...names) => names.map((name) => ({ name }));
 export const SHARDS = {
   ...split("core", 14, (index, count) => part("core", index, count)),
   // The CLI's parts skip the build that its test:parallel script starts with: build-workspace's is the same one. The
-  // package's own setting is half the host's cores, for a developer's machine; three workers are vitest's default here.
+  // package's own setting is half the host's cores, for a developer's machine. Two workers here: with three, the four cores
+  // were so busy that a worker's call to vitest timed out ("onTaskUpdate"), which fails the shard.
   ...split("cli", 32, (index, count) => ({
-    ...part("cli", index, count, ["--maxWorkers=3"]),
+    ...part("cli", index, count, ["--maxWorkers=2"]),
     script: "test:parallel:built",
   })),
   // The CLI's files that take minutes each, three to a shard, so each has a worker from the start and the shard takes as long

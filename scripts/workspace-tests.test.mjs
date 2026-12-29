@@ -242,7 +242,7 @@ test("a part passes its script and its share of the files to pnpm", () => {
     "--filter",
     "./packages/cli",
     "test:parallel:built",
-    "--maxWorkers=3",
+    "--maxWorkers=2",
     "--shard=32/32",
   ]);
 });
