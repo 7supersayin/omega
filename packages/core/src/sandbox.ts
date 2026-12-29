@@ -7621,10 +7621,10 @@ async function fingerprintAntiLeakProtectedPath(
           ?? await fingerprintAntiLeakProtectedPath(childResolved, metadataOnlyPaths, exemptPaths, signal, followsLinks, walk);
       });
       for (const [index, entry] of entries.entries()) {
-        hash.update(entry.name);
-        hash.update(":");
+        hash.update(entry.name); // a name holds any sign but a NUL, and so does what stands for the child
+        hash.update("\0");
         hash.update(children[index]!);
-        hash.update("|");
+        hash.update("\0");
       }
     } else if (info.isFile()) {
       await walk.run(info.size, async () => { hash.update(await readFile(resolved, signal === undefined ? undefined : { signal })); });
