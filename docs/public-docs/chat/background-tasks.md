@@ -446,7 +446,7 @@ Teams recall prior verified solutions and save newly verified ones. Runnable cod
 
 ### Agents that write files
 
-In `delegate_to_society`, a part that names `files` writes them, in a copy of the folder. No file belongs to two parts. Where edits ask when the agents are done, one question names every file before your folder changes. In plan mode nothing comes in.
+In `delegate_to_society`, a part that names `files` writes them. Where two or more write in a git repository, each has a git worktree of its own, runs commands there and sends messages to the others. Elsewhere they share one copy of the folder, no file belongs to two parts, and they run no commands. Where edits ask when the agents are done, one question names every file before your folder changes. In plan mode nothing comes in.
 
 In the full-screen chat such a team works beside the chat, as a team that only reads does. You go on writing, ask how it is going, or start another team; its results come in a later turn.
 
@@ -455,7 +455,9 @@ In the full-screen chat such a team works beside the chat, as a team that only r
 - Under `--max-budget-usd` one team works after the other. In line mode, in scripts and with `-p`, a team holds the answer until it is done.
 - Tool rules apply to each file as it is read or written, by the name it has in your folder.
 - `PreToolUse` hooks run before each write in the copy, `PostToolUse` and `FileChanged` hooks once for each file that has arrived.
-- These agents run no commands: the chat runs the tests. `/undo` takes all files back together, and `/undo <file>` takes back one.
+- Commands in a worktree ask as in the chat. `/undo` takes all files back together, and `/undo <file>` takes back one.
+- Where two agents changed the same lines, neither version comes in. Both stay on their branches, which the answer names.
+- More agents can join while the team works: ask for them, or type `/swarm add build the mail page files: src/mail.js`. Their files come in with those of the others.
 - Files that you do not take are kept in `.omega/society-copies`, also after a stop or a crash. Write "bring them in" to see them again: no agent starts.
 - In a chat started in your home folder, such a team works in one folder below it: the one you name, or a new one such as `~/space-game`. Before it uses a folder of yours that you did not name, Omega asks, and the answer then waits for the team. Nothing else there is touched.
 

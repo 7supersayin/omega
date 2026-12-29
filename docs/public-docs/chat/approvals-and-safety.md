@@ -376,7 +376,7 @@ Headless decisions: `packages/cli/src/chat/approval-gate.ts:102-122`, `:839-889`
 >
 > - In line mode, a trust log that fails verification withholds session approvals and saved rules without printing why.
 >
-> - Built-in team members and the `researcher` get read-only tools, so the gate does not ask about their calls. A team member whose part names `files` writes them into a copy of the folder; where edits ask, one question for all files stands before your folder. A `coder` background lane works in its own git worktree and waits for your merge review.
+> - Built-in team members and the `researcher` get read-only tools, so the gate does not ask about their calls. A team member whose part names `files` writes them into a copy of the folder, or into a git worktree of its own, where the gate asks about its commands as about those of the chat; where edits ask, one question for all files stands before your folder. A `coder` background lane works in its own git worktree and waits for your merge review.
 >
 <details><summary>Source</summary>
 

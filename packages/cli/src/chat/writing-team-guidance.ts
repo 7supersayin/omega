@@ -2,8 +2,9 @@
  * Shared architectural contract, craft bar, sibling-map, and post-swarm verification guidance for
  * parallel writing teams (`writing-team.ts`, `named-parts.ts`, and `agent-work.ts`).
  *
- * Parallel writers work concurrently without asking each other questions (`askMember: false`), so
- * output quality depends on three levers:
+ * Parallel writers work concurrently. In a git repository each has a worktree of its own, runs commands there and sends
+ * messages to the others; elsewhere they share one copy, without commands and messages. Nobody waits for an answer
+ * (`askMember: false`), so output quality depends on three levers either way:
  *  1. The coordinator puts an explicit shared contract in `task` BEFORE spawning writers.
  *  2. Every writer sees its sibling file map, honors the shared contract strictly, and writes
  *     complete production-grade code (never stubs or toy placeholders).
@@ -85,12 +86,14 @@ export const TASK_CONTRACT_DESCRIPTION =
 export const PARTS_THAT_WRITE_GUIDANCE =
   "A part that names `files` writes them, side by side with the others; a part without `files` only reads. " +
   "Cut the work so that no file stands in two parts, one file for each part where that is possible, and keep shared entrypoint wiring clear. " +
-  "Parallel writers cannot ask each other questions, so put the complete shared contract in `task`: runtime and module format, " +
+  "Where two or more of them write in a git repository, each works in a git worktree of its own: there it can run commands and tests, and " +
+  "they send each other messages, but none sees the files of the others. Elsewhere they share one copy, run no commands and cannot ask each other. " +
+  "So always put the complete shared contract in `task`: runtime and module format, " +
   "coordinate/unit and state conventions, dependency strategy (prefer self-contained zero-dependency modules or verified local/importmap " +
   "packages over unverified bare imports or external CDNs), and the exact exported symbol names and signatures each file offers to the others. " +
   "Match the requested visual and engineering fidelity: for realistic 3D, simulation, or interactive visual builds, architect a genuine 3D " +
   "WebGL/WebGL2 pipeline with lighting, shaders/materials, articulated geometry, physics, audio, and HUD rather than crude 2D rectangles or toy placeholders. " +
-  "Their files come into the folder together at the end. They run no commands: then it is your turn to finish any failed or unchanged parts, " +
+  "Their files come into the folder together at the end. Then it is your turn to finish any failed or unchanged parts, " +
   "fix any reported `integrationIssues`, connect the entrypoint, verify syntax and imports inside the project folder (never copy files to `/tmp`), " +
   "run tests or live browser checks, and repair what fails. ";
 
