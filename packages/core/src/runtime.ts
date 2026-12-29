@@ -6403,7 +6403,7 @@ export class OmegaRuntime {
               ? "not run: middleware ended the run (middleware_end)"
               : "not run: the run reached maxModelCalls (model_call_limit)";
             const result: ToolResult = {
-              id: call.id, name: call.name, ok: false, content: null, error,
+              id: call.id, name: call.name, ok: false, effect: "confirmed_no_effect", content: null, error,
               metadata: { runtimeNotRun: notRun }
             };
             toolResults.push(result);
@@ -6475,7 +6475,7 @@ export class OmegaRuntime {
             const result: ToolResult = {
               id: call.id,
               name: call.name,
-              ok: false,
+              ok: false, effect: "confirmed_no_effect",
               content: null,
               error,
               metadata: { runtimeFinalizationToolCallDenied: true },
@@ -7364,7 +7364,7 @@ export class OmegaRuntime {
             const blocked: ToolResult = {
               id: call.id,
               name: call.name,
-              ok: false,
+              ok: false, effect: "confirmed_no_effect",
               content: null,
               error: reason,
               metadata: {
@@ -7428,7 +7428,7 @@ export class OmegaRuntime {
             const blocked: ToolResult = {
               id: call.id,
               name: call.name,
-              ok: false,
+              ok: false, effect: "confirmed_no_effect",
               content: { error: "runtime tool allowlist denied", reason },
               error: reason,
               metadata: { runtimeToolDenied: true }
@@ -7469,7 +7469,7 @@ export class OmegaRuntime {
               },
               toolResult: {
                 id: call.id, name: call.name, ok: !deferral, content: { note: text },
-                ...(deferral ? { error: text, metadata: { runtimeCompletionAuditDeferred: true } } : {})
+                ...(deferral ? { error: text, effect: "confirmed_no_effect", metadata: { runtimeCompletionAuditDeferred: true } } : {})
               }
             };
           }
@@ -7509,7 +7509,7 @@ export class OmegaRuntime {
               name: call.name,
               ok: payload["ok"] === true,
               content: payload as JsonValue,
-              ...(payload["ok"] === true ? {} : { error: String(payload["error"] ?? "goal-stack operation failed") })
+              ...(payload["ok"] === true ? {} : { error: String(payload["error"] ?? "goal-stack operation failed"), effect: "confirmed_no_effect" })
             };
             return {
               message: {
@@ -7542,7 +7542,7 @@ export class OmegaRuntime {
               name: call.name,
               ok: expanded.ok,
               content: expanded.ok ? expanded.content : expanded as unknown as JsonValue,
-              ...(!expanded.ok ? { error: expanded.error } : {})
+              ...(!expanded.ok ? { error: expanded.error, effect: "confirmed_no_effect" } : {})
             };
             return {
               message: {
@@ -7589,7 +7589,7 @@ export class OmegaRuntime {
                 name: call.name,
                 ok: handoff !== undefined,
                 content: payload,
-                ...(!handoff ? { error: payload.error } : {})
+                ...(!handoff ? { error: payload.error, effect: "confirmed_no_effect" } : {})
               },
               ...(handoff ? { handoff } : {})
             };
@@ -7602,7 +7602,7 @@ export class OmegaRuntime {
             const blocked: ToolResult = {
               id: call.id,
               name: call.name,
-              ok: false,
+              ok: false, effect: "confirmed_no_effect",
               content: { error: "runtime tool allowlist denied", reason },
               error: reason,
               metadata: { runtimeToolDenied: true }
@@ -7637,7 +7637,7 @@ export class OmegaRuntime {
             return {
               id: call.id,
               name: call.name,
-              ok: false,
+              ok: false, effect: "confirmed_no_effect",
               content: { error: "provider tool-result media denied", reason },
               error: reason,
               metadata: { providerToolResultMediaDenied: true }
@@ -7715,7 +7715,7 @@ export class OmegaRuntime {
                 inputOfCall(call.arguments, call.id),
               );
           if (preflightFailure !== undefined) {
-            const failure = fileWriteChunkGuidance !== "" && !preflightFailure.error?.includes("split the content into smaller file_write calls")
+            const failure: ToolResult = fileWriteChunkGuidance !== "" && !preflightFailure.error?.includes("split the content into smaller file_write calls")
               ? { ...preflightFailure, error: `${preflightFailure.error ?? "tool preflight failed"}${fileWriteChunkGuidance}` }
               : preflightFailure;
             // The refusal the model reads (an unknown tool, bad arguments) also goes on the event, so no trace shows an empty failure.
@@ -7742,8 +7742,8 @@ export class OmegaRuntime {
                 }),
               },
               toolResult: argumentsEditedBy.length > 0
-                ? { ...failure, metadata: { ...(failure.metadata ?? {}), ...middlewareEditMetadata() } }
-                : failure,
+                ? { ...failure, effect: "confirmed_no_effect", metadata: { ...(failure.metadata ?? {}), ...middlewareEditMetadata() } }
+                : { ...failure, effect: "confirmed_no_effect" },
             };
           }
           const repeatGuardEnabled =
@@ -7817,7 +7817,7 @@ export class OmegaRuntime {
           };
           let journalExecution: JournalResolution | undefined;
           // A call that paused the run with a ToolSuspension continues from the state it journaled.
-          let resumedSuspension: JsonObject | undefined, callStartedAt: string | undefined; // callStartedAt: when the call was first journaled
+          let resumedSuspension: JsonObject | undefined, pausedCall: JsonObject | undefined, callStartedAt: string | undefined; const effectBefore = (): ToolEffectDisposition => resumedSuspension === undefined ? "confirmed_no_effect" : "effect_started"; // pausedCall: what its record says about the pause; callStartedAt: when the call was first journaled; effectBefore: the effect of a call refused now, which a paused one had already in part
           let resumedArguments: JsonObject | undefined;
           let resumeGated = false, startsOver = false; // startsOver: the paused call in the record belongs to another delegation of this helper
           let resumeReason: ReturnType<OmegaRuntime["toolApprovalPolicy"]>;
@@ -7840,7 +7840,7 @@ export class OmegaRuntime {
               const blocked: ToolResult = {
                 id: call.id,
                 name: call.name,
-                ok: false,
+                ok: false, effect: source === "prior_media_not_persisted" ? "effect_started" : "confirmed_no_effect",
                 content: { error: "durable journal cannot replay tool-result media", reason },
                 error: reason,
                 metadata: {
@@ -8040,7 +8040,7 @@ export class OmegaRuntime {
                 const retryablePreExecutionWrapFailure =
                   existing?.status === "failed" &&
                   heldMetadataField(existing, "wrapToolCallFailedBeforeExecution") === true;
-                const retryablePreExecution = retryablePreExecutionMediaDenial || retryablePreExecutionWrapFailure;
+                const retryablePreExecution = retryablePreExecutionMediaDenial || retryablePreExecutionWrapFailure || (existing?.status === "failed" && heldMetadataField(existing, "toolNeverStarted") === true);
                 // Only a tool that declared it may suspend resumes, and only as the same tool and call it was journaled for
                 // (lens #4425 P2-S2); any other failed record stays indeterminate below.
                 const suspendedCall = existing?.status === "failed" ? heldMetadataField(existing, "toolSuspensionCall") : undefined;
@@ -8065,7 +8065,7 @@ export class OmegaRuntime {
                     this.toolApprovalPolicy(toolDefinition, call);
                   resumeGated = resumeReason !== undefined || this.runInjectionEscalation(context, toolDefinition) !== undefined; // a tainted run's resume is gated; resolveToolApproval adds its reason once
                   startsOver = turnCallLog?.isOfAnotherDelegation(idempotencyKey) === true; if (!startsOver && (resumeGated || reviewed === undefined || canonicalJson(reviewed) === canonicalJson(call.arguments))) {
-                    resumedSuspension = existing.metadata!.toolSuspension as JsonObject; callStartedAt = existing.createdAt;
+                    resumedSuspension = existing.metadata!.toolSuspension as JsonObject; pausedCall = { toolSuspension: resumedSuspension, toolSuspensionCall: suspendedCall as JsonObject, ...(reviewed === undefined ? {} : { toolSuspensionArguments: reviewed }) }; callStartedAt = existing.createdAt;
                     resumedArguments = reviewed;
                   }
                 }
@@ -8102,7 +8102,7 @@ export class OmegaRuntime {
               }
             }
           }
-          const wait = journalExecution === undefined ? waitingTurnCall(earlierCalls?.get(callIndex)) : undefined, goesOn = wait === undefined ? undefined : waitGoesOn(wait, call, toolDefinition, (args) => this.toolApprovalPolicy(toolDefinition, { ...call, arguments: args }), this.runInjectionEscalation(context, toolDefinition) !== undefined); if (goesOn === null) { const { trace, ...unknown } = unknownTurnCall(call); await this.trace.record(traceEvent(traceId, runId, "tool.finished", trace)); return unknown; } if (goesOn !== undefined) ({ resumedSuspension, resumedArguments, resumeReason, resumeGated, callStartedAt } = goesOn); if (beforeToolSuppliedResult !== undefined) {
+          const wait = journalExecution === undefined ? waitingTurnCall(earlierCalls?.get(callIndex)) : undefined, goesOn = wait === undefined ? undefined : waitGoesOn(wait, call, toolDefinition, (args) => this.toolApprovalPolicy(toolDefinition, { ...call, arguments: args }), this.runInjectionEscalation(context, toolDefinition) !== undefined); if (goesOn === null) { const { trace, ...unknown } = unknownTurnCall(call); await this.trace.record(traceEvent(traceId, runId, "tool.finished", trace)); return { ...unknown, toolResult: { ...unknown.toolResult, effect: "unknown" as const } }; } if (goesOn !== undefined) ({ resumedSuspension, resumedArguments, resumeReason, resumeGated, callStartedAt } = goesOn); if (beforeToolSuppliedResult !== undefined) {
             const baseSuppliedMeta: JsonObject = {
               ...(beforeToolSuppliedResult.metadata ?? {}),
               ...middlewareEditMetadata(),
@@ -8178,7 +8178,7 @@ export class OmegaRuntime {
                 }
               };
             }
-            await this.trace.record(
+            suppliedResult = withToolEffect(suppliedResult, effectBefore()); await this.trace.record(
               traceEvent(traceId, runId, "tool.finished", {
                 name: suppliedResult.name,
                 callId: suppliedResult.id,
@@ -8330,7 +8330,7 @@ export class OmegaRuntime {
               const refused: ToolResult = {
                 id: call.id,
                 name: call.name,
-                ok: false,
+                ok: false, effect: effectBefore(),
                 content: { error: mismatchError },
                 error: mismatchError,
                 metadata: mismatchMetadata
@@ -8394,7 +8394,7 @@ export class OmegaRuntime {
               toolResult: result
             };
           }
-          const cannotWork = approval.approved ? undefined : errorOfTheCall(call, approval);
+          const cannotWork = approval.approved ? undefined : errorOfTheCall(call, approval, effectBefore());
           if (cannotWork !== undefined) {
             // The host looked before it asked. The error can hold text of a file, so it goes the way of a tool that failed.
             await this.trace.record(traceEvent(traceId, runId, "tool.finished", { name: call.name, callId: call.id, ok: cannotWork.ok, ...tracedErrorField(cannotWork.ok, cannotWork.error) }));
@@ -8416,7 +8416,7 @@ export class OmegaRuntime {
             };
           }
           if (!approval.approved) {
-            const result = rejectedToolResult(call, approval);
+            const result = rejectedToolResult(call, approval, effectBefore());
             await this.trace.record(
               traceEvent(traceId, runId, "tool.finished", {
                 name: result.name,
@@ -8443,7 +8443,7 @@ export class OmegaRuntime {
             const blocked: ToolResult = {
               id: call.id,
               name: call.name,
-              ok: false,
+              ok: false, effect: effectBefore(),
               content: { error: "guardrail blocked", guardrailId, reason },
               error: reason,
               metadata: { guardrailDenied: guardrailId }
@@ -8486,7 +8486,7 @@ export class OmegaRuntime {
               const blocked: ToolResult = {
                 id: call.id,
                 name: call.name,
-                ok: false,
+                ok: false, effect: effectBefore(),
                 content: { error: "pre-action authorization denied", reason },
                 error: reason,
                 metadata: { preActionDenied: true }
@@ -8531,7 +8531,7 @@ export class OmegaRuntime {
             throwIfRuntimeAborted(runSignal);
             if (syscallDecision.decision === "deny") {
               const blocked: ToolResult = {
-                id: call.id, name: call.name, ok: false,
+                id: call.id, name: call.name, ok: false, effect: effectBefore(),
                 content: { error: "syscall denied", reason: syscallDecision.reason },
                 error: syscallDecision.reason,
                 metadata: {
@@ -8555,13 +8555,13 @@ export class OmegaRuntime {
           // durable `started` claim so a capability downgrade remains a true pre-action denial.
           const preJournalProviderMediaDenial = providerMediaDenial();
           if (preJournalProviderMediaDenial !== undefined) {
-            return finishProviderMediaDenial(preJournalProviderMediaDenial);
+            return finishProviderMediaDenial({ ...preJournalProviderMediaDenial, effect: effectBefore() });
           }
 
           // Approval and every other pre-action gate have now passed. Only now may a fresh journal
           // identity become `started`; suspending for approval must never leave an indeterminate claim.
           let journalStartAttempted = false;
-          let journalClaimId: string | undefined;
+          let journalClaimId: string | undefined; let physicalToolExecuted = false; // whether a tool body ran, here or in a hook that said so
           let traceStartAttempted = false;
           let abortedPreExecutionStartSettled = false;
           const settleAbortedPreExecutionStart = async (abortError: unknown): Promise<never> => {
@@ -8582,7 +8582,7 @@ export class OmegaRuntime {
                   metadata: {
                     ...journalExecution.identity.metadata,
                     ...(journalClaimId !== undefined ? { journalClaimId } : {}),
-                    runtimeAbortedBeforeExecution: true
+                    runtimeAbortedBeforeExecution: true, ...(physicalToolExecuted ? { effect: "effect_started" } : { ...(pausedCall ?? { toolNeverStarted: true }), effect: effectBefore() }) // a hook may call `next` again after the tool ran
                   }
                 })));
               }
@@ -8722,7 +8722,7 @@ export class OmegaRuntime {
               return item;
             }, ...withNestedToolCallRunner({ withheldToolNames, run: (nested, args, sequence, nestedContext) => runNestedRuntimeToolCall({ outerCallId: call.id, getRegistry: () => typeof nested !== "string" && (verifyBeforeFinishMax > 0 || verifyGate !== undefined) ? verificationObservingRegistry(this.tools, nested, observeVerificationExecution) : this.tools, timeoutMs: this.toolTimeoutMs, limiter: toolCallLimiter, turn, withheldToolNames, checkNestedAvailability: availability.checkNestedAvailability, middleware: typeof nested !== "string" && this.tools.get(nested.name) === nested ? this.callControls.middleware : this.hostMiddleware, middlewareContext: middlewareContext(turn), unedited: uneditedCalls.has(callIndex), approve: (tool, nestedCall) => this.resolveToolApproval(tool, nestedCall, context, runSignal), preActionAuthorizer: this.preActionAuthorizer, runContext: context, signal: runSignal, syscall: this.syscallTable !== undefined && this.syscallPrincipal !== undefined ? { table: this.syscallTable, principal: this.syscallPrincipal, taskId: sessionId, agentId: agent.id } : undefined, trace: (kind, data) => this.trace.record(traceEvent(traceId, runId, kind, data)) }, nested, args, sequence, nestedContext) }) // A call this tool makes to another tool (a composite's step) goes through this loop's checks, as the model's own call of it would (nested-tool-call.ts).
           };
-          let result: ToolResult; defineRunTranscript(toolContext, toolTurnTranscript);
+          let result: ToolResult, toolEffect: ToolEffectDisposition = "confirmed_no_effect", nextStillRunning = false; defineRunTranscript(toolContext, toolTurnTranscript);
           let resultProducedAtMs: number | undefined;
           let resultEditedBy: readonly string[] = [];
           // Re-read the live provider capability immediately before execution. A provider may be
@@ -8748,7 +8748,7 @@ export class OmegaRuntime {
                 }
               });
             }
-            return finishProviderMediaDenial(finalProviderMediaDenial);
+            return finishProviderMediaDenial({ ...finalProviderMediaDenial, effect: effectBefore() });
           } else {
             await assertPreExecutionNotAborted();
             if (toolAnnotation(toolDefinition, "readOnly") !== true) {
@@ -8762,7 +8762,7 @@ export class OmegaRuntime {
             let executionBodyEntered = false; turnCallLog?.began(callIndex, journalExecution?.idempotencyKey);
             let executionRequested = false;
             let retryingAfterTool = false;
-            let toolFailureRaised = false;
+            let toolFailureRaised = false; let openNexts = 0; const trackNext = async (run: () => Promise<ToolResult>): Promise<ToolResult> => { openNexts += 1; try { return await run(); } finally { openNexts -= 1; } }; const effectSoFar = (): ToolEffectDisposition => physicalToolExecuted ? "effect_started" : openNexts > 0 ? "unknown" : effectBefore();
             const enterToolExecutionBody = async (): Promise<boolean> => {
               if (toolFailureRaised) return false;
               if (!executionBodyEntered) {
@@ -8852,7 +8852,7 @@ export class OmegaRuntime {
                     metadata: {
                       ...journalExecution.identity.metadata,
                       journalClaimId,
-                      wrapToolCallFailedBeforeExecution: true
+                      ...(pausedCall ?? { wrapToolCallFailedBeforeExecution: true, toolNeverStarted: true }), effect: effectBefore() // a paused tool ran in part: it continues, and never starts over
                     }
                   });
                 } catch { /* The original wrapper error remains authoritative when journal save fails. */ }
@@ -8862,7 +8862,7 @@ export class OmegaRuntime {
               let errorText = "Tool execution failed.";
               try { errorText = toolErrorForTrace(maskedErrorText(toolErrorAsRaised(error))) ?? errorText; } catch { /* Withhold details. */ }
               const failedResult: ToolResult = {
-                id: call.id, name: call.name, ok: false, content: null, error: errorText,
+                id: call.id, name: call.name, ok: false, effect: effectSoFar(), content: null, error: errorText,
                 metadata: { durationMs: performance.now() - executionStartedAt, ...(toolRetry !== undefined ? { retryAttempts } : {}) }
               };
               if (executionBodyEntered) {
@@ -8888,7 +8888,7 @@ export class OmegaRuntime {
               const key = canonicalJson(wrapped);
               // Arguments already checked run as this copy of them.
               if (checkedWrappedArguments.has(key)) return { runArguments: wrapped };
-              const refuse = (error: string, metadata: JsonObject): { readonly refused: ToolResult } => ({ refused: { id: call.id, name: call.name, ok: false, content: { error }, error, metadata } }); if (uneditedCalls.has(callIndex)) return refuse(UNDECLARED_ARGUMENTS_EDIT, { wrapToolCallRefused: "undeclared_edit" });
+              const refuse = (error: string, metadata: JsonObject): { readonly refused: ToolResult } => ({ refused: { id: call.id, name: call.name, ok: false, effect: effectBefore(), content: { error }, error, metadata } }); if (uneditedCalls.has(callIndex)) return refuse(UNDECLARED_ARGUMENTS_EDIT, { wrapToolCallRefused: "undeclared_edit" });
               const problem = editedArgumentsProblem(toolDefinition, wrapped);
               if (problem !== undefined) {
                 return refuse(`A wrapToolCall hook passed arguments the tool cannot run: ${problem.replace("The approver's edited arguments", "the arguments")}`, { wrapToolCallRefused: "invalid_arguments" });
@@ -8899,7 +8899,7 @@ export class OmegaRuntime {
                 runSignal,
                 () => new Error("Runtime run aborted.")
               );
-              if (!decision.approved) return { refused: rejectedToolResult(call, decision) };
+              if (!decision.approved) return { refused: rejectedToolResult(call, decision, effectBefore()) };
               if (ownField(decision, "response") !== undefined || ownField(decision, "result") !== undefined || ownField(decision, "arguments") !== undefined) {
                 return refuse("The arguments a wrapToolCall hook passed were approved only with a reply or further changes, so the tool was not run.", { wrapToolCallRefused: "approval_not_exact" });
               }
@@ -8942,8 +8942,8 @@ export class OmegaRuntime {
                 throwIfRuntimeAborted(runSignal);
                 if (toolFailureRaised) return settledBeforeExecution();
                 return run(own);
-              });
-            let physicalToolExecuted = false;
+              }, trackNext);
+            // physicalToolExecuted (declared above) is set right before each body starts.
             const hostExternalExecAllowed = new Set(this.hostMiddleware);
             const executeToolChecked = async (runArguments: JsonObject): Promise<ToolResult> => {
               executionRequested = true;
@@ -9013,12 +9013,12 @@ export class OmegaRuntime {
                   // A host wrap that ran the tool elsewhere is an execution: a later wrapper failure is not retried
                   // on resume as a failure from before the tool ran.
                   onExternalToolExecuted: () => { physicalToolExecuted = true; executionRequested = true; }
-                }
+                }, trackNext
               )
               : executeToolChecked(runCall.arguments);
             result = await (toolStarted === undefined ? executeToolWrapped()
               : runWithActiveTraceHeaders(toolTraceHeaders(traceId, toolStarted, traceParent), executeToolWrapped)
-            ).catch(raiseToolFailure);
+            ).catch(raiseToolFailure); result = withToolEffect(result, effectSoFar());
             if (!physicalToolExecuted) {
               result = {
                 ...result,
@@ -9079,7 +9079,7 @@ export class OmegaRuntime {
               result = toolMediaWindow.readmit(result, applied.value);
               resultEditedBy = applied.editedBy;
             }
-            if (argumentsEditedBy.length > 0 || resultEditedBy.length > 0 || !physicalToolExecuted) {
+            toolEffect = effectSoFar(); nextStillRunning = !result.ok && openNexts > 0; if (journalExecution !== undefined && !result.ok && !nextStillRunning) toolFailureRaised = true; if (argumentsEditedBy.length > 0 || resultEditedBy.length > 0 || !physicalToolExecuted) { // a failure that is recorded below is final: a `next` called from now on does not run the tool
               result = {
                 ...result,
                 metadata: {
@@ -9090,7 +9090,7 @@ export class OmegaRuntime {
               };
             }
           }
-          result = jsonToolResult(result); if (runCall !== call) result = approvalEditedResult(result, call.arguments, approval); const editedForModel = runCall === call ? undefined : (await this.screenModelBoundToolResult(runCall.arguments, call, traceId, runId)) as JsonObject; if (editedForModel !== undefined) ranCalls[callIndex] = { ...call, arguments: editedForModel };
+          result = withToolEffect(jsonToolResult(result), toolEffect); if (runCall !== call) result = approvalEditedResult(result, call.arguments, approval); const editedForModel = runCall === call ? undefined : (await this.screenModelBoundToolResult(runCall.arguments, call, traceId, runId)) as JsonObject; if (editedForModel !== undefined) ranCalls[callIndex] = { ...call, arguments: editedForModel };
           const contentDigest = looksAgain && result.ok && runCall === call ? repeatedContentDigest(result.content) : undefined; const unchangedSinceCallId = contentDigest !== undefined && previousRepeatGuardResult?.epoch === repeatGuardMutationEpoch && previousRepeatGuardResult.contentDigest === contentDigest && (previousRepeatGuardResult.turn === turn || modelStillHasResult(sentMessages, previousRepeatGuardResult.callId, previousRepeatGuardResult.text)) ? previousRepeatGuardResult.callId : undefined; if (repeatGuardEnabled && result.ok && runCall === call && unchangedSinceCallId === undefined) {
             repeatGuardResults.set(repeatGuardKey, {
               epoch: repeatGuardMutationEpoch,
@@ -9099,7 +9099,7 @@ export class OmegaRuntime {
           } else if (writeRepeatMemoryKey !== undefined && result.ok && runCall === call) writeRepeatResults.set(writeRepeatMemoryKey, call.id); // the write ran (approved as asked) and succeeded
 
           // Journal the outcome the tool returned, good or bad, so a resume can replay it without re-firing. A failure of a canceled run may be the cancel's, not the tool's: it stays started.
-          if (activeJournal !== undefined && journalIdentity !== undefined && (result.ok || runSignal?.aborted !== true) && !journalMediaBypass) {
+          if (activeJournal !== undefined && journalIdentity !== undefined && (result.ok || (runSignal?.aborted !== true && !nextStillRunning)) && !journalMediaBypass) { // and so does one a hook gave while a `next` of it still ran: the tool may yet start
             const journalStore = activeJournal.store as OmegaDurableTaskJournalStore;
             const journalTaskId = activeJournal.runId;
             const journalEpochId = journalEpochFor(activeJournal);
@@ -9118,11 +9118,11 @@ export class OmegaRuntime {
               input: journalIdentity.input,
               ...(result.ok ? { result: turnCallLog === undefined ? result.content as JsonValue : asJson(result.content) } : returnedFailureRecord(turnCallLog === undefined ? result : { ...result, content: asJson(result.content) }, this.screenUntrustedToolResults ? raisedToolResultError(result) : result.error)), // as raised: a replay screens it as the first read did
               metadata: {
-                ...journalIdentity.metadata, ...(result.ok ? {} : { toolReturnedFailure: true }), // never the result's own metadata: it can hold marks that let a step run again
+                ...journalIdentity.metadata, ...(result.ok ? {} : { toolReturnedFailure: true, effect: toolEffect }), // never the result's own metadata: it can hold marks that let a step run again
                 ...(resultEditedBy.length > 0 ? { resultEditedBy: [...resultEditedBy] } : {}), ...(editedForModel !== undefined ? approvalEditJournalMetadata(editedForModel, declaredField(approval, "reason"), result) : {}),
                 ...(heldMetadataField(result, "toolExecuted") === false ? { toolExecuted: false } : {}),
                 ...(heldMetadataField(result, "wrapAnswered") === true ? { wrapAnswered: true } : {}),
-                ...(result.media !== undefined && result.media.length > 0
+                ...(result.ok && result.media !== undefined && result.media.length > 0
                   ? { toolResultMediaNotPersisted: true }
                   : {})
               }
@@ -9303,7 +9303,7 @@ export class OmegaRuntime {
                 ...(call.argumentsError !== undefined ? { argumentsError: call.argumentsError } : {})
               };
               const result: ToolResult = {
-                id: call.id, name: call.name, ok: false, content: null, error, metadata
+                id: call.id, name: call.name, ok: false, effect: "confirmed_no_effect", content: null, error, metadata
               };
               await this.trace.record(traceEvent(traceId, runId, "tool.finished", {
                 name: call.name, callId: call.id, ok: false, ...metadata
@@ -12026,14 +12026,14 @@ function rejectedToolResultAttribution(decision: ToolApprovalDecision): JsonObje
  * The result of a call that the host found unable to work before it asked anybody (`posture: "call-error"`), as the tool would
  * have ended it: with the value that it returns, which holds the error, or with the error that it throws.
  */
-function errorOfTheCall(call: ToolCall, decision: ToolApprovalDecision): ToolResult | undefined {
+function errorOfTheCall(call: ToolCall, decision: ToolApprovalDecision, effect: ToolEffectDisposition): ToolResult | undefined {
   if (!isCallError(decision)) return undefined;
   const returned = declaredField(declaredField(decision, "metadata")!, "returned");
   if (returned != null) return { id: call.id, name: call.name, ok: true, content: returned };
-  return { id: call.id, name: call.name, ok: false, content: null, error: maskedErrorText(declaredField(decision, "reason") ?? "The call cannot work.") };
+  return { id: call.id, name: call.name, ok: false, effect, content: null, error: maskedErrorText(declaredField(decision, "reason") ?? "The call cannot work.") };
 }
 
-function rejectedToolResult(call: ToolCall, decision: ToolApprovalDecision): ToolResult {
+function rejectedToolResult(call: ToolCall, decision: ToolApprovalDecision, effect: ToolEffectDisposition): ToolResult {
   const reason = declaredField(decision, "reason") ?? "Tool approval was rejected.";
   // A host may say the reason to the model in other words than on its screens and in its records (`error`).
   const metadata = declaredField(decision, "metadata");
@@ -12041,7 +12041,7 @@ function rejectedToolResult(call: ToolCall, decision: ToolApprovalDecision): Too
   return {
     id: call.id,
     name: call.name,
-    ok: false,
+    ok: false, effect,
     content: {
       approval: "rejected",
       ...(rejectedToolResultAttribution(decision) ?? {}),
@@ -14036,7 +14036,7 @@ async function replayJournaledFailure(params: {
   const replayedResult: ToolResult = {
     id: call.id,
     name: call.name,
-    ok: false,
+    ok: false, effect: replayedEffect(existing),
     content: replayedContent,
     ...(replayedError !== undefined ? { error: replayedError } : {}),
     metadata: {
@@ -14837,7 +14837,7 @@ function savedToolResult(result: ToolResult, mediaInMessage: boolean, guarded: J
   return {
     contentLacks, restLacks, toolResult: {
       id: result.id, name: result.name, ok: result.ok, content: content.value, ...(artifacts === undefined ? {} : { artifacts }), ...(error === undefined ? {} : { error: error.value as string }),
-      ...(media === undefined ? {} : { media }), ...(metadata === undefined && !masked ? {} : { metadata: { ...metadata, ...(masked ? { secretsMasked: true } : {}) } })
+      ...(media === undefined ? {} : { media }), ...(result.effect === undefined ? {} : { effect: result.effect }), ...(metadata === undefined && !masked ? {} : { metadata: { ...metadata, ...(masked ? { secretsMasked: true } : {}) } })
     }
   };
 }
@@ -14987,7 +14987,7 @@ async function resumedTurnRecord(step: {
   if (!unknown) return { existing, idempotencyKey };
   const { trace, ...outcome } = unknownTurnCall(call);
   await step.finished(trace);
-  return outcome;
+  return { ...outcome, toolResult: { ...outcome.toolResult, effect: "unknown" } };
 }
 import { failureLimitField } from "./run-failure-limit.js"; // last, so the lines above keep their numbers
 
@@ -14995,6 +14995,26 @@ import { pauseWorkClockForModel } from "./work-clock.js";
 
 // After every line the docs cite: what a repeated call of one of Omega's own reading tools does.
 import { looksAgainOnRepeat, modelStillHasResult, repeatedContentDigest } from "./repeat-look-again.js";
+import { carryToolResultFailure } from "./tool-result-failure.js";
+import type { ToolEffectDisposition } from "./types.js";
+
+/**
+ * `result` with the effect the runtime saw: a failed result says it, a good one does not. The value a tool or a hook put
+ * there itself never counts, so nothing they return can say that a call which ran had no effect.
+ */
+function withToolEffect(result: ToolResult, effect: ToolEffectDisposition): ToolResult {
+  if (!result.ok) return carryToolResultFailure(result, { ...result, effect });
+  if (!Object.hasOwn(result, "effect")) return result;
+  const { effect: _claimed, ...rest } = result;
+  return rest;
+}
+
+/** The effect of a failure read from the journal. A record of a version that did not save it says only whether the tool ran. */
+function replayedEffect(existing: RuntimeJournalRecord): ToolEffectDisposition {
+  const saved = heldMetadataField(existing, "effect");
+  if (saved === "confirmed_no_effect" || saved === "effect_started" || saved === "unknown") return saved;
+  return heldMetadataField(existing, "toolExecuted") === false ? "confirmed_no_effect" : "effect_started";
+}
 
 export interface OmegaRuntimeRunOptions {
   /**
