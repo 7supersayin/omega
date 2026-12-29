@@ -731,6 +731,35 @@ describe("TrajectDB bridge chat-turn delivery under load", () => {
     expect(calls).toEqual([record.id]);
   });
 
+  it("sends a turn that waits for one server to no other server", async () => {
+    const home = makeTempDir("omega-tdb-replay-other-home-");
+    const ws = makeTempDir("omega-tdb-replay-other-ws-");
+    const storePath = path.join(home, "trajectories.jsonl");
+    const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, OMEGA_HOME: path.join(home, ".omega") };
+    const down = new Set(["http://first.test"]);
+    const got: string[] = [];
+    const transport: TrajectDbRemoteTransport = {
+      health: async (url) => !down.has(url),
+      ingest: async (url, record) => { if (down.has(url)) throw new Error("offline"); got.push(`${url} ${record.id}`); },
+      searchHybrid: async () => []
+    };
+    const open = (url?: string) => createTrajectDbBridge({ workspaceRoot: ws, env, storePath, transport, ...(url === undefined ? { autoDetect: true } : { url }) });
+    const record = await open("http://first.test").recordTurn(turn(ws, "for the first server alone"));
+    expect(readFileSync(`${storePath}.pending.jsonl`, "utf8")).not.toContain("first.test");
+    // Another server, and whatever answers at the usual address of this computer.
+    expect(await open("http://second.test").warmupAutoDetect()).toBe(true);
+    const local = open();
+    expect(await local.warmupAutoDetect()).toBe(true);
+    expect(got).toEqual([]);
+    // It still waits for its own server, also in a chat that was connected to another one before. An erase then names that server.
+    down.clear();
+    expect((await local.probeAndConnect("http://first.test")).connected).toBe(true);
+    expect(got).toEqual([`http://first.test ${record.id}`]);
+    down.add("http://third.test");
+    await local.probeAndConnect("http://third.test");
+    expect(local.servers?.()).toEqual(["http://first.test"]);
+  });
+
   it("does not show a dropped-records line when nothing was dropped", async () => {
     const home = makeTempDir("omega-tdb-nodrop-home-");
     const ws = makeTempDir("omega-tdb-nodrop-ws-");

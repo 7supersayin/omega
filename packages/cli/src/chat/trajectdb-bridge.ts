@@ -51,13 +51,13 @@ const MAX_LOCAL_JSONL_READ_BYTES = 8 * 1024 * 1024;
 const MAX_IN_MEMORY_TRAJECTORY_CACHE = 200;
 
 /**
- * The turns that no server has yet, beside the file that has them. Only their ids stand here: the words of a turn stay in one file,
- * which `omega memory erase` and `/delete` clear.
+ * The turns that their server has not got yet, beside the file that has them. Only their ids stand here, each with a digest of the address
+ * it was for (`to`): the words of a turn stay in one file, which `omega memory erase` and `/delete` clear, and go to no other server.
  */
-interface PendingRemoteLine { readonly pending?: unknown; readonly done?: unknown; }
+interface PendingRemoteLine { readonly pending?: unknown; readonly done?: unknown; readonly to?: unknown; }
 function pendingRemotePath(storePath: string): string { return `${storePath}.pending.jsonl`; }
-function readPendingRemote(pathname: string): Set<string> {
-  const ids = new Set<string>();
+function readPendingRemote(pathname: string): Map<string, string> {
+  const ids = new Map<string, string>();
   try {
     const file = new PinnedStoreFile(pathname);
     const held = file.directory.hold("read");
@@ -65,17 +65,17 @@ function readPendingRemote(pathname: string): Set<string> {
     try { text = readFileSync(held.entry(file.name), "utf8"); held.refuseMovedReadSync(); } finally { held.closeSync(); }
     for (const line of text.split("\n")) {
       try {
-        const { pending, done } = JSON.parse(line) as PendingRemoteLine;
+        const { pending, done, to } = JSON.parse(line) as PendingRemoteLine;
         if (typeof done === "string") ids.delete(done);
-        else if (typeof pending === "string") ids.add(pending);
+        else if (typeof pending === "string" && typeof to === "string") ids.set(pending, to);
       } catch { /* damaged queue entries are ignored */ }
     }
   } catch { /* an absent queue is empty */ }
   return ids;
 }
-function queuePendingRemote(pathname: string, id: string): Promise<void> {
+function queuePendingRemote(pathname: string, id: string, to: string): Promise<void> {
   const file = new PinnedStoreFile(pathname);
-  return file.directory.append(file.path, `${JSON.stringify({ pending: id })}\n`);
+  return file.directory.append(file.path, `${JSON.stringify({ pending: id, to })}\n`);
 }
 function completePendingRemote(pathname: string, id: string): Promise<void> {
   const file = new PinnedStoreFile(pathname);
@@ -854,16 +854,16 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
   let remoteRetryAt: number | undefined;
   const pendingPath = pendingRemotePath(storePath);
   const pendingRemote = readPendingRemote(pendingPath);
-  let pendingReplayDone = false;
+  const replayedTo = new Set<string>();
   const erasedForRemote = (id: string): boolean => {
     const files = [storePath, legacyDefaultStorePath];
     const erased = new Set(files.flatMap((file) => [...deletedTurnIds(file), ...erasedTurnIds(file)]));
     return erased.has(id);
   };
-  const rememberPending = async (record: ChatTrajectoryRecord): Promise<void> => {
+  const rememberPending = async (record: ChatTrajectoryRecord, url: string): Promise<void> => {
     if (pendingRemote.has(record.id) || erasedForRemote(record.id)) return;
-    pendingRemote.add(record.id);
-    try { await queuePendingRemote(pendingPath, record.id); } catch { /* local JSONL remains authoritative */ }
+    pendingRemote.set(record.id, serverDigest(url));
+    try { await queuePendingRemote(pendingPath, record.id, serverDigest(url)); } catch { /* local JSONL remains authoritative */ }
   };
   const finishPending = async (id: string): Promise<void> => {
     if (!pendingRemote.delete(id)) return;
@@ -893,14 +893,14 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
       connected = true;
       lastProbeError = undefined;
       remoteRetryAt = undefined;
-      if (!pendingReplayDone) {
-        pendingReplayDone = true;
-        const held = pendingRemote.size === 0 ? undefined : new Map([legacyDefaultStorePath, storePath].flatMap(readLocalTrajectories).map((record) => [record.id, record]));
-        for (const id of [...pendingRemote]) {
+      if (!replayedTo.has(normalized)) {
+        replayedTo.add(normalized); const waiting = [...pendingRemote].flatMap(([id, to]) => (to === serverDigest(normalized) ? [id] : [])); // of this server alone
+        const held = waiting.length === 0 ? undefined : new Map([legacyDefaultStorePath, storePath].flatMap(readLocalTrajectories).map((record) => [record.id, record]));
+        for (const id of waiting) {
           const record = held?.get(id); // an erased turn is not there any more
           if (record === undefined || erasedForRemote(id)) { await finishPending(id); continue; }
           try {
-            await transport.ingest(normalized, record, apiKey, { timeoutMs: TRAJECTDB_TURN_INGEST_RECHECK_TIMEOUT_MS, maxRetries: 0 });
+            sentTo.add(normalized); await transport.ingest(normalized, record, apiKey, { timeoutMs: TRAJECTDB_TURN_INGEST_RECHECK_TIMEOUT_MS, maxRetries: 0 });
             await finishPending(record.id);
           } catch { await finishPending(record.id); }
         }
@@ -990,7 +990,7 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
       // then recheck it with one fast attempt; the full retry policy returns after a successful send.
       if (sendUrl !== undefined && remoteRetryAt !== undefined && now() < remoteRetryAt) {
         droppedRemoteRecords += 1;
-        await rememberPending(record);
+        await rememberPending(record, sendUrl);
       } else if (sendUrl !== undefined) {
         const recheck = remoteRetryAt !== undefined; sentTo.add(sendUrl);
         try {
@@ -1008,7 +1008,7 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
           // Keep the local JSONL store authoritative without disrupting chat, but count the loss.
           connected = false;
           droppedRemoteRecords += 1;
-          await rememberPending(record);
+          await rememberPending(record, sendUrl);
           remoteRetryAt = now() + TRAJECTDB_TURN_INGEST_COOLDOWN_MS;
           const reason = err instanceof Error ? err.message : String(err);
           lastRemoteError = `chat-turn record ${record.id} not sent to ${sendUrl}: ${redactSensitiveText(reason).slice(0, 160)}`;
@@ -1533,3 +1533,8 @@ import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { chatsMarkedDeleted, deletedTurnIds, erasedTurnIds, forgetTurns, markChatDeleted, recallTurnsAgain, type NamesTurn } from "./deleted-chat-turns.js";
 import { RAN_AT } from "./places-of-words.js";
+
+/** Stands for a server in the file of the turns that wait: the address itself is not written there. */
+function serverDigest(url: string): string {
+  return createHash("sha256").update(url).digest("hex").slice(0, 32);
+}
