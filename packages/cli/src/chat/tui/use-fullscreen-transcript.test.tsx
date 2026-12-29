@@ -218,7 +218,11 @@ async function open(
     screen.emit("resize");
     instance.rerender(cloneElement(chat, { rows: height }));
   };
-  return { seen, bar, api, heightTo, again: () => instance.rerender(cloneElement(chat)) };
+  const say = async (all: readonly TuiMessage[]): Promise<void> => {
+    instance.rerender(cloneElement(chat, { messages: all }));
+    await settled();
+  };
+  return { seen, bar, api, heightTo, say, again: () => instance.rerender(cloneElement(chat)) };
 }
 
 describe("the upper edge of the chat", () => {
@@ -525,4 +529,100 @@ describe("a turn of the wheel", () => {
     expect(api.now!.atEnd()).toBe(true);
     expect(seen()).toEqual(end);
   }, 120_000);
+});
+
+describe("the way to the newest line", () => {
+  const long = Array.from({ length: 8 }, (_, at) => [
+    said(`u${at}`, "user", `question ${at}`),
+    said(`a${at}`, "assistant", PARAGRAPHS(6, `part of answer ${at}`)),
+  ]).flat();
+  const last = (rows: readonly string[]): string => rows.filter((row) => row.trim() !== "").join("\n");
+
+  it("is followed by itself: who stands at the end sees what comes", async () => {
+    const { seen, api, say } = await open(long, 100, 40);
+    await say([...long, said("a-new", "assistant", "the newest words of all")]);
+    expect(last(seen())).toContain("the newest words of all");
+    expect(api.now!.atEnd()).toBe(true);
+    expect([api.now!.hasNewBelow(), api.now!.unreadBelowCount()]).toEqual([false, 0]);
+  });
+
+  it("moves nothing under who reads further up, and counts what Omega has said below", async () => {
+    const { seen, api, say } = await open(long, 100, 40);
+    api.now!.scrollBy(60);
+    await settled();
+    const read = seen();
+    expect([api.now!.hasNewBelow(), api.now!.unreadBelowCount()]).toEqual([false, 0]);
+    const more = [...long];
+    for (const [at, words] of ["one", "two", "three"].entries()) {
+      more.push(said(`new-u${at}`, "user", `asked elsewhere ${words}`), said(`new-a${at}`, "assistant", PARAGRAPHS(3, words)));
+      await say([...more]);
+      expect(seen().slice(0, 30), words).toEqual(read.slice(0, 30));
+      expect([api.now!.hasNewBelow(), api.now!.unreadBelowCount()], words).toEqual([true, at + 1]);
+    }
+    // A step of the work and what the person wrote are nothing that Omega said.
+    await say([...more, said("new-u9", "user", "one thing more")]);
+    expect(api.now!.unreadBelowCount()).toBe(3);
+  });
+
+  it("is one jump: the newest line, nothing unread, and what comes next is followed again", async () => {
+    const { seen, api, say } = await open(long, 100, 40);
+    api.now!.scrollBy(200);
+    await settled();
+    const more = [...long, said("new", "assistant", "words that came meanwhile")];
+    await say(more);
+    expect(api.now!.unreadBelowCount()).toBe(1);
+    const moved = api.drawn!;
+    api.now!.scrollToBottom();
+    await settled();
+    expect(api.drawn! - moved, "no way through the rows between").toBeLessThanOrEqual(3);
+    expect(last(seen())).toContain("words that came meanwhile");
+    expect([api.now!.atEnd(), api.now!.hasNewBelow(), api.now!.unreadBelowCount()]).toEqual([true, false, 0]);
+    await say([...more, said("newer", "assistant", "and these after it")]);
+    expect(last(seen())).toContain("and these after it");
+  });
+
+  it("counts from the last look at the end, not from the first", async () => {
+    const { api, say } = await open(long, 100, 40);
+    api.now!.scrollBy(60);
+    await say([...long, said("x1", "assistant", "first")]);
+    api.now!.scrollToBottom();
+    await settled();
+    api.now!.scrollBy(60);
+    await settled();
+    expect(api.now!.unreadBelowCount()).toBe(0);
+    await say([...long, said("x1", "assistant", "first"), said("x2", "assistant", "second")]);
+    expect(api.now!.unreadBelowCount()).toBe(1);
+  });
+
+  it("is not left again by a wheel that still runs on when the jump comes", async () => {
+    const { api } = await open(long, 100, 40);
+    for (let at = 0; at < 12; at += 1) api.now!.wheelBy(1);
+    api.now!.scrollToBottom();
+    for (let at = 0; at < 6; at += 1) api.now!.wheelBy(1);
+    await settled();
+    expect(api.now!.atEnd()).toBe(true);
+  });
+});
+
+describe("a hard swipe", () => {
+  it("of a hundred reports in one second draws the App for a few of them only, and leaves none for later", async () => {
+    const long = Array.from({ length: 40 }, (_, at) => [
+      said(`u${at}`, "user", `question ${at}`),
+      said(`a${at}`, "assistant", PARAGRAPHS(6, `part of answer ${at}`)),
+    ]).flat();
+    const { seen, api } = await open(long, 100, 40);
+    const before = drawing.writes;
+    const drawn = api.drawn!;
+    for (let sent = 0; sent < 100; sent += 5) {
+      for (let one = 0; one < 5; one += 1) api.now!.wheelBy(1);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    await settled();
+    expect(api.drawn! - drawn).toBeLessThan(20);
+    expect(drawing.writes - before).toBeLessThan(100);
+    const stands = seen();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    await settled();
+    expect(seen(), "nothing goes on by itself").toEqual(stands);
+  });
 });

@@ -1,7 +1,8 @@
 /**
  * How far the chat goes for the reports of a wheel or of two fingers. A terminal says only "up" or "down" for both, and slow fingers and a wheel
- * can send exactly the same. So nothing is guessed from the pace: how far a report goes hangs on the terminal and the computer, and the person can
- * set it. No React and no clock here but in {@link WheelRows}.
+ * can send exactly the same. So nothing is guessed from the pace about which of them it was: how far a report goes hangs on the terminal and the
+ * computer, and the person can set it. Only a hard flick goes further than its reports ({@link rowsForPace}). No React and no clock here but in
+ * {@link WheelRows}.
  */
 
 /** The rows for a report that stands for a whole notch. */
@@ -67,6 +68,21 @@ export function usualRows(
 
 /** Reports that come within one picture are one movement (ms). */
 const PICTURE_MS = 16;
+
+/**
+ * From this pace on, in reports a second, a report of one row stands for more than one, and from the second pace on for the most. iTerm2 sends
+ * one report for each row that the fingers go. Whoever reads along sends under a hundred in a second, and then every report is one row, as it
+ * always was. A hard flick sends 300 to 1,000: that is somebody who wants to be elsewhere, and in a long chat one row for each takes for ever.
+ */
+const FLICK = { from: 130, full: 420, most: 3 } as const;
+/** The pace is that of at least so long: a few reports that come together are no flick, and a flick gets quicker over some pictures (ms). */
+const PACE_OVER_MS = 160;
+
+/** The rows for one report of one row at this pace. It grows evenly, so nothing jumps when a flick begins or runs out. */
+export function rowsForPace(reportsInASecond: number): number {
+  const part = (reportsInASecond - FLICK.from) / (FLICK.full - FLICK.from);
+  return 1 + (FLICK.most - 1) * Math.min(1, Math.max(0, part));
+}
 
 /** Fingers that rest this long have ended their swipe, also the part of it that runs on without them (ms). */
 const SWIPE_ENDS_MS = 500;
@@ -149,6 +165,12 @@ class Swipe {
     return this.behind.rows;
   }
 
+  /** The reports in a second, by the newest reads. While Omega stood still they only waited, and that time counts with them. */
+  pace(): number {
+    const [ms, reports] = this.reads.reduce(([m, r], read) => [m + read.wait, r + read.reports], [0, 0]);
+    return (reports * 1000) / Math.max(PACE_OVER_MS, ms);
+  }
+
   private take(heard: number): void {
     const at = this.now();
     const [newest] = this.reads;
@@ -223,15 +245,16 @@ export class WheelRows {
     private readonly now: () => number = () => performance.now(),
   ) {}
 
-  /** Positive toward older messages. */
-  add(rows: number): void {
+  /** Positive toward older messages. `isUsual`: nobody has set how far a report goes, so a hard flick may go further. Else it goes just so far. */
+  add(rows: number, isUsual = false): void {
     if (this.swipe?.endsBefore(rows > 0) !== false) {
       this.swipe?.end();
       this.swipe = new Swipe(rows > 0, this.now);
+      this.gathered = Math.trunc(this.gathered); // a part of a row belongs to the swipe that ended
     }
     const moved = this.swipe.rowsOf(rows);
     if (moved === 0) return;
-    this.gathered += moved;
+    this.gathered += isUsual && Math.abs(moved) === 1 ? moved * rowsForPace(this.swipe.pace()) : moved;
     const wait = this.givenAt + PICTURE_MS - this.now();
     if (wait <= 0) this.give();
     else this.timer ??= setTimeout(() => this.give(), Math.ceil(wait));
@@ -240,8 +263,11 @@ export class WheelRows {
   /** What is gathered goes now: a button is pressed on what stands there. */
   give(): void {
     const most = Math.max(1, Math.floor(this.windowRows() / 2));
-    const rows = Math.min(most, Math.max(-most, this.gathered));
+    const whole = Math.trunc(this.gathered);
+    const part = this.gathered - whole;
+    const rows = Math.min(most, Math.max(-most, whole));
     this.forget();
+    this.gathered = part; // less than a row, for the next report of this swipe
     if (rows === 0) return;
     this.givenAt = this.now();
     this.scroll(rows);

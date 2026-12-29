@@ -75,16 +75,22 @@ export interface FullscreenTranscript {
   readonly atEnd: () => boolean;
   /** Scroll by `rows` (positive = toward older messages). */
   readonly scrollBy: (rows: number) => void;
-  /** The same for the wheel (wheel-step.ts): what comes within one picture is one movement. */
-  readonly wheelBy: (rows: number) => void;
+  /** The same for the wheel (wheel-step.ts): what comes within one picture is one movement. `isUsual`: the person has not set how far a report goes, so a hard flick may go further. */
+  readonly wheelBy: (rows: number, isUsual?: boolean) => void;
   /** Scroll one window (less a small overlap) toward older (`up`) or newer (`down`) messages. */
   readonly page: (direction: "up" | "down") => void;
   /** Goes to the person's own message above, or to the next one below. */
   readonly toOwnMessage: (direction: "up" | "down") => void;
   /** A button of the mouse on the own message at the top or on the line about a new message. True when it was for one of them. */
   readonly clicked: (event: MouseButtonEvent) => boolean;
-  /** Jump back to the newest row (a new turn does this). */
+  /** Jump back to the newest row (a new turn does this). From then on the window follows what is written. */
   readonly toLatest: () => void;
+  /** The same by the name that a button or a key looks for. */
+  readonly scrollToBottom: () => void;
+  /** Whether Omega has said something below the window since the person scrolled up. False at the end, and once its beginning was seen. */
+  readonly hasNewBelow: () => boolean;
+  /** So many answers came below since then; one that is only being written counts as one. */
+  readonly unreadBelowCount: () => number;
   /** Remember where the chat stands now; what it returns puts it back there. */
   readonly remember: () => () => void;
   /** The rows of a message as it is laid out, without an id of the running answer; undefined when it is not. */
@@ -144,6 +150,19 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
   const wasLaidOutAnew = useRef(false);
 
   if (enabled) scroll.setMessages(messages, columns, layoutKey);
+  /** The messages of the last picture with nothing new below it. */
+  const nothingNewIn = useRef(messages);
+  const noteNews = (): void => { if (!scroll.saysNews) nothingNewIn.current = searched.current; };
+  const unreadBelowCount = (): number => {
+    if (!enabled || !scroll.saysNews) return 0;
+    const known = new Set(nothingNewIn.current.map(({ id }) => id));
+    let count = 0;
+    for (let at = searched.current.length - 1; at >= 0 && !known.has(searched.current[at]!.id); at -= 1) {
+      const { role, text, failedTurn, trouble } = searched.current[at]!;
+      if ((role === "assistant" && text.trim() !== "") || failedTurn !== undefined || trouble !== undefined) count += 1;
+    }
+    return Math.max(1, count);
+  };
   const { start, end, gap } = enabled ? scroll.window() : { start: 0, end: 0, gap: 0 };
   const visible = enabled ? messages.slice(start, end) : EMPTY;
   const isUp = enabled && scroll.isUp;
@@ -506,6 +525,7 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     selection.placed();
     findPlaced();
     if (scroll.isUp !== shown.current.isUp) drawSoon();
+    noteNews();
   };
   const placeRef = useRef(placeColumn);
   placeRef.current = placeColumn;
@@ -531,6 +551,7 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     chain.current += 1;
     draw();
   });
+  const toLatest = (): void => { wheel.settle(); scroll.toEnd(); drawSoon(); };
   useLayoutEffect(() => () => {
     wheelRef.current?.forget();
     side.stop();
@@ -547,7 +568,7 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     contentRef,
     atEnd: () => scroll.atEnd,
     scrollBy: (rows) => { scroll.scrollBy(rows); drawSoon(); },
-    wheelBy: (rows) => { side.wheelCame(); wheel.add(rows); },
+    wheelBy: (rows, isUsual) => { side.wheelCame(); wheel.add(rows, isUsual); },
     page: (direction) => {
       wheel.settle();
       // The own message and the empty row below it, at the newest line also the rows that the name of Omega took.
@@ -558,7 +579,10 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     },
     toOwnMessage: goToOwnMessage,
     clicked: (event) => { wheel.give(); const isOurs = side.mouse(event, outside.current.opensNow?.() !== false) || rows.mouse(event); if (isOurs) selection.clear(); return isOurs; },
-    toLatest: () => { wheel.settle(); scroll.toEnd(); drawSoon(); },
+    toLatest,
+    scrollToBottom: toLatest,
+    hasNewBelow: () => enabled && scroll.saysNews,
+    unreadBelowCount,
     remember: () => { const back = scroll.remember(); return () => { wheel.settle(); back(); drawSoon(); }; },
     drawn: (id = RUNNING_ANSWER) => { const box = boxOf(id); return box === undefined ? undefined : withoutMargin(forTerminal(drawNode(box)), marginOf(outside.current.columns)); },
     find,
