@@ -140,6 +140,7 @@ function message({ trusted = true, personSaysNo = false, io }: Message = {}) {
   };
   return {
     line: (command: string, id?: string) => call("shell", { command }, id),
+    tool: (name: string, args: JsonObject) => call(name, args),
     page: () => reads("web_fetch", { url: "https://a.example/x" }),
     own: () => reads("file_read", { path: "src/a.ts" }),
     secret: () => reads("file_read", { path: "config/.env.production" }),
@@ -217,10 +218,10 @@ describe("a call that the sandbox's own rules refused", () => {
       "git push",
       "chmod 777 ../x",
       "touch ../x",
-    ])
-      expect((await chat.line(line)).decision.approved && !(chat.cards.length > 0), line).toBe(
-        false,
-      );
+    ]) {
+      const { decision, asked } = await chat.line(line);
+      expect(asked || !decision.approved, line).toBe(true);
+    }
   });
 });
 
@@ -361,23 +362,32 @@ describe("the card", () => {
     await chat.page();
     await chat.secret();
     await chat.line("npm test");
-    for (const { detail } of chat.cards)
+    const { card, asked } = await chat.tool("mcp__issues__comment", { body: "x" });
+    expect(asked).toBe(true);
+    expect(chat.cards).toHaveLength(2);
+    for (const { detail } of chat.cards) {
+      expect(detail).toContain("Read before: a page of a.example, from outside;");
       expect(detail).not.toMatch(/data-flow|sensitive source|untrusted|file_read/u);
+    }
+    expect(card?.yes?.fields).toContain("Read before: a page of a.example, from outside;");
   });
 
   it("in the chat in lines the question is the last thing on the screen", async () => {
     let printed = "";
+    let atTheAnswer: string | undefined;
     const stdin = new PassThrough({ encoding: "utf8" });
     const write = (text: string): boolean => {
       printed += text;
-      if (text.includes("Choice:")) setTimeout(() => stdin.write("n\n"), 400);
+      if (text.includes("Choice:"))
+        setTimeout(() => {
+          atTheAnswer ??= printed;
+          stdin.write("n\n");
+        }, 400);
       return true;
     };
     const chat = message({ io: { stdout: { write }, stdin, stdinIsTty: true, color: false } });
     await chat.line("git push --force origin main");
-    const question = printed.lastIndexOf("Choice:");
-    expect(question).toBeGreaterThan(0);
-    expect(printed.slice(question)).not.toContain("+---");
+    expect(atTheAnswer?.trimEnd().split("\n").at(-1)).toMatch(/^ *Choice: .*>$/u);
   });
 });
 
