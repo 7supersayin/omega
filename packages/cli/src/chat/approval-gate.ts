@@ -1584,7 +1584,7 @@ async function approveTerminalCommand(
   };
   const answerText = evaluatedByShell ? command : answerLine; const looksHere = !isConfined || !trustedFolder || trifectaEgress || options.ownChat !== true || shellResolutionTarget(sandbox) !== "local" ? undefined : evaluatedByShell ? "signs" : "words";
   if (trifectaEgress && options.isFlagged !== true && autoApprovable && escalation === undefined && !hiddenInput && stdin === undefined && outsidePath === undefined && far === undefined && gitStarts.length === 0 && directoryTrustAllowsAutoApprovals?.refused?.() !== true && personAnswers(io, isTty)
-    && await runsLooking(sandbox, answersRoot, answerText, cwd, spawn, evaluatedByShell, options.search?.isKeptOut)) return { approved: true, reason: "This line only looks inside the open folder and sends nothing.", reviewerId: CHAT_CONFIRM_REVIEWER };
+    && await runsLooking(sandbox, answersRoot, answerText, cwd, spawn, evaluatedByShell, options.search?.isKeptOut, isConfined && trustedFolder && options.ownChat === true && shellResolutionTarget(sandbox) === "local")) return { approved: true, reason: "This line only looks inside the open folder and sends nothing.", reviewerId: CHAT_CONFIRM_REVIEWER };
   const answerToLine = commandAnswers === undefined || answersRoot === undefined || !personAnswers(io, isTty) ? undefined : answerToCommand({
     root: answersRoot, line: git?.outline ?? extractions?.line ?? answerText, writes: git?.commands, extractions: extractions?.all, leaves: git?.leaves, cwd, callId: String(request.callId), key: answerKey, answers: commandAnswers, standing, factor, ends, editsRun: options.editsRun === true, looksHere,
     stopped: far !== undefined || trifectaEgress || hiddenInput || stdin !== undefined || outsidePath !== undefined || untrustedArtifactEscalated || confinedDelete !== undefined
@@ -4682,9 +4682,9 @@ import { hasUsualNames, withoutSigns } from "./slash-as-sign.js";
  * looks inside the open folder: with Omega's changes in it, so that a search leaves out the files with secrets. A sandbox that cannot take
  * the changes, or refuses the changed line, has the person asked.
  */
-async function runsLooking(sandbox: LocalSandbox, root: string | undefined, line: string, cwd: string | undefined, spawn: SandboxRunCommand | undefined, evaluatedByShell: boolean, /** Told when the changes stand in the next run of this line. */ isChanged?: () => void): Promise<boolean> {
+async function runsLooking(sandbox: LocalSandbox, root: string | undefined, line: string, cwd: string | undefined, spawn: SandboxRunCommand | undefined, evaluatedByShell: boolean, /** Told when the changes stand in the next run of this line. */ isChanged?: () => void, /** The chat itself asks, in a trusted folder where the system holds what a command does. */ isHeld = false): Promise<boolean> {
   const folder = root === undefined || !HELD.looking ? undefined : openFolder(root);
-  const changes = folder === undefined || spawn === undefined ? undefined : looksAndSendsNothing(folder, line, cwd);
+  const changes = folder === undefined || spawn === undefined ? undefined : looksAndSendsNothing(folder, line, cwd) ?? (isHeld ? looksAndOnlyPrints(folder, line, cwd) : undefined);
   if (changes === undefined || spawn === undefined) return false;
   if (changes.length === 0) return true;
   const changed = changedSpawn(spawn, line, changes, evaluatedByShell);
@@ -4789,6 +4789,7 @@ async function isRefusedByInspection(sandbox: LocalSandbox, request: ToolApprova
 }
 
 import { ruleWithStarted, withStartedCommands } from "./company-rules.js";
+import { linesThatLook } from "./yes-kinds.js";
 
 /** The calls that name something private, between the look at them and their run, and whether the sandbox's own rules have refused them. */
 const readsWaiting = new Map<string, boolean>();
@@ -4801,6 +4802,25 @@ function noteRefusedRead(context: unknown, request: ToolApprovalRequest, decisio
   const key = keyOfSearch(context, request.callId, request.arguments);
   if (key !== undefined && readsWaiting.has(key)) readsWaiting.set(key, true);
 }
+
+/**
+ * Programs that print what they are given and can send it nowhere, beside the ones that {@link looksAndSendsNothing} knows. What says
+ * something of this computer (`env`, `whoami`, `which`, `date`) is not here, and neither is what a project or a setting can make start a
+ * program (`git`, tests, builds).
+ */
+const ONLY_PRINTS: ReadonlySet<string> = new Set(
+  "cat cd cut diff du echo file find grep head ls nl pwd rg sed sort stat tail tr tree uniq wc [ awk basename column dirname jq md5 md5sum printf readlink realpath sha256sum shasum test true".split(" ")
+);
+/** The same answer as {@link looksAndSendsNothing} for the longer lists of a folder where the system holds the commands. */
+function looksAndOnlyPrints(folder: OpenFolder, line: string, cwd: string | undefined): readonly LineChange[] | undefined {
+  const programs = readPlainCommandLine(line)?.map(({ words }) => words[0]);
+  if (programs?.every(({ text, quoted }) => !quoted && ONLY_PRINTS.has(text)) !== true) return undefined;
+  const kinds = linesThatLook(folder, line, cwd, "words");
+  if (kinds === undefined) return undefined;
+  // As there: `rg` takes no options from a file that a variable names.
+  return [...programs.flatMap(({ text, end }) => (text === "rg" ? [{ start: end, end, text: " --no-config" }] : [])), ...kinds.changes];
+}
+import type { OpenFolder } from "./looking-commands.js";
 
 /** In plan mode a change is refused before anybody sees it, so the model hears that it has to show it. Every other call keeps its words. */
 const toldInPlanMode = (builtIn: string): { readonly reasonForModel?: string } =>
