@@ -19,6 +19,9 @@ patchedDependencies:
   string-width@7.2.0:
     hash: f3f2fb99963f1dc5659eda390445aca63d72f57765c0874a70be57e55cc9b808
     path: patches/string-width@7.2.0.patch
+  string-width@8.2.1:
+    hash: 431e40bca14e0cf646a5b959a635e3938368c3abdf57d53e3e38d0d93ee11210
+    path: patches/string-width@8.2.1.patch
 
 importers:
 
@@ -255,7 +258,7 @@ importers:
         version: 19.2.7
       string-width:
         specifier: 8.2.1
-        version: 8.2.1
+        version: 8.2.1(patch_hash=431e40bca14e0cf646a5b959a635e3938368c3abdf57d53e3e38d0d93ee11210)
       typescript:
         specifier: ^5.8.3
         version: 5.9.3
@@ -3708,7 +3711,7 @@ snapshots:
   cli-truncate@5.2.0:
     dependencies:
       slice-ansi: 8.0.0
-      string-width: 8.2.1
+      string-width: 8.2.1(patch_hash=431e40bca14e0cf646a5b959a635e3938368c3abdf57d53e3e38d0d93ee11210)
 
   code-excerpt@4.0.0:
     dependencies:
@@ -4129,7 +4132,7 @@ snapshots:
       signal-exit: 3.0.7
       slice-ansi: 8.0.0
       stack-utils: 2.0.6
-      string-width: 8.2.1
+      string-width: 8.2.1(patch_hash=431e40bca14e0cf646a5b959a635e3938368c3abdf57d53e3e38d0d93ee11210)
       terminal-size: 4.0.1
       type-fest: 5.7.0
       widest-line: 6.0.0
@@ -4676,7 +4679,7 @@ snapshots:
       get-east-asian-width: 1.6.0
       strip-ansi: 7.2.0
 
-  string-width@8.2.1:
+  string-width@8.2.1(patch_hash=431e40bca14e0cf646a5b959a635e3938368c3abdf57d53e3e38d0d93ee11210):
     dependencies:
       get-east-asian-width: 1.6.0
       strip-ansi: 7.2.0
@@ -4960,7 +4963,7 @@ snapshots:
 
   widest-line@6.0.0:
     dependencies:
-      string-width: 8.2.1
+      string-width: 8.2.1(patch_hash=431e40bca14e0cf646a5b959a635e3938368c3abdf57d53e3e38d0d93ee11210)
 
   wrap-ansi@9.0.2:
     dependencies:

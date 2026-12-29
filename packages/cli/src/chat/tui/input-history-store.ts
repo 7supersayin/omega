@@ -124,7 +124,7 @@ export function fileTuiInputHistoryStore(
     }
   };
   const prime = (): readonly string[] => {
-    const entries = readEntries();
+    const entries = readEntries(); forgetAhead();
     last = entries[entries.length - 1];
     primed = true;
     return entries;
@@ -229,3 +229,20 @@ function newestFirst(raw: string, isTwice: boolean, cap: number, maxEntryBytes: 
   const newest = [...all].reverse();
   return isTwice ? [...new Set(newest)].slice(0, cap) : newest;
 }
+
+let forgetAhead: () => void = () => {};
+/**
+ * Looks for keys in the old lines while the rest of the chat loads. The first drawing of the chat reads all of them, and a thousand lines held it,
+ * and every key that was typed meanwhile, for a tenth of a second. Never fails: then the first drawing does all of it.
+ */
+export async function readHistoryAhead(filePath: string, turn: () => Promise<void>): Promise<void> {
+  try {
+    const raw = await readFile(filePath, "utf8");
+    if (Buffer.byteLength(raw, "utf8") > INPUT_HISTORY_MAX_FILE_BYTES) return;
+    forgetAhead = await lookForKeysAhead(new Set([...raw.split("\n"), ...parseInputHistoryJsonl(raw, Number.POSITIVE_INFINITY)]), turn);
+  } catch {
+    // no history yet
+  }
+}
+import { readFile } from "node:fs/promises";
+import { lookForKeysAhead } from "../typed-keys.js";

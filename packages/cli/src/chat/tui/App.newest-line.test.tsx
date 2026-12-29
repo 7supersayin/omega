@@ -161,6 +161,8 @@ it("a message that is sent goes to the newest line, and the answer to it is foll
 it.each([
   ["End", `${ESC}[4~`],
   ["Enter in an empty box", "\r"],
+  ["Ctrl+Down", `${ESC}[1;5B`],
+  ["Alt+Down", `${ESC}[1;3B`],
 ])("%s goes there at once, and what comes next is followed", async (_, keys) => {
   const { key, shows, handlers } = await readsFurtherUp();
   await key(keys);

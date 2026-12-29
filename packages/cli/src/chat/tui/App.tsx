@@ -786,7 +786,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   /** The speed that has the mark in the list of `/scroll-speed`, so that the wheel can be tried there. */
   const triedSpeedRef = useRef<ScrollSpeedChoice | undefined>(undefined);
   /** The rows that one report of the wheel moves the chat: what the person tries or has set, else what is usual in this terminal. */
-  const rowsOfReport = (): number => { const wanted = triedSpeedRef.current ?? preferencesRef.current?.scrollSpeed ?? "usual"; return wanted === "usual" ? usualWheel() : wanted; };
+  const rowsOfReport = (): number => { const wanted = triedSpeedRef.current ?? preferencesRef.current?.scrollSpeed ?? "usual"; return wanted === "usual" ? usualWheel() : wanted; }; const speedIsUsual = (): boolean => (triedSpeedRef.current ?? preferencesRef.current?.scrollSpeed ?? "usual") === "usual";
   if (preferencesRef.current === undefined) {
     preferencesRef.current = preferencesStoreRef.current.load();
   }
@@ -3600,9 +3600,9 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       const mouse = parseMouseEvent(event);
       if (mouse?.kind === "wheel-up" || mouse?.kind === "wheel-down") fsTranscript.selection.wheel();
       if (mouse?.kind === "wheel-up") {
-        fsTranscript.wheelBy(rowsOfReport());
+        fsTranscript.wheelBy(rowsOfReport(), speedIsUsual());
       } else if (mouse?.kind === "wheel-down") {
-        fsTranscript.wheelBy(-rowsOfReport());
+        fsTranscript.wheelBy(-rowsOfReport(), speedIsUsual());
       }
       const button = parseMouseButton(event);
       if (button !== undefined && fsTranscript.clicked(button)) return true;
@@ -4474,7 +4474,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     // R3 — full-screen transcript scroll (no native scrollback in the alt-screen). PageUp pages toward older
     // history, PageDown back toward the newest; clamped. (Scrollback mode uses the terminal's own scroll.)
     // Enter in an empty box does it too: a message that is sent is seen at the end.
-    if (fullscreen && (key.end || (key.return && !fsTranscript.atEnd() && !composerDraft.hasNonWhitespace()))) {
+    if (fullscreen && (key.end || ((key.ctrl || key.meta) && key.downArrow && !fsTranscript.atEnd()) || (key.return && !fsTranscript.atEnd() && !composerDraft.hasNonWhitespace()))) {
       fsTranscript.toLatest();
       return;
     }
