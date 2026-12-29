@@ -348,9 +348,10 @@ jobs:
         env:
           CODEQL_CLI: ${{ steps.init.outputs.codeql-path }}
         run: node scripts/ci/security/codeql.mjs extract --codeql "$CODEQL_CLI" --database "$RUNNER_TEMP/codeql-databases/javascript"
+      # Without temp/: init writes this job's query suite there, with paths into this job's own CodeQL bundle.
       - name: Compress and measure the database
         run: |
-          tar --zstd -cf "$RUNNER_TEMP/codeql-javascript-db.tar.zst" -C "$RUNNER_TEMP/codeql-databases" javascript
+          tar --zstd -cf "$RUNNER_TEMP/codeql-javascript-db.tar.zst" --anchored --exclude=javascript/temp -C "$RUNNER_TEMP/codeql-databases" javascript
           du -h "$RUNNER_TEMP/codeql-javascript-db.tar.zst"
       - name: Upload the shared database
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -422,11 +423,16 @@ jobs:
         with:
           name: codeql-javascript-db
           path: ${{ runner.temp }}
+      # temp/ stays as this job's init wrote it: it holds the suite of this part's queries, which Analyze runs.
       - name: Unbundle the shared JavaScript database
         if: steps.visibility.outputs.public == 'true'
         env:
           PART: ${{ matrix.part }}
-        run: if [ "$PART" != python ]; then rm -rf "$RUNNER_TEMP/codeql-databases/javascript"; tar --zstd -xf "$RUNNER_TEMP/codeql-javascript-db.tar.zst" -C "$RUNNER_TEMP/codeql-databases"; fi
+        run: |
+          if [ "$PART" != python ]; then
+            find "$RUNNER_TEMP/codeql-databases/javascript" -mindepth 1 -maxdepth 1 ! -name temp -exec rm -rf {} +
+            tar --zstd -xf "$RUNNER_TEMP/codeql-javascript-db.tar.zst" --anchored --exclude=javascript/temp -C "$RUNNER_TEMP/codeql-databases"
+          fi
 
       - name: Analyze
         if: steps.visibility.outputs.public == 'true'

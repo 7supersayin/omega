@@ -2,6 +2,7 @@
 // run the bundle's whole default suite once over every file, and the required check is green only when all of that
 // happened. No CodeQL is needed here; the CI jobs check the same against the pinned bundle on every run.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -187,6 +188,50 @@ test("a query and its result in a database have one name", () => {
   );
   assert.equal(queryName(`${name}.bqrs`), name);
 });
+
+test(
+  "a part analyses the shared database with the query suite of its own job",
+  { skip: process.platform !== "linux" && "the workflow's steps use GNU tar" },
+  (t) => {
+    const { jobs } = parse(readFileSync(join(REPO_ROOT, ".github/workflows/security.yml"), "utf8"));
+    const script = (job, name) => jobs[job].steps.find((step) => step.name === name).run;
+    const root = mkdtempSync(join(tmpdir(), "codeql-hand-over-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const put = (path, text) => {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), text);
+    };
+    const run = (temp, text, env = {}) => {
+      const { status, stderr } = spawnSync("bash", ["-e", "-c", text], {
+        encoding: "utf8",
+        env: { ...process.env, RUNNER_TEMP: join(root, temp), ...env },
+      });
+      assert.equal(status, 0, stderr);
+    };
+    const database = "codeql-databases/javascript";
+    const suite = `${database}/temp/config-queries.qls`;
+    put(`build/${suite}`, "queries of the build job");
+    put(`build/${database}/codeql-database.yml`, "finalised: true");
+    put(`build/${database}/db-javascript/default/facts`, "facts");
+    run("build", script("codeql-build-js", "Compress and measure the database"));
+    const archive = readFileSync(join(root, "build/codeql-javascript-db.tar.zst"));
+
+    for (const part of ["javascript-1", PYTHON]) {
+      put(`${part}/${suite}`, "queries of this part");
+      put(`${part}/${database}/codeql-database.yml`, "finalised: false");
+      put(`${part}/${database}/working/left`, "");
+      put(`${part}/codeql-javascript-db.tar.zst`, archive);
+      const unbundle = script("codeql-part", "Unbundle the shared JavaScript database");
+      run(part, unbundle, { PART: part });
+      const read = (path) => readFileSync(join(root, part, path), "utf8");
+      assert.equal(read(suite), "queries of this part");
+      const isShared = part !== PYTHON;
+      assert.equal(read(`${database}/codeql-database.yml`), `finalised: ${isShared}`);
+      assert.equal(existsSync(join(root, part, database, "db-javascript/default/facts")), isShared);
+      assert.equal(existsSync(join(root, part, database, "working")), !isShared);
+    }
+  },
+);
 
 test("the workflow runs every part, and the required check is green only when each one is", () => {
   const { jobs } = parse(readFileSync(join(REPO_ROOT, ".github/workflows/security.yml"), "utf8"));
