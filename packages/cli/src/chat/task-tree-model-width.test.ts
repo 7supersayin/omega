@@ -8,7 +8,7 @@ import { modelElasticConcurrency } from "./task-tree-elastic/input.js";
 
 describe("a model's elastic width", () => {
   it("a model asking for 10000 at once gets the width that was set, else the most that work at once", () => {
-    expect(modelElasticConcurrency(10_000, {})).toBe(32);
+    expect(modelElasticConcurrency(10_000, {})).toBe(1_000);
     expect(modelElasticConcurrency(24, {})).toBe(24);
     expect(modelElasticConcurrency(10_000, { OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "16" })).toBe(16);
     expect(modelElasticConcurrency(10_000, { OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "2" })).toBe(2);
@@ -22,10 +22,10 @@ describe("a model's elastic width", () => {
     expect(modelElasticConcurrency(undefined, { OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "2" })).toBe(2);
   });
 
-  it("is the width of every other team: at most 32 when more is set, few under a limit of money and on this computer", () => {
-    for (const set of ["33", "200"])
+  it("is the width of every other team: what was set and at most 1,000, few under a limit of money and on this computer", () => {
+    for (const [set, most] of [["33", 33], ["200", 200], ["5000", 1_000]] as const)
       for (const asked of [undefined, 10_000])
-        expect(modelElasticConcurrency(asked, { OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: set })).toBe(32);
+        expect(modelElasticConcurrency(asked, { OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: set })).toBe(most);
     expect(modelElasticConcurrency(undefined, {}, { hasMoneyLimit: true })).toBe(4);
     expect(modelElasticConcurrency(undefined, {}, { isOnThisComputer: true })).toBe(4);
     expect(modelElasticConcurrency(20, {}, { isOnThisComputer: true })).toBe(20);
@@ -42,6 +42,6 @@ describe("a model's elastic width", () => {
   it("ignores a value that is no whole number: the variable never makes a call throw", () => {
     for (const bad of ["lots", "0", "-2", "1.5", "4x"])
       expect(modelElasticConcurrency(4, { OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: bad })).toBe(4);
-    expect(modelElasticConcurrency(10_000, { OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "lots" })).toBe(32);
+    expect(modelElasticConcurrency(10_000, { OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "lots" })).toBe(1_000);
   });
 });

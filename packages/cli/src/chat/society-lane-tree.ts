@@ -34,6 +34,7 @@ import type {
   SocietyNodeTerminalLifecycleInput,
 } from "@omega/core";
 import type { ChatTaskTreeReceiptOrigin } from "./task-tree-receipts/types.js";
+import type { SocietyWorkState } from "../society/contract.js";
 
 /** A node lane is a society NODE (a whole-and-part); a member lane is one member/subtask execution. */
 export type SocietyLaneKind = "node" | "member";
@@ -42,7 +43,7 @@ export type SocietyLaneKind = "node" | "member";
  * `stale` is local-only: the process ended while the lane was still open. The other five are the core
  * terminal outcomes, normalized across the node (`succeeded`) and member (`completed`) spellings.
  */
-export type SocietyLaneStatus = "running" | "succeeded" | "failed" | "canceled" | "stale";
+export type SocietyLaneStatus = "running" | "succeeded" | "failed" | "canceled" | "stale" | "timed_out" | "not_begun";
 
 export interface SocietyLane {
   /** `runId:laneId` — runId-qualified so concurrent delegate calls (and deterministic test idGens) cannot collide. */
@@ -60,6 +61,8 @@ export interface SocietyLane {
   /** Zero-based depth of the owning society node, as reported by core. */
   readonly depth: number;
   readonly status: SocietyLaneStatus;
+  /** Canonical state shared with society trees and workflow lanes. */
+  readonly state: SocietyWorkState;
   readonly startedAt: number;
   readonly finishedAt?: number;
   readonly evidenceSummary?: string;
@@ -74,6 +77,9 @@ export interface SocietyLaneTreeSummary {
   readonly failed: number;
   readonly canceled: number;
   readonly stale: number;
+  readonly timedOut: number;
+  readonly notBegun: number;
+  readonly stopped: number;
   readonly nodes: number;
   readonly members: number;
   /** True once any hook swallowed a failure — the tree is under-reporting and says so. */
@@ -164,6 +170,7 @@ export function createSocietyLaneTree(options: CreateSocietyLaneTreeOptions = {}
     lanes.set(key, {
       ...existing,
       status,
+      state: societyLaneState(status),
       finishedAt: clock(),
       ...(evidenceSummary !== undefined && evidenceSummary.length > 0 ? { evidenceSummary } : {}),
     });
@@ -180,7 +187,7 @@ export function createSocietyLaneTree(options: CreateSocietyLaneTreeOptions = {}
       const finishedAt = at ?? clock();
       for (const [key, lane] of lanes) {
         if (lane.status !== "running") continue;
-        lanes.set(key, { ...lane, status: "stale", finishedAt });
+        lanes.set(key, { ...lane, status: "stale", state: "stopped", finishedAt });
       }
     },
     openNode(input, origin) {
@@ -194,13 +201,14 @@ export function createSocietyLaneTree(options: CreateSocietyLaneTreeOptions = {}
         goal: input.goal,
         depth: input.depth,
         status: "running",
+        state: "running",
         startedAt: clock(),
         ...(origin !== undefined ? { origin } : {}),
       });
     },
     settleNode(input) {
       const key = laneKey(input.runId, input.nodeId);
-      settle(key, input.outcome === "succeeded" ? "succeeded" : input.outcome, input.evidenceSummary, () => ({
+      settle(key, laneStatus(input.outcome === "succeeded" ? "succeeded" : input.outcome, input.evidenceSummary), input.evidenceSummary, () => ({
         key,
         kind: "node",
         runId: input.runId,
@@ -210,6 +218,7 @@ export function createSocietyLaneTree(options: CreateSocietyLaneTreeOptions = {}
         goal: input.goal,
         depth: input.depth,
         status: "running",
+        state: "running",
         startedAt: clock(),
       }));
     },
@@ -226,13 +235,14 @@ export function createSocietyLaneTree(options: CreateSocietyLaneTreeOptions = {}
         ...(input.dependencies !== undefined ? { dependencies: [...input.dependencies] } : {}),
         depth: input.depth,
         status: "running",
+        state: "running",
         startedAt: clock(),
         ...(origin !== undefined ? { origin } : {}),
       });
     },
     settleMemberTask(input) {
       const key = laneKey(input.runId, input.taskId);
-      settle(key, input.outcome === "completed" ? "succeeded" : input.outcome, input.evidenceSummary, () => ({
+      settle(key, laneStatus(input.outcome === "completed" ? "succeeded" : input.outcome, input.evidenceSummary), input.evidenceSummary, () => ({
         key,
         kind: "member",
         runId: input.runId,
@@ -243,6 +253,7 @@ export function createSocietyLaneTree(options: CreateSocietyLaneTreeOptions = {}
         ...(input.assignee !== undefined ? { assignee: input.assignee } : {}),
         depth: input.depth,
         status: "running",
+        state: "running",
         startedAt: clock(),
       }));
     },
@@ -296,6 +307,24 @@ function safeOrigin(getOrigin?: () => ChatTaskTreeReceiptOrigin | undefined): Ch
   }
 }
 
+export function societyLaneState(status: SocietyLaneStatus): SocietyWorkState {
+  switch (status) {
+    case "succeeded": return "succeeded";
+    case "failed": return "failed";
+    case "timed_out": return "timed_out";
+    case "not_begun": return "not_begun";
+    case "canceled":
+    case "stale": return "stopped";
+    default: return "running";
+  }
+}
+
+function laneStatus(outcome: string, evidence: string): SocietyLaneStatus {
+  if (/\bnot[ -]begun\b|never began|did not begin/i.test(evidence)) return "not_begun";
+  if (/\btime(?:d)?[ -]?out\b|deadline|maxWallClockMs|member execution timed out/i.test(evidence)) return "timed_out";
+  return outcome as SocietyLaneStatus;
+}
+
 function summarizeLanes(lanes: readonly SocietyLane[], degraded: boolean): SocietyLaneTreeSummary {
   const count = (status: SocietyLaneStatus): number => lanes.filter((lane) => lane.status === status).length;
   return {
@@ -305,6 +334,9 @@ function summarizeLanes(lanes: readonly SocietyLane[], degraded: boolean): Socie
     failed: count("failed"),
     canceled: count("canceled"),
     stale: count("stale"),
+    timedOut: count("timed_out"),
+    notBegun: count("not_begun"),
+    stopped: lanes.filter((lane) => lane.state === "stopped").length,
     nodes: lanes.filter((lane) => lane.kind === "node").length,
     members: lanes.filter((lane) => lane.kind === "member").length,
     degraded,
@@ -352,6 +384,9 @@ export function formatSocietyLaneTreeLine(summary: SocietyLaneTreeSummary): stri
   if (summary.failed > 0) parts.push(`${summary.failed} failed`);
   if (summary.canceled > 0) parts.push(`${summary.canceled} canceled`);
   if (summary.stale > 0) parts.push(`${summary.stale} stale`);
+  if (summary.timedOut > 0) parts.push(`${summary.timedOut} timed out`);
+  if (summary.notBegun > 0) parts.push(`${summary.notBegun} not begun`);
+  if (summary.stopped > 0) parts.push(`${summary.stopped} stopped`);
   if (summary.degraded) parts.push("tree degraded");
   return parts.join(", ");
 }

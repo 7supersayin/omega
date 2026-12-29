@@ -49,7 +49,11 @@ const SOME = String.raw`(?:(?:at\s+least|about|around|roughly|all|another|a\s+to
 const RANGE = String.raw`(?:\s*(?:or|to|-|–)\s*\d[\d,.]*)?`;
 const AGENTS = String.raw`(${NUMBER})${RANGE}\s+${KIND}(\p{L}[\p{L}-]*)`;
 const A_TEAM = String.raw`(?:an?\s+|the\s+|one\s+)?(?:\p{L}+\s+){0,2}?`;
+const NEED_TO = String.raw`\b(?:i|we)\s+need\s+to\s+${START}\s+${SOME}${AGENTS}`;
+const FAN_OUT_TO = String.raw`\bto\s+fan\s+out\s+${SOME}${AGENTS}`;
 const ASKED: readonly RegExp[] = [
+  NEED_TO,
+  FAN_OUT_TO,
   String.raw`${TO_OMEGA}${START}\s+${SOME}${AGENTS}`,
   String.raw`${I_WANT}\s+(?:to\s+(?:use|have)\s+)?${SOME}${AGENTS}`,
   // "span this out to thousands of agents", "split it between 20 agents"

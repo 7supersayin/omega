@@ -394,11 +394,10 @@ function buildEngineTool(
     maxPeerRounds: 0,
     mesh: { enabled: true },
     maxConcurrentSubtasks: resolveDelegateSocietyMaxConcurrentSubtasks(),
-    admissionMaxChildren: PARTS_AT_MOST,
-    maxRoles: PARTS_AT_MOST,
+    ...NO_MEMBER_LIMITS,
     // Core's default: above width 1 a planner's chain needs its reason, or the fallback lanes run (the answer's diagnostics say why).
     ...(options.requireChainReason !== undefined ? { requireChainReason: options.requireChainReason } : {}),
-    ...(options.termination !== undefined ? { termination: options.termination } : {}),
+    termination: { ...NO_RUN_LIMITS, ...options.termination },
     ...(options.clock !== undefined ? { clock: options.clock } : {}),
     ...(options.idGen !== undefined ? { idGen: options.idGen } : {}),
     ...extra,
@@ -559,6 +558,20 @@ export interface DelegateSocietyMemberBinding {
 
 /** How many delegations deep the code running now is: 0 at the chat's own turn. */
 const delegationLevel = new AsyncLocalStorage<number>();
+
+/** A chat delegation keeps the 10,000 candidate safety guard but does not impose smaller role/member/depth limits. */
+const NO_MEMBER_LIMITS = {
+  maxDepth: Number.POSITIVE_INFINITY,
+  maxRoles: Number.POSITIVE_INFINITY,
+  maxAgents: Number.POSITIVE_INFINITY,
+  admissionMaxChildren: Number.POSITIVE_INFINITY,
+} as const;
+/** Unlimited run budgets are still bounded by the host termination/time controls. */
+const NO_RUN_LIMITS = {
+  maxSubtaskRuns: Number.MAX_SAFE_INTEGER,
+  maxRounds: Number.MAX_SAFE_INTEGER,
+  maxMessages: Number.MAX_SAFE_INTEGER,
+} as const;
 
 /**
  * A delegation whose members may delegate in turn (`nestingDepth`) runs on one run-wide member limit, the chat's

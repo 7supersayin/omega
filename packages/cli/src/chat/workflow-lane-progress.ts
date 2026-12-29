@@ -1,5 +1,6 @@
 import type { AgentWorkflow, AgentWorkflowStreamEvent } from "@omega/core";
 import { workflowLaneApprovalLabel } from "./workflow-lane-approval-label.js";
+import type { SocietyWorkState } from "../society/contract.js";
 import type {
   ChatBackgroundWorkflowRunRef,
   ChatWorkflowLaneProgress,
@@ -137,6 +138,20 @@ const STATE_MARKERS: Readonly<Record<ChatWorkflowLaneStepState, string>> = {
   failed: "x",
   skipped: "-",
 };
+
+/** Canonical state used when a workflow row is projected onto the society board. */
+export function workflowLaneState(step: Pick<ChatWorkflowLaneStep, "state">, detail?: string): SocietyWorkState {
+  if (/\btime(?:d)?[ -]?out\b|deadline|maxWallClockMs/i.test(detail ?? "")) return "timed_out";
+  switch (step.state) {
+    case "pending": return "not_begun";
+    case "running":
+    case "retrying":
+    case "waiting": return "running";
+    case "done":
+    case "skipped": return "succeeded";
+    case "failed": return "failed";
+  }
+}
 
 function stepStateForEvent(event: AgentWorkflowStreamEvent): ChatWorkflowLaneStepState | undefined {
   switch (event.kind) {

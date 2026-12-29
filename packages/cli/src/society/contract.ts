@@ -5,7 +5,31 @@
  * boundary is what keeps UI ⇄ agent provably separated.
  */
 
-export type SocietyStatus = "running" | "ok" | "failed";
+/** Canonical lifecycle state shared by society trees, lanes and workflow rows.
+ * `not_begun` is distinct from `stopped`: the former was never dispatched, while the
+ * latter was interrupted after dispatch (or stopped during shutdown). `timed_out` is
+ * distinct from a generic failure so the board can explain a deadline.
+ */
+export type SocietyWorkState =
+  | "not_begun"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "timed_out"
+  | "stopped";
+
+/** Legacy tree status kept for callers that consume the original `ok` spelling. */
+export type SocietyStatus = "running" | "ok" | "failed" | "timed_out" | "stopped" | "not_begun";
+
+/** Convert the canonical state to the short label used by board/status surfaces. */
+export function societyWorkStateLabel(state: SocietyWorkState): string {
+  switch (state) {
+    case "not_begun": return "not begun";
+    case "timed_out": return "timed out";
+    case "succeeded": return "done";
+    default: return state;
+  }
+}
 
 export type SocietyControlAction =
   | "paused"
@@ -64,6 +88,8 @@ export interface SocietyTreeAgent {
   readonly id: string;
   readonly label: string;
   readonly status: SocietyStatus;
+  /** Canonical lifecycle state for cross-surface rendering. */
+  readonly state?: SocietyWorkState;
   /** Latest activity line (newest delta / tool detail), for the live row. */
   readonly activity?: string;
   readonly toolCount: number;
@@ -81,6 +107,8 @@ export interface SocietyTreeNode {
   readonly parentId?: string;
   readonly title: string;
   readonly status: SocietyStatus;
+  /** Canonical lifecycle state for cross-surface rendering. */
+  readonly state?: SocietyWorkState;
   readonly agents: readonly SocietyTreeAgent[];
   readonly childIds: readonly string[];
 }
