@@ -307,7 +307,11 @@ function startedBehind(command: string): readonly string[] {
   const isWindows = program === "cmd" || program === "start";
   const found: string[] = [];
   let mayPass = starter.own ?? 0;
-  for (let at = 0, passed = 0; at < words.length && passed <= mayPass; at += 1) {
+  for (
+    let at = 0, passed = 0;
+    at < words.length && passed <= mayPass && found.length <= MOST_STARTED;
+    at += 1
+  ) {
     const word = words[at]!;
     if (word === "--" || /^:{3,4}\+?$/u.test(word)) continue;
     // `cmd /cnpm publish` and, in Git Bash, `cmd //c npm publish`.
@@ -359,12 +363,16 @@ export function withStartedCommands(
   if (commands === undefined) return undefined;
   return readingRules(() => {
     const line = commandLineFromArgs(args);
-    const quoted = line.length > LONGEST_READ ? [] : namesWithABlank(line, args);
+    const quoted = line.length > LONGEST_READ ? [] : [...new Set(namesWithABlank(line, args))];
     const known = new Set(commands.commands);
     const toRead = [...known];
     const before = known.size;
     let { unread } = commands;
+    const looked = new Set<string>();
     const add = (found: string): void => {
+      // Past the limit the line counts as one that was not read to its end, so nothing more is read.
+      if (known.size - before > MOST_STARTED || looked.has(found)) return;
+      looked.add(found);
       for (const one of [found.trim(), ...commandsWrittenIn(found).commands])
         if (one !== "" && !known.has(one)) {
           known.add(one);
@@ -401,8 +409,9 @@ export function withStartedCommands(
           if (words.join(" ").startsWith(`${title.trim()} `))
             add(`start ${words.join(" ").slice(title.trim().length)}`);
       if (regExpTest(TAKES_TEXT, program)) for (const text of handedOver()) add(text);
-      for (const started of command.length > LONGEST_READ ? [] : startedBehind(command))
-        add(started);
+      const started = command.length > LONGEST_READ ? [] : startedBehind(command);
+      if (started.length > MOST_STARTED) unread = true;
+      for (const one of started) add(one);
     }
     return known.size === before && unread === commands.unread
       ? commands
