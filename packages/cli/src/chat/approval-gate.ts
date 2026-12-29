@@ -1457,7 +1457,7 @@ async function approveTerminalCommand(
     ...(opens ?? []).map(({ file }) => `writes outside workspace: ${file}`), ...(opens === undefined ? [] : placesNotRead(rawCommand)).map((word) => `stays closed, only the shell can read it: ${word}`),
     ...(namedPlace !== undefined && !isOneOf(opens, namedPlace) ? [`outside workspace: ${namedPlace}`] : []), ...(summarizeShellHeredocs(command) !== undefined ? [summarizeShellHeredocs(command)!] : []),
     ...(stdin !== undefined ? [`stdin:\n${stdin}`] : []),
-    ...(trifectaEgress ? [trifectaEgressDetail(request.reason)] : [])
+    ...(trifectaEgress ? [whatWasRead(request.reason)] : [])
   ];
   const grantArgv = honorRememberedApprovals || commandAnswers !== undefined ? sandboxSpawnForRequest(request, sandbox) : undefined;
   const canonicalArgv = grantArgv === undefined ? undefined : [grantArgv.command, ...(grantArgv.args ?? [])];
@@ -1843,7 +1843,7 @@ async function approveNonShellTool(
   const ruleFields = keepsRule(request) ? baseRuleFields : wide !== undefined ? connectorGrants(wide, baseRuleFields, everyCall === undefined ? undefined : sessionApprovedNonShellCommands?.onCard(everyCall, request, trustedFolder, wide.covers, wide.onlyChat === true ? "the browser" : undefined)) : withRememberedNonShellScope(baseRuleFields, allowSessionHostGrant, webFetchEgress?.highEntropy === true || trifectaEgress, asksEachCall ? undefined : sessionApprovedNonShellCommands?.onCard(canonicalRuleKey, request, trustedFolder));
   const fullArgsDetail = (editOffer ?? webOffer)?.shows !== undefined ? undefined : nonShellFullArgsDetail(request, assessment.preview);
   const byTeam = isTeamWrittenTool(request);
-  const detail = [...(byTeam && io.confirm === undefined ? ["Your team wrote this tool."] : []), fullArgsDetail, ...(trifectaEgress ? [trifectaEgressDetail(request.reason)] : [])].filter((entry): entry is string => entry !== undefined).join("\n");
+  const detail = [...(byTeam && io.confirm === undefined ? ["Your team wrote this tool."] : []), fullArgsDetail, ...(trifectaEgress ? [whatWasRead(request.reason)] : [])].filter((entry): entry is string => entry !== undefined).join("\n");
   // A card on the screen says it in words; the text card of the line chat stays as scripts know it.
   const own = editOffer === undefined && webOffer === undefined ? await cardOfOwnTool(request, sources) : undefined;
   const page = pageNow(request, sessionApprovedNonShellCommands?.facts, io, sandbox), plain = own ?? (io.confirm === undefined || editOffer !== undefined || webOffer !== undefined ? undefined : plainCall(request, page));
@@ -3423,7 +3423,7 @@ export function makeChatApproveTool(
         args.length > 14 ? args[14] : undefined
       );
   return async (request, context) => {
-    const question: QuestionToPerson = { asked: false, answer: undefined }, decision = await questionAbout.run(question, () => inner(request, context).catch(refuseWithoutShell));
+    const question: QuestionToPerson = { asked: false, answer: undefined }, decision = await questionAbout.run(question, () => inner(request, context).catch(refuseWithoutShell)); noteRefusedRead(context, request, decision);
     try {
       const reasonLower = (decision.reason ?? "").toLowerCase();
       const { asked, answer } = question; // never the wording of the reason
@@ -3833,17 +3833,17 @@ function trifectaEgressCall(tool: Pick<ToolDefinition, "annotations"> | undefine
   return isUntrustedTurnReadTool(tool, name);
 }
 
-function trifectaEgressDetail(reason: string): string {
-  const marker = reason.indexOf(TRIFECTA_EGRESS_REASON_PREFIX);
-  const detail = (marker < 0 ? "" : reason.slice(marker + TRIFECTA_EGRESS_REASON_PREFIX.length)).trim();
-  return detail.length > 0 ? `data-flow context: ${detail}` : "data-flow context: this turn read untrusted content and sensitive data";
+/** Where a text came from, as a person calls it: a file by its name, a page by its site. */
+function sourceInWords(source: string): string {
+  const [, tool = "", what = ""] = /^([\w.]+) \((.*)\)$/su.exec(source) ?? [];
+  return READS_OWN_FILES.has(tool) ? what : isWebFetchToolName(tool) ? `a page of ${what}` : regExpTest(/ output \(secret redacted\)$/u, source) ? "a secret in what an earlier step showed" : source;
+}
+/** What was read before, on the card of a call that could send it away. */
+function whatWasRead(reason: string): string {
+  const [, outside = "", own = ""] = /untrusted source (.*?) and sensitive source (.*?);/su.exec(reason) ?? [], isOwnFile = READS_OWN_FILES.has(outside.split(" (", 1)[0]!);
+  return `Read before: ${outside === "" || outside === "untrusted content" ? "something from outside" : `${sourceInWords(outside)}${isOwnFile ? "" : ", from outside"}`}; ${own === "" || own === "sensitive data" ? "something private" : `${sourceInWords(own)}, private`}.`;
 }
 
-/** The same in words, for the whole text of a card. */
-function whatWasRead(reason: string): string {
-  const [, outside = "", own = ""] = /untrusted source (.*?) and sensitive source (.*?);/u.exec(reason) ?? [];
-  return `Read before: ${outside === "" ? "something from outside" : `${outside}, from outside`}; ${own === "" ? "something private" : `${own}, private`}.`;
-}
 
 export function trifectaEgressApprovalRequirement(
   permissionMode: () => string,
@@ -3918,7 +3918,7 @@ interface TurnReadState {
   readonly untrustedSources: Map<string, string>;
   readonly sensitiveSources: Map<string, string>;
   /** Searches that count until their run is known to leave the files with secrets out; then only a second run of the call counts. */
-  readonly searches: Map<string, { readonly runs: ReadonlySet<string>; readonly source: string; isLeftOut: boolean }>;
+  readonly searches: Map<string, { readonly runs: ReadonlySet<string>; readonly source: string; isLeftOut: boolean }>; /** Every other call that names something private. It counts from the look at it on, and stops counting only when the sandbox's own rules refused it: then it read nothing. */ readonly reads: Map<string, { readonly runs: ReadonlySet<string>; readonly source: string }>;
   readonly activeRunStack: string[];
   orphanTaintedRunId: string | undefined;
   manualTaint: boolean;
@@ -3926,7 +3926,7 @@ interface TurnReadState {
   everOutside: boolean;
 }
 const noTurnReads = (): TurnReadState => ({
-  taintedRuns: new Set(), sensitiveRuns: new Set(), untrustedSources: new Map(), sensitiveSources: new Map(), searches: new Map(), activeRunStack: [],
+  taintedRuns: new Set(), sensitiveRuns: new Set(), untrustedSources: new Map(), sensitiveSources: new Map(), searches: new Map(), reads: new Map(), activeRunStack: [],
   orphanTaintedRunId: undefined, manualTaint: false, outsideText: false, everOutside: false
 });
 
@@ -3971,7 +3971,7 @@ export function createUntrustedTurnReadTracker(
     chat.untrustedSources.clear();
     chat.sensitiveSources.clear();
     for (const key of chat.searches.keys()) searchesHeld.delete(key);
-    chat.searches.clear();
+    chat.searches.clear(); for (const key of chat.reads.keys()) readsWaiting.delete(key); chat.reads.clear();
     chat.orphanTaintedRunId = undefined;
     chat.manualTaint = false;
   };
@@ -3980,7 +3980,7 @@ export function createUntrustedTurnReadTracker(
     activeToolRootRun.getStore() ?? now().activeRunStack[0] ?? now().orphanTaintedRunId;
   const runsAbout = (runId: string): ReadonlySet<string> => new Set([runId, activeToolRootRun.getStore(), now().activeRunStack[0]].filter((id): id is string => id !== undefined));
   /** The search that still counts for this run, if there is one. */
-  const openSearch = (runId: string): string | undefined => [...now().searches.values()].find(({ runs, isLeftOut }) => !isLeftOut && runs.has(runId))?.source;
+  const openSearch = (runId: string): string | undefined => [...now().searches.values()].find(({ runs, isLeftOut }) => !isLeftOut && runs.has(runId))?.source ?? [...now().reads].find(([key, { runs }]) => readsWaiting.get(key) !== true && runs.has(runId))?.[1].source;
   const markEvidence = (runId: string, kind: "untrusted" | "sensitive", source: string, runs = runsAbout(runId)): void => {
     for (const id of runs) {
       if (kind === "untrusted") {
@@ -4026,11 +4026,11 @@ export function createUntrustedTurnReadTracker(
       if (key !== undefined && !now().searches.has(key) && options.isTrusted?.() === true && COMMAND_TOOLS.has(annotations === undefined ? "" : builtInToolIdentity(annotations) ?? "") && countsOnlyForItsSearch(call)) {
         now().searches.set(key, { runs: runsAbout(context.runId), source: sensitiveSource, isLeftOut: false });
         searchesHeld.set(key, false);
-      } else markEvidence(context.runId, "sensitive", sensitiveSource);
+      } else if (key !== undefined && !now().searches.has(key) && !now().reads.has(key)) { now().reads.set(key, { runs: runsAbout(context.runId), source: sensitiveSource }); readsWaiting.set(key, false); } else markEvidence(context.runId, "sensitive", sensitiveSource);
       return undefined;
     },
     wrapToolCall(call, next, context) {
-      const key = keyOfSearch(context, call.id, call.arguments), search = key === undefined ? undefined : now().searches.get(key);
+      const key = keyOfSearch(context, call.id, call.arguments), search = key === undefined ? undefined : now().searches.get(key), read = key === undefined ? undefined : now().reads.get(key); if (key !== undefined && read !== undefined) { now().reads.delete(key); readsWaiting.delete(key); markEvidence(context.runId, "sensitive", read.source, read.runs); }
       if (key !== undefined && search !== undefined) {
         // One word of the gate is for one run. A second one, and a run that the gate said nothing about, starts the line as it was written.
         if (!search.isLeftOut && searchesHeld.get(key) === true) search.isLeftOut = true;
@@ -4079,7 +4079,7 @@ export function createUntrustedTurnReadTracker(
       now().sensitiveRuns.delete(context.runId);
       now().untrustedSources.delete(context.runId);
       now().sensitiveSources.delete(context.runId);
-      for (const [key, { runs }] of now().searches) if (runs.size === 1 && runs.has(context.runId)) { now().searches.delete(key); searchesHeld.delete(key); }
+      for (const [key, { runs }] of now().searches) if (runs.size === 1 && runs.has(context.runId)) { now().searches.delete(key); searchesHeld.delete(key); } for (const [key, { runs }] of now().reads) if (runs.size === 1 && runs.has(context.runId)) { now().reads.delete(key); readsWaiting.delete(key); }
       if (now().orphanTaintedRunId === context.runId) now().orphanTaintedRunId = undefined;
       if (idx > 0) now().activeRunStack.splice(idx, 1);
       if (now().activeRunStack.length === 0 && activeToolRootRun.getStore() === undefined && !inBeside()) {
@@ -4789,3 +4789,15 @@ async function isRefusedByInspection(sandbox: LocalSandbox, request: ToolApprova
 }
 
 import { ruleWithStarted, withStartedCommands } from "./company-rules.js";
+
+/** The calls that name something private, between the look at them and their run, and whether the sandbox's own rules have refused them. */
+const readsWaiting = new Map<string, boolean>();
+/**
+ * A call that Omega's rules refused before anything started has brought nothing in, so what comes after it is asked about as if it had
+ * not been there. A No of the person is not meant here, and a call that runs after all counts from its run on.
+ */
+function noteRefusedRead(context: unknown, request: ToolApprovalRequest, decision: ToolApprovalDecision): void {
+  if (decision.approved || ownField(ownField(decision, "metadata") ?? {}, "posture") !== "sandbox-policy") return;
+  const key = keyOfSearch(context, request.callId, request.arguments);
+  if (key !== undefined && readsWaiting.has(key)) readsWaiting.set(key, true);
+}
