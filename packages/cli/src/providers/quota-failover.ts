@@ -86,6 +86,30 @@ export function isCredentialRateLimit(error: unknown): boolean {
   });
 }
 
+/** OAuth responses that permanently invalidate one account's sign-in. */
+const OAUTH_TERMINAL_CODE = /(?:^|[^a-z])(?:token_invalidated|token_revoked|invalid_grant|refresh_token_reused)(?:$|[^a-z])/iu;
+
+function codeOf(entry: object): string {
+  const code = (entry as { code?: unknown }).code;
+  if (typeof code === "string") return code;
+  const vendor = (entry as { vendor?: unknown }).vendor;
+  if (vendor !== null && typeof vendor === "object") {
+    const vendorCode = (vendor as { code?: unknown }).code;
+    if (typeof vendorCode === "string") return vendorCode;
+  }
+  const error = (entry as { error?: unknown }).error;
+  if (error !== null && typeof error === "object") {
+    const errorCode = (error as { code?: unknown }).code;
+    if (typeof errorCode === "string") return errorCode;
+  }
+  return "";
+}
+
+/** True when an OAuth provider says this account's token or grant is permanently unusable. */
+export function isOAuthTerminalError(error: unknown): boolean {
+  return errorEntries(error).some((entry) => OAUTH_TERMINAL_CODE.test(`${codeOf(entry)} ${messageOf(entry)}`));
+}
+
 /**
  * True when the provider says that the account has no credit or quota left, so sending the request again cannot help.
  * Gemini and Qwen give a limit per minute the words of a spent quota, so one that names a minute or a wait passes, unless
@@ -123,6 +147,18 @@ function retryAfterMs(error: unknown): number | undefined {
     }
     const stated = (entry as { retryAfterMs?: unknown }).retryAfterMs;
     if (typeof stated === "number" && Number.isFinite(stated) && stated >= 0) return stated;
+    for (const key of ["reset_at", "resetAt"] as const) {
+      const raw = (entry as Record<string, unknown>)[key];
+      if (typeof raw === "string" && raw.trim().length > 0 && /[-:TZ]/iu.test(raw)) {
+        const parsed = Date.parse(raw);
+        if (Number.isFinite(parsed)) return Math.max(0, parsed - Date.now());
+      }
+      const absolute = Number(raw);
+      if (!Number.isFinite(absolute) || absolute < 0) continue;
+      if (absolute > 1_000_000_000_000) return Math.max(0, absolute - Date.now());
+      if (absolute > 1_000_000_000) return Math.max(0, absolute * 1000 - Date.now());
+      return absolute * 1000;
+    }
   }
   const messages = entries.map(messageOf);
   // A daily limit can also say "retry in 12s"; its account is spent for longer than that.
@@ -172,6 +208,8 @@ function readyFirst<T>(items: readonly T[], until: (item: T) => number, now: num
 export interface QuotaAccountFallbackOptions {
   readonly candidates: readonly QuotaAccountProvider[];
   readonly markExhausted: (accountId: string, until: number) => void | Promise<void>;
+  /** Persist a terminal OAuth failure for only the account that produced it. */
+  readonly markRevoked?: (accountId: string, reason: string) => void | Promise<void>;
   /** Optional live check before sending on an account; returns false when the account was removed or rotated. */
   readonly verifyCredential?: (accountId: string) => boolean | Promise<boolean>;
 }
@@ -179,7 +217,9 @@ export interface QuotaAccountFallbackOptions {
 /** One account of the chain. `cooldown` is shared by every rebuild of the chain around its physical providers. */
 interface ChainAccount {
   readonly accountId: string;
+  readonly authMode: "oauth" | "apiKey";
   readonly cooldown: { until: number };
+  readonly revoked: { value: boolean };
   readonly provider: ModelProvider;
 }
 
@@ -193,14 +233,19 @@ interface ChainAccount {
 export function withQuotaAccountFallback(options: QuotaAccountFallbackOptions): ModelProvider {
   if (options.candidates.length === 0)
     throw new Error("Cannot build a quota fallback with no accounts.");
-  if (options.candidates.length === 1) return options.candidates[0]!.provider;
+  const primaryAuthMode = /oauth/iu.test(options.candidates[0]!.account.authMethod) ? "oauth" : "apiKey";
+  const candidates = options.candidates.filter(({ account }) => (/oauth/iu.test(account.authMethod) ? "oauth" : "apiKey") === primaryAuthMode);
+  if (candidates.length === 1 && options.markRevoked === undefined) return candidates[0]!.provider;
   return accountChain(
-    options.candidates.map(({ account, provider }) => ({
+    candidates.map(({ account, provider }) => ({
       accountId: account.id,
+      authMode: /oauth/iu.test(account.authMethod) ? "oauth" : "apiKey",
       cooldown: { until: account.quotaExhaustedUntil ?? 0 },
+      revoked: { value: account.status === "revoked" || account.status === "dead" },
       provider,
     })),
     options.markExhausted,
+    options.markRevoked,
     options.verifyCredential,
   );
 }
@@ -208,10 +253,11 @@ export function withQuotaAccountFallback(options: QuotaAccountFallbackOptions): 
 function accountChain(
   accounts: readonly ChainAccount[],
   markExhausted: QuotaAccountFallbackOptions["markExhausted"],
+  markRevoked: QuotaAccountFallbackOptions["markRevoked"],
   verifyCredential?: QuotaAccountFallbackOptions["verifyCredential"],
 ): ModelProvider {
   const primary = accounts[0]!.provider;
-  const chain = (): ModelProvider => requestChain(accounts, markExhausted, verifyCredential);
+  const chain = (): ModelProvider => requestChain(accounts, markExhausted, markRevoked, verifyCredential);
   const composite: ModelProvider = {
     id: primary.id,
     get supports() {
@@ -235,6 +281,7 @@ function accountChain(
       accountChain(
         accounts.map((account) => ({ ...account, provider: map(account.provider) })),
         markExhausted,
+        markRevoked,
         verifyCredential,
       ),
     async generate(request) {
@@ -264,20 +311,29 @@ function accountChain(
 function requestChain(
   accounts: readonly ChainAccount[],
   markExhausted: QuotaAccountFallbackOptions["markExhausted"],
+  markRevoked: QuotaAccountFallbackOptions["markRevoked"],
   verifyCredential?: QuotaAccountFallbackOptions["verifyCredential"],
 ): ModelProvider {
-  const members = readyFirst(accounts, (account) => account.cooldown.until, Date.now()).map(
+  const eligibleAccounts = accounts.filter((account) => !account.revoked.value);
+  const members = readyFirst(eligibleAccounts.length > 0 ? eligibleAccounts : accounts, (account) => account.cooldown.until, Date.now()).map(
     (account) => ({ account, provider: chainMember(account, verifyCredential) }),
   );
   return withModelFallbacks(
     members[0]!.provider,
     members.slice(1).map((member) => member.provider),
     {
-      shouldFallback: (error) => isCredentialQuotaExhaustion(error) || isCredentialRateLimit(error),
+      shouldFallback: (error) => isCredentialQuotaExhaustion(error) || isCredentialRateLimit(error) ||
+        (members.some((member) => member.account.authMode === "oauth") && isOAuthTerminalError(error)),
       onFailure: ({ providerId, error }) => {
         const account = members.find((member) => member.provider.id === providerId)?.account;
+        if (account === undefined) return;
+        if (account.authMode === "oauth" && isOAuthTerminalError(error)) {
+          account.revoked.value = true;
+          void Promise.resolve(markRevoked?.(account.accountId, terminalOAuthReason(error))).catch(() => undefined);
+          return;
+        }
         // An account already cooling down, tried because no other could answer, keeps its reset and persisted record.
-        if (account === undefined || account.cooldown.until > Date.now()) return;
+        if (account.cooldown.until > Date.now()) return;
         account.cooldown.until = quotaExhaustedUntil(error);
         void Promise.resolve(markExhausted(account.accountId, account.cooldown.until)).catch(
           () => undefined,
@@ -288,10 +344,11 @@ function requestChain(
 }
 
 function chainMember(
-  { accountId, cooldown, provider }: ChainAccount,
+  { accountId, cooldown, revoked, provider }: ChainAccount,
   verifyCredential?: QuotaAccountFallbackOptions["verifyCredential"],
 ): ModelProvider {
   const ensureCredentialCurrent = async (): Promise<void> => {
+    if (revoked.value) throw new Error("Credentials for this account were revoked. Run /login or retry.");
     if (verifyCredential !== undefined && !(await verifyCredential(accountId))) {
       throw new Error(
         "Credentials for this account were removed or changed during the turn. Run /login or retry.",
@@ -321,6 +378,12 @@ function chainMember(
         }
       : {}),
   };
+}
+
+function terminalOAuthReason(error: unknown): string {
+  const text = errorEntries(error).map((entry) => `${codeOf(entry)} ${messageOf(entry)}`).join(" ");
+  const match = text.match(/token_invalidated|token_revoked|invalid_grant|refresh_token_reused/iu);
+  return match?.[0]?.toLowerCase() ?? "oauth_terminal";
 }
 
 /** When every account fails: the last one's own error ("out of credit", its status), not the chain's aggregate. */

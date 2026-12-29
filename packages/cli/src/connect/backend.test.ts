@@ -316,6 +316,74 @@ describe("multi-vendor Connect backend (Hermes-style all-model support)", () => 
     expect(authorizations).toEqual(["Bearer plan-access"]);
   });
 
+  it("revokes one OAuth account on token_revoked and immediately retries the next OAuth account", async () => {
+    writeFileSync(path.join(home, "providers.json"), JSON.stringify({
+      version: 2,
+      accounts: [
+        { id: "acct_xai_oauth_one", providerId: "xai", label: "plan one", authMethod: "oauth", scope: "local", createdAt: new Date(0).toISOString(), status: "active", provenance: "providers-v2" },
+        { id: "acct_xai_oauth_two", providerId: "xai", label: "plan two", authMethod: "oauth", scope: "local", createdAt: new Date(1).toISOString(), status: "active", provenance: "providers-v2" },
+        { id: "acct_xai_key", providerId: "xai", label: "metered key", authMethod: "api-key", scope: "local", createdAt: new Date(2).toISOString(), status: "active", provenance: "providers-v2" }
+      ],
+      defaults: { xai: "acct_xai_oauth_one" },
+      secrets: {
+        acct_xai_oauth_one: { kind: "oauth", access: "oauth-one-access", refresh: "oauth-one-refresh", expiresAt: Date.now() + 3_600_000 },
+        acct_xai_oauth_two: { kind: "oauth", access: "oauth-two-access", refresh: "oauth-two-refresh", expiresAt: Date.now() + 3_600_000 },
+        acct_xai_key: { kind: "api-key", secret: "xai-metered-key" }
+      }
+    }));
+    chmodSync(path.join(home, "providers.json"), 0o600);
+    const store = new OmegaConnectStore({ dir: home, env: {} as NodeJS.ProcessEnv });
+    const authorizations: string[] = [];
+    let calls = 0;
+    const fakeFetch = (async (_url: string | URL, init?: RequestInit) => {
+      calls += 1;
+      const authorization = new Headers(init?.headers).get("authorization") ?? "";
+      authorizations.push(authorization);
+      if (calls === 1) return new Response(JSON.stringify({ error: { code: "token_revoked", message: "OAuth token revoked" } }), { status: 401, headers: { "content-type": "application/json" } });
+      return new Response(JSON.stringify({ id: "ok", choices: [{ message: { role: "assistant", content: "ok" } }] }), { headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+    const result = await resolveConnectBackend({ vendor: "xai", store, env: {} as NodeJS.ProcessEnv, fetch: fakeFetch });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    await expect(result.provider.generate({ agent: { ...agent, model: result.model }, messages: [{ role: "user", content: "hi" }], tools: [], modalities: ["text"] })).resolves.toMatchObject({ content: "ok" });
+    expect(authorizations.filter((value) => value.startsWith("Bearer "))).toEqual(["Bearer oauth-one-access", "Bearer oauth-two-access"]);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect((await new OmegaProviderStore({ dir: home, env: {} }).account("acct_xai_oauth_one"))?.status).toBe("revoked");
+    expect((await new OmegaProviderStore({ dir: home, env: {} }).account("acct_xai_oauth_two"))?.status).toBe("active");
+  });
+
+  it("keeps the configured OAuth billing mode when its default account is revoked", async () => {
+    writeFileSync(path.join(home, "providers.json"), JSON.stringify({
+      version: 2,
+      accounts: [
+        { id: "acct_xai_revoked", providerId: "xai", label: "revoked plan", authMethod: "oauth", scope: "local", createdAt: new Date(0).toISOString(), status: "revoked", provenance: "providers-v2" },
+        { id: "acct_xai_plan_two", providerId: "xai", label: "backup plan", authMethod: "oauth", scope: "local", createdAt: new Date(1).toISOString(), status: "active", provenance: "providers-v2" },
+        { id: "acct_xai_key", providerId: "xai", label: "metered key", authMethod: "api-key", scope: "local", createdAt: new Date(2).toISOString(), status: "active", provenance: "providers-v2" }
+      ],
+      defaults: { xai: "acct_xai_revoked" },
+      secrets: {
+        acct_xai_revoked: { kind: "oauth", access: "revoked-access", refresh: "revoked-refresh", expiresAt: Date.now() + 3_600_000 },
+        acct_xai_plan_two: { kind: "oauth", access: "backup-plan-access", refresh: "backup-plan-refresh", expiresAt: Date.now() + 3_600_000 },
+        acct_xai_key: { kind: "api-key", secret: "xai-metered-key" }
+      }
+    }));
+    chmodSync(path.join(home, "providers.json"), 0o600);
+    const store = new OmegaConnectStore({ dir: home, env: {} as NodeJS.ProcessEnv });
+    const authorizations: string[] = [];
+    const fakeFetch = (async (_url: string | URL, init?: RequestInit) => {
+      authorizations.push(new Headers(init?.headers).get("authorization") ?? "");
+      return new Response(JSON.stringify({ id: "plan-test", choices: [{ message: { role: "assistant", content: "ok" } }] }), {
+        headers: { "content-type": "application/json" }
+      });
+    }) as unknown as typeof fetch;
+    const result = await resolveConnectBackend({ vendor: "xai", store, env: {} as NodeJS.ProcessEnv, fetch: fakeFetch });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.authMode).toBe("oauth");
+    await result.provider.generate({ agent: { ...agent, model: result.model }, messages: [{ role: "user", content: "hi" }], tools: [], modalities: ["text"] });
+    expect(authorizations).toEqual(["Bearer backup-plan-access"]);
+  });
+
   it("never rotates a plan sign-in that ran out onto a metered key", async () => {
     writeFileSync(path.join(home, "providers.json"), JSON.stringify({
       version: 2,

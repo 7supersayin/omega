@@ -1142,10 +1142,13 @@ export async function resolveConnectBackend(
     const providerStore = env["OMEGA_PROVIDERS_FILE"]?.trim()
       ? new OmegaProviderStore({ env })
       : new OmegaProviderStore({ env, dir: store.dir });
-    const configuredAccounts = (await providerStore.accountsFor(vendor)).filter((account) => !givesWay(account.authMethod.includes("oauth") ? "oauth" : "apiKey"));
-    // Rotate only between accounts billed the same way as the default (its sign-in, or its key), even while the
+    const allConfiguredAccounts = await providerStore.accountsFor(vendor);
+    // The configured default owns the billing boundary even while it is cooling down, expired, or revoked. Never
+    // infer the route from the first currently healthy account: an OAuth default must not silently move onto a key.
+    const defaultMethod = allConfiguredAccounts[0]?.authMethod;
+    const configuredAccounts = allConfiguredAccounts.filter((account) => !givesWay(account.authMethod.includes("oauth") ? "oauth" : "apiKey"));
+    // Rotate only between accounts billed the same way as the configured default (its sign-in, or its key), even while the
     // default is cooling down: a plan sign-in that runs out never moves the turn onto a metered key, or back.
-    const defaultMethod = configuredAccounts.find((account) => account.status === "active" || account.status === "unverified")?.authMethod;
     const strategy = await providerStore.getStrategy(vendor);
     const orderedAccounts = selectPooledAccounts(configuredAccounts.filter((account) => account.authMethod === defaultMethod), strategy);
     const accounts = quotaAccountsToTry(orderedAccounts);
@@ -1187,6 +1190,7 @@ export async function resolveConnectBackend(
       const provider = withQuotaAccountFallback({
         candidates: candidates.filter((candidate) => candidate.authMode === primaryAuthMode),
         markExhausted: async (accountId, until) => { await providerStore.markQuotaExhausted(accountId, until); },
+        markRevoked: async (accountId, reason) => { await providerStore.markRevoked(accountId, reason); },
         verifyCredential: async (accountId) => {
           const expected = expectedSecrets.get(accountId);
           if (expected === undefined) return false;
