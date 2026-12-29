@@ -1,7 +1,7 @@
 import { notThePerson } from "./who-speaks-in-lines.js";
 import type { OutputEnds } from "./tui/whole-output.js";
 import path from "node:path";
-import { keptWithTyped } from "./kept-files.js";
+import { keptWithTyped } from "./kept-files.js"; import { isChatInsideOmega } from "./tool-call-ancestry.js";
 import {
   classifyOmegaCommandRisk,
   planTerminalExecCommand,
@@ -505,18 +505,21 @@ export async function handleQuickShell(input: QuickShellInput): Promise<void> {
     hint: "sandboxed"
   });
   activity.start();
-  const keptBefore = keptWithTyped(line, input.io.env);
+  const keptBefore = keptWithTyped(line, input.io.env), aboutMemory: string[] = [];
   try {
     input.onStart?.();
     const { onText } = input, startedAt = Date.now();
-    const result = await input.sandbox.run({
+    const run = (more?: Readonly<Record<string, string>>) => input.sandbox.run({
       command: program,
       args,
-      cwd,
+      cwd, ...(more === undefined ? {} : { env: more }),
       ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
       ...(onText === undefined ? {} : { onStdoutChunk: (chunk: string) => onText(chunk), onStderrChunk: (chunk: string) => onText(chunk) }),
       ...(input.signal !== undefined ? { signal: input.signal } : {})
     });
+    const env = io.env ?? process.env, folderOfLine = path.resolve(sandboxScopeFromSandbox(input.sandbox) ?? process.cwd(), cwd);
+    const result = isTyped && isMemoryCommand(spawn) && !isChatInsideOmega(env)
+      ? await (await import("./typed-memory-line.js")).runTypedMemoryLine({ folder: folderOfLine, words: args, env, say: (said) => aboutMemory.push(said) }, run) : await run();
     activity.stop(); const keptFiles = keptWithTyped(line, input.io.env) ?? keptBefore;
     if (json) {
       writeBesideReceipt(input.io, outputBesideReceipt(cmd, result));
@@ -543,10 +546,10 @@ export async function handleQuickShell(input: QuickShellInput): Promise<void> {
     if (goesAlong !== undefined) writeOut(input.io, `  ${goesAlong}\n`);
     const nextRuns = spawn.shell ? folder?.afterCd(cmd) : undefined;
     if (nextRuns !== undefined) writeOut(input.io, `  ${nextRuns}\n`);
-    if (keptFiles !== undefined) writeOut(input.io, `  ${keptFiles}\n`);
+    for (const said of [...aboutMemory, ...(keptFiles === undefined ? [] : [keptFiles])]) writeOut(input.io, `  ${said}\n`);
   } catch (error) {
     activity.stop();
-    if (!json && keptBefore !== undefined) writeOut(input.io, `\n  ${keptBefore}\n`);
+    if (!json) for (const said of [...aboutMemory, ...(keptBefore === undefined ? [] : [keptBefore])]) writeOut(input.io, `\n  ${said}\n`);
     const detail = error instanceof Error ? error.message : String(error);
     // Stopped while the sandbox got ready or looked at the files afterwards. Whether the command had begun is not known here.
     // "Stop it" on the row of a command ends the run by a signal of its own.
@@ -690,6 +693,10 @@ function isExplicitPathMention(value: string): boolean {
  * by the model reach the sandbox as the same process. Windows has no `bash -lc`; it uses the same
  * native command-line splitter as `terminal_exec` (no shell).
  */
+/** `omega memory …` itself: no script or longer line that also starts it, and no program of that name in the project. */
+const isMemoryCommand = ({ argv: [program = "", family], shell }: ReturnType<typeof quickShellSpawn>): boolean =>
+  !shell && family === "memory" && program.replace(/\.(?:exe|cmd)$/iu, "") === "omega";
+
 function quickShellSpawn(line: string, sandbox: LocalSandbox): { readonly argv: readonly string[]; readonly shell: boolean } {
   if (process.platform === "win32") {
     return { argv: splitWindowsCommandLine(line), shell: false };

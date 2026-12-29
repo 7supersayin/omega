@@ -1167,7 +1167,7 @@ export class LocalSandbox implements Sandbox {
     // Under an allowlist the run's PATH is the one the guard resolved program names against.
     if (pathDirectories !== undefined) env["PATH"] = pathDirectories.join(path.delimiter);
     // Before the guard reads `env`, so a `$TMPDIR` in the line expands to what the child will get.
-    const directory = await this.tempDirectory.applyTo(env, this.explicitEnvironmentNames(command));
+    const directory = await this.tempDirectory.applyTo(env, this.explicitEnvironmentNames(command), { hostTmpBlocked: this.shellConfinement.active && !sharesHostTmpDir(this.tempDirectory.mode, this.policy) });
     const shell = this.shellConfinementFor(directory, opened);
     // A confined command cannot create `$HOME/.npm`, so npm's cache goes in the private temp directory.
     if (shell.active && directory !== undefined) applySandboxNpmCache(env, { tempDirectory: directory, writableRoots: shell.writableRoots });
@@ -1891,7 +1891,7 @@ export class LocalSandbox implements Sandbox {
     }
     await unlinkInside(this.root, resolved, this.admitAntiLeak("write", true));
   }
-  /** What a search under `searchPath` must leave out ({@link Sandbox.searchProtection}), from the rules `readFile` is checked against. Throws as `readFile` does when `searchPath` itself is protected. */ async searchProtection(searchPath: string): Promise<SandboxSearchProtection | undefined> { const resolved = this.resolveInsideRoot(searchPath); await this.assertPathAntiLeakAllowed("read", searchPath, resolved); await this.assertCanonicalPathInsideRoot(searchPath, resolved, true); return withReadOnlySearchPath(await searchProtectionOf(this.root, resolved, ownFieldOf(this.antiLeak, "forbiddenPaths"), forbiddenNamesOf(this.antiLeak)), await matchAntiLeakPath(this.root, resolved, [], false, readOnlyNamesOf(this.antiLeak)) !== undefined); }
+  /** What a search under `searchPath` must leave out ({@link Sandbox.searchProtection}), from the rules `readFile` is checked against. Throws as `readFile` does when `searchPath` itself is protected. */ async searchProtection(searchPath: string): Promise<SandboxSearchProtection | undefined> { const resolved = this.resolveInsideRoot(searchPath); await this.assertPathAntiLeakAllowed("read", searchPath, resolved); await this.assertCanonicalPathInsideRoot(searchPath, resolved, true); return withLeftOut(withReadOnlySearchPath(await searchProtectionOf(this.root, resolved, ownFieldOf(this.antiLeak, "forbiddenPaths"), forbiddenNamesOf(this.antiLeak)), await matchAntiLeakPath(this.root, resolved, [], false, readOnlyNamesOf(this.antiLeak)) !== undefined), this.antiLeak, path.relative(this.root, resolved)); }
   private resolveInsideRoot(inputPath: string): string {
     const resolved = path.resolve(this.root, inputPath);
     if (!isPathInsideRoot(this.root, resolved)) {
@@ -8304,7 +8304,7 @@ async function assertCommandEndedAndSnapshotsUnchanged(
 // Declared last (imports are hoisted) so the line numbers cited above stay where they are.
 import { isThere as isGitThere } from "./own-git.js"; import { GitWorkRunner } from "./sandbox-git-work.js"; import { withHiddenSignInNote } from "./sandbox-hidden-sign-ins.js"; import { quotedPathPieces, readsGitObjects, WORD_BREAK } from "./shell-line-paths.js";
 import type { SandboxProtectedSearchPath, SandboxSearchProtection } from "./types.js"; import { keptByHost } from "./call-cannot-run.js";
-import { createForbiddenNameTest, forbiddenNamesInCommands } from "./forbidden-names.js";
+import { createForbiddenNameTest, forbiddenNamesInCommands } from "./forbidden-names.js"; import { withLeftOut } from "./left-out-of-searches.js";
 
 /**
  * {@link LocalSandbox.searchProtection}: the forbidden paths below `searchRoot`, and the read rule for any path a search
@@ -9414,3 +9414,24 @@ class AntiLeakContentWalk {
  * looked up when it starts, never here. A sandbox that describes itself in a way of its own does not know the word and says all.
  */
 const ONLY_WHAT_HOLDS: unique symbol = Symbol.for("omega.sandbox.only-what-holds");
+
+/** Whether the sandbox policy allows commands to write directly to host `/tmp`. */
+function sharesHostTmpDir(mode: SandboxTempDirectoryMode, policy: LocalSandboxPolicy): boolean {
+  if (mode === "shared") return true;
+  const resolveReal = (target: string): string | undefined => {
+    try {
+      return realpathSync(target);
+    } catch {
+      return undefined;
+    }
+  };
+  const tmpRoot = resolveReal("/tmp") ?? "/tmp";
+  const extraWritablePaths = ownField(policy, "extraWritablePaths") ?? [];
+  return extraWritablePaths.some((entry) => {
+    if (typeof entry !== "string" || entry.length === 0) return false;
+    const normalized = path.resolve(entry);
+    if (normalized === "/tmp" || normalized === tmpRoot) return true;
+    const resolved = resolveReal(entry);
+    return resolved === "/tmp" || resolved === tmpRoot;
+  });
+}

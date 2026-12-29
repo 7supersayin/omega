@@ -1,6 +1,7 @@
 import { Box, useStdout } from "ink";
 import { useLiveState } from "../live-state.js";
 import { usePickerInput } from "../picker-input.js";
+import { HELP_FIRST } from "../../help-groups.js";
 import { tuiHelpSections, type TuiSlashCommandInfo } from "../slash.js";
 import type { WithTheme } from "../types.js";
 import { CHOICE_HINT } from "./choice-hint.js";
@@ -18,7 +19,7 @@ import { MarkedRow } from "./surface/MarkedRow.js";
 
 type HelpLine =
   | { readonly kind: "words"; readonly text: string; readonly isTitle: boolean }
-  | { readonly kind: "command"; readonly name: string; readonly hint: string };
+  | { readonly kind: "command"; readonly name: string; readonly wish: string };
 
 const words = (text: string, isTitle = false): HelpLine => ({ kind: "words", text, isTitle });
 
@@ -28,13 +29,13 @@ function helpLines(
   click: string | undefined,
 ): readonly HelpLine[] {
   return [
-    words("Just type what you want. These are shortcuts."),
+    words(HELP_FIRST),
     // One sentence a row: a small window has no room for both.
     ...(click === undefined ? [] : click.split(/(?<=\.) /u).map((sentence) => words(sentence))),
     ...tuiHelpSections(commands).flatMap((section): readonly HelpLine[] => [
       words(""),
       words(section.title, true),
-      ...section.commands.map(({ name, hint }): HelpLine => ({ kind: "command", name, hint })),
+      ...section.commands.map(({ name, wish }): HelpLine => ({ kind: "command", name, wish })),
     ]),
   ];
 }
@@ -94,7 +95,7 @@ export function HelpList({
 
   const width = slashMenuInnerWidth(columns);
   const nameWidth = menuNameWidth(
-    lines.flatMap((line) => (line.kind === "command" ? [line.name] : [])),
+    lines.flatMap((line) => (line.kind === "command" ? [line.wish] : [])),
     width,
   );
   const high = rows ?? stdout?.rows;
@@ -129,9 +130,9 @@ export function HelpList({
               key={at}
               theme={theme}
               isMarked={at === marked}
-              name={line.name}
+              name={line.wish}
               nameWidth={nameWidth}
-              words={isBelow ? "" : line.hint}
+              words={isBelow ? "" : line.name}
               width={width}
             />
           ) : (
@@ -152,7 +153,7 @@ export function HelpList({
         {isBelow ? (
           <SentenceBelow
             theme={theme}
-            words={lines[marked]?.kind === "command" ? lines[marked].hint : undefined}
+            words={lines[marked]?.kind === "command" ? lines[marked].name : undefined}
           />
         ) : null}
       </MenuFrame>

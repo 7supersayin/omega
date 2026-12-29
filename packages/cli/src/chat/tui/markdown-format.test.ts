@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { unifiedDiff } from "@omega/core";
-import { parseTableAt, tableColumnWidths, padCell, tintCodeLine, diffLineKind, annotateDiffLines, looksLikeDiff, summarizeDiff, diffFileStateLabel, prepareToolDiff, diffHeaderPath, parseListItem, isThematicBreak, sanitizeLinkUrl, osc8Link, fenceBareJson, unwrapMarkdownFence, wrapCellText, renderTableLines, layTable, codeFile, withEvenGaps, type TableLine, visibleInlineText, terminalDisplayWidth } from "./markdown-format.js";
+import { parseTableAt, tableColumnWidths, padCell, tintCodeLine, diffLineKind, annotateDiffLines, looksLikeDiff, summarizeDiff, diffFileStateLabel, prepareToolDiff, diffHeaderPath, parseListItem, isThematicBreak, sanitizeLinkUrl, osc8Link, fenceBareJson, unwrapMarkdownFence, wrapCellText, renderTableLines, layTable, codeFile, codeLanguageLabel, withEvenGaps, type TableLine, visibleInlineText, terminalDisplayWidth } from "./markdown-format.js";
 
 /** Flatten one laid-out table line to its visible text. */
 const lineText = (l: TableLine): string => l.segments.map((s) => s.text).join("");
@@ -191,6 +191,53 @@ describe("layTable: a table of an answer", () => {
       for (const row of laid.rows) expect(terminalDisplayWidth(row.pieces.map((piece) => visibleInlineText(piece.text)).join(""))).toBeLessThanOrEqual(room);
     }
   });
+
+  it("switches a 3+-column table to entries when folding would wrap a cell into 3 or more rows", () => {
+    const dense = parseTableAt([
+      "| File | Change | Impact |",
+      "|---|---|---|",
+      "| src/checkout.ts | batch requests together so one order needs a single round trip | 8x faster |",
+    ], 0)!;
+    const laid = layTable(dense, 60);
+    expect(laid.cells).toBeUndefined();
+    const flat = laid.rows.map((r) => r.pieces.map((p) => p.text).join("").trimEnd());
+    expect(flat[0]).toBe("src/checkout.ts");
+    expect(flat.some((line) => line.startsWith("Change") && line.includes("batch requests"))).toBe(true);
+    expect(flat.some((line) => line.startsWith("Impact") && line.includes("8x faster"))).toBe(true);
+  });
+
+  it("splits <br> and <br/> tags into stacked sub-lines inside table cells without touching inline code", () => {
+    const withBr = parseTableAt([
+      "| Source | Detail |",
+      "|---|---|",
+      "| msg-broker.log:12096<br>05:40:33 | **first<br/>second** and `<br>` |",
+    ], 0)!;
+    expect(tableColumnWidths(withBr)).toEqual([20, 15]);
+    const laid = layTable(withBr, 80);
+    const flat = laid.rows.map((r) => r.pieces.map((p) => visibleInlineText(p.text)).join("").trimEnd());
+    expect(flat).toEqual([
+      "Source                 Detail",
+      "msg-broker.log:12096   first",
+      "05:40:33               second and <br>",
+    ]);
+    // Bold closes and re-opens cleanly across the break
+    expect(laid.rows[1]!.pieces[2]!.text.trim()).toBe("**first**");
+    expect(laid.rows[2]!.pieces[2]!.text.trim()).toBe("**second** and `<br>`");
+
+    // Narrow plain-output transposed headers (e.g. 22 cols) flatten <br> into a space with no raw tag or embedded newline
+    const narrowHeader = parseTableAt([
+      "| **Log<br>Source** | **Event<br/>Time** | **Node** | **Code** |",
+      "|---|---|---|---|",
+      "| msg-broker.log:12096<br>05:40:33 | started | web-1 | 200 |",
+    ], 0)!;
+    const transposed = renderTableLines(narrowHeader, 22);
+    expect(transposed.strategy).toBe("transpose");
+    const rendered = transposed.lines.map((line) => visibleInlineText(lineText(line)));
+    expect(rendered.join("\n")).not.toContain("<br");
+    for (const row of rendered) expect(row).not.toContain("\n");
+    expect(rendered.some((row) => row.includes("Log Source"))).toBe(true);
+    expect(rendered.some((row) => row.includes("Event Time"))).toBe(true);
+  });
 });
 
 describe("withEvenGaps", () => {
@@ -212,11 +259,16 @@ describe("withEvenGaps", () => {
   });
 });
 
-describe("codeFile", () => {
+describe("codeFile & codeLanguageLabel", () => {
   it("finds the file that a block of code belongs to, and takes no language for one", () => {
     expect(["js src/cart.js", 'ts title="a.ts"', "src/chat/a-b.test.ts", "js:lib/x.mjs", "ts {title=./a.ts}"].map(codeFile))
       .toEqual(["src/cart.js", "a.ts", "src/chat/a-b.test.ts", "lib/x.mjs", "./a.ts"]);
     expect(["js", "", "python3.11", "c++", "py {1-3}", "js 2.5", "text"].map(codeFile)).toEqual([undefined, undefined, undefined, undefined, undefined, undefined, undefined]);
+  });
+
+  it("maps known fence languages to crisp labels and skips diff, plain, or Object.prototype keys", () => {
+    expect(["js", "ts", "bash", "python3.11", "py {1-3}", "c++", "rust", "diff", "patch", "text", "", "__proto__", "constructor", "toString"].map(codeLanguageLabel))
+      .toEqual(["JavaScript", "TypeScript", "Command", "Python", "Python", "C++", "Rust", undefined, undefined, undefined, undefined, undefined, undefined, undefined]);
   });
 });
 

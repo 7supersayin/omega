@@ -30,6 +30,7 @@ import {
   folderOfEdits,
   isForOnce,
   kindsOfLine,
+  linesThatLook,
   filesBeyond,
   matchFamily,
   nameOfFolder,
@@ -66,6 +67,8 @@ export interface CommandQuestion {
   readonly factor: string | undefined;
   /** The line ends programs without knowing whose they are: what the card says first. No answer of before or for later covers it. */
   readonly ends?: string | undefined;
+  /** Local confined `omega-chat` read-only expansion (`signs` when shell-evaluated, `words` for argv); undefined elsewhere. */
+  readonly looksHere?: "signs" | "words" | undefined;
   /** Changes to files of the project run without a question now: the level is auto-edit. */
   readonly editsRun?: boolean;
   /** The scripts and tools whose yes was kept after an earlier chat. */
@@ -148,7 +151,7 @@ export function answerToCommand(question: CommandQuestion): CommandAnswer {
   const outputs = (kinds?.steps ?? []).flatMap((step) =>
     step.kind === "makes" && step.output === true ? step.files : [],
   );
-  const { asksFor = [], ...answer } = judge(question, folder, kinds);
+  const { asksFor = [], ...answer } = judgeOrLook(question, folder, kinds);
   const names = asksFor.map(({ name }) => name);
   const line = question.line.length > 60 ? `${question.line.slice(0, 57)}...` : question.line;
   const no =
@@ -172,6 +175,27 @@ export function answerToCommand(question: CommandQuestion): CommandAnswer {
       ? {}
       : { starts: () => facts.noteOutputs(question.callId, question.key, outputs) }),
   };
+}
+
+/** Checks the closed local read-only list only when normal judging asks; never grants a session yes. */
+function judgeOrLook(
+  question: CommandQuestion,
+  folder: OpenFolder | undefined,
+  kinds: LineKinds | undefined,
+): Judged {
+  const judged = judge(question, folder, kinds);
+  if (
+    judged.covered !== undefined ||
+    folder === undefined ||
+    question.looksHere === undefined ||
+    question.writes !== undefined ||
+    (question.extractions ?? []).length > 0
+  )
+    return judged;
+  const looks = linesThatLook(folder, question.line, question.cwd, question.looksHere);
+  const found = looks === undefined ? undefined : judge(question, folder, looks);
+  if (found?.covered === undefined || found.needsChanges !== true) return judged;
+  return { ...judged, covered: found.covered, needsChanges: true, changes: found.changes };
 }
 
 const LEAVE_IT =

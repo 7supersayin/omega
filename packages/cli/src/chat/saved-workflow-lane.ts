@@ -70,7 +70,7 @@ export interface SavedWorkflowSlashInput {
   readonly getSessionId: () => string;
   readonly projectId: string;
   readonly backgroundRuntime: Pick<ChatBackgroundRuntime, "startExternalLane" | "getBackgroundTasks">
-    & Partial<Pick<ChatBackgroundRuntime, "relaunchExternalLane" | "registerExternalLaneResumer">>;
+    & Partial<Pick<ChatBackgroundRuntime, "relaunchExternalLane" | "registerExternalLaneResumer" | "showsJobs">>;
 }
 
 export type SavedWorkflowDecision =
@@ -281,7 +281,7 @@ export function savedWorkflowLaneSpec(
   return {
     target: SAVED_WORKFLOW_LANE_TARGET,
     task: args.trim().length > 0 ? `${descriptor.command} ${args.trim()}` : descriptor.command,
-    workflowRun,
+    workflowRun, after: stepsBefore(descriptor.workflow),
     run: (ctx) => runSavedWorkflowLane({ descriptor, args, input, decisions, initial, ctx, ref: workflowRun })
   };
 }
@@ -350,7 +350,7 @@ async function runSavedWorkflowLane(lane: {
     availableTools: knownTools.filter((name) => !deniedTools.has(name) && (selectedTools === undefined || selectedTools.has(name)))
   });
   const stepDenials = new Map<string, { count: number; labels: Set<string> }>();
-  const agentRunOptions: NonNullable<WorkflowStepHooks["agentRunOptions"]> = (step) => ({
+  const agentRunOptions: NonNullable<WorkflowStepHooks["agentRunOptions"]> = (step) => ({ ...ctx.job?.agentBegins(step),
     onToolResult: (result) => {
       if (ctx.signal.aborted) return;
       const tool = execution.observe(result);
@@ -378,6 +378,7 @@ async function runSavedWorkflowLane(lane: {
   const onEventFor = (streamEvents: JsonObject[]) => (event: AgentWorkflowStreamEvent) => {
     streamEvents.push(agentWorkflowStreamEventToJson(event));
     const own = event.path === undefined || event.path.length === 0;
+    ctx.job?.heard(event, own && event.nodeId !== undefined ? toolsNotAllowed(stepDenials.get(event.nodeId)) : undefined);
     let next = ref;
     if (own && event.kind === "workflow.started" && next.runId === undefined) next = { ...next, runId: event.workflowRunId };
     if (next.progress !== undefined) next = { ...next, progress: reduceWorkflowLaneProgress(next.progress, event) };
@@ -386,7 +387,8 @@ async function runSavedWorkflowLane(lane: {
       const step = ref.progress?.steps.find((candidate) => candidate.nodeId === event.nodeId);
       const denials = event.nodeId === undefined ? undefined : stepDenials.get(event.nodeId);
       if (event.nodeId !== undefined) stepDenials.delete(event.nodeId);
-      ctx.notify(formatWorkflowLaneStepNotice({
+      // The steps stand on the screen by name, so the chat gets no line for each.
+      if (ctx.isShown !== true) ctx.notify(formatWorkflowLaneStepNotice({
         taskId: ctx.taskId, ref, ...(step !== undefined ? { step } : {}), ...(denials !== undefined ? { denials } : {})
       }));
     }
@@ -439,8 +441,10 @@ async function runSavedWorkflowLane(lane: {
       return { status: "done", result: `Workflow run ${record.id} is waiting for a reply. Answer it with: ${next}`, workflowRun: ref };
     }
     ctx.notify(
-      `${ctx.taskId} ${descriptor.command} is waiting for approval ${approvals.map(workflowLaneApprovalLabel).join(", ")} — ` +
-      workflowLaneApprovalCommand(ctx.taskId, approvals.length)
+      ctx.isShown !== true
+        ? `${ctx.taskId} ${descriptor.command} is waiting for approval ${approvals.map(workflowLaneApprovalLabel).join(", ")} — ` +
+          workflowLaneApprovalCommand(ctx.taskId, approvals.length)
+        : needsYesLine(descriptor.command, approvals, workflowLaneApprovalCommand(ctx.taskId, approvals.length))
     );
     const request: SavedWorkflowDecisionRequest = pending === undefined
       ? await lane.decisions.wait(ctx.taskId, ctx.signal)
@@ -655,7 +659,9 @@ export function createSavedWorkflowSlashCommand<Ctx>(
       }
       writeOut(input.io, json
         ? `${JSON.stringify({ savedWorkflow: { ...base, ok: true, id: started.id, status: "running" } })}\n`
-        : `  Started background workflow ${started.id}: ${descriptor.command}${parsed.args.length > 0 ? ` ${parsed.args}` : ""} — /task ${started.id} to follow, /tasks to list.\n`);
+        : input.backgroundRuntime.showsJobs === true
+          ? `  ${beganLine(current.command)}\n`
+          : `  Started background workflow ${started.id}: ${descriptor.command}${parsed.args.length > 0 ? ` ${parsed.args}` : ""} — /task ${started.id} to follow, /tasks to list.\n`);
     }
   };
   savedWorkflowRuns.add(command.run);
@@ -786,7 +792,9 @@ async function workflowApproveReceipt(line: string, input: SavedWorkflowSlashInp
   if (result?.ok === true) {
     return json
       ? `${JSON.stringify({ workflowApprove: { protocol: CHAT_SAVED_WORKFLOW_PROTOCOL, ok: true, id: task.id, approvalId, approved, status: "running" } })}\n`
-      : `  ${approved ? "Approved" : "Rejected"} ${approvalId}: decision accepted; ${task.id} is resuming. Follow it with /task ${task.id}.\n`;
+      : input.backgroundRuntime.showsJobs === true
+        ? `  ${answeredLine(ref.command, approved)}\n`
+        : `  ${approved ? "Approved" : "Rejected"} ${approvalId}: decision accepted; ${task.id} is resuming. Follow it with /task ${task.id}.\n`;
   }
   // Not parked in this process (cancelled, or stale after a restart): the stored run is still waiting,
   // and the CLI resumes it from the same run store.
@@ -898,3 +906,4 @@ function errorText(error: unknown): string {
 // Keep the source ranges above stable for the published citations.
 import { workflowLaneApprovalCommand, workflowLaneApprovalLabel as formatApprovalLabel } from "./workflow-lane-approval-label.js";
 import { quotedToCopy, wordToCopy } from "../copy-line.js";
+import { answeredLine, beganLine, deniedTools as toolsNotAllowed, needsYesLine, stepsBefore } from "./workflow-lines.js";

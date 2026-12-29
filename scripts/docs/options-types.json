@@ -501,7 +501,7 @@
   },
   "counts": {
     "types": 1741,
-    "fields": 14045
+    "fields": 14046
   },
   "types": [
     {
@@ -9173,6 +9173,11 @@
         },
         {
           "name": "maxAgents",
+          "from": "DelegateSocietyOptions",
+          "in": "packages/core/src/delegate-society-tool.ts"
+        },
+        {
+          "name": "control",
           "from": "DelegateSocietyOptions",
           "in": "packages/core/src/delegate-society-tool.ts"
         },

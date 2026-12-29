@@ -2,7 +2,7 @@
  * A sign-in with an account in the browser, or with a code from another computer, for the full-screen chat (`/login`). The chat has one at a
  * time; the row above the message box says whose turn it is. It stood in live-controller.ts, word for word.
  */
-import { defaultOpenBrowser, loginViaOAuth, type OAuthLoginFailure } from "../../auth-command.js";
+import type { OAuthLoginFailure } from "../../auth-command.js";
 import { signInFailureLine } from "../../connect/sign-in-failure-words.js";
 import {
   type ConnectVendor,
@@ -90,6 +90,7 @@ export function createBrowserSignIn(
         login.proceed();
       }
       // The opener is passed explicitly (the same default), so the browser step is this module's import.
+      const { loginViaOAuth, defaultOpenBrowser } = await import("../../auth-command.js");
       const code = await loginViaOAuth(
         store,
         v,

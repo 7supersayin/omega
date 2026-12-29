@@ -1,5 +1,6 @@
 import { mkdir, open, readFile, rename } from "node:fs/promises";
 import path from "node:path";
+import { syncDirectory } from "./audit-chain-anchor-internal.js";
 import { digestsEqual, keyedDigestHex, stableJson } from "./audit-chain-digest.js";
 
 /**
@@ -161,11 +162,6 @@ export async function writeAuditChainAnchor(
     await fh.close();
   }
   await rename(tmpPath, anchorPath);
-  const dirHandle = await open(dir, "r");
-  try {
-    await dirHandle.sync();
-  } finally {
-    await dirHandle.close();
-  }
+  await syncDirectory(dir);
   return anchor;
 }

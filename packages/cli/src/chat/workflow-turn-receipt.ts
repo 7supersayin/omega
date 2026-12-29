@@ -469,7 +469,7 @@ function taskTreeExecution(
 
 function taskTreeToolResults(toolResults: readonly ToolResult[]): readonly (ToolResult & { readonly name: ChatWorkflowTaskTreeToolName })[] {
   return toolResults.filter((candidate): candidate is ToolResult & { readonly name: ChatWorkflowTaskTreeToolName } =>
-    candidate.name === "run_task_tree" ||
+    (candidate.name === "run_task_tree" && !isHandedBack(candidate.content)) ||
     candidate.name === "dispatch_task_tree" ||
     candidate.name === "advance_task_tree" ||
     candidate.name === "drive_task_tree" ||
@@ -893,3 +893,4 @@ function environmentConnectorAppLabels(snapshot: string): readonly string[] {
     .filter((entry): entry is string => entry !== undefined && entry.length > 0 && !entry.startsWith("+"));
   return [...new Set(labels)].slice(0, 12);
 }
+import { isHandedBack } from "./many-agents-wish.js";

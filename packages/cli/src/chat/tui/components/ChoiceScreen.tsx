@@ -3,7 +3,7 @@
  * the marked line, Esc goes back; 1 to 9 take a line at once, as before. A list longer than the room moves with its mark.
  */
 import { Text, useStdout } from "ink";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { ownField } from "../../../own-fields.js";
 import { cellWidth, padToCells } from "../../cell-width.js";
 import { useLiveState } from "../live-state.js";
@@ -42,6 +42,8 @@ export interface ChoiceScreenProps<Value> extends WithTheme {
   readonly room?: number | undefined;
   /** Without them: for a question where a digit typed too much must not answer. */
   readonly digits?: boolean;
+  /** For lines that are numbers: what is typed marks the line with that number, also one of two digits, and Enter takes it. */
+  readonly numberOf?: (value: Value) => number | undefined;
   /**
    * Letters that took a line before there were lines. They still do, and nothing on the screen names them: so never for a line that writes,
    * deletes or starts something, which a typed word would do by accident.
@@ -84,6 +86,7 @@ export function ChoiceScreen<Value>({
   columns,
   room = Infinity,
   digits = true,
+  numberOf,
   letters,
   hint = CHOICE_HINT,
   onMark,
@@ -99,9 +102,28 @@ export function ChoiceScreen<Value>({
     ),
   );
   const [early, setEarly] = useState<string | undefined>(undefined);
+  const typedNumber = useRef("");
+  const mark = (at: number): void => {
+    setSel(at);
+    setEarly(undefined);
+    if (lines[at] !== undefined) onMark?.(lines[at].value);
+  };
   usePickerInput(
     (ch, key, pasted) => {
       if (pasted) return "for-message";
+      if (numberOf !== undefined && /^\d$/u.test(ch)) {
+        // "1" and then "0" is 10; a digit that goes on with nothing begins anew.
+        const found = [typedNumber.current + ch, ch]
+          .map((typed) => ({
+            typed,
+            at: lines.findIndex(({ value }) => numberOf(value) === Number(typed)),
+          }))
+          .find(({ at }) => at >= 0);
+        typedNumber.current = found?.typed ?? "";
+        if (found !== undefined) mark(found.at);
+        return undefined;
+      }
+      typedNumber.current = "";
       if (!digits && /^\d$/u.test(ch)) return "drop";
       const choose = (value: Value): "closed" | undefined => {
         const why = tooEarly?.(value, key.return ? "Enter" : ch);
@@ -117,10 +139,7 @@ export function ChoiceScreen<Value>({
       if (letter !== undefined) return choose(letter);
       const action = modelPickerAction(ch, key, liveSel(), lines.length);
       if (action.kind === "move") {
-        const next = liveSel() + action.delta;
-        setSel(next);
-        setEarly(undefined);
-        if (lines[next] !== undefined) onMark?.(lines[next].value);
+        mark(liveSel() + action.delta);
       } else if (action.kind === "cancel") {
         onBack();
         return "closed";
@@ -130,7 +149,8 @@ export function ChoiceScreen<Value>({
       } else if (ch.length > 0) return "drop"; // typed text, and the Enter that ends it, is not for this list
       return undefined;
     },
-    { onText },
+    // A digit that letters follow at once is the begin of a message all the same.
+    { onText, ...(numberOf === undefined ? {} : { letters: "0123456789" }) },
   );
   return (
     <ChoiceView

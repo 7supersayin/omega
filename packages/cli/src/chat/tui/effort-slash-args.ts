@@ -8,14 +8,14 @@ import { chatEffortLevelGloss, isChatNativeEffortLevel } from "../model-effort-p
 import type { SlashArgChoice, SlashArgChoiceOverrides } from "./slash-args.js";
 import type { TuiStatus } from "./types.js";
 
-type EffortStatus = Pick<TuiStatus, "effort" | "effortLevels" | "effortOff" | "effortModelDecides" | "speed">;
+type EffortStatus = Pick<TuiStatus, "effort" | "effortLevels" | "effortOff" | "effortSendsNone" | "effortModelDecides" | "speed">;
 
 /** The `/effort` menu rows for the current model, or undefined when the model is not known yet. */
 export function effortSlashArgChoices(status: EffortStatus): readonly SlashArgChoice[] | undefined {
   if (status.effortLevels === undefined) return undefined;
   const inUse = status.effortModelDecides === true ? undefined : status.effort;
   const rows: SlashArgChoice[] = status.effortOff === true
-    ? [{ value: "off", summary: `${inUse === "off" ? "in use · " : ""}no reasoning; send no effort setting` }]
+    ? [{ value: status.effortSendsNone ? "none" : "off", summary: `${inUse === "off" ? "in use · " : ""}${status.effortSendsNone ? "disable reasoning" : "no reasoning; send no effort setting"}` }]
     : [];
   rows.push(...status.effortLevels
     .filter(isChatNativeEffortLevel)

@@ -48,31 +48,31 @@ describe("the time in which the model is awaited", () => {
   it("counts from the third second on, and then every second", () => {
     send();
     passes(2);
-    expect(row()).toBe("Asking Opus 5.6 · Esc stops");
+    expect(row()).toBe("Waiting for Opus 5.6 · Esc stops");
     const seen = new Set<string>();
     for (let second = 3; second < 10; second += 1) {
       passes(1);
       seen.add(row());
     }
-    expect([...seen][0]).toBe("Asking Opus 5.6 · 3s · Esc stops");
+    expect([...seen][0]).toBe("Waiting for Opus 5.6 · 3s · Esc stops");
     expect(seen.size).toBe(7);
   });
 
-  it("does not say the same of a service that is slow and of one that is dead", () => {
+  it("keeps one quiet waiting line and marks quietness cleanly without premature advice", () => {
     send();
     passes(12);
-    expect(row()).toBe("No answer from Opus 5.6 for 12s, still waiting · Esc stops");
+    expect(row()).toBe("Waiting for Opus 5.6 · 12s · Esc stops");
     expect(rowNow()?.isQuiet).toBe(true);
     expect(below()).toBe("");
     alive();
     passes(1);
-    // Only signs of life came: nobody knows whether it has begun.
-    expect(row()).toBe("Anthropic has your message · 13s · Esc stops");
+    expect(row()).toBe("Waiting for Opus 5.6 · 13s · Esc stops");
     expect(rowNow()?.isQuiet).toBeUndefined();
     passes(4);
-    expect(below()).toBe("No words yet. Last sign 5s ago");
+    expect(below()).toBe("");
     passes(8);
-    expect(row()).toBe("No sign from Opus 5.6 for 13s, still waiting · Esc stops");
+    expect(row()).toBe("Waiting for Opus 5.6 · 25s · Esc stops");
+    expect(rowNow()?.isQuiet).toBe(true);
     expect(below()).toBe("");
   });
 
@@ -81,62 +81,75 @@ describe("the time in which the model is awaited", () => {
     passes(60);
     signs = { askedAt: Date.now(), thinks: false, tries: 2 };
     passes(1);
-    expect(row()).toBe("Asking Opus 5.6 again, try 2 · 1m 01s · Esc stops");
+    expect(row()).toBe("Waiting for Opus 5.6, try 2 · 1m 01s · Esc stops");
     passes(11);
-    expect(row()).toBe("No answer from Opus 5.6 for 12s, try 2, still waiting · Esc stops");
+    expect(row()).toBe("Waiting for Opus 5.6, try 2 · 1m 12s · Esc stops");
   });
 
   it("has the words for the detailed view, and none while a step runs", () => {
     expect(tally.aboutModel()).toBeUndefined();
     send();
-    expect(tally.aboutModel()).toBe("Asking Opus 5.6");
+    expect(tally.aboutModel()).toBe("Waiting for Opus 5.6");
     passes(12);
-    expect(tally.aboutModel()).toBe("No answer from Opus 5.6 for 12s, still waiting");
+    expect(tally.aboutModel()).toBe("Waiting for Opus 5.6");
     tally.step({ id: "1", name: "file_read", detail: "a.ts", state: "running" });
     expect(tally.aboutModel()).toBeUndefined();
   });
 
-  it("says in the detailed view itself for how long no sign has come: no row stands below it", () => {
+  it("keeps the detailed view clean while thinking without appending noisy silence suffixes", () => {
     send();
     alive({ thinks: true });
     passes(59);
     expect(tally.aboutModel()).toBe("Opus 5.6 is thinking");
     passes(6);
-    expect(tally.aboutModel()).toBe("Opus 5.6 is thinking, no sign for 1m 05s");
-    expect(tally.aboutModel(44)).toBe("Thinking, no sign for 1m 05s");
+    expect(tally.aboutModel()).toBe("Opus 5.6 is thinking");
+    expect(tally.aboutModel(20)).toBe("Thinking");
   });
 
-  it("says that it thinks for as long as the service said so last, and when the last sign came", () => {
+  it("says that it thinks only when thinking, stays silent below for 3 minutes, then shows one quiet sentence", () => {
     send();
     alive({ thinks: true });
     passes(11);
     expect(row()).toBe("Opus 5.6 is thinking · 11s · Esc stops");
-    expect(below()).toBe("Its thoughts are not shown. Last sign 11s ago");
+    expect(below()).toBe("");
     passes(30);
-    expect(below()).toBe("Its thoughts are not shown, and long ones can take minutes. Last sign 41s ago");
+    expect(below()).toBe("");
     passes(18);
     expect(row()).toBe("Opus 5.6 is thinking · 59s · Esc stops");
     expect(rowNow()?.isQuiet).toBeUndefined();
     passes(6);
     expect(rowNow()?.isQuiet).toBe(true);
-    expect(below()).toBe("Its thoughts are not shown. No sign for 1m 05s");
+    expect(below()).toBe("");
     passes(105);
     expect(row()).toBe("Opus 5.6 is thinking · 2m 50s · Esc stops");
-    expect(below()).toBe("Its thoughts are not shown. No sign for 2m 50s");
+    expect(below()).toBe("");
+    passes(10);
+    expect(row()).toBe("Opus 5.6 is thinking · 3m 00s");
+    expect(below()).toBe("A long thought can take minutes. Esc stops.");
     alive({ thinks: true });
     passes(1);
     expect(rowNow()?.isQuiet).toBeUndefined();
+    expect(below()).toBe("");
   });
 
-  it("gives no advice to stop at any second after the service has begun", () => {
+  it("gives no premature advice to stop under 3 minutes after the service has begun", () => {
     send();
     alive({ begun: true });
     for (let second = 0; second < 80; second += 1) {
       passes(1);
-      expect(row()).toMatch(/^Opus 5\.6 works on your message(?: · [\dms ]+)? · Esc stops$/u);
-      expect(below()).not.toMatch(/Esc|Nothing|still waiting/u);
+      expect(row()).toMatch(/^Waiting for Opus 5\.6(?: · [\dms ]+)? · Esc stops$/u);
+      expect(below()).toBe("");
     }
-    expect(below()).toBe("No words yet. No sign for 1m 20s");
+  });
+
+  it("shows the quiet 3-minute sentence in /access on mode too", () => {
+    tally.fitTo({ columns: 100, rows: 40, calm: true, key: true });
+    send();
+    alive({ thinks: true });
+    passes(170);
+    expect(below()).toBe("");
+    passes(10);
+    expect(below()).toBe("A long thought can take minutes. Esc stops.");
   });
 
   it("still says that it is the second try when the service has begun again", () => {
@@ -146,41 +159,39 @@ describe("the time in which the model is awaited", () => {
     expect(row()).toBe("Opus 5.6 is thinking, try 2 · 9s · Esc stops");
     signs = { ...signs!, thinks: false, begun: true };
     passes(1);
-    expect(row()).toBe("Opus 5.6 works on your message, try 2 · 10s · Esc stops");
+    expect(row()).toBe("Waiting for Opus 5.6, try 2 · 10s · Esc stops");
     signs = { ...signs!, begun: false };
     passes(1);
-    expect(row()).toContain("No sign from Opus 5.6 for 11s, try 2");
+    expect(row()).toBe("Waiting for Opus 5.6, try 2 · 11s · Esc stops");
     alive();
     passes(1);
-    expect(row()).toBe("Anthropic has your message, try 2 · 12s · Esc stops");
+    expect(row()).toBe("Waiting for Opus 5.6, try 2 · 12s · Esc stops");
     signs = { ...signs!, thinks: true, lastAt: Date.now() - 65_000 };
     passes(55);
-    expect(tally.aboutModel()).toMatch(/^Opus 5\.6 is thinking, try 2, no sign for \d+m \d\ds$/u);
+    expect(tally.aboutModel()).toBe("Opus 5.6 is thinking, try 2");
   });
 
-  it("never says that a service works on it when only signs of life come", () => {
+  it("never claims the model is thinking when only keep-alive signs arrive", () => {
     send();
     for (let second = 0; second < 40; second += 1) {
       alive();
       passes(1);
-      expect(row()).toMatch(/^Anthropic has your message/u);
+      expect(row()).toMatch(/^Waiting for Opus 5\.6/u);
+      expect(row()).not.toContain("is thinking");
     }
   });
 
-  it("cuts none of these words in a narrow window", () => {
+  it("keeps the quiet sentence clean in a narrow window after 3 minutes", () => {
     tally.fitTo({ columns: 53, rows: 20, calm: false, key: true });
     send();
     alive({ thinks: true });
     passes(45);
     expect([row(), below()]).toEqual([
       "Opus 5.6 is thinking · 45s · Esc stops",
-      "Long thoughts can take minutes. Last sign 45s ago",
+      "",
     ]);
-    passes(20);
-    expect(below()).toBe("Its thoughts are not shown. No sign for 1m 05s");
-    signs = { ...signs!, thinks: false, begun: true, lastAt: Date.now() - 45_000 };
-    passes(1);
-    expect(below()).toBe("That can take minutes. Last sign 46s ago");
+    passes(135);
+    expect(below()).toBe("A long thought can take minutes. Esc stops.");
   });
 
   it("names what Omega does itself, and nothing that is over at once", () => {
@@ -212,33 +223,20 @@ describe("the time in which the model is awaited", () => {
     }
   });
 
-  it("says what is safe when nobody answers, and names no key that has another job", () => {
+  it("omits premature 30s advice, omits Esc when Esc is taken at 3m, and keeps written-text reassurance", () => {
     const taken = { columns: 100, rows: 40, calm: false, key: true, escIsTaken: true };
     send();
-    notice = "no data for 15s";
-    passes(15);
-    expect(below()).toBe("Nothing has come back yet. Esc stops, then Up and Enter ask again");
+    notice = "no data for 30s";
+    passes(30);
+    expect(below()).toBe("");
+    passes(150);
+    expect(below()).toBe("A long thought can take minutes. Esc stops.");
     tally.fitTo(taken);
-    expect(below()).toBe("Nothing has come back yet");
+    expect(below()).toBe("A long thought can take minutes.");
     tally.fitTo({ ...taken, escIsTaken: false });
     notice = undefined;
-    const step = { id: "1", name: "shell", detail: "npm test" };
-    tally.step({ ...step, state: "running" });
-    passes(2);
-    tally.step({ ...step, state: "ok", output: "a", summary: "1 line", elapsedMs: 2_000 });
-    signs = { askedAt: Date.now(), thinks: false };
-    alive();
-    passes(1);
-    expect(row()).toContain("Anthropic has the result of npm test");
-    signs = { askedAt: Date.now(), thinks: false };
-    notice = "no data for 15s";
-    passes(15);
-    expect(row()).toContain("No answer from Opus 5.6 for 15s, still waiting");
-    expect(below()).toBe("Nothing since npm test. Esc stops, /continue goes on");
-    tally.fitTo(taken);
-    expect(below()).toBe("Nothing since npm test");
-    tally.fitTo({ ...taken, escIsTaken: false });
     tally.delta("It is slow because ");
+    notice = "no data for 15s";
     passes(15);
     expect(below()).toBe("What is written stays when you press Esc");
   });
@@ -250,14 +248,17 @@ describe("the time in which the model is awaited", () => {
       tally.delta(piece);
     passes(1);
     expect(row()).toBe("Writing, 10 words · Esc stops");
-    passes(5);
-    expect(row()).toBe("No new words for 6s, still waiting for the rest · Esc stops");
+    // Normal 21s pause during Opus streaming stays calm instead of flashing premature stall text
+    passes(21);
+    expect(row()).toBe("Writing, 10 words · 22s · Esc stops");
+    passes(40);
+    expect(row()).toBe("No new words for 1m 02s, still waiting for the rest · Esc stops");
     tally.delta("twelve ");
     passes(1);
-    expect(row()).toBe("Writing, 10 words · 7s · Esc stops");
+    expect(row()).toBe("Writing, 10 words · 1m 03s · Esc stops");
   });
 
-  it("asks what comes next after a step", () => {
+  it("waits cleanly for the model after a step", () => {
     send();
     const step = { id: "1", name: "file_read", detail: "src/cart.js" };
     tally.step({ ...step, state: "running" });
@@ -265,33 +266,33 @@ describe("the time in which the model is awaited", () => {
     tally.step({ ...step, state: "ok", output: "a", summary: "1 line", elapsedMs: 2_000 });
     signs = { askedAt: Date.now(), thinks: false };
     passes(2);
-    expect(row()).toBe("Asking Opus 5.6 what comes next · 4s · Esc stops");
+    expect(row()).toBe("Waiting for Opus 5.6 · 4s · Esc stops");
     alive();
     passes(1);
-    expect(row()).toBe("Anthropic has the last result · 5s · Esc stops");
+    expect(row()).toBe("Waiting for Opus 5.6 · 5s · Esc stops");
     alive({ begun: true });
     passes(1);
-    expect(row()).toBe("Opus 5.6 works on the next step · 6s · Esc stops");
+    expect(row()).toBe("Waiting for Opus 5.6 · 6s · Esc stops");
   });
 
   it("cuts no word in a narrow window", () => {
     tally.fitTo({ columns: 52, rows: 20, calm: false, key: true });
     send();
     passes(12);
-    expect(row()).toBe("No answer for 12s, still waiting · Esc stops");
+    expect(row()).toBe("Waiting for Opus 5.6 · 12s · Esc stops");
     signs = { askedAt: Date.now(), thinks: false, tries: 2 };
     passes(62);
-    expect(row()).toBe("No answer for 1m 02s, try 2 · Esc stops");
+    expect(row()).toBe("Waiting for Opus 5.6, try 2 · 1m 14s · Esc stops");
     alive();
     tally.delta("one two three ");
-    passes(6);
-    expect(row()).toBe("No new words for 6s, still waiting · Esc stops");
-    expect(tally.aboutModel(20)).toBe("No new words for 6s");
+    passes(61);
+    expect(row()).toBe("No new words for 1m 01s, still waiting · Esc stops");
+    expect(tally.aboutModel(23)).toBe("No new words for 1m 01s");
   });
 
   it("keeps its words in the detailed view between two requests", () => {
     send();
-    expect(tally.aboutModel()).toBe("Asking Opus 5.6");
+    expect(tally.aboutModel()).toBe("Waiting for Opus 5.6");
     for (const word of ["one two three four five six ", "seven eight nine ten eleven "])
       tally.delta(word);
     signs = undefined;

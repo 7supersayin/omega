@@ -26,6 +26,7 @@ export interface PermissionPickerProps extends WithTheme {
   readonly editsAllowed?: boolean | undefined;
   /** How many rows the screen has. */
   readonly rows: number;
+  readonly columns?: number | undefined;
   readonly onLevel: (level: PermissionLevel) => void;
   /** Every yes that stands now. */
   readonly yeses: () => readonly StandingYes[];
@@ -49,6 +50,7 @@ export function PermissionPicker({
   current,
   editsAllowed = false,
   rows,
+  columns,
   onLevel,
   yeses,
   onTakeBack,
@@ -70,6 +72,7 @@ export function PermissionPicker({
           { value: false, words: "No" },
           { value: true, words: "Yes, turn it on" },
         ]}
+        columns={columns}
         digits={false} // it is taken with the arrows and Enter only
         onChoose={(yes) => (yes ? onLevel("full-access") : onCancel())}
         onBack={() => setFull("left")}
@@ -110,6 +113,7 @@ export function PermissionPicker({
             ? standing[Math.min(taken.at, standing.length - 1)]
             : (current as PermissionLevel | undefined)
       }
+      columns={columns}
       room={Math.max(3, rows - OTHER_ROWS)}
       onChoose={(chosen) => {
         if (typeof chosen !== "string") {

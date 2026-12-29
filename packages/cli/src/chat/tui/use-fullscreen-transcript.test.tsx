@@ -20,6 +20,7 @@ import { Terminal } from "@xterm/headless";
 import { Box, render, Text, useStdout, type DOMElement } from "ink";
 import { cloneElement, useRef } from "react";
 import { FullscreenTranscript } from "./components/FullscreenTranscript.js";
+import { barColumn } from "./page.js";
 import type { WaysDown } from "./scroll-rows.js";
 import { defaultTuiTheme, rolesOf } from "./theme.js";
 import type { TuiMessage } from "./types.js";
@@ -102,13 +103,12 @@ function Chat({
   const { paintPending } = useStdout();
   drawing.paint = paintPending;
   const regionRef = useRef<DOMElement | null>(null);
+  const boxRef = useRef<DOMElement | null>(null);
   const liveRef = useRef<DOMElement | null>(null);
   const waysDown = useRef<WaysDown>({
     hasKeys: true,
-    escGoesDown: true,
     escStops: false,
     hasMouse: true,
-    findKey: undefined,
   });
   waysDown.current = {
     ...waysDown.current,
@@ -123,7 +123,7 @@ function Chat({
     layoutKey: "",
     fallbackViewportRows: rows - 6,
     windowHeight: rows,
-    regionRef,
+    boxRef,
     liveRef,
     theme: defaultTuiTheme,
     isRead: false,
@@ -139,7 +139,6 @@ function Chat({
         theme={defaultTuiTheme}
         messages={chat.visible}
         gap={chat.gap}
-        below={chat.below}
         regionRef={regionRef}
         viewportRef={chat.viewportRef}
         contentRef={chat.contentRef}
@@ -203,12 +202,12 @@ async function open(
   };
   await vi.waitFor(() => expect(seen().join("")).not.toBe(""));
   await settled();
-  /** The last column of these rows: the scroll bar, and its colour. */
+  /** The column of the scroll bar in these rows, and its colour: the last one, or beside the chat in a wide window. */
   const bar = (): readonly string[] =>
     Array.from({ length: seen().length }, (_, at) => {
       const cell = terminal.buffer.active
         .getLine(terminal.buffer.active.baseY + at)
-        ?.getCell(columns - 1);
+        ?.getCell(barColumn(columns));
       return cell?.getChars() === "\u2590" ? `#${cell.getFgColor().toString(16)}` : "";
     });
   return { seen, bar, api, again: () => instance.rerender(cloneElement(chat)) };
@@ -221,7 +220,7 @@ describe("the upper edge of the chat", () => {
       120,
       40,
     );
-    expect(seen()[0]).toMatch(/^ +You {5}explain it +click or Shift\+Up: go to it$/u);
+    expect(seen()[0]).toMatch(/^ +You {5}explain it$/u);
     expect(seen()[1]).toBe("");
     const first = seen()
       .slice(2)
@@ -235,13 +234,13 @@ describe("the upper edge of the chat", () => {
     const wide = await open(messages, 120, 40, { busy: true });
     expect(wide.seen().find((row) => row.includes("Omega"))).toMatch(/^ *Omega {5}\S/u);
     const narrow = await open(messages, 60, 24);
-    expect(narrow.seen()[0]).toMatch(/^ {3}You {2}explain it +click or Shift\+Up$/u);
-    expect(narrow.seen().slice(1, 3)).toEqual(["", " ◆ Omega  begins further up"]);
+    expect(narrow.seen()[0]).toMatch(/^ {3}You {2}explain it$/u);
+    expect(narrow.seen().slice(1, 3)).toEqual(["", " ◆ Omega"]);
     // A low window gives no row for air.
     const low = await open(messages, 60, 20);
     expect(low.seen().slice(0, 2)).toEqual([
       expect.stringMatching(/^ {3}You {2}explain it/u),
-      " ◆ Omega  begins further up",
+      " ◆ Omega",
     ]);
   });
 
@@ -263,7 +262,7 @@ describe("the upper edge of the chat", () => {
         const name = seen().find((row) => row.includes("Omega"));
         const isThere = all.includes("http://localhost:8123");
         if (name !== undefined)
-          expect(name.includes("begins further up"), `${rows}, ${points}:\n${all}`).toBe(!isThere);
+          expect(name.trim(), `${rows}, ${points}:\n${all}`).toBe("◆ Omega");
         saw.add(isThere ? "there" : "cut");
         // Its row is the fifth of the chat: it goes when the person's own row, and in a high window the empty one below that, need the place.
         expect(isThere, `${rows}, ${points}:\n${all}`).toBe(points <= (rows === 24 ? 15 : 14));
@@ -293,7 +292,7 @@ describe("the upper edge of the chat", () => {
       const all = seen().join("\n");
       const isWhole = all.includes("What");
       starts.add(String(isWhole));
-      expect(all.includes("begins further up"), all).toBe(!isWhole);
+      expect(all.includes("◆ Omega"), all).toBe(true);
     }
     expect(starts).toEqual(new Set(["true", "false"]));
   }, 120_000);
@@ -346,7 +345,7 @@ describe("the upper edge of the chat", () => {
           .slice(1)
           .find((row) => /\w/u.test(row) && !row.includes("Omega"));
         expect(first, `${rows}, ${card}:\n${seen().join("\n")}`).toMatch(
-          /^ {3}(?:The code is here\.|const line1 = 1;)$/u,
+          /^ {3}(?:The code is here\.|JavaScript|const line1 = 1;)$/u,
         );
       }
   }, 60_000);
@@ -387,7 +386,7 @@ describe("the upper edge of the chat", () => {
   }, 120_000);
 });
 
-describe("the scroll bar at the right edge", () => {
+describe("the scroll bar at the right of the chat", () => {
   it.each([
     [80, 24],
     [120, 40],
@@ -402,22 +401,21 @@ describe("the scroll bar at the right edge", () => {
       const { seen, bar, api } = await open(messages, columns, rows);
       const rest = settled;
       expect(bar().filter((cell) => cell !== "")).toEqual([]);
-      const { dim, raised } = rolesOf(defaultTuiTheme);
-      const thumb = (): number => bar().indexOf(dim);
+      const { text, raised } = rolesOf(defaultTuiTheme);
+      const thumb = (): number => bar().indexOf(text);
       const places: number[] = [];
       for (let page = 0; page < 60 && places.at(-1) !== 0; page += 1) {
         api.now!.page("up");
         await rest();
         places.push(thumb());
-        expect(new Set(bar().slice(0, -1)), `page ${page}`).toEqual(new Set([dim, raised]));
-        expect(bar().at(-1), "beside the line below the chat there is no bar").toBe("");
+        expect(new Set(bar()), `page ${page}`).toEqual(new Set([text, raised]));
       }
       expect(places.at(-1)).toBe(0);
       expect(
         places.every((at, i) => i === 0 || at <= places[i - 1]!),
         places.join(" "),
       ).toBe(true);
-      expect(seen().at(-1)).toMatch(/lines below/u);
+      expect(seen().join("\n")).not.toMatch(/New message|below|newest/u);
       api.now!.toLatest();
       await rest();
       expect(bar().filter((cell) => cell !== "")).toEqual([]);
@@ -466,7 +464,7 @@ describe("a turn of the wheel", () => {
 
   it("puts what is drawn already to another row, and does not draw the App for that", async () => {
     const { seen, api } = await open(long, 100, 40);
-    api.now!.scrollBy(3); // the end is left: the line about newer text comes, and the App has to know
+    api.now!.scrollBy(3); // the end is left: the App has to know
     await settled();
     const before = seen();
     const drawn = api.drawn!;

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { render } from "ink-testing-library";
-import { MessageLine, type MessageLineProps, truncateBlock, TOOL_OUTPUT_MAX } from "./MessageLine.js";
+import { MessageLine, type MessageLineProps, OMEGA_STEPS_HREF, truncateBlock, TOOL_OUTPUT_MAX } from "./MessageLine.js";
+import { withoutRepeats } from "../tool-format.js";
 import type { TuiMessage } from "../types.js";
 import { insideMargins } from "../page.js";
 import { defaultTuiTheme, plainTuiTheme } from "../theme.js";
@@ -21,7 +22,7 @@ describe("settled assistant reasoning", () => {
     reasoningDurationMs: 1200,
   };
 
-  it("is collapsed in scrollback and expanded in fullscreen", () => {
+  it("is collapsed in scrollback and answer-first (omitted above answer) in fullscreen", () => {
     const compact = render(<MessageLine theme={defaultTuiTheme} message={message} />);
     const compactFrame = compact.lastFrame() ?? "";
     compact.unmount();
@@ -32,8 +33,9 @@ describe("settled assistant reasoning", () => {
     const fullscreen = render(<MessageLine theme={defaultTuiTheme} message={message} fullscreen />);
     const fullscreenFrame = fullscreen.lastFrame() ?? "";
     fullscreen.unmount();
-    expect(fullscreenFrame).toContain("Thought for 1.2s");
-    expect(fullscreenFrame).toContain("I inspected the relevant config");
+    expect(fullscreenFrame).not.toContain("Thought for 1.2s");
+    expect(fullscreenFrame).not.toContain("I inspected the relevant config");
+    expect(fullscreenFrame).toContain("The answer");
   });
 });
 
@@ -350,7 +352,7 @@ describe("MessageLine (Ink)", () => {
   it("puts nothing in front of a line of Omega's words, so that they can be copied", () => {
     const text = "One line of an answer that is long enough to be broken.\n\n```sh\nnpm test\n```";
     expect(linesOf({ id: "a1", role: "assistant", text }, { columns: 30 })).toEqual([
-      "", "One line of an answer that is", "long enough to be broken.", "", "▄".repeat(30), "npm test", "▀".repeat(30),
+      "", "One line of an answer that is", "long enough to be broken.", "", "▄".repeat(30), "Command", "", "npm test", "▀".repeat(30),
     ]);
   });
 
@@ -861,5 +863,110 @@ describe("DX8-REVIEW-COR-03 successful non-shell document receipts", () => {
     expect(frame).toContain("big.ts");
     expect(frame).toContain("second.ts");
     expect(frame).toContain("+302");
+  });
+});
+
+describe("Commit 3: answer-first endings, quiet failures, clickable steps, and repeat collapsing", () => {
+  it("withoutRepeats collapses runs of identical error lines cleanly", () => {
+    const wall = Array.from({ length: 13 }, () => "cp: cannot create regular file: Operation not permitted").join("\n");
+    expect(withoutRepeats(wall)).toBe(
+      "cp: cannot create regular file: Operation not permitted\n(12 more like it)",
+    );
+    expect(withoutRepeats("a\nb\nb")).toBe("a\nb\nb");
+  });
+
+  it("caps repeated failed tool stderr to 3 lines in fullscreen and hides worked- separators", () => {
+    const wall = Array.from({ length: 14 }, (_, i) => i < 12 ? "cp: cannot create /tmp/check.mjs" : `tail ${i}`).join("\n");
+    const failed = render(
+      <MessageLine
+        theme={defaultTuiTheme}
+        fullscreen
+        outputMax={1000}
+        columns={120}
+        message={{
+          id: "t-fail",
+          role: "tool",
+          text: "",
+          tool: { name: "shell_exec", detail: "cp game.js /tmp", state: "failed", output: wall },
+        }}
+      />,
+    );
+    const frame = failed.lastFrame() ?? "";
+    failed.unmount();
+    expect(frame).toContain("(11 more like it)");
+    expect(frame).toContain("cp: cannot create /tmp/check.mjs");
+    expect(frame).not.toContain("tail 13");
+
+    const worked = render(
+      <MessageLine
+        theme={defaultTuiTheme}
+        fullscreen
+        outputMax={1000}
+        columns={120}
+        message={{ id: "worked-1", role: "system", text: "worked 1m 53s · 30 tools · /verbose hides the details" }}
+      />,
+    );
+    expect((worked.lastFrame() ?? "").trim()).toBe("");
+    worked.unmount();
+  });
+
+  it("hides successful load_skill/tool_search in fullscreen default view and makes collapsed steps clickable", () => {
+    const hidden = render(
+      <MessageLine
+        theme={defaultTuiTheme}
+        fullscreen
+        columns={120}
+        message={{
+          id: "t-skill",
+          role: "tool",
+          text: "",
+          tool: { name: "load_skill", detail: "omega-workforce", state: "ok", summary: "loaded" },
+        }}
+      />,
+    );
+    expect((hidden.lastFrame() ?? "").trim()).toBe("");
+    hidden.unmount();
+
+    const clickable = render(
+      <MessageLine
+        theme={defaultTuiTheme}
+        fullscreen
+        columns={120}
+        message={{
+          id: "tg-1",
+          role: "tool",
+          text: "",
+          toolGroup: [
+            { name: "file_read", detail: "game.js", state: "ok", summary: "56 lines", output: "const a = 1;" },
+            { name: "file_read", detail: "index.html", state: "ok", summary: "20 lines", output: "<html></html>" },
+          ],
+        }}
+      />,
+    );
+    expect(clickable.lastFrame() ?? "").toContain(OMEGA_STEPS_HREF);
+    clickable.unmount();
+  });
+
+  it("renders 1-line RunRow closing strip with /undo hint and suppresses >4-file vertical wall in fullscreen", () => {
+    const files = Array.from({ length: 6 }, (_, i) => ({ name: `f${i}.js`, path: `/work/f${i}.js` }));
+    const changes = { files: files.map((f) => ({ name: f.name, path: f.path, added: 10, removed: 2 })), most: 12 };
+    const closing = render(
+      <MessageLine
+        theme={defaultTuiTheme}
+        fullscreen
+        columns={120}
+        message={{
+          id: "run-closed-1",
+          role: "system",
+          text: "✓ Changed f0.js, f1.js and 4 more in 1m 12s · not tested",
+          files,
+          changes,
+        }}
+      />,
+    );
+    const frame = closing.lastFrame() ?? "";
+    closing.unmount();
+    expect(frame).toContain("/undo takes it back");
+    expect(frame).not.toContain("f5.js");
   });
 });

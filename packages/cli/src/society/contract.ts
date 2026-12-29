@@ -30,7 +30,7 @@ export type SocietyEvent =
   | { readonly kind: "agent.control"; readonly nodeId: string; readonly action: SocietyControlAction; readonly actor: string; readonly scope: string; readonly taskId?: string; readonly reason: string; readonly at?: number }
   | { readonly kind: "tool"; readonly nodeId: string; readonly agentId: string; readonly name: string; readonly state: SocietyStatus; readonly detail?: string }
   | { readonly kind: "agent.tool"; readonly nodeId: string; readonly agentId: string; readonly toolName: string; readonly ok: boolean; readonly executed?: boolean; readonly at?: number }
-  | { readonly kind: "agent.end"; readonly nodeId: string; readonly agentId: string; readonly ok: boolean; readonly summary?: string; readonly at?: number }
+  | { readonly kind: "agent.end"; readonly nodeId: string; readonly agentId: string; readonly ok: boolean; readonly summary?: string; readonly at?: number; readonly attempts?: number }
   // A member DMs a peer over the open mesh — the cooperation the glass-box view exists to show. Delivered
   // only (a blocked send never becomes an event). `crossNode` flags a message that crossed team boundaries.
   | { readonly kind: "mesh"; readonly from: string; readonly to: string; readonly content: string; readonly crossNode?: boolean; readonly at?: number }

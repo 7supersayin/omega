@@ -339,7 +339,7 @@ describe("the live activity line in the App", () => {
     await vi.waitFor(() => expect(viewport(app.terminal)).toMatch(/■ interrupted after \d+s/));
   });
 
-  it("shows background lanes in the tray with their clock and how to stop them, then ✓ when they finish", async () => {
+  it("names a background task in the row at the bottom with its clock, and says how it ended", async () => {
     const app = await mount();
     app.processes.push({
       id: "bg-1",
@@ -351,15 +351,14 @@ describe("the live activity line in the App", () => {
     });
     app.h().onStatus({ bgTasks: 1 });
     await vi.waitFor(() =>
-      expect(viewport(app.terminal)).toMatch(/◦ task  research the auth flow · 1m 0[45]s/),
+      expect(viewport(app.terminal)).toMatch(/research the auth flow, 1m/),
     );
-    expect(viewport(app.terminal)).toContain("1 running in background · /ps to see or stop (k)");
     app.processes[0] = { ...app.processes[0]!, status: "done" };
     app.h().onStatus({ bgTasks: 0 });
     await vi.waitFor(() =>
-      expect(viewport(app.terminal)).toMatch(/✓ task  research the auth flow · done after 1m 0\ds/),
+      expect(viewport(app.terminal)).toMatch(/research the auth flow done after 1m 0\ds/),
     );
-    expect(viewport(app.terminal)).not.toContain("running in background");
+    expect(viewport(app.terminal)).not.toMatch(/research the auth flow, 1m/);
   });
 
   it("paints nothing while idle, and repaints at no more than about 10 frames a second while busy", async () => {

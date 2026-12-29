@@ -24,6 +24,7 @@ export const IMPORT_THREAD_ABILITIES = ["threads:create", "runs:create"] as cons
 export function importThreadChunk(load: (retry: boolean) => Promise<ComponentType<ImportThreadSheetProps>>) {
   return lazyChunk(load, {
     label: "Open a deployment chat",
+    whenShown: true,
     Shell: ({ close, failed }) => <ImportThreadFrame close={close}>
       <p className="sheet-text" role="status">{chunkLine("Chat import", "Loading chat import…", failed)}</p>
       <button type="button" className="button" data-variant="secondary" onClick={close} data-testid="import-thread-cancel">Cancel</button>

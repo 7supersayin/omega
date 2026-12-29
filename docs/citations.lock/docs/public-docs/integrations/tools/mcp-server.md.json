@@ -27,7 +27,7 @@
       "packages/core/src/mcp-server.ts:441-459": [{ "text": "/**", "sha": "4c5768b5962c" }],
       "packages/core/src/mcp-server.ts:463-490": [{ "text": "function describeTool(tool: ToolDefinition): JsonObject {", "sha": "24550f976000" }],
       "packages/core/src/mcp-server.ts:68-121": [{ "text": "/** What `createMcpToolServer` serves and how it governs each call. */", "sha": "2d9d13676f0d" }, { "text": "/** What `createMcpToolServer` serves and how it governs each call. */", "sha": "2d9d13676f0d" }],
-      "packages/core/src/runtime.ts:11912-11945": [{ "text": "function toolApprovalReason(", "sha": "53f68fd40739" }]
+      "packages/core/src/runtime.ts:11919-11952": [{ "text": "function toolApprovalReason(", "sha": "53f68fd40739" }]
     }
   }
 }

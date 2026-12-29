@@ -354,7 +354,7 @@ async function chatAtComposer(
   await sleep(1_500);
   if (steps === "open") {
     await session.submit("/verbose verbose");
-    await session.until("output mode: verbose", "the open steps");
+    await session.until("Steps stay open now", "the open steps");
   }
   return session;
 }
@@ -473,11 +473,12 @@ describe.skipIf(process.platform === "win32")("live activity in a real terminal"
     const session = await chatAtComposer();
     try {
       await session.submit("/background BGTASK collect the release notes");
-      const works = /^ *Agent +Researcher works in the background · \d+s.* +\/team opens it *$/m;
+      const works = /^ *(?:◆ +)?BGTASK collect +working\b.*\d+s *$/m;
       await session.until(works, "the background row", 60_000);
-      // Said once: not below the input again.
+      // Said once below the box with the way to open it; no separate legacy task tray.
+      expect(await session.viewport()).toContain("Down: open one");
       expect(await session.viewport()).not.toMatch(/[◦✓] task\s/);
-      const done = /^ *Agent +Researcher is done · \d+s +\/team shows it *$/m;
+      const done = /^ *BGTASK collect +done +Notes collected\. +\d+s *$/m;
       await session.until(done, "the background finish", 120_000);
       // Idle: the row stands still, and nothing repaints.
       await sleep(9_000);
@@ -500,7 +501,7 @@ describe.skipIf(process.platform === "win32")("live activity in a real terminal"
     );
     try {
       await session.submit("CALM-ANSWER please");
-      await session.until(/\S (?:Thinking|Asking \S.*) · \d+s · Esc stops/, "the running row", 60_000);
+      await session.until(/\S Waiting for stub-model:latest · \d+s · Esc stops/, "the running row", 60_000);
       let repaints = 0;
       for (const end = Date.now() + 5_000; repaints !== session.repaints; await sleep(700)) {
         expect(Date.now(), "the screen kept repainting").toBeLessThan(end);

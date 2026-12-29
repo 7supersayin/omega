@@ -110,6 +110,7 @@ const COLOURS: Readonly<Record<Tone, string>> = {
   good: "32",
   busy: "",
   line: "2",
+  rest: "2",
 };
 
 export function openRunScreen(

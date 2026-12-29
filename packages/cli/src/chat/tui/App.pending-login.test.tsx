@@ -1079,9 +1079,9 @@ describe("after every way in", () => {
 
   it("a service with its own address: the same, with what the service itself says it has", async () => {
     const service = http.createServer((request, response) => {
-      const good =
-        request.url === "/v1/models" && request.headers.authorization === "Bearer made-up-key-0001";
-      response.writeHead(good ? 200 : 401, { "content-type": "application/json" });
+      const takesKey = request.headers.authorization === "Bearer made-up-key-0001";
+      const good = request.url === "/v1/models" && takesKey;
+      response.writeHead(good ? 200 : takesKey ? 400 : 401, { "content-type": "application/json" });
       response.end(
         JSON.stringify(good ? { data: [{ id: "gpt-5.5" }, { id: "gpt-6.3-astra" }] } : {}),
       );

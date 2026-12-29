@@ -23,21 +23,32 @@ interface Command {
   isPiped: boolean;
 }
 
-/** The line with an `x` for each such pattern. `canName`: whether a text can stand for the name of a secret file. */
-export function withoutSearchPatterns(line: string, canName: (text: string) => boolean): string {
+/**
+ * The line with an `x` for each such pattern. `canName`: whether a text can stand for the name of a secret file.
+ * `inTrusted`: the open folder is trusted. Only there the programs of {@link startsBeside} may stand beside a search, and the
+ * words of {@link readsNoFile} are left out as well.
+ */
+export function withoutSearchPatterns(
+  line: string,
+  canName: (text: string) => boolean,
+  inTrusted = false,
+): string {
   // A `$` that a row's end parts from its name is put together again by the shell only.
   const commands =
     line.length > LONGEST_LINE || line.includes("$\\\n") ? undefined : commandsOf(line);
   if (commands === undefined) return line;
   const changes: { readonly word: Word; readonly text: string }[] = [];
   const onlyWrites = commands.every(isWriting);
-  if (!onlyWrites && !commands.every(isKnown)) return line;
+  const isStrict = commands.every(isKnown);
+  const isWider = inTrusted && commands.every(isKnownInTrusted);
+  if (!onlyWrites && !isStrict && !isWider) return line;
   const isAlone = commands.length === 1;
-  const onlyShown = onlyShownOf(commands);
+  const onlyShown = onlyShownOf(commands, isWider);
   for (const [at, command] of commands.entries()) {
     if (onlyWrites && command.here !== undefined && writesCode(command))
       change(command.here, IN_CODE);
     if (!onlyShown[at]) continue;
+    if (isWider) for (const word of readsNoFile(command)) changes.push(word);
     // A file that is changed in place can be run by the next command.
     const pattern =
       isAlone ||
@@ -46,7 +57,8 @@ export function withoutSearchPatterns(line: string, canName: (text: string) => b
         ? patternOf(command, canName)
         : undefined;
     if (pattern !== undefined) change(pattern, AT_THE_START_OF_A_WORD);
-    const code = codeOf(command);
+    // What the code writes can be run by a program beside it, so there it is read as before.
+    const code = isStrict || onlyWrites ? codeOf(command) : undefined;
     if (code !== undefined && !reachesOut(code)) change(code, IN_CODE);
   }
   const parts: string[] = [];
@@ -60,6 +72,45 @@ export function withoutSearchPatterns(line: string, canName: (text: string) => b
   function change(word: Word, form: RegExp): void {
     changes.push({ word, text: regExpReplace(word.raw, form, "x") });
   }
+}
+
+/** `process\.env` in the pattern of a search: the variables of a program, no file. */
+const ENV_OF_A_PROGRAM = /\b(?:process|import\\?\.meta)\\\.env(?![\w-])/gu;
+export const withoutEnvOfPrograms = (pattern: string): string =>
+  regExpReplace(pattern, ENV_OF_A_PROGRAM, "x");
+
+/** The line with an `x` for `process\.env` where it is what a search looks for, and the search is only shown. */
+export function withoutEnvInSearches(line: string): string {
+  if (line.length > LONGEST_LINE || !line.includes("\\.env") || line.includes("$\\\n")) return line;
+  const commands = commandsOf(line);
+  if (commands === undefined || !commands.every(isKnownInTrusted)) return line;
+  const onlyShown = onlyShownOf(commands, true);
+  const parts: string[] = [];
+  let from = 0;
+  for (const [at, command] of commands.entries()) {
+    // `-f` names a file with patterns, also as `-rf`.
+    const takesFile = command.words.some(({ raw }) => regExpTest(/^(?:-\w*f|--file)/u, raw));
+    if (!onlyShown[at] || takesFile || command.words[0]!.raw === "sed") continue;
+    const pattern = patternOf(command, () => false);
+    if (pattern === undefined) continue;
+    parts.push(line.slice(from, pattern.start), withoutEnvOfPrograms(pattern.raw));
+    from = pattern.start + pattern.raw.length;
+  }
+  return parts.join("") + line.slice(from);
+}
+
+/** `.*`, `.[a-z]*`, `.??*`: hidden names of any kind. With a letter of a name in it, or a folder before it, it counts as before. */
+const ANY_HIDDEN_NAME = /^\.(?:\*|\?|\[(?:[!^]\.|a-z|A-Z|0-9)+\])+$/u;
+/** `ls -d` prints names of this folder, as `ls -a` does, and opens none of them. */
+function readsNoFile({ words, here }: Command): { readonly word: Word; readonly text: string }[] {
+  if (words[0]!.raw !== "ls" || here !== undefined) return [];
+  const isOnlyNames = words.some(({ raw }) => regExpTest(/^-[A-Za-z]*d[A-Za-z]*$/u, raw));
+  return !isOnlyNames
+    ? []
+    : words
+        .slice(1)
+        .filter(({ raw }) => regExpTest(ANY_HIDDEN_NAME, raw))
+        .map((word) => ({ word, text: "x" }));
 }
 
 /** A longer one is read as before. */
@@ -150,14 +201,14 @@ const isWriting = ({ words, here, isPiped }: Command): boolean =>
  * For each command whether its output is only shown: it goes into no file, and what a pipe hands it to only shows it too. So
  * nothing takes it for the names of files or for commands.
  */
-function onlyShownOf(commands: readonly Command[]): boolean[] {
+function onlyShownOf(commands: readonly Command[], isWider: boolean): boolean[] {
   const onlyShown: boolean[] = [];
   for (let at = commands.length - 1; at >= 0; at -= 1) {
     const { words, isPiped } = commands[at]!;
     const next = commands[at + 1];
     onlyShown[at] =
       !words.some(isToFile) &&
-      (!isPiped || (next !== undefined && onlyShown[at + 1]! && shows(next)));
+      (!isPiped || (next !== undefined && onlyShown[at + 1]! && shows(next, isWider)));
   }
   return onlyShown;
 }
@@ -166,7 +217,11 @@ const isToFile = ({ raw, inside }: Word): boolean =>
   inside === undefined && raw.includes(">") && !regExpTest(/^(?:\d?>\/dev\/null|\d>&\d)$/u, raw);
 
 const TAKES_WORDS = /^(?:cut|tr|[ef]?grep)$/u;
-const shows = (command: Command): boolean => {
+/** A word of `grep` without quotes that the shell takes as it stands: `grep -v _test`. */
+const PLAIN_WORD = /^[\w./:,@%+][\w./:,@%+-]*$/u;
+/** `cut -c1-200`, `cut -f2-,5`. */
+const COLUMNS = /^-[bcf]\d*-?\d*(?:,\d*-?\d*)*$/u;
+const shows = (command: Command, isWider: boolean): boolean => {
   const [program, ...args] = command.words;
   if (command.here !== undefined) return false;
   if (program!.raw === "sed")
@@ -179,8 +234,12 @@ const shows = (command: Command): boolean => {
     args.every(({ raw, inside }) =>
       inside !== undefined
         ? regExpTest(TAKES_WORDS, program!.raw) && !inside.startsWith("-")
-        : regExpTest(/^(?:-[\w:,.]+|\d+|\d?>\/dev\/null|\d>&\d)$/u, raw) &&
-          !(program!.raw === "sort" && raw.startsWith("-") && raw.includes("o")),
+        : (regExpTest(/^(?:-[\w:,.]+|\d+|\d?>\/dev\/null|\d>&\d)$/u, raw) &&
+            !(program!.raw === "sort" && raw.startsWith("-") && raw.includes("o"))) ||
+          (isWider &&
+            (program!.raw === "cut"
+              ? regExpTest(COLUMNS, raw)
+              : regExpTest(/^[ef]?grep$/u, program!.raw) && regExpTest(PLAIN_WORD, raw))),
     )
   );
 };
@@ -193,7 +252,7 @@ const IN_PLACE = /^(?:-[A-Za-z]*i|--in-place)/u;
 const DOES_NO_MORE =
   /^(?:cd|ls|pwd|echo|printf|mkdir|touch|test|\[|\[\[|true|false|sleep|wait|kill|rm|mktemp|date|curl|npm|pnpm|yarn|tsc|\}|done|fi)$/u;
 const SETS_ONE =
-  /^(?!(?:PATH|ENV|IFS|SHELLOPTS|GIT_\w*|\w*PAGER|\w*EDITOR|BASH\w*|LD_\w*|DYLD_\w*|NODE_\w*|PYTHON\w*)=)[A-Za-z_]\w*=/u;
+  /^(?!(?:PATH|ENV|IFS|SHELLOPTS|GREP_OPTIONS|GIT_\w*|\w*PAGER|\w*EDITOR|BASH\w*|LD_\w*|DYLD_\w*|NODE_\w*|PYTHON\w*)=)[A-Za-z_]\w*=/u;
 
 function isKnown(command: Command): boolean {
   const { words } = command;
@@ -221,6 +280,64 @@ function isKnown(command: Command): boolean {
     first === "sed" ||
     regExpTest(/^(?:head|tail|sort|uniq|wc|cut|nl|tr|cat)$/u, first)
   );
+}
+
+/**
+ * Programs of a project beside a search. Each runs in a process of its own, so it cannot make `grep` another program, and it
+ * takes none of the words that are left out. A closed list: nothing that runs a text of the line (`bash -c`, `npx -c`,
+ * `find -exec`) is on it, and nothing that takes names from the command before, but to count.
+ */
+const PLAIN_ARGUMENT = /^(?!-(?:c|-call|-eval|e|p|-print|r|-require|-import|exec|toolexec|vettool)(?:=|$))[^$`(){}*?[\]~\\]*$/u;
+const RUNS_A_TOOL = /^(?:playwright|vitest|jest|mocha|eslint|prettier|tsc|biome)$/u;
+const MAX_BESIDE_TIMEOUT_WRAPPERS = 64;
+function startsBeside(words: readonly Word[]): boolean {
+  let current = words;
+  let depth = 0;
+  while (current.length > 0 && current[0]!.raw === "timeout") {
+    if (++depth > MAX_BESIDE_TIMEOUT_WRAPPERS) return false;
+    const duration = current[1]?.raw ?? "";
+    if (current.length <= 2 || !regExpTest(/^\d+[smh]?$/u, duration)) return false;
+    current = current.slice(2);
+  }
+  if (current.length === 0) return false;
+  const [first, second] = [current[0]!.raw, current[1]?.raw ?? ""];
+  if (first === "xargs")
+    return regExpTest(/^wc(?: -[lwc])*$/u, current.slice(second === "-0" ? 2 : 1).map(({ raw }) => raw).join(" "));
+  if (first === "find")
+    return !current.some(({ raw }) => regExpTest(/^-(?:exec|ok|delete|fprint|fls|files0-from)/u, raw) || raw.includes("$"));
+  // A quoted word can hold what a plain one cannot, so there is none.
+  if (!current.slice(1).every(({ raw, inside }) => inside === undefined && regExpTest(PLAIN_ARGUMENT, raw))) return false;
+  if (first === "go") return regExpTest(/^(?:build|test|vet|version|list)$/u, second);
+  if (first === "node") return regExpTest(/^(?:-v|--version)$/u, second) && current.length === 2;
+  return first === "npx" && regExpTest(RUNS_A_TOOL, second);
+}
+
+/**
+ * A search through folders comes to `.env` too, whatever it looks for, unless it takes only files of code. Its line is read as
+ * before, so nothing that marks today stops to do so because of what is passed over here.
+ */
+const ONLY_CODE =
+  /^--include=(["']?)\*[\w-]*\.(?:[cm]?[jt]sx?|s?css|html?|vue|svelte|py|rb|php|go|rs|java|kt|swift|cs|[ch](?:pp|c)?|sql|md)\1$/u;
+function searchesEverywhere({ words }: Command): boolean {
+  const first = words[0]!.raw;
+  if (first === "git") return words[1]?.raw === "grep";
+  if (!regExpTest(SEARCHES, first)) return false;
+  if (!regExpTest(/^[ef]?grep$/u, first)) return true;
+  // As the shell hands them over. `-R` follows links, and with `--exclude` in front `--include` takes every other file too.
+  const plain = words.map(({ raw }) => regExpReplace(raw, /["'\\]/gu, ""));
+  if (plain.some((word) => regExpTest(/^(?:\$|-\w*[RS]|--(?:der|exclude(?!-dir)))/u, word))) return true;
+  const isDeep = plain.some((word) => regExpTest(/^(?:-\w*[rd]|--(?:rec|di))/u, word));
+  const only = words.filter((_, at) => plain[at]!.startsWith("--inc"));
+  return isDeep && (only.length === 0 || !only.every(({ raw }) => regExpTest(ONLY_CODE, raw)));
+}
+
+function isKnownInTrusted(command: Command): boolean {
+  if (searchesEverywhere(command)) return false;
+  if (isKnown(command)) return true;
+  const { words, here } = command;
+  if (here !== undefined || words.some(({ raw }) => raw.includes("$_") || raw.includes("${_"))) return false;
+  if (words[0]!.raw === "export") return words.length > 1 && words.slice(1).every(({ raw }) => regExpTest(SETS_ONE, raw));
+  return startsBeside(words);
 }
 
 /** Words in front of a command. */

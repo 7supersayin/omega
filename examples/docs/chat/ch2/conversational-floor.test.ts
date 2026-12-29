@@ -23,6 +23,12 @@ async function loadEngagementGate() {
   };
 }
 
+async function loadWhyNobodyStarts() {
+  return (await import(pathToFileURL(join(REPO, "packages/cli/dist/chat/why-nobody-starts.js")).href)) as {
+    whyNobodyStarts(given: { task: string }): string | undefined;
+  };
+}
+
 async function loadWorkflowChoice() {
   return (await import(pathToFileURL(join(REPO, "packages/cli/dist/chat/organism-workflow-choice.js")).href)) as {
     decideOrganismWorkflowChoice(input: { text: string; autoRoute?: boolean }): { readonly route: string };
@@ -75,9 +81,11 @@ test("background-tasks page matches the conversational floor, read-only floor an
   const delegationRefusal =
     "This is a conversational turn — answer it directly. delegate_to_society is for decomposable multi-lane work.";
   assert.ok(page.includes(`\`${delegationRefusal}\``), "page must include delegate_to_society refusal");
+  const { whyNobodyStarts } = await loadWhyNobodyStarts();
+  assert.equal(whyNobodyStarts({ task: "What happened?" }), delegationRefusal);
   assert.ok(
-    readFileSync(join(REPO, "packages/cli/dist/chat/delegate-society-wiring.js"), "utf8").includes(delegationRefusal),
-    "built delegate-society-wiring.js must contain refusal string"
+    readFileSync(join(REPO, "packages/cli/dist/chat/delegate-society-wiring.js"), "utf8").includes("whyNobodyStarts(given"),
+    "built delegate-society-wiring.js must ask whyNobodyStarts"
   );
 
   // 6. live-controller escape notice matches built CLI

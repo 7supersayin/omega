@@ -87,44 +87,48 @@ async function hasTerminalSoftWrap(frame: string, columns: number, rows: number)
 }
 
 describe("sandbox QC 1: the folder question says its keys whole, once, at every size", () => {
-  it.each([...SIZES, { columns: 61, rows: 30 }, { columns: 60, rows: 24 }, { columns: 40, rows: 20 }])(
-    "ChatApp folder question at $columns x $rows",
-    async ({ columns, rows }) => {
-      const ws = mkdtempSync(path.join(tmpdir(), "omega-sbqc-footer-"));
-      scratch.push(ws);
-      const env = { OMEGA_HOME: path.join(ws, "omega-home") } as NodeJS.ProcessEnv;
-      const controller = {
-        ...createMockTuiController({ schedule: () => {} }),
-        applyDirectoryTrust: () => [] as readonly string[],
-      };
-      const tree = (
-        <ChatApp
-          controller={controller}
-          initialStatus={STATUS}
-          columns={columns}
-          rows={rows}
-          trustCeremony={buildTrustCeremony({ workspaceRoot: ws, homeDir: "/home/dev" })}
-          workspaceRoot={ws}
-          env={env}
-        />
-      );
-      const view = tracked.render(tree);
-      Object.defineProperties(view.stdout, {
-        columns: { value: columns, configurable: true },
-        rows: { value: rows, configurable: true },
-      });
-      view.rerender(cloneElement(tree));
+  it.each([
+    ...SIZES,
+    { columns: 61, rows: 30 },
+    { columns: 60, rows: 24 },
+    { columns: 40, rows: 20 },
+  ])("ChatApp folder question at $columns x $rows", async ({ columns, rows }) => {
+    const ws = mkdtempSync(path.join(tmpdir(), "omega-sbqc-footer-"));
+    scratch.push(ws);
+    const env = { OMEGA_HOME: path.join(ws, "omega-home") } as NodeJS.ProcessEnv;
+    const controller = {
+      ...createMockTuiController({ schedule: () => {} }),
+      applyDirectoryTrust: () => [] as readonly string[],
+    };
+    const tree = (
+      <ChatApp
+        controller={controller}
+        initialStatus={STATUS}
+        columns={columns}
+        rows={rows}
+        trustCeremony={buildTrustCeremony({ workspaceRoot: ws, homeDir: "/home/dev" })}
+        workspaceRoot={ws}
+        env={env}
+      />
+    );
+    const view = tracked.render(tree);
+    Object.defineProperties(view.stdout, {
+      columns: { value: columns, configurable: true },
+      rows: { value: rows, configurable: true },
+    });
+    view.rerender(cloneElement(tree));
 
-      await vi.waitFor(() => expect(plain(view.lastFrame() ?? "")).toContain("Enter chooses · Esc back"));
-      const frame = plain(view.lastFrame() ?? "");
-      expect(frame).toMatch(/do you trust the folder/i);
-      for (const line of frame.split("\n")) expect([...line].length).toBeLessThanOrEqual(columns);
-      expect(frame.split("Enter chooses · Esc back")).toHaveLength(2);
-      expect(frame).toMatch(/❯ Yes/u);
-      expect(frame).toContain("Not now, allow nothing more");
-      expect(frame).not.toMatch(/\becho\b/u);
-    },
-  );
+    await vi.waitFor(() =>
+      expect(plain(view.lastFrame() ?? "")).toContain("Enter chooses · Esc back"),
+    );
+    const frame = plain(view.lastFrame() ?? "");
+    expect(frame).toMatch(/do you trust the folder/i);
+    for (const line of frame.split("\n")) expect([...line].length).toBeLessThanOrEqual(columns);
+    expect(frame.split("Enter chooses · Esc back")).toHaveLength(2);
+    expect(frame).toMatch(/❯ Yes/u);
+    expect(frame).toContain("Not now, allow nothing more");
+    expect(frame).not.toMatch(/\becho\b/u);
+  });
 });
 
 describe("sandbox QC 2 & 3: refused tool rows keep the full refusal code and next-action sentence at 80x24 and 100x40", () => {
@@ -160,7 +164,7 @@ describe("sandbox QC 2 & 3: refused tool rows keep the full refusal code and nex
     };
     return {
       message,
-      expectedHeadline: `Run Orchestration Script was refused and did not run. [${code}]`,
+      expectedHeadline: `Run a script with agents was refused and did not run. [${code}]`,
       expectedBody: messageText,
     };
   }

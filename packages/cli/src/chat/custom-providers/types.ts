@@ -2,6 +2,7 @@ export type CustomProviderKind = "anthropic" | "openai-compatible";
 
 export type CustomProviderTokenParameter = "max_tokens" | "max_completion_tokens" | "max_output_tokens";
 export type CustomProviderReasoningField = "reasoning_effort" | "reasoning" | "none";
+export type CustomProviderReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 /** Request-shaping facts for an endpoint that is compatible in name, but stricter in practice. */
 export interface CustomProviderCapabilities {
@@ -9,6 +10,7 @@ export interface CustomProviderCapabilities {
   readonly tokenParameter?: CustomProviderTokenParameter;
   readonly toolChoice?: boolean;
   readonly strictTools?: boolean | null;
+  readonly reasoning?: boolean | readonly CustomProviderReasoningEffort[];
   readonly reasoningField?: CustomProviderReasoningField;
 }
 

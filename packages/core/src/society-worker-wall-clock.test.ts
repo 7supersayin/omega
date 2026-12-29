@@ -138,4 +138,23 @@ describe("runSocietyTree default wall clock with a worker", () => {
       code: "termination-default", guard: "maxWallClockMs", limitMs: THIRTY_MINUTES
     })]);
   });
+
+  it("marks a synchronous over-budget worker timed out even when JS timers cannot preempt it", async () => {
+    const result = await runSociety("A one-step chain", CANDIDATES, { societyId: "sync-over-budget-member" }, {
+      termination: { perSubtaskMs: 40, maxWallClockMs: 5_000, maxStallRounds: 1 },
+      decompositionProvider: chain(1),
+      emergenceProvider: createCapabilityScorerProvider(),
+      maxPeerRounds: 0,
+      workerExecutor: async () => {
+        const end = Date.now() + 90;
+        while (Date.now() < end) {
+          // intentional synchronous spin past perSubtaskMs
+        }
+        return "late synchronous deliverable";
+      },
+    });
+    expect(result.status).not.toBe("completed");
+    expect(result.finalDeliverable ?? "").not.toContain("late synchronous deliverable");
+    expect((result.subtaskExecution ?? []).some((lane) => lane.state === "failed" && /timed out/i.test(lane.failReason ?? ""))).toBe(true);
+  });
 });

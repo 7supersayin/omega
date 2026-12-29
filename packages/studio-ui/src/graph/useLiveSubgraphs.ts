@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useConnection } from "../connection/ConnectionProvider.js";
+import { followRun } from "../connection/run-stream.js";
 import type { RunModel } from "../run/run-model.js";
 import { isRunExecuting } from "../run/status.js";
 import { applySubgraphFrame, type LiveSubgraphs } from "./live-subgraph.js";
@@ -16,7 +17,7 @@ export function useLiveSubgraphs(run: RunModel | undefined, opened: boolean): Li
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     setState({ runId, live: [] });
-    const stream = connection.api.streamRun(runId, {
+    const stream = followRun(connection.api, runId, {
       lastEventId: "0", signal: controller.signal,
       onFrame: (frame) => {
         if (!controller.signal.aborted) setState((before) => ({ runId, live: applySubgraphFrame(before?.runId === runId ? before.live : [], frame) }));

@@ -1,10 +1,12 @@
 // Stops the ticked runs of the runs list that are still going, after an inline confirmation: one call for up to 100 of them
 // (POST /studio/v1/runs/cancel). A stopped run keeps every step and checkpoint it made; it is never rolled back. The server
-// stops them one after the other and ends at the first it cannot stop, so then the page asks for each of the rest by itself.
+// goes on behind a run it cannot stop and names it in its refusal (stop-outcome.ts); where a refusal names none, one run was
+// refused before anything was stopped, and the page asks for each by itself.
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { StudioClientError, type StudioRunListItem } from "@omega/studio-protocol/client";
 import { useConnection } from "../connection/ConnectionProvider.js";
 import { serverRefusedWords } from "../connection/caller-may.js";
+import { stopOutcomeOf } from "./stop-outcome.js";
 
 const GOING: ReadonlySet<string> = new Set(["queued", "running", "waiting", "paused"]);
 /** Whether a run can still be stopped. */
@@ -65,7 +67,15 @@ export async function stopRuns(api: RunStopper, ids: readonly string[]): Promise
   try {
     for (let from = 0; from < ids.length; from += AT_ONCE) {
       const part = ids.slice(from, from + AT_ONCE);
-      if ((await ask(part, false)) !== undefined) {
+      const refused = await ask(part, false);
+      const outcome = refused === undefined ? undefined : stopOutcomeOf(refused);
+      if (refused !== undefined && outcome !== undefined) {
+        stopped += outcome.cancelled.length;
+        finished += outcome.skipped.length;
+        for (const { runId, message } of outcome.failed)
+          failed.set(runId, new StudioClientError(refused.status, refused.code, message));
+        settled += part.length;
+      } else if (refused !== undefined) {
         for (const id of part) {
           const error = await ask([id], true);
           if (error !== undefined) failed.set(id, error);

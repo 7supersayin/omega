@@ -149,7 +149,7 @@ export async function mayOpenFolder(
           `Open this folder? ${printableName(path.resolve(folder))}`,
           `  ${sentence}`,
           ...rows.map((row) => `    ${row}`),
-          `  ${READ_NOTHING} If you trust it, chat also uses its instruction files, agents, skills, project settings and saved approvals.`,
+          `  ${READ_NOTHING} If you trust it, chat also uses its instruction files, agents, skills, project settings, saved approvals and the memory in it.`,
           "",
         ].join("\n"),
         terminalColumns(),

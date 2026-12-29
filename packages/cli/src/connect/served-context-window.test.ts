@@ -310,4 +310,51 @@ describe("a chat on a local server measures against that window", () => {
     await servedContextWindowQuestion(result.provider.limits);
     expect(modelContextWindow(result.provider).tokens).toBe(16_384);
   });
+
+  it("stops probing on customProxy: true or HTTP 401/403, while keeping /api/ps detection for keyless local servers with custom owned_by namespaces", async () => {
+    answers = {
+      "/v1/models": { data: [{ id: "local-coder-70b", owned_by: "anthropic" }] },
+      "/api/ps": { models: [{ name: "local-coder-70b", context_length: 32_768 }] },
+    };
+    const limits = withServedContextWindow(undefined, {
+      model: "local-coder-70b",
+      baseUrl: base,
+      apiKey: "sk-proxy",
+      customProxy: true,
+    });
+    expect(await windowOf(limits)).toBeUndefined();
+    expect(seen.map((req) => req.url)).toEqual(["/v1/models"]);
+    // Subsequent reads do not retry either.
+    expect(await windowOf(limits)).toBeUndefined();
+    expect(seen.map((req) => req.url)).toEqual(["/v1/models"]);
+
+    // HTTP 401/403 also stops probing immediately and does not fall through to /api/ps or retry.
+    const authUrls: string[] = [];
+    const authGated = withServedContextWindow(undefined, {
+      model: "local-coder-70b",
+      baseUrl: base,
+      fetch: async (url) => {
+        authUrls.push(new URL(String(url)).pathname);
+        return new Response("unauthorized", { status: 401 });
+      },
+    });
+    expect(await windowOf(authGated)).toBeUndefined();
+    expect(authUrls).toEqual(["/v1/models"]);
+    expect(await windowOf(authGated)).toBeUndefined();
+    expect(authUrls).toEqual(["/v1/models"]);
+
+    // Regression: a keyless local Ollama-compatible server whose /v1/models uses a custom owned_by
+    // namespace (e.g. myorg or hf.co/bartowski) still detects context_length via /api/ps.
+    seen = [];
+    answers = {
+      "/v1/models": { data: [{ id: "myorg/coder:latest", owned_by: "myorg" }] },
+      "/api/ps": { models: [{ name: "myorg/coder:latest", context_length: 32_768 }] },
+    };
+    const keylessLocal = withServedContextWindow(undefined, {
+      model: "myorg/coder:latest",
+      baseUrl: base,
+    });
+    expect(await windowOf(keylessLocal)).toBe(32_768);
+    expect(seen.map((req) => req.url)).toEqual(["/v1/models", "/api/ps"]);
+  });
 });

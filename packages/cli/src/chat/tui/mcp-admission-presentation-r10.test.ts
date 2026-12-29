@@ -114,6 +114,9 @@ for (const mode of ["latch", "ordinary", "io-error"] as const) {
     vi.spyOn(store, "updateFrom").mockImplementation(async (...args) => {
       if (!settled) return updateFrom(...args);
       checkpointActive = true;
+      // The store reads the record only when somebody else wrote it (kept-record.ts), so here somebody did.
+      const records = path.join(storeRoot, "records");
+      for (const name of await fs.readdir(records)) await fs.utimes(path.join(records, name), new Date(), new Date());
       try { return await updateFrom(...args); } finally { checkpointDone = true; }
     });
     const { readFile: read } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");

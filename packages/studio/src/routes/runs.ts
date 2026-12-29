@@ -246,7 +246,8 @@ async function cancelRun(context: StudioRouteContext): Promise<void> {
   // An optional { reason } body (run control); a body that is not one is drained and ignored, as before.
   const { reason } = await readRunControlBody(context, "cancelRun", true);
   const actor = studioRunControlActorOf(context), from = (await readRunView(context.state, runId, "public", "row")).status;
-  const stoppedBy = { stoppedBy: { actor: studioRunRecordActor(studioReceiptActor(context)) } };
+  const by = studioReceiptActor(context);
+  const stoppedBy = { stoppedBy: { actor: studioRunRecordActor(by) }, asker: { by, ...(reason === undefined ? {} : { reason }) } };
   // The answer is the view plus the cancel's run-control record: applied (kept as the run's last control), or noop when it was already cancelled.
   const answer = async (status: 200 | 202, view: StudioRunView) => {
     const applied = from !== "cancelled";

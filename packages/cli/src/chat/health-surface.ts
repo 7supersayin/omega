@@ -35,7 +35,7 @@ export interface ChatHealthSlashCommands<Ctx> {
 export interface ChatHealthSlashCommandInput {
   readonly io: ChatCommandIo;
   /** Whether a person reads the answer; a script and `/verbose` get every row. */
-  readonly person?: () => boolean;
+  readonly person?: () => boolean; /** For rows that a person reads: `Infinity` where the full screen breaks them itself. Absent: as wide as the terminal. */ readonly columns?: number | undefined;
   readonly json: boolean;
   readonly cfgArgs: readonly string[];
   readonly workspaceRoot: string;
@@ -67,6 +67,8 @@ export interface ChatHealthSlashCommandInput {
   /** Local society lane counts for the `/framework` society line. Absent ⇒ the line is unchanged. */
   readonly getSocietyLanes?: () => SocietyLaneTreeSummary | undefined;
   readonly getMemoryStore: () => string;
+  /** Where the chat keeps what it remembers; for `/doctor`. */
+  readonly getTrajectDb?: () => import("./trajectdb-bridge.js").TrajectDbBridgeStatus | undefined;
   readonly getSessionStore: () => string;
   readonly getLastRunId: () => string | undefined;
   readonly getLastTraceEvents: () => number;
@@ -229,14 +231,22 @@ export function createHealthSlashCommands<Ctx>(
         // W1-15: the SAME check registry `omega doctor` runs (collectDoctorChecks reads the same
         // files, runDoctorChecks emits the same ids) — the two doctors agree by construction.
         // Loaded here, so that no chat start waits for the code of `omega doctor`.
-        const { buildDoctorReport, collectDoctorChecks, doctorBrowserProbe, formatDoctorCheckRows } = await import("../doctor/doctor-command.js");
-        const { results } = collectDoctorChecks(input.io.env ?? process.env, input.workspaceRoot, await doctorBrowserProbe(input.io.env ?? process.env));
+        const { askChatServer, buildDoctorReport, collectDoctorChecks, doctorBrowserProbe, formatDoctorCheckRows } = await import("../doctor/doctor-command.js");
+        const checks = collectDoctorChecks(input.io.env ?? process.env, input.workspaceRoot, await doctorBrowserProbe(input.io.env ?? process.env)), { results } = checks;
         if (parsed.json) {
           writeOut(input.io, mergeDoctorReportIntoReceipt(receipt, buildDoctorReport(results)));
           return;
         }
         if (input.person?.() === true) {
-          writeOut(input.io, doctorForPerson(status, results, programNotes(input.workspaceRoot).slice(1).map((note) => note.trim())));
+          const env = input.io.env ?? process.env;
+          const [{ commandsCheck, doctorInChat }, { buildDoctorSandboxReport, checkHostSandbox }] = await Promise.all([import("../doctor/doctor-in-chat.js"), import("../doctor/sandbox-command.js")]);
+          writeOut(input.io, doctorInChat({
+            status, env, columns: input.columns ?? chatOutputColumns(input.io),
+            results: [...await askChatServer(checks, env, input.workspaceRoot, input.getBackend?.() ?? checks.chosen), ...commandsCheck(() => checkHostSandbox(buildDoctorSandboxReport(input.workspaceRoot, input.io), env))],
+            memory: input.getTrajectDb?.(),
+            hasAnswered: status.providerId !== "echo" && (input.getCost().outcomes?.completed ?? 0) > 0,
+            notes: programNotes(input.workspaceRoot).slice(1).map((note) => note.trim())
+          }));
           return;
         }
         writeOut(input.io, receipt);
@@ -373,4 +383,4 @@ function programNotes(workspaceRoot: string): readonly string[] {
   return ["  notes of the program:", ...warnings.map(({ code, text }) => `    ${code === LINUX_MOUNT_GROUP_EXPOSURE_WARNING_CODE && reach !== undefined ? reach : sanitizeExternalTerminalText(text)}`)];
 }
 const LINUX_MOUNT_GROUP_EXPOSURE_WARNING_CODE = "OMEGA_SANDBOX_LINUX_GROUPS_EXPOSED";
-import { doctorForPerson, usageForPerson, type ChatLimit } from "./plain-answers.js"; import { programWarnings } from "../exit-listeners.js"; import { chatSandboxReceipt, commandReach } from "./sandbox-policy.js"; import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js";
+import { usageForPerson, type ChatLimit } from "./plain-answers.js"; import { programWarnings } from "../exit-listeners.js"; import { chatSandboxReceipt, commandReach } from "./sandbox-policy.js"; import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js"; import { chatOutputColumns } from "./terminal-io.js";

@@ -79,7 +79,7 @@ export function createChatActiveTurnActivity(input: ChatActiveTurnActivityInput)
     hint: initial.hint,
     labelNow: () => {
       if (currentWait !== undefined) return currentWait();
-      const waitingFor = currentPhase === "waiting" || currentPhase === "thinking" ? localModelWait(input.model) ?? answerCheckWait() ?? lateAnswerWords() : undefined;
+      const waitingFor = currentPhase === "waiting" || currentPhase === "thinking" ? localModelWait(input.model) ?? answerCheckWait() ?? lateAnswerWords(input.model) : undefined;
       return waitingFor === undefined ? undefined : `turn ${input.turn} ${waitingFor}`;
     },
     ...(input.maxWidth !== undefined ? { maxWidth: input.maxWidth } : {})
@@ -125,13 +125,26 @@ export function queueActivityCounts(snapshot: ChatActiveTurnQueueSnapshot): {
 }
 import { localModelWait } from "../connect/local-model-wait.js";
 import { answerCheckWait } from "./answer-check-wait.js";
-import { LONGEST_PAUSE_MS, modelSigns, unansweredRequest } from "./held-request.js"; import { ownWait } from "./own-wait.js";
+import { modelSigns, unansweredRequest } from "./held-request.js"; import { ownWait } from "./own-wait.js";
 
 /** What the first word of the answer waits for, once that is long; the line itself says since when the turn runs. */
-function lateAnswerWords(now = Date.now()): string | undefined {
-  const own = ownWait(), wait = own ?? unansweredRequest(), sign = modelSigns();
-  // This line has no row below it that could say when the last sign came.
-  if (own === undefined && sign?.thinks === true && now - (sign.lastAt ?? now) > LONGEST_PAUSE_MS) return `nothing more comes from ${sign.from ?? "the model"}`;
-  return wait !== undefined && now - wait.since >= LATE_ANSWER_MS ? wait.text : undefined;
+function lateAnswerWords(model: string, now = Date.now()): string | undefined {
+  const own = ownWait();
+  if (own !== undefined) return now - own.since >= LATE_ANSWER_MS ? own.text : undefined;
+  const wait = unansweredRequest(), sign = modelSigns();
+  if (sign !== undefined) {
+    const silentMs = now - Math.max(sign.askedAt, sign.lastAt ?? 0);
+    if (silentMs >= LONG_THOUGHT_ADVICE_MS) return "A long thought can take minutes. Esc stops.";
+    if (sign.thinks === true) return `${model} is thinking`;
+    if (now - sign.askedAt >= LATE_ANSWER_MS) return `Waiting for ${model}`;
+    return undefined;
+  }
+  if (wait !== undefined && now - wait.since >= LATE_ANSWER_MS) {
+    if (wait.kind === "failed") return wait.text;
+    if (now - wait.since >= LONG_THOUGHT_ADVICE_MS) return "A long thought can take minutes. Esc stops.";
+    return `Waiting for ${model}`;
+  }
+  return undefined;
 }
 const LATE_ANSWER_MS = 5_000;
+const LONG_THOUGHT_ADVICE_MS = 180_000;

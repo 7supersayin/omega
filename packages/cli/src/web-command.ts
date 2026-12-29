@@ -86,7 +86,7 @@ function webSandbox(root: string, confineShell: SandboxShellConfinementMode, tra
     root, confineShell, unattended: true, // `--confine-shell`, default `auto` as in `omega chat` (audit L05-F18)
     inheritEnv: false, env: { ...omegaToolCallEnv("omega web") },
     commandDenylist: [...WEB_DENIED_COMMANDS],
-    antiLeak: { forbiddenPaths: webForbiddenPaths(), forbiddenNames: CHAT_FORBIDDEN_NAMES, readOnlyNames: CHAT_READ_ONLY_NAMES, forbiddenCommandTokens: [...WEB_FORBIDDEN_PATHS] }
+    antiLeak: { forbiddenPaths: webForbiddenPaths(), forbiddenNames: CHAT_FORBIDDEN_NAMES, readOnlyNames: CHAT_READ_ONLY_NAMES, forbiddenCommandTokens: [...WEB_FORBIDDEN_PATHS], [LEFT_OUT_OF_SEARCHES]: searchesLeaveOut(root) }
   });
   const run = sandbox.run.bind(sandbox);
   if (track !== undefined) sandbox.run = (command) => track((started) => run(tellGroup(command, started)));
@@ -199,7 +199,7 @@ async function resolveWebProvider(
     if (!env.OMEGA_MODEL_BASE_URL?.trim()) {
       throw new Error(WEB_GATEWAY_BASE_URL_MISSING);
     }
-    const provider = gatewayModel({ env, ...modelRetryOption(undefined, env), ...(requestedModel !== undefined ? { model: requestedModel } : {}) });
+    const provider = gatewayModel({ env, ...modelRetryOption(undefined, env, tellChatOfWaits), ...(requestedModel !== undefined ? { model: requestedModel } : {}) });
     return permittedWebModel(env, { provider, model: provider.id }, "gateway");
   }
   const provider = new EchoModelProvider();
@@ -1980,7 +1980,7 @@ export async function webCommand(args: readonly string[]): Promise<number> {
 import type { SandboxShellConfinementMode } from "@omega/core";
 import os from "node:os";
 import path from "node:path";
-import { CHAT_FORBIDDEN_NAMES, CHAT_HOME_SECRET_DIRS, CHAT_READ_ONLY_NAMES, resolveChatShellConfinement } from "./chat/sandbox-policy.js";
+import { LEFT_OUT_OF_SEARCHES, searchesLeaveOut } from "./chat/searches-leave-out.js"; import { CHAT_FORBIDDEN_NAMES, CHAT_HOME_SECRET_DIRS, CHAT_READ_ONLY_NAMES, resolveChatShellConfinement } from "./chat/sandbox-policy.js";
 import { resolveSurfaceShellConfinement, sayUnknownShellConfinement, shellConfinementFlagProblem } from "./shell-confinement-flag.js";
 
 export interface CreateWebChatServerOptions {
@@ -2179,5 +2179,5 @@ function permittedWebModel(env: NodeJS.ProcessEnv, resolved: { provider: ModelPr
   return resolved;
 }
 import { ModelPolicyRefusedError, requirePermittedModel } from "./model-policy.js";
-import { withRankedRecall } from "./chat/ranked-recall.js"; import { modelRetryOption } from "./chat/retry-policy.js";
+import { withRankedRecall } from "./chat/ranked-recall.js"; import { tellChatOfWaits } from "./chat/inner-waits.js"; import { modelRetryOption } from "./chat/retry-policy.js";
 import { askedFirstNotice, askedFirstRequirement } from "./chat/asked-first.js"; import { bodyObject, eachAlone, endsAlone, refuseAddress } from "./web-request.js";

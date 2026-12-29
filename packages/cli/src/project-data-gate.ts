@@ -423,14 +423,16 @@ export function dreamScheduleHeld(filePath: string, env: NodeJS.ProcessEnv = pro
  * used only with the person's own key: one from OMEGA_MEMORY_FILE_KEY, one this user's Omega made, or one that has been here since an earlier release
  * and in whose folder this person worked with that release (it is written down then, so this is asked once). What git tracks came with the project,
  * whoever made it first; if this person worked in this very folder all the same, its key is written down for this folder only.
+ * `alsoTrusted`: the same question where the folder is trusted.
  */
 export function foreignMemoryHold(
   filePath: string,
   env: NodeJS.ProcessEnv = process.env,
+  alsoTrusted = false,
 ): "came-with-project" | undefined {
   const file = path.resolve(filePath);
   if (omegaLinkHoldsMemory(file, env)) return "came-with-project";
-  if (!waitsForTrust(file, env)) return undefined;
+  if (alsoTrusted ? foldersToTrust(file, env).length === 0 : !waitsForTrust(file, env)) return undefined;
   if ((ownField(env, "OMEGA_MEMORY_FILE_KEY") ?? "") !== "")
     return clearTextBeside(file).some((name) => trackedByGit([name], env) !== undefined)
       ? "came-with-project"

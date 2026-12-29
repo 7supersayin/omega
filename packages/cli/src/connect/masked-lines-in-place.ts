@@ -4,9 +4,10 @@
  * else in the file moves, and what another window appends meanwhile is not lost.
  */
 import { createHash } from "node:crypto";
-import { closeSync, fstatSync, openSync, readFileSync, writeSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readFileSync, readSync, writeSync } from "node:fs";
 import { regExpTest } from "../own-fields.js";
 import { heldSecretValuesNow, maskedJsonLine } from "./known-secret-values.js";
+import { isSameFile, tidyFile } from "./replaced-file.js";
 
 /**
  * An ordinary word is a password in many projects, `DB_PASSWORD=postgres`. It keeps no secret, and without it "how does postgres
@@ -41,6 +42,52 @@ export function maskLinesInPlace(file: string): void {
   } catch {
     // not there yet, or not ours to write
   }
+}
+
+/**
+ * Changes single lines of `file` where they stand. `change` gets the text of a line, the last one perhaps not whole yet, and gives it back
+ * in at most as many bytes, or undefined for a line that stays. Never throws. The lines between them are not written. Each one is written
+ * right behind a look whether it is still there, and with its line end: when a window of an older version shortens the file in just that
+ * moment, it lands behind the new end as a line of its own, and the next line of that window stays whole.
+ */
+export function changeLinesInPlace(file: string, change: (line: string) => string | undefined): void {
+  let fd: number | undefined;
+  try {
+    fd = openSync(file, "r+");
+    const state = fstatSync(fd);
+    if (!state.isFile() || state.size > MOST_BYTES) return;
+    const bytes = readFileSync(fd);
+    const all: { readonly at: number; readonly was: Buffer; readonly now: Buffer }[] = [];
+    for (let at = 0; at < bytes.length; ) {
+      const next = bytes.indexOf(LINE_END, at);
+      const end = next < 0 ? bytes.length : next;
+      const changed = change(bytes.toString("utf8", at, end));
+      if (changed !== undefined && Buffer.byteLength(changed, "utf8") <= end - at) {
+        const was = bytes.subarray(at, next < 0 ? end : end + 1);
+        const now = Buffer.from(was).fill(" ", 0, end - at);
+        now.write(changed, "utf8");
+        all.push({ at, was, now });
+      }
+      at = end + 1;
+    }
+    if (all.length === 0) return;
+    const open = fd;
+    tidyFile(file, () => {
+      for (const { at, was, now } of all) {
+        if (!isSameFile(file, open)) return; // another one took its place, and has these lines no more
+        if (isStillThere(open, was, at)) writeSync(open, now, 0, now.length, at);
+      }
+    });
+  } catch {
+    // not there yet, or not ours to write: the next start tries again
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+function isStillThere(fd: number, line: Buffer, at: number): boolean {
+  const now = Buffer.alloc(line.length);
+  return readSync(fd, now, 0, line.length, at) === line.length && now.equals(line);
 }
 
 function maskIn(file: string, values: readonly string[]): void {

@@ -38,7 +38,7 @@ import { omegaAgentSessionDeleted } from "../chat/omega-agent-sessions.js";
 import { openStudioControls, type StudioControls } from "../interrupts/controls.js";
 import { STUDIO_WORK_OPERATIONS, type StudioDeploymentStop } from "../deployment-stop.js";
 import { bindStudioDeploymentStop, closeStudioStopReconciler, reconcileStudioStopCancellations } from "../deployment-stop-effects.js";
-import { cancelStudioRunWith } from "../runs/cancel.js";
+import { cancelStudioRunWith } from "../runs/cancel.js"; import { carryOutRunWishes } from "../runs/carry-out-wishes.js"; import { studioRunRecordActor } from "../receipts/receipt-actor.js";
 import { withStudioWriteReceipts } from "../receipts/write-receipts.js";
 import { admitServeKey } from "../threads/idempotency.js";
 import { STUDIO_ROUTES } from "../routes/index.js";
@@ -383,6 +383,7 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
   const redact: StudioRedactor = secrets.redact;
   const telemetry = createStudioTelemetry({ ...(Object.hasOwn(options, "telemetry") && options.telemetry !== undefined ? options.telemetry : {}), serverMode: options.identity?.mode === "serve" ? "serve" : "dev" }); let startedAtMs: number | undefined; const state = serverState(project, devStore, registry, serverId, options, disabled, maxBodyBytes, outputTruncationBytes, origins.embedders, secrets, controls, calls, replica);
   bindStudioDeploymentStop(state, (runId) => cancelStudioRunWith(state, runId, "interrupt"));
+  const stopWishes = carryOutRunWishes(state, (runId, by) => cancelStudioRunWith(state, runId, "interrupt", undefined, undefined, { stoppedBy: { actor: studioRunRecordActor(by) } }));
   // Queued runs of a gone server: adopted and started here (or cancelled, with "cancel"). The scheduler is configured and the
   // state built, since an adopted run starts through them; but the sweep starts only once this server listens (below), so a
   // listen that fails leaves every queued run to the next server instead of adopting runs that no server will own.
@@ -453,7 +454,7 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
     const controlWritesStopped = controls.deploymentStop.fenceWrites();
     const controlTimersStopped = controls.stopBackgroundWork();
     const sweepStopped = stopSweep?.() ?? Promise.resolve();
-    const reconciliationStopped = closeStudioStopReconciler(controls.deploymentStop);
+    const reconciliationStopped = closeStudioStopReconciler(controls.deploymentStop), wishesStopped = stopWishes();
     server.closeIdleConnections(); door?.closeIdleConnections();
     state.deploy.close();
     let outcomes: PromiseSettledResult<unknown>[] = [];
@@ -467,6 +468,7 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
       const storageWork = await Promise.allSettled([
         joinShutdownWork(sweepStopped, "orphan queue sweep"),
         joinShutdownWork(reconciliationStopped, "stop reconciliation"),
+        joinShutdownWork(wishesStopped, "wishes to stop runs"),
         joinShutdownWork(controlWritesStopped, "deployment stop work"),
         joinShutdownWork(controlTimersStopped, "control background work")
       ]);

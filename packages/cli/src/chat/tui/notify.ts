@@ -7,7 +7,7 @@
  * safe. The builders are pure + tested; `notifyTerminal` writes them through an injectable sink.
  */
 
-import { replaceControlCharsWithSpaces } from "../terminal-text-sanitizer.js";
+import { sanitizeOscPayloadText } from "../terminal-text-sanitizer.js";
 import { chatNameOfTitle, chatOwnsTerminalTitle } from "./terminal-title.js";
 
 const ESC = String.fromCharCode(27); // \x1b
@@ -39,9 +39,9 @@ export function resetTerminalTitle(write: (s: string) => void = (s) => { process
   write(setTitle(""));
 }
 
-/** Strip control chars from notification text so it can't inject further escape sequences. */
+/** Strip control and zero-width chars from OSC notification text so it can't inject escapes or invisible text. */
 function sanitize(text: string): string {
-  return replaceControlCharsWithSpaces(text).slice(0, 200);
+  return sanitizeOscPayloadText(text).slice(0, 200);
 }
 
 export interface NotifyOptions {

@@ -418,7 +418,7 @@ function makeOwnCommand(id: string, provider: OverlayProvider): string | undefin
     return undefined;
   const variable = auth !== undefined && "env" in auth ? auth.env : undefined;
   const options: (readonly [string, string])[] = [
-    ["--openai-compatible", baseUrl],
+    [provider.kind === "anthropic" ? "--anthropic-compatible" : "--openai-compatible", baseUrl],
     ["--id", id],
     ...(variable !== undefined ? [["--auth-env", variable] as const] : []),
     ...headers.map(

@@ -458,7 +458,7 @@ describe("workflow guide surface", () => {
       "           $OMEGA_HOME/workflows/<name>.workflow.json (default ~/.omega),",
       "           as the JSON that `omega workflow run` accepts; /exit and start",
       "           omega chat again to register /<name>",
-      "  Run      /<name> [input] prints \"Started background workflow bg-1: ...\"",
+      "  Run      /<name> [input] starts it in the background; /tasks has its id",
       "  Follow   /task bg-1 shows steps and errors; /tasks lists every task",
       "  Approve  /workflow-approve bg-1 [--reject --reason <why>] decides one wait;",
       "           with several waits, /task bg-1 lists them: add --approval <id>",

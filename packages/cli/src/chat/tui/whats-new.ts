@@ -9,6 +9,16 @@ import { isNewerRelease } from "../../cli-version.js";
  * lines of the next release: no comments inside.
  */
 export const WHATS_NEW: Readonly<Record<string, readonly string[]>> = {
+  "1.16.0": [
+    "Pick files to /undo with a live diff preview",
+    "Terminal images render inline when supported",
+    "Live team panel shows each helper and step",
+  ],
+  "1.15.4": [
+    "End and Esc hold while a swipe runs on",
+    "Omega asks before scripts named deploy",
+    "/scroll-speed sets how far the chat scrolls",
+  ],
   "1.15.3": [
     "Long thinking is shown as thinking",
     "Planning and other steps of Omega have a name",

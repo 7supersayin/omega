@@ -18,7 +18,7 @@ describe("shouldAutoOpenLoginMenu: the ways to connect open by themselves", () =
 });
 
 describe("dotenvKeyLine: a provider key in the .env of a trusted folder", () => {
-  it("names the variable and the one command that uses it, never the value; says nothing without a provider key", () => {
+  it("names whose key it is and the one command that uses it, never the value; says nothing without a provider key", () => {
     const root = mkdtempSync(path.join(tmpdir(), "omega-dotenv-"));
     const env = { OMEGA_HOME: path.join(root, "home") } as NodeJS.ProcessEnv;
     try {
@@ -26,9 +26,9 @@ describe("dotenvKeyLine: a provider key in the .env of a trusted folder", () => 
       writeFileSync(path.join(root, ".env"), 'PORT=3000\nGROQ_API_KEY="test-dotenv-value"\n');
       expect(dotenvKeyLine(root, env)).toBeUndefined(); // not trusted: that file could set anything
       recordDirectoryTrustDecision({ workspaceRoot: root, decision: "trusted", sessionId: "fixture-trusted", env });
-      expect(dotenvKeyLine(root, env)).toContain("GROQ_API_KEY is in this folder's .env");
+      expect(dotenvKeyLine(root, env)).toContain("has a key for Groq");
       expect(dotenvKeyLine(root, env)).toContain("omega --env-file .env chat");
-      expect(dotenvKeyLine(root, env)).not.toContain("test-dotenv-value");
+      expect(dotenvKeyLine(root, env)).not.toMatch(/test-dotenv-value|GROQ_API_KEY/u);
       writeFileSync(path.join(root, ".env"), "PORT=3000\nGROQ_API_KEY=\n");
       expect(dotenvKeyLine(root, env)).toBeUndefined();
       rmSync(path.join(root, ".env"));

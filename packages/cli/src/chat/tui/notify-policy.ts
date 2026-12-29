@@ -59,6 +59,8 @@ export type TuiNotifyEvent =
       readonly toolCalls: number;
       /** This turn's settled reply text ("" when the turn produced none) — clipped to a preview. */
       readonly replyPreview: string;
+      /** Agents still working beside the chat when this foreground turn settles (OpenClaw #232188: never claim finished). */
+      readonly runningAgents?: number;
     }
   | {
       readonly kind: "turn-failed";
@@ -72,6 +74,8 @@ export type TuiNotifyEvent =
       readonly command: string;
       /** Original request provenance survives clipped or sanitized command previews. */
       readonly hasHiddenControlCharacters?: boolean;
+      /** Requesting subagent/swarm member name when an agent asks for approval. */
+      readonly agentName?: string;
     }
   | {
       /** W2-15 — a background lane settled (done/failed; a cancelled lane never notifies). */
@@ -114,8 +118,10 @@ export function decideTurnNotification(
   }
   if (event.kind === "approval") {
     // Priority + bell, unchanged from the K7 approval notification (live-controller's confirm site).
+    const who = event.agentName !== undefined ? oneLinePreview(sanitizeExternalTerminalText(event.agentName)) : "";
+    const subject = who.length > 0 ? `Omega (${who})` : "Omega";
     return {
-      message: `${event.hasHiddenControlCharacters === true || hasHiddenApprovalText(event.command) ? `${APPROVAL_HIDDEN_TEXT_WARNING} · ` : ""}Omega needs approval: ${sanitizeExternalTerminalText(event.command)}`,
+      message: `${event.hasHiddenControlCharacters === true || hasHiddenApprovalText(event.command) ? `${APPROVAL_HIDDEN_TEXT_WARNING} · ` : ""}${subject} needs approval: ${sanitizeExternalTerminalText(event.command)}`,
       title: "● Omega — action required",
       bell: true
     };
@@ -151,6 +157,13 @@ export function decideTurnNotification(
   }
   if (event.kind === "turn-complete") {
     const preview = oneLinePreview(wordsOf(event.replyPreview));
+    if (event.runningAgents !== undefined && event.runningAgents > 0) {
+      const still = event.runningAgents === 1 ? "1 agent still works" : `${event.runningAgents} agents still work`;
+      return {
+        message: preview.length > 0 ? `Omega — ${still}: ${preview}` : `Omega — ${still}`,
+        bell: false
+      };
+    }
     return {
       message: preview.length > 0 ? `Omega — finished: ${preview}` : "Omega — finished",
       title: "✶ Omega — done",

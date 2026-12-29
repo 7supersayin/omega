@@ -10,6 +10,7 @@
  * routes through the REAL `/model <id>` switch.
  */
 import { modelsOfOverlayProvider } from "../../connect/model-registry-providers.js";
+import { customProviderModels } from "../custom-providers/options.js";
 import { VENDOR_PROFILES, isCodexBackend } from "../../connect/backend.js";
 import { codexOfferedModels, codexSupportedModels } from "../../connect/codex-models.js";
 import { canonicalizeModelAlias, modelAliasNames } from "../../connect/model-aliases.js";
@@ -52,8 +53,9 @@ function isConnectVendor(vendor: string): vendor is ConnectVendor {
 export function catalogModelsForVendor(
   vendor: string,
   authMode?: "oauth" | "apiKey",
+  env: NodeJS.ProcessEnv = process.env,
 ): readonly string[] {
-  const registry = loadModelRegistry();
+  const registry = loadModelRegistry({ env });
   if (vendor === "claude-code") {
     const aliasIds = modelAliasNames("anthropic").map((name) =>
       canonicalizeModelAlias("anthropic", name),
@@ -64,8 +66,11 @@ export function catalogModelsForVendor(
       : ids.filter((id) => !isModelHidden(vendor, id, registry));
   }
   if (!isConnectVendor(vendor)) {
-    // A provider from the model registry overlay (~/.omega/models.json) lists the models filed under it there.
-    return modelsOfOverlayProvider(vendor, registry);
+    // Providers from ~/.omega/models.json or ~/.omega/providers.json list their configured and discovered models here.
+    const ids = [...new Set([...modelsOfOverlayProvider(vendor, registry), ...customProviderModels(vendor, env)])];
+    return registry.hide.length === 0 && !registry.models.some((model) => model.hidden === true)
+      ? ids
+      : ids.filter((id) => !isModelHidden(vendor, id, registry));
   }
   // On the ChatGPT-account Codex backend (openai + oauth) the full OpenAI catalog does NOT apply — the
   // backend rejects everything except the Codex-supported ids. Listing gpt-5.5-pro/gpt-4o/etc. there
@@ -93,6 +98,7 @@ export function modelsForVendor(
   vendor: string,
   defaultModel: string,
   authMode?: "oauth" | "apiKey",
+  env: NodeJS.ProcessEnv = process.env,
 ): readonly string[] {
   // A local server (Ollama, LM Studio) that a probe found lists the models it really has installed
   // (connect/local-server-probe.ts), not a profile default it may not have.
@@ -109,7 +115,7 @@ export function modelsForVendor(
   const ordered = [
     defaultModel,
     profileDefault,
-    ...catalogModelsForVendor(vendor, authMode),
+    ...catalogModelsForVendor(vendor, authMode, env),
   ].filter((m) => m.length > 0);
   return [...new Set(ordered), CUSTOM_MODEL_ENTRY];
 }
@@ -143,7 +149,17 @@ export function ratesForVendor(vendor: string): ModelRateTable {
 const ofTheAccount = new Map<string, readonly string[]>();
 
 export function rememberModelsOfAccount(vendor: string, models: readonly string[]): void {
-  ofTheAccount.set(vendor, models);
+  ofTheAccount.set(vendor.toLowerCase(), models);
+}
+
+/** Read models remembered for a vendor during this process (e.g. from /model refresh). */
+export function rememberedModelsOfAccount(vendor: string): readonly string[] | undefined {
+  return ofTheAccount.get(vendor.toLowerCase());
+}
+
+/** Clear process-local remembered account model lists (for isolated tests). */
+export function resetModelsOfAccount(): void {
+  ofTheAccount.clear();
 }
 
 /** Whether a picked row is the custom-id sentinel (vs a real model id). */
@@ -199,8 +215,23 @@ export function modelRowsForVendor(
     const check = checkLoadedModelPolicy(managed, id, vendor);
     return check.allowed ? undefined : check.reason;
   };
-  const listed = providerConfigured ? ofTheAccount.get(vendor) : undefined;
-  const ids = listed !== undefined ? [...listed, CUSTOM_MODEL_ENTRY] : modelsForVendor(vendor, defaultModel, authMode);
+  const listed = providerConfigured ? ofTheAccount.get(vendor.toLowerCase()) : undefined;
+  let ids: readonly string[];
+  if (listed !== undefined) {
+    const effectiveEnv = env ?? process.env;
+    const registry = loadModelRegistry({ env: effectiveEnv });
+    const additions = isConnectVendor(vendor)
+      ? overlayModelsForVendor(vendor, registry).map((model) => model.id)
+      : [...modelsOfOverlayProvider(vendor, registry), ...customProviderModels(vendor, effectiveEnv)];
+    const merged = [...new Set([...listed, ...additions])].filter((id) => id.length > 0);
+    const visible =
+      registry.hide.length === 0 && !registry.models.some((model) => model.hidden === true)
+        ? merged
+        : merged.filter((id) => !isModelHidden(vendor, id, registry));
+    ids = [...visible, CUSTOM_MODEL_ENTRY];
+  } else {
+    ids = modelsForVendor(vendor, defaultModel, authMode, env);
+  }
   return ids.map((id) => {
     const policyReason = isCustomModelEntry(id) ? undefined : managedPolicyReason(id);
     if (isCustomModelEntry(id)) {

@@ -473,6 +473,21 @@ describe("the list of steps", () => {
     expect(view.frame()).toContain("Output not kept.");
   });
 
+  it("a long command keeps a word of why it did not run, and a short one the whole reason", () => {
+    const why = ["because of your no to cart.js", "because of your no"];
+    const row = (what: string, columns: number): string => {
+      const memory = createStepMemory();
+      for (const it of [what, "b"])
+        memory.put({ seq: memory.nextSeq(), n: memory.nextNumber(), run: 1, at: 0, word: "not run", what: it, state: "notRun", right: why, tail: [] });
+      return show(memory, { columns }).lines().find((line) => line.includes("Not run"))!;
+    };
+    const long = "rm -rf docs && git push --force origin main";
+    expect(row("exit 3", 80)).toMatch(/exit 3 +because of your no to cart\.js/u);
+    expect(row(long, 80)).toMatch(/rm -rf docs .*because of your no(?! to)/u);
+    expect(row(long, 60)).toMatch(/rm -rf docs .*because of your no(?! to)/u);
+    expect(row(long, 200)).toMatch(/origin main +because of your no to cart\.js/u);
+  });
+
   it.each([60, 80, 100, 200])("no row is wider than %d columns", async (columns) => {
     const memory = createStepMemory();
     for (const what of ["移动退款页面 ".repeat(30), "npm test 🎉 ".repeat(30), "x".repeat(500)]) {

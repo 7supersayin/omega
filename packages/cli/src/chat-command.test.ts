@@ -2185,7 +2185,7 @@ describe("chatCommand (X7 /init + command palette)", () => {
     const text = out.text();
     // Legibility overhaul: bare /help and bare /commands both render the one-screen user help card;
     // the full reference moved behind /help --all (and /help all).
-    const userHelpHeader = "Omega — chat that can read files, run code, and work in the background.";
+    const userHelpHeader = "Just type what you want. These are shortcuts.";
     const helpHomeIndex = text.indexOf(userHelpHeader);
     const commandsIndex = text.indexOf(userHelpHeader, helpHomeIndex + 1);
     const helpAllIndex = text.indexOf("\n  Commands:\n", commandsIndex + 1);
@@ -2193,11 +2193,7 @@ describe("chatCommand (X7 /init + command palette)", () => {
     expect(commandsIndex).toBeGreaterThan(helpHomeIndex);
     expect(helpAllIndex).toBeGreaterThan(commandsIndex);
     const bareHelp = text.slice(helpHomeIndex, commandsIndex);
-    expect(bareHelp).toContain("Just type what you want. Commands are optional shortcuts.");
-    expect(bareHelp).toContain("Start");
-    expect(bareHelp).toContain("Work with files & code");
-    expect(bareHelp).toContain("Agents & apps");
-    expect(bareHelp).toContain("Control");
+    for (const title of ["Work with agents", "Files & undo", "Model & speed", "Permissions", "Chats"]) expect(bareHelp).toContain(title);
     expect(bareHelp).toContain("/new");
     expect(bareHelp).toContain("/resume");
     expect(bareHelp).toContain("/model");
@@ -2207,7 +2203,7 @@ describe("chatCommand (X7 /init + command palette)", () => {
     expect(bareHelp).toContain("More: /help all shows every command · /help <word> searches");
     expect(bareHelp).not.toContain("Core:");
     const commandsDefault = text.slice(commandsIndex, helpAllIndex);
-    expect(commandsDefault).toContain("Just type what you want. Commands are optional shortcuts.");
+    expect(commandsDefault).toContain("Just type what you want. These are shortcuts.");
     expect(commandsDefault).not.toContain("Core:");
     const fullHelp = text.slice(helpAllIndex);
     expect(fullHelp).toContain("Core:");

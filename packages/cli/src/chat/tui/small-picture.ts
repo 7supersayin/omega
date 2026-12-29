@@ -26,6 +26,8 @@ export interface PictureHead extends Points {
   readonly turned: number;
   /** The file as it was when somebody looked: another one as soon as it is written again. */
   readonly stamp: string;
+  /** File size in bytes when read from disk. */
+  readonly size?: number;
 }
 
 /**
@@ -119,7 +121,7 @@ async function headOfFile(file: string): Promise<PictureHead | NotShown> {
     });
     if (head === undefined) return "noPicture";
     if (found.size > MOST_BYTES || isTooLarge(head)) return "tooLarge";
-    return { ...head, stamp: `${found.ino} ${found.mtimeMs} ${found.size}` };
+    return { ...head, stamp: `${found.ino} ${found.mtimeMs} ${found.size}`, size: found.size };
   } catch {
     return "noPicture";
   } finally {

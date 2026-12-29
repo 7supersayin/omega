@@ -1,5 +1,5 @@
 import { useCursor, useStdout, type DOMElement } from "ink";
-import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { CURSOR_AS_BAR, CURSOR_AS_IT_WAS, cursorPlace } from "../hardware-cursor.js";
 
 /** The shell had the cursor as it was, so it becomes a bar again when the chat is back. One listener, however many boxes there are. */
@@ -40,6 +40,15 @@ export function HardwareCursor({ anchor, column, row = 0, shownRef }: HardwareCu
   // An element that comes with this one, and stands behind it, is there only now. Nothing else may be drawn before the next key.
   useEffect(() => {
     if (!isLaidOut && anchor.current !== null) setIsLaidOut(true);
+  });
+  // A window of another size brings another element. The frame that came with it was written before it was known here, with the cursor in the
+  // corner of the window: one more frame puts it to its place.
+  const placedIn = useRef<DOMElement | null>(null);
+  const [, placeAgain] = useState(0);
+  useEffect(() => {
+    if (anchor.current === null || anchor.current === placedIn.current) return;
+    if (placedIn.current !== null) placeAgain((count) => count + 1);
+    placedIn.current = anchor.current;
   });
   useEffect(() => {
     if (stdout?.isTTY !== true) return undefined;

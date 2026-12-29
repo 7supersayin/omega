@@ -548,6 +548,12 @@ function redirectProblem(target: string, prev: string, first: string): string | 
   return "goes from a remote host to this machine or a private network address, so it was not followed";
 }
 
+const notFetched = (error: unknown) =>
+  ({
+    ok: false,
+    error: `could not fetch it (${error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError") ? "timed out" : "network error"})`,
+  }) as const;
+
 async function readCapped(response: Response): Promise<string | undefined> {
   const declared = Number(response.headers.get("content-length") ?? "");
   if (Number.isFinite(declared) && declared > IMPORT_MAX_BYTES) return undefined;
@@ -606,10 +612,7 @@ export async function readImportSource(
           signal: AbortSignal.timeout(options.timeoutMs ?? IMPORT_TIMEOUT_MS),
         });
       } catch (error) {
-        return {
-          ok: false,
-          error: `could not fetch it (${error instanceof Error && error.name === "TimeoutError" ? "timed out" : "network error"})`,
-        };
+        return notFetched(error);
       }
       if (response.status >= 300 && response.status < 400) {
         const location = response.headers.get("location");
@@ -628,7 +631,11 @@ export async function readImportSource(
           error: `the server answered HTTP ${response.status}`,
           status: response.status,
         };
-      text = await readCapped(response);
+      try {
+        text = await readCapped(response);
+      } catch (error) {
+        return notFetched(error); // it began to answer, and stopped or took too long
+      }
       if (text === undefined)
         return {
           ok: false,

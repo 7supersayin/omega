@@ -308,7 +308,7 @@ describe("omega doctor --online verifies API keys and plain doctor never says 'a
     expect(out).toContain("✓ all good");
   });
 
-  it("omega doctor --online never sends an env key to the vendor host when ANTHROPIC_BASE_URL points at a proxy", async () => {
+  it("omega doctor --online sends an env key to the proxy that ANTHROPIC_BASE_URL names, never to the vendor host", async () => {
     const urls: string[] = [];
     const mockFetch = (async (url: string | URL | Request) => {
       urls.push(String(url));
@@ -319,8 +319,8 @@ describe("omega doctor --online verifies API keys and plain doctor never says 'a
       { ANTHROPIC_API_KEY: "proxy-key-doctor-12345678", ANTHROPIC_BASE_URL: "http://127.0.0.1:8317" },
       mockFetch
     );
-    expect(urls).toEqual([]);
-    expect(out).not.toContain("key rejected");
+    expect(urls).toEqual(["http://127.0.0.1:8317/v1/models"]);
+    expect(out).toContain("key rejected: anthropic (HTTP 401)");
     expect(out).not.toContain("proxy-key-doctor-12345678");
   });
 

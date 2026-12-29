@@ -3,7 +3,8 @@
 //
 //   node scripts/ci/security/scan.mjs --tools <dir> --tool gitleaks --mode tree|range|history [--base <sha>] [--head <sha>] --out <scan.json>
 //   node scripts/ci/security/scan.mjs --tools <dir> --tool osv-scanner --out <scan.json>
-//   node scripts/ci/security/scan.mjs --tools <dir> --tool semgrep --out <scan.json> [--jobs N]   (N workers, 4 GB each at most; default: Semgrep's own)
+//   node scripts/ci/security/scan.mjs --tools <dir> --tool semgrep --out <scan.json> [--jobs N] [--shard I/N]
+//   node scripts/ci/security/scan.mjs --tools <dir> --tool semgrep --merge <receipts-dir> --out <scan.json>
 //
 // Tree scans read the commit's tracked blobs, written byte for byte from the object store (exportTree;
 // never the working tree or anything a job wrote beside it). gitleaks `range` reads the commits
@@ -16,7 +17,7 @@
 // recorded, byte-identical seed files are dropped (seeds.mjs); everything else goes to --out.
 // Exit 0 scanned (whatever was found; the gate decides); 1 the scan itself failed; 2 usage.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -101,7 +102,7 @@ export function exportTree(commit, into, cwd = REPO_ROOT) {
   return blobs.map((entry) => entry.path);
 }
 
-export function scan({ tools, tool, mode, base, head, jobs }) {
+export function scan({ tools, tool, mode, base, head, jobs, shard }) {
   const commit = head ?? git(["rev-parse", "HEAD"]).trim();
   if (!SHA.test(commit)) throw new Error(`--head ${commit} is not a full commit`);
   const work = realpathSync(mkdtempSync(join(process.env.RUNNER_TEMP || tmpdir(), "omega-scan-")));
@@ -133,43 +134,73 @@ export function scan({ tools, tool, mode, base, head, jobs }) {
     } else if (tool === "semgrep") {
       const tree = join(work, "tree");
       // The floor: Semgrep must list every tracked file of a language its rules read as scanned.
-      const expected = exportTree(commit, tree).filter((file) => SEMGREP_TARGET.test(file));
-      findings = semgrep(tools, ["."], tree, { jobs, expected });
+      const expectedAll = exportTree(commit, tree).filter((file) => SEMGREP_TARGET.test(file)).sort();
+      const selected = shard ? shardFiles(expectedAll, shard) : expectedAll;
+      findings = semgrep(tools, selected.length ? selected : ["."], tree, { jobs, expected: selected });
       bytesOf = (finding) => readFileSync(join(tree, finding.file));
-      scope = `tree of ${commit}`;
+      extra = { scannedFiles: selected, totalFiles: expectedAll.length, ...(shard && { shard }) };
+      scope = shard ? `tree of ${commit} shard ${shard.index}/${shard.total}` : `tree of ${commit}`;
     } else {
       throw new Error(`unknown --tool ${tool}${tool === "gitleaks" ? ` / --mode ${mode}` : ""}`);
     }
     const { kept, seeds } = dropSeedFindings(findings, bytesOf);
     // A range scan sees only the change, so the gate must not call baseline entries outside it stale.
-    const complete = !(tool === "gitleaks" && mode === "range");
+    const complete = !(tool === "gitleaks" && mode === "range") && !shard;
     return { tool, mode: mode ?? "tree", commit, scope, complete, tools: [tool], ...extra, seedFindingsDropped: seeds.length, findings: kept };
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
 }
 
+export function shardFiles(files, { index, total }) {
+  if (!Number.isInteger(index) || !Number.isInteger(total) || total < 1 || index < 1 || index > total)
+    throw new Error(`invalid shard ${index}/${total}`);
+  return files.filter((_, position) => position % total === index - 1);
+}
+
+export function mergeSemgrepReceipts(receipts, commit) {
+  if (!Array.isArray(receipts) || receipts.length === 0) throw new Error("no Semgrep shard receipts");
+  const expected = receipts[0].totalFiles;
+  const problems = [];
+  if (!receipts.every((r) => r.tool === "semgrep" && r.commit === commit)) problems.push("shards did not analyse the same commit");
+  if (!receipts.every((r) => r.totalFiles === expected)) problems.push("shards disagree on total file count");
+  const files = receipts.flatMap((r) => r.scannedFiles ?? []);
+  const unique = new Set(files);
+  if (unique.size !== files.length) problems.push("Semgrep shard coverage contains duplicate files");
+  if (unique.size !== expected) problems.push(`Semgrep shard coverage has ${unique.size} of ${expected} files`);
+  const findings = receipts.flatMap((r) => r.findings ?? []);
+  if (problems.length) throw new Error(problems.join("; "));
+  return { ...receipts[0], scope: `tree of ${commit} merged from ${receipts.length} shards`, complete: true, shard: undefined, scannedFiles: [...unique].sort(), findings, seedFindingsDropped: receipts.reduce((n, r) => n + (r.seedFindingsDropped ?? 0), 0) };
+}
+
 function main() {
   const argv = process.argv.slice(2);
   const flags = {};
   for (let i = 0; i < argv.length; i += 2) {
-    const name = /^--(tools|tool|mode|base|head|out|jobs)$/.exec(argv[i])?.[1];
+    const name = /^--(tools|tool|mode|base|head|out|jobs|shard|merge)$/.exec(argv[i])?.[1];
     if (!name || argv[i + 1] === undefined) {
       console.error(`scan: unknown or incomplete argument ${argv[i]}`);
       process.exit(2);
     }
     flags[name] = argv[i + 1];
   }
-  if (!flags.tools || !flags.tool || !flags.out) {
-    console.error("scan: --tools, --tool and --out are required");
+  if (!flags.out || (!flags.merge && (!flags.tools || !flags.tool))) {
+    console.error("scan: --out and either --merge or --tools/--tool are required");
     process.exit(2);
   }
   try {
-    const tools = JSON.parse(readFileSync(join(resolve(flags.tools), "tools.json"), "utf8")).paths;
-    const result = scan({ tools, tool: flags.tool, mode: flags.mode, base: flags.base, head: flags.head, jobs: flags.jobs ? Number(flags.jobs) : undefined });
+    const tools = flags.tools ? JSON.parse(readFileSync(join(resolve(flags.tools), "tools.json"), "utf8")).paths : undefined;
+    let result;
+    if (flags.merge) {
+      const receipts = readdirSync(resolve(flags.merge), { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile() && /^semgrep-\d+\.json$/.test(entry.name)).map((entry) => JSON.parse(readFileSync(join(entry.parentPath, entry.name), "utf8")));
+      result = mergeSemgrepReceipts(receipts, flags.head ?? git(["rev-parse", "HEAD"]).trim());
+    } else {
+      const shard = flags.shard?.split("/").map(Number);
+      result = scan({ tools, tool: flags.tool, mode: flags.mode, base: flags.base, head: flags.head, jobs: flags.jobs ? Number(flags.jobs) : undefined, shard: shard && { index: shard[0], total: shard[1] } });
+    }
     mkdirSync(dirname(resolve(flags.out)), { recursive: true });
     writeFileSync(resolve(flags.out), `${JSON.stringify(result, null, 2)}\n`);
-    console.log(`scan: ${flags.tool} over ${result.scope}: ${result.findings.length} finding(s), ${result.seedFindingsDropped} on recorded seeds dropped`);
+    console.log(`scan: ${result.tool} over ${result.scope}: ${result.findings.length} finding(s), ${result.seedFindingsDropped} on recorded seeds dropped`);
   } catch (error) {
     console.error(`scan: ${error.message}`);
     process.exit(1);

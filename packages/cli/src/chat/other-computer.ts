@@ -2,6 +2,7 @@ import { lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { lookupSpelling, normalizePathForContainment } from "@omega/core";
 import { regExpExec, regExpReplace, regExpTest } from "../own-fields.js";
+import { expandHomeInPath } from "./home-signs.js";
 import { tellRepositoryOnDisk } from "./repository-on-disk.js";
 
 /**
@@ -67,7 +68,7 @@ export function foldersOfLine(line: string, start: string): readonly string[] {
   const folders = new Set<string>();
   let last = start;
   for (const [, word = ""] of line.matchAll(GOES_TO)) {
-    const named = regExpReplace(word, /^["']|["']$/g, "");
+    const named = expandHomeInPath(regExpReplace(word, /^["']|["']$/g, ""));
     folders.add(path.resolve(start, named));
     last = path.resolve(last, named);
     folders.add(last);

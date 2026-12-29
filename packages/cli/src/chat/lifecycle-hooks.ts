@@ -1855,6 +1855,8 @@ export function createChatLifecycleHooksMiddleware(
         agentId: context.agent.id,
         ...(options.onAudit !== undefined ? { onAudit: options.onAudit } : {})
       };
+      const file = ok ? changedFilePath(context.call.name, toolInput) : undefined; // an agent's file in the copy of the folder is not at its place yet: both wait until it is
+      if (file !== undefined && waitsForFile(file, async () => { await runWorkspaceLifecycleHooks({ ...common, event: "PostToolUse" }); await runWorkspaceLifecycleHooks({ ...common, event: "FileChanged", filePath: file }); })) return undefined;
       await runWorkspaceLifecycleHooks({ ...common, event: "PostToolUse" });
       if (!ok) await runWorkspaceLifecycleHooks({ ...common, event: "PostToolUseFailure" });
       // An edit can also fail after the file was written: it could not be read back, or another program wrote to it.
@@ -2062,3 +2064,4 @@ import { asLine, endWithAllItStarted, inOneLineForCmd, isNoPlaceForLine } from "
 
 // It asks at once, so it stands behind the imports.
 askWhileGuardsAreMissing((workspaceRoot, env) => reviewFolderHooks({ workspaceRoot, env }).missing.length === 0);
+import { waitsForFile } from "./in-the-copy.js"; // last, so that the cited lines keep their numbers

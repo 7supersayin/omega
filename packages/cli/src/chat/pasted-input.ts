@@ -401,6 +401,7 @@ let pasteModeHolders = 0;
 
 /** Written to the terminal itself: the secret-masking stdout wrapper can hold back the end of the sequence. */
 function writePasteMode(sequence: string): void {
+  if (process.env.TERM?.trim().toLowerCase() === "dumb") return;
   const fd = process.stdout.fd;
   if (!isatty(fd)) return;
   try {

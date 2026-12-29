@@ -44,11 +44,13 @@ export function LiveRow({
   signs,
 }: LiveRowProps) {
   const { left, pad, room, hangs, on } = usePlace(columns);
+  const isFlowing = !rests && !isQuiet;
+  const starMotion: MotionLevel = isFlowing ? motion : "off";
   // One clock for the star and the light: two would draw the screen twice as often.
   const [step, next] = useReducer((at: number) => at + 1, 0);
   useEffect(
-    () => subscribeMotion({ level: motion, baseMs: STEP_MS, active: !rests, onTick: next }),
-    [motion, rests],
+    () => subscribeMotion({ level: motion, baseMs: STEP_MS, active: isFlowing, onTick: next }),
+    [motion, isFlowing],
   );
   const inMargin = hangs && !rests;
   // Where no column is free before the words the star takes its own.
@@ -58,14 +60,14 @@ export function LiveRow({
       {inMargin ? (
         <Box position="absolute" marginLeft={left - BEFORE_SURFACE - 1} width={1}>
           <Text wrap="truncate-end">
-            <LiveStar theme={theme} motion={motion} signs={signs} cells={1} step={step} />
+            <LiveStar theme={theme} motion={starMotion} signs={signs} cells={1} step={step} />
           </Text>
         </Box>
       ) : null}
       <Box marginLeft={left + pad - free} width={room + free}>
         <Text wrap="truncate-end">
           {inMargin || rests ? null : (
-            <LiveStar theme={theme} motion={motion} signs={signs} cells={STAR_CELLS} step={step} />
+            <LiveStar theme={theme} motion={starMotion} signs={signs} cells={STAR_CELLS} step={step} />
           )}
           {rests || isQuiet || tone !== "bright" ? (
             <WordRun theme={theme} words={words} tone={tone} bold on={on} />

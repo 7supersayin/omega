@@ -20,7 +20,7 @@ import {
   type ModelRetryOptions,
 } from "@omega/core";
 
-import { wrapCliModelRetry } from "../backend-provider.js";
+import { wrapCliModelRetry } from "../cli-model-retry.js";
 import { exceptUsedUpPlan } from "../chat/retry-policy.js";
 import { sayProviderPause } from "../chat/inner-waits.js";
 
@@ -33,6 +33,9 @@ const insideSociety = new AsyncLocalStorage<true>();
 export function withSocietyModelRetry<T>(work: () => T): T {
   return insideSociety.run(true, work);
 }
+
+/** Whether the code runs for a team: its planning, its members and its synthesis. */
+export const isInsideSociety = (): boolean => insideSociety.getStore() === true;
 
 /**
  * Which provider a call goes to: the retrying copy inside `withSocietyModelRetry`, else undefined (the provider itself).

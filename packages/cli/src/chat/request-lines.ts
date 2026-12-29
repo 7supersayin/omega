@@ -30,6 +30,11 @@ class Lines {
     return this.#byBeginning.get(line.slice(0, BEGINNING))?.has(line) === true;
   }
 
+  into(other: Lines): void {
+    for (const [beginning, lines] of this.#byBeginning)
+      other.#byBeginning.set(beginning, new Set(lines));
+  }
+
   /** The lines that may stand at the beginning of this one, or this one at the beginning of them. */
   *beginAlike(line: string): Generator<string> {
     for (let signs = 1; signs <= Math.min(BEGINNING, line.length); signs += 1)
@@ -58,6 +63,36 @@ export function stillOmegas(line: string, shorter: string): string {
 export const DID_BEFORE = omegaWrote(
   "What you did for the earlier messages of this chat (Omega's record; the calls themselves are not shown above):",
 );
+
+/**
+ * How much of a message Omega keeps in its own notes about its work: in the memory (living-memory-bridge.ts), and in the list
+ * of earlier work that goes along with a message (trajectdb-bridge.ts). card-facts.ts finds the message again by these.
+ */
+export const KEPT_IN_NOTE = 300;
+export const KEPT_IN_LIST = 320;
+
+/** What a line of that list holds. */
+export interface EarlierWork {
+  /** What the person sent for it, as far as the list keeps it. */
+  readonly message: string;
+  readonly files: readonly string[];
+  /** A lesson stands in the line, too. */
+  readonly hasLesson: boolean;
+}
+const EARLIER_WORK = new Map<string, EarlierWork>();
+
+/**
+ * Notes what stands in a line of the list, and gives the line back. The list is written for the model, in plain words: a line of
+ * a file can look the same, so nobody can tell from its words alone that it is one of these.
+ */
+export function listsEarlierWork(line: string, work: EarlierWork): string {
+  EARLIER_WORK.set(alone(line.trim()), work);
+  return line;
+}
+
+/** What is in this line, when it is one of that list and stands there whole. */
+export const earlierWorkIn = (line: string): EarlierWork | undefined =>
+  EARLIER_WORK.get(line.trim());
 
 /** The letters and digits of a text, small: `Summer!Rain` and `summer-rain` are the same. */
 const SIGNS = /[^\p{L}\p{N}]+/gu;
@@ -132,6 +167,12 @@ const MESSAGE_ONCE_MORE =
 /** The lines that were said in one chat. */
 export class ChatLines {
   readonly #said = new Lines();
+
+  copy(): ChatLines {
+    const copy = new ChatLines();
+    this.#said.into(copy.#said);
+    return copy;
+  }
 
   say(text: string): void {
     this.#said.add(text);

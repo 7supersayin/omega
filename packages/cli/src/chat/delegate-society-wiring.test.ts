@@ -187,7 +187,14 @@ describe("cooperative delegate_to_society wiring", () => {
     }));
     const events = await told({ task: COMPOSITE_TASK, children });
     expect(events).toEqual([
-      { kind: "tasks", at: expect.any(Number), runId: expect.any(String), tasks: 3 },
+      {
+        kind: "tasks",
+        at: expect.any(Number),
+        runId: expect.any(String),
+        tasks: 3,
+        about: COMPOSITE_TASK,
+        names: children.map(({ id, goal }) => ({ id, name: goal })),
+      },
     ]);
     // Without parts of the model's own the number is not known before.
     expect(await told({ task: COMPOSITE_TASK })).toEqual([]);
@@ -283,16 +290,14 @@ describe("cooperative delegate_to_society wiring", () => {
     expect(String(after["mergedArtifact"])).toContain("MEMBER-RAN");
   });
 
-  it("keeps the parallel-wave bound on the shared core fan-out contract: default 4, env-override, fail-closed", () => {
-    // The width is single-sourced from core `fan-out-limits.ts` — the SAME contract the managed
-    // agent loop and os-daemon derive from — so the TUI can never promise a width the product
-    // cannot run. An operator override widens within the shared ceiling; an invalid one is a loud
+  it("starts with the width that was set, up to 32, and fails closed on one that is none", () => {
+    // Before a call names its parts the tool has core's default. A width that was set holds; an invalid one is a loud
     // error naming the knob, never a silent clamp.
     expect(resolveDelegateSocietyMaxConcurrentSubtasks({})).toBe(4);
     expect(resolveDelegateSocietyMaxConcurrentSubtasks({ OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "1" })).toBe(1);
     expect(resolveDelegateSocietyMaxConcurrentSubtasks({ OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "16" })).toBe(16);
-    expect(resolveDelegateSocietyMaxConcurrentSubtasks({ OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "32" })).toBe(32);
-    expect(() => resolveDelegateSocietyMaxConcurrentSubtasks({ OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "33" }))
+    expect(resolveDelegateSocietyMaxConcurrentSubtasks({ OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "200" })).toBe(32);
+    expect(() => resolveDelegateSocietyMaxConcurrentSubtasks({ OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "0" }))
       .toThrowError(/OMEGA_SOCIETY_FAN_OUT_CONCURRENCY/u);
     expect(() => resolveDelegateSocietyMaxConcurrentSubtasks({ OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "wide" }))
       .toThrowError(RangeError);

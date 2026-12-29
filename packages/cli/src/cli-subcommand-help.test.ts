@@ -305,7 +305,7 @@ describe("SURF-01: --help never runs a command", () => {
       expect(page).not.toContain("No separate usage line");
     }
     // These have the line of `omega models` itself.
-    for (const sub of ["list", "catalog", "refresh"]) expect(await help(["models", sub, "--help"])).toContain("omega models refresh [--json]");
+    for (const sub of ["list", "catalog", "refresh"]) expect(await help(["models", sub, "--help"])).toContain("omega models refresh [provider] [--json]");
   });
 
   it("`omega society run --help` prints the run's own help, and a flag before --help still gets the reference line", async () => {

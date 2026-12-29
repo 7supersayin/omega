@@ -1,4 +1,4 @@
-import { Box, Text, cellsAtMost, renderToString, useInput, useStdout, type DOMElement, type Key } from "ink";
+import { Box, Text, cellsAtMost, renderToString, useInput, useStdin, useStdout, type DOMElement, type Key } from "ink";
 import stringWidth from "string-width";
 import { useSignWidths } from "../ink-widths.js";
 import { asCounted, cellWidth, followWideSigns } from "../../cell-width.js"; import { insideMargins } from "../page.js";
@@ -53,6 +53,7 @@ import { historySearchAction, type HistorySearchState } from "../history-search.
 import { applyVimKey, vimModeHint, VIM_INSERT, type VimState } from "../vim-mode.js";
 import { clipboardEmptyMessage, type TuiClipboardContent, type TuiClipboardReader } from "../clipboard.js";
 import { bindingMatches, type KeyBindingSpec } from "../keymap.js";
+import { boxHasKeys, mayHandOnNow } from "../keys-at-once.js";
 import {
   activeMentionToken,
   completeMentionPathEntries,
@@ -545,6 +546,8 @@ export interface ComposerProps extends WithTheme {
    * Ctrl-G belong to the search while it's active; Ink runs every active useInput for each key).
    */
   readonly onHistorySearchActive?: (active: boolean) => void;
+  /** Reports slash/mention dropdown menu open/closed so Esc+key stays a list close in the input guard. */
+  readonly onMenuActiveChange?: (active: boolean) => void;
   /**
    * I6 — Ctrl-V: read the system clipboard. Text inserts at the cursor; an image inserts an `@path`
    * mention (the submit path attaches it as a real file). Absent ⇒ Ctrl-V is inert (tests, no TTY).
@@ -591,8 +594,12 @@ export interface ComposerProps extends WithTheme {
   readonly onEscapeConsumed?: () => void;
   /** Down below the last line of the message, with no older message shown: what stands under the box. */
   readonly onBelow?: () => void;
-  /** Up, Down, Enter and Esc belong to rows above the box for now: it shows no cursor. Every letter comes here and gives them back. */
+  /** Up, Down, Enter and Esc belong to rows above or below the box for now: it shows no cursor. Every letter comes here and gives them back. */
   readonly isAside?: boolean;
+  /** What stands in the empty box waits for a key of the person now: it is said as a question, not as a quiet hint. */
+  readonly isAsked?: boolean;
+  /** Asked before each key, for several of them can come before the box is drawn again: this one is for the rows below the box (use-agent-rows.ts). */
+  readonly isForRows?: (key: Key) => boolean;
   /** Return true when plain Ctrl-Z suspended the terminal; otherwise it undoes, as Ctrl-Shift-Z always does. */
   readonly onSuspend?: () => boolean;
   /**
@@ -1220,6 +1227,7 @@ export const Composer = memo(function Composer({
   isSaidStrongly = false,
   note,
   onHistorySearchActive,
+  onMenuActiveChange,
   readClipboard,
   vimEnabled = false,
   historySearchBinding = DEFAULT_SEARCH_BINDING,
@@ -1237,6 +1245,8 @@ export const Composer = memo(function Composer({
   onEscapeConsumed,
   onBelow,
   isAside = false,
+  isForRows,
+  isAsked = false,
   onSuspend,
   sendWaitingEnter,
   settleDueEscape, takeWaiting,
@@ -2436,6 +2446,9 @@ export const Composer = memo(function Composer({
     if (key.eventType === "release") {
       return;
     }
+    if (isForRows?.(key as Key) === true) {
+      return;
+    }
     // POSIX terminals deliver Ctrl-Z to raw-mode programs as input. Let the App hand it to the
     // shell; standalone Composer mounts without this callback and retain their editing behavior.
     if (key.ctrl && !key.meta && !key.shift && input === "z" && onSuspend?.() === true) {
@@ -2502,6 +2515,17 @@ export const Composer = memo(function Composer({
       }, PASTE_FLUSH_MS);
     }
   };
+  const { internal_handOnNow: handOnNow } = useStdin() as { readonly internal_handOnNow?: (may: ((read: string) => boolean) | undefined) => void };
+  // A box in which a question is answered goes the usual way.
+  useEffect(() => {
+    if (answeringQuestion === true || handOnNow === undefined) return undefined;
+    const leaves = boxHasKeys();
+    handOnNow(mayHandOnNow);
+    return () => {
+      handOnNow(undefined);
+      leaves();
+    };
+  }, [answeringQuestion, handOnNow]);
   useInput((input, key) => {
     // Typing and Backspace or Ctrl-U read as one chunk (`fixx`, Backspace, Enter on a slow link) are the keys
     // they were typed as.
@@ -2601,6 +2625,7 @@ export const Composer = memo(function Composer({
   const isMarked = slashOpen ? menuMark >= 0 : slashArgOpen ? argMark >= 0 : mentionOpen ? mentionIndex >= 0 : liveSlashNoMatchNavigated();
   const listShown = slashOpen || slashArgOpen || mentionOpen
     || ((messageDraft === undefined || value !== messageDraft) && (slashHintEntry !== undefined || slashNoMatchToken !== undefined));
+  useEffect(() => { onMenuActiveChange?.(listShown); }, [listShown, onMenuActiveChange]);
   const menuHint = !listShown ? undefined : isMarked ? CHOICE_HINT : SEND_HINT;
   const hasTabs = slashOpen && value === "/";
   const listHint = menuHint === undefined || !hasTabs ? menuHint : `${GROUPS_HINT} · ${menuHint.replace(" · Esc", ` · ${SEARCH_HINT} · Esc`)}`;
@@ -2713,7 +2738,7 @@ export const Composer = memo(function Composer({
               <Box key={index}>
                 <Text wrap="truncate-end">
                   {drawsCursor && !isAside ? <ComposerCaret color={blockColor} blinking={blinking} lastEditAtRef={lastEditAtRef} wakeRef={wakeCaretRef} /> : " "}
-                  <Text color={inBox("dim")}>{page === undefined ? placeholder : placeholderIn(placeholder, textWidth)}</Text>
+                  <Text color={inBox(isAsked ? "waits" : "dim")} bold={isAsked}>{page === undefined ? placeholder : placeholderIn(placeholder, textWidth)}</Text>
                 </Text>
               </Box>
             );

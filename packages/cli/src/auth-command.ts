@@ -724,6 +724,7 @@ export async function loginCommand(typed: readonly string[], io: AuthCommandIo):
     return 0;
   }
 
+  if (args[0] !== undefined && isServiceAddress(args[0])) return await loginAtAddress(args[0], args.slice(1), io); // it has flags of its own
   const badLoginFlag = unknownLoginFlag(args, io.env ?? process.env);
   if (badLoginFlag !== undefined) {
     writeErr(io, `Unknown login option: ${formatUnknownFlagForError(badLoginFlag)}. Run \`omega login --help\` for supported flags.\n`);
@@ -757,6 +758,7 @@ export async function loginCommand(typed: readonly string[], io: AuthCommandIo):
   // carry it into `auth login` as the default vendor. `omega login invalid-vendor --api-key --key X`
   // used to arrive at `auth login --anthropic --api-key --key X` and overwrite the real credential.
   const vendorArgument = resolveVendorArgument(args, undefined, io.env ?? process.env);
+  if (vendorArgument.kind === "unknown" && isServiceAddress(vendorArgument.token)) return await loginAtAddress(vendorArgument.token, args, io);
   if (vendorArgument.kind === "unknown") {
     const gatewayKey = valueAfter(args, "--api-key");
     if (vendorArgument.token === gatewayKey) {
@@ -995,6 +997,7 @@ function loginHelp(): string {
     "                            (auto-defaults to device-code / code-paste over SSH, CI, and containers;",
     "                            GitHub Copilot supports --enterprise-url <url> or GH_HOST; Snowflake Cortex accepts --account <account> or SNOWFLAKE_ACCOUNT)",
     "  omega login <vendor> --api-key [--key <value>]   store an API key (else a hidden paste prompt)",
+    "  omega login <address>     a proxy or model server of your own, such as http://127.0.0.1:8317 (asks for its key)",
     "  omega login --pair        pair a headless box (SSH/CI): approve from another Omega install that shares this $OMEGA_HOME",
     "",
     "More model vendors (API key — `omega login <vendor> --api-key`, then `omega chat --backend <vendor>`):",
@@ -3207,3 +3210,17 @@ function noteChatElsewhere(io: AuthCommandIo, env: NodeJS.ProcessEnv, vendor: Co
 import { signInFailureWords, type SignInFailureWords } from "./connect/sign-in-failure-words.js";
 import { asNewSignIn } from "./connect/shared-renewal.js";
 import { tokenRequestFetch } from "./connect/token-request-fetch.js";
+import { isServiceAddress } from "./connect/service-address.js";
+
+/** `omega login <address>`: a model server of the person's own, such as a proxy. */
+async function loginAtAddress(address: string, args: readonly string[], io: AuthCommandIo): Promise<number> {
+  const { stdout, stderr, env, fetch: fetchImpl, prompt, isTty } = io;
+  return await (await import("./connect-address-command.js")).connectAddress(address, args, {
+    stdout,
+    ...(stderr !== undefined ? { stderr } : {}),
+    ...(env !== undefined ? { env } : {}),
+    ...(fetchImpl !== undefined ? { fetch: fetchImpl } : {}),
+    ...(prompt !== undefined ? { prompt } : {}),
+    ...(isTty !== undefined ? { isTty } : {})
+  });
+}

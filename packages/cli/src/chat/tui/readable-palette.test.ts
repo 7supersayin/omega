@@ -460,3 +460,38 @@ describe("no colour at all (NO_COLOR, /theme plain, /access on)", () => {
     expect(resolveTuiTheme("plain")).toBe(plainTuiTheme);
   });
 });
+
+describe("First Light x Cutlight signature palette and 16-color completeness", () => {
+  it("future-agi uses neutral Cutlight surfaces with zero navy bleed and bright white user prefix", () => {
+    setAutoThemeBackground("dark", "#000000");
+    setTuiColourDepth("truecolor");
+    const theme = resolveTuiTheme("future-agi");
+    const roles = rolesOf(theme);
+    expect(roles.surface).toBe("#1a1c22");
+    expect(roles.youBand).toBe("#1f2129");
+    expect(roles.box).toBe("#24262f");
+    expect(roles.plate).toBe("#313546");
+    expect(roles.accent).toBe("#a4b4ff");
+    expect(roles.you).toBe("#f6f7fb");
+    expect(roles.added).toBe("#182920");
+    expect(roles.removed).toBe("#321f23");
+  });
+
+  it("ansi16 leaves no raw 24-bit hex on any theme or role token (including signature and code tokens)", () => {
+    setTuiColourDepth("ansi16");
+    for (const bg of ["dark", "light", undefined] as const) {
+      setAutoThemeBackground(bg);
+      for (const name of COLOURED) {
+        const resolved = resolveTuiTheme(name) as unknown as Record<string, unknown>;
+        for (const [key, value] of Object.entries(resolved)) {
+          if (["canvas", "surface", "fg", "badgeBg", "badgeFg", "diffAdd", "diffRemove", "diffHunk", "codeBg", "codeFg", "codeComment", "modalBg", "swatches", "id", "label", "description", "appearance", "isDefault"].includes(key)) continue;
+          if (typeof value === "string") expect(value, `${name}.${key} in ansi16 (${bg})`).not.toMatch(/^#[0-9a-f]{6}$/iu);
+        }
+        const roles = rolesOf(resolveTuiTheme(name)) as unknown as Record<string, unknown>;
+        for (const [key, value] of Object.entries(roles)) {
+          if (typeof value === "string") expect(value, `${name}.roles.${key} in ansi16 (${bg})`).not.toMatch(/^#[0-9a-f]{6}$/iu);
+        }
+      }
+    }
+  });
+});

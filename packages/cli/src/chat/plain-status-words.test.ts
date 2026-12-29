@@ -237,36 +237,122 @@ describe("/status for a person", () => {
     backgroundTasks: 1,
   };
 
+  const memory = (totalTrajectories: number, more = {}) =>
+    ({
+      mode: "local-fallback",
+      connected: false,
+      recallEnabled: true,
+      totalTrajectories,
+      ...more,
+    }) as never;
+  const rowOf = (name: string, more: Parameters<typeof status>[0]): string =>
+    rows(statusForPerson(status(more))).find((row) => row.startsWith(name)) ?? "";
+
+  it("says that no model is connected while the stand-in answers", () => {
+    const text = statusForPerson(status({ provider: "echo", model: "echo", forPerson: now }));
+    expect(rows(text)[0]).toBe(
+      "Model           none connected, a stand-in answers · /login connects one",
+    );
+    expect(text).not.toMatch(/Account|effort|echo/u);
+  });
+
+  it("names the account and whether it is a sign-in or a key, never the variable of the key", () => {
+    const withAccount = (vendor: string, authMode?: string): string =>
+      rowOf("Account", { forPerson: { ...now, account: { vendor, authMode } } });
+    expect(withAccount("anthropic", "oauth")).toBe("Account         signed in to Claude");
+    expect(withAccount("anthropic", "apiKey")).toBe("Account         Anthropic, with an API key");
+    expect(withAccount("ollama")).toBe("Account         Ollama");
+  });
+
+  it("shows custom proxy route host and connected account/proxy counts cleanly", () => {
+    const proxyRow = rowOf("Account", {
+      forPerson: {
+        ...now,
+        account: {
+          vendor: "cliproxy",
+          isCustomProxy: true,
+          routeHost: "127.0.0.1:8317",
+          connectedCount: 3,
+          connectedProxies: 1,
+        },
+      },
+    });
+    expect(proxyRow).toBe("Account         cliproxy, custom proxy at 127.0.0.1:8317 · 3 connected accounts (1 proxy) · /model switches");
+    expect(proxyRow).not.toMatch(INNER);
+
+    const allProxies = rowOf("Account", {
+      forPerson: {
+        ...now,
+        account: {
+          vendor: "cliproxy",
+          isCustomProxy: true,
+          routeHost: "127.0.0.1:8317",
+          connectedCount: 2,
+          connectedProxies: 2,
+        },
+      },
+    });
+    expect(allProxies).toBe("Account         cliproxy, custom proxy at 127.0.0.1:8317 · 2 connected proxies · /model switches");
+
+    const customBase = rowOf("Account", {
+      forPerson: {
+        ...now,
+        account: {
+          vendor: "anthropic",
+          authMode: "apiKey",
+          routeHost: "127.0.0.1:8318",
+          connectedCount: 2,
+          connectedProxies: 0,
+        },
+      },
+    });
+    expect(customBase).toBe("Account         Anthropic, with an API key (via 127.0.0.1:8318) · 2 connected accounts · /model switches");
+  });
+
+  it("says where Omega remembers, without the address of the server", () => {
+    expect(rowOf("Memory", { trajectDb: memory(0) })).toBe("Memory          on, nothing saved yet");
+    expect(rowOf("Memory", { trajectDb: memory(1, { recallEnabled: false }) })).toContain(
+      "off · /trajectdb recall on",
+    );
+    const text = rowOf("Memory", {
+      trajectDb: memory(3, { connected: true, url: "http://a:b@db" }),
+    });
+    expect(text).toBe("Memory          on, 3 earlier messages saved on your TrajectDB server");
+  });
+
   it("names the way back with the protection and the limits of the start", () => {
     rememberLaunch(["--backend", "openai", "--preaction-deny", "--max-budget-usd", "5"], {
       OMEGA_PROFILE: "work",
     });
     expect(rows(statusForPerson(status())).slice(-2)).toEqual([
-      "to come back to the last chat here: omega chat --continue --backend openai --preaction-deny --max-budget-usd 5",
+      "Continue later  omega chat --continue --backend openai --preaction-deny --max-budget-usd 5",
       "Keep OMEGA_PROFILE set as now.",
     ]);
   });
 
-  it("answers what a person asks for, in at most ten rows and without an id or a path of Omega", () => {
+  it("answers what a person asks for, one thing a row, without an id or a path of Omega", () => {
     const quota = { remainingUsd: 4, ceilingUsd: 20, warning: true, source: "gateway" } as never;
     const text = statusForPerson(
       status({
-        forPerson: now,
+        forPerson: { ...now, hasTeam: true, account: { vendor: "openai", authMode: "oauth" } },
+        trajectDb: memory(12),
         monthlyQuota: quota,
         stateDirectory: "/home/me/.omega/x",
         sandbox: { shell: { writeConfinement: "unenforced" } } as never,
       }),
     );
     expect(rows(text)).toEqual([
-      "model: gpt-6.3-astra from openai, medium effort",
-      "Omega asks first · /mode changes that",
-      "Commands can change files outside this folder.",
-      "folder: /work/shop, branch main",
-      "62% of context left",
-      "money: about $0.0139 · 48,210 tokens in, 1,920 out · $4.00 of $20.00 left this month",
-      "runs now: 1 background task · /tasks shows them",
-      "Omega 1.14.2",
-      "to come back to the last chat here: omega chat --continue",
+      "Model           GPT 6.3 Astra, medium effort",
+      "Account         signed in to ChatGPT",
+      "Omega           asks first · /mode changes that",
+      "Commands        can change files outside this folder",
+      "Folder          /work/shop, branch main",
+      "Context left    62%",
+      "Memory          on, 12 earlier messages saved on this computer",
+      "Running         a team of agents, /team shows it · 1 background task, /tasks shows it",
+      "Cost            about $0.0139 · 48,210 tokens in, 1,920 out · $4.00 of $20.00 left this month",
+      "Version         Omega 1.14.2",
+      "Continue later  omega chat --continue",
     ]);
     expect(text).not.toMatch(INNER);
     expect(text).not.toMatch(/chat-1|\.omega/u);
@@ -276,9 +362,9 @@ describe("/status for a person", () => {
     const text = statusForPerson(
       status({ forPerson: { ...now, branch: undefined, isTrusted: false, backgroundTasks: 0 } }),
     );
-    expect(text).toContain("  folder: /work/shop, not trusted, /trust changes that\n");
-    expect(text).not.toContain("runs now");
-    const outside = "Commands can change files outside this folder.";
+    expect(text).toContain("  Folder          /work/shop, not trusted, /trust changes that\n");
+    expect(text).not.toContain("Running");
+    const outside = "can change files outside this folder";
     const shell = (writeConfinement: string) => ({ shell: { writeConfinement } }) as never;
     expect(statusForPerson(status({ sandbox: shell("enforced") }))).not.toContain(outside);
     const planning = createDefaultChatOperatorState();

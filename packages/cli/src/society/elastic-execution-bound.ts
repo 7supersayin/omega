@@ -10,8 +10,11 @@ export function elasticToolCallAllowanceAvailable(budget: RuntimeToolCallBudget 
   } catch { return false; }
 }
 
-/** How long an elastic team works when its caller names no time, as every one of a chat does. */
-export const ELASTIC_TEAM_DEADLINE_MS = 120_000;
+/**
+ * How long an elastic team works when its caller names no time, as every one of a chat does. Work, not waiting: two minutes
+ * cut a team of many off in the middle. A helper that goes round in a circle is ended by its own watch, long before this.
+ */
+export const ELASTIC_TEAM_DEADLINE_MS = 60 * 60_000;
 
 /** One deadline/caller boundary for the complete fork-join execution, including awaited stages. */
 export function createElasticExecutionBound(caller: AbortSignal | undefined, durationMs: number, label = "elastic society") {
@@ -34,19 +37,31 @@ export function createElasticExecutionBound(caller: AbortSignal | undefined, dur
   const onCallerAbort = () => stop("aborted");
   caller?.addEventListener("abort", onCallerAbort, { once: true });
   if (caller?.aborted) onCallerAbort();
+  const pausesForModel = durationMs >= 5 * 60_000;
+  const stoodMs = () => (pausesForModel ? clock.stoodMs() : (clock.wallStoodMs?.() ?? clock.stoodMs()));
   if (durationMs === 0) stop("deadline");
-  clock.after(durationMs, () => stop("deadline"));
-  const timeLeftMs = () => startedAt + durationMs + clock.stoodMs() - Date.now();
+  if (pausesForModel) clock.after(durationMs, () => stop("deadline"));
+  else (clock.afterWall ?? clock.after).call(clock, durationMs, () => stop("deadline"));
+  let progressExtensionMs = 0;
+  const timeLeftMs = () => startedAt + durationMs + progressExtensionMs + stoodMs() - Date.now();
   const check = () => {
     if (timeLeftMs() <= 0) stop("deadline");
     controller.signal.throwIfAborted();
   };
+  const noteProgress = (grantMs = Math.min(durationMs, 30 * 60_000)) => {
+    if (reason !== undefined || clock.isCountingEverything?.() === true || grantMs <= 0) return;
+    const left = timeLeftMs();
+    if (left < grantMs) {
+      progressExtensionMs += grantMs - left;
+      clock.extend?.(grantMs);
+    }
+  };
   return {
-    startedAt, signal: controller.signal, stop, check, timeLeftMs,
+    startedAt, signal: controller.signal, stop, check, timeLeftMs, noteProgress,
     /** Runs `work` on the bound's clock: the questions asked in it, and the teams started in it, belong to it. */
     within: <T>(work: () => T): T => clock.run(work),
     /** How long the bound stood still so far. */
-    stoodMs: () => clock.stoodMs(),
+    stoodMs,
     reason: () => reason,
     async run<T>(operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
       check();

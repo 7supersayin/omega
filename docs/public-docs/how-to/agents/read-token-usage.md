@@ -114,7 +114,7 @@ export function addUsage(total: ModelUsage, usage: ModelUsage | undefined): Mode
 
 <details><summary>Source</summary>
 
-`RunOutput.usage` (`packages/core/src/types.ts:1673-1674`) and how a run sums its calls, field by field (`packages/core/src/runtime.ts:4054-4065`). A priced call's usage gets `costUsd` (`packages/core/src/spend-budget.ts:1534-1548`). A budget with neither limit is refused (`packages/core/src/spend-budget.ts:1625-1627`), and so is a call to a model the table does not price (`packages/core/src/spend-budget.ts:1069-1077`). The output tokens a call reserves before it is sent (`packages/core/src/spend-budget.ts:1595-1619`).
+`RunOutput.usage` (`packages/core/src/types.ts:1673-1674`) and how a run sums its calls, field by field (`packages/core/src/runtime.ts:4051-4062`). A priced call's usage gets `costUsd` (`packages/core/src/spend-budget.ts:1534-1548`). A budget with neither limit is refused (`packages/core/src/spend-budget.ts:1625-1627`), and so is a call to a model the table does not price (`packages/core/src/spend-budget.ts:1069-1077`). The output tokens a call reserves before it is sent (`packages/core/src/spend-budget.ts:1595-1619`).
 
 </details>
 
@@ -144,7 +144,7 @@ Which fields appear depends on the vendor:
 
 <details><summary>Source</summary>
 
-A run adds a call's input, output and reasoning tokens when the reply has no total (`packages/core/src/runtime.ts:12411-12415`). Chat Completions, Responses and Anthropic usage normalization (`packages/core/src/models.ts:8842-8909`); Bedrock cache counts added to input usage (`packages/core/src/bedrock-converse-answer.ts:192-218`); Gemini reasoning and cache count normalization (`packages/core/src/vertex-gemini-stream.ts:804-830`).
+A run adds a call's input, output and reasoning tokens when the reply has no total (`packages/core/src/runtime.ts:12418-12422`). Chat Completions, Responses and Anthropic usage normalization (`packages/core/src/models.ts:8842-8909`); Bedrock cache counts added to input usage (`packages/core/src/bedrock-converse-answer.ts:192-218`); Gemini reasoning and cache count normalization (`packages/core/src/vertex-gemini-stream.ts:804-830`).
 
 </details>
 

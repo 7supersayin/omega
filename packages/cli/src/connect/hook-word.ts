@@ -8,7 +8,7 @@ import path from "node:path";
 import { regExpTest } from "../own-fields.js";
 import { connectHomeDir } from "./store.js";
 
-const HOOK_WORD_ENV = "OMEGA_HOOK_WORD";
+export const HOOK_WORD_ENV = "OMEGA_HOOK_WORD";
 
 /** The word for the hooks of the Omega with this process id, made from the key in `home`; undefined without one. */
 function hookWord(pid: number, home: string): string | undefined {

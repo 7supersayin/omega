@@ -192,7 +192,7 @@ describe.skipIf(process.platform === "win32")("the ways to connect on the first 
     const first = menu.indexOf(WAYS);
     expect(menu.slice(first, first + 10).map((row) => row.replace(/ {2,}/gu, " ")), menu.join("\n")).toEqual([
       WAYS,
-      "One of these is enough.",
+      "A model is the AI that answers you. One of these is enough.",
       "❯ ChatGPT with your plan: Plus, Pro, Business",
       "Claude with your plan: Pro, Max",
       "GitHub Copilot with your plan",

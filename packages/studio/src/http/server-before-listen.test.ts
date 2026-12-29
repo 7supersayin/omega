@@ -125,7 +125,9 @@ describe("Studio synchronous before-listen boundary", () => {
     // calls. The previous pin was 96522e80.
     // Plus the optional `signIn` option (omega serve with the project's own sign-in): its field, its own-field read and the names
     // opened before the first retention pass. The previous pin was 4cb0ac72.
-    expect(createHash("sha256").update(absentBytes).digest("hex")).toBe("311acb3de44913e51a5e50fea30184cf29fc76e8b6042519dc49763c4af64b72");
+    // Plus the wishes other servers on the store wrote about the runs this one executes (runs/carry-out-wishes.ts): two imports, the
+    // call that begins to look for them, and its join on shutdown. The previous pin was 311acb3d.
+    expect(createHash("sha256").update(absentBytes).digest("hex")).toBe("67d6b9d291b3136a76a1b5da0839e3fb7e427fa83421eca1dd7a77c9b53948b4");
   });
 
   it("server-before-listen-absent-preserves-listen-and-handle", async () => {

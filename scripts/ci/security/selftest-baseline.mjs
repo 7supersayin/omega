@@ -7,7 +7,6 @@
 // configs still reports an old-form value at that path (so a check that reads nothing cannot pass) and
 // reports nothing once the values are digested. Only rule ids and line numbers are reported, never a
 // matched value.
-import { randomBytes } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -38,8 +37,9 @@ export function baselineChecks(tools, { root = REPO_ROOT } = {}) {
       return dir;
     };
     const committed = tree("committed");
-    // Old-form values on paths gitleaks' generic rule reads as a credential, generated now.
-    const old = ["packages/api_key.ts", "packages/token.ts"].map((file) => `generic-api-key:${file}:${randomBytes(32).toString("hex")}`);
+    // Old-form values on paths gitleaks' generic rule reads as a credential, made now from a fixed text:
+    // gitleaks passes over a value that holds one of its stopwords ("dead", "feed"), as a random digest can.
+    const old = ["packages/api_key.ts", "packages/token.ts"].map((file) => `generic-api-key:${file}:${fingerprintOf(file)}`);
     const control = generated(old);
     const oldTree = tree("old-form", control.text);
     const digestTree = tree("digested", generated(old.map(fingerprintOf)).text);

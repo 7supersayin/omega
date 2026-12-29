@@ -20,7 +20,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import type { SocietyBoardEvent } from "@omega/studio-protocol";
-import { maskedJsonLine } from "../../connect/known-secret-values.js";
+import { createRedactionMemo, heldSecretValuesNow, maskedJsonLine, stringifyRedacted } from "../../connect/known-secret-values.js";
 import { regExpExec, regExpTest } from "../../own-fields.js";
 import type { TeamWatchEvent, WatchedHelper } from "../../society/member-watch.js";
 import {
@@ -82,10 +82,13 @@ const WHO_TASK_CHARS = 200;
 const ALWAYS_KEPT: ReadonlySet<TeamWatchEvent["kind"]> = new Set([
   "forming",
   "forming-over",
+  "first-only",
   "lane",
   "lane-turn",
   "lane-end",
   "tasks",
+  "job",
+  "retry",
 ]);
 
 /** What stands in the file only: a helper is named once and then by its number, so no line repeats its task. */
@@ -116,6 +119,7 @@ export class TeamLogWriter {
   private left?: { messages: number; steps: number; readonly usage: Map<string, Usage> };
   /** Set when a line could not be written: the disk is full, or the folder is not ours. Nothing is written after it. */
   failed = false;
+  private redactionMemo = createRedactionMemo();
 
   constructor(
     private readonly place: TeamLogPlace,
@@ -129,7 +133,7 @@ export class TeamLogWriter {
     if (this.bytes > TEAM_BYTES && !this.keepsRoom(entry)) return;
     if (entry.k === "end") this.closeGap(entry.at);
     this.add(this.lineOf(entry));
-    if (entry.k === "end" || entry.k === "closed") this.flush();
+    if (entry.k === "end" || entry.k === "closed") { this.flush(); this.redactionMemo = createRedactionMemo(); }
   }
 
   /** Whether `entry` is written although the file is full: how somebody ended always is. */
@@ -205,17 +209,44 @@ export class TeamLogWriter {
     return n;
   }
 
+  private truncateStrings(value: unknown): unknown {
+    if (typeof value === "string") {
+      return value.length > SHORT_TEXT_CHARS ? `${value.slice(0, SHORT_TEXT_CHARS)}…` : value;
+    }
+    if (Array.isArray(value)) return value.map((item) => this.truncateStrings(item));
+    if (value !== null && typeof value === "object") {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value)) out[k] = this.truncateStrings(v);
+      return out;
+    }
+    return value;
+  }
+
   private add(kept: KeptLine): void {
-    const line = this.place.mask(
-      JSON.stringify(kept, (_, value: unknown) =>
-        typeof value === "string" &&
-        value.length > SHORT_TEXT_CHARS &&
-        this.bytes > WHOLE_TEXT_BYTES &&
-        kept.k !== "end"
-          ? `${value.slice(0, SHORT_TEXT_CHARS)}…`
-          : value,
-      ),
-    );
+    const shouldTruncate = this.bytes > WHOLE_TEXT_BYTES && kept.k !== "end";
+    let line: string | undefined;
+    if (this.place.mask === maskedTexts) {
+      try {
+        line = stringifyRedacted(
+          shouldTruncate ? this.truncateStrings(kept) : kept,
+          heldSecretValuesNow(),
+          undefined,
+          this.redactionMemo,
+        );
+      } catch {
+        line = undefined;
+      }
+    } else {
+      line = this.place.mask(
+        JSON.stringify(kept, (_, value: unknown) =>
+          typeof value === "string" &&
+          value.length > SHORT_TEXT_CHARS &&
+          shouldTruncate
+            ? `${value.slice(0, SHORT_TEXT_CHARS)}…`
+            : value,
+        ),
+      );
+    }
     if (line === undefined) return;
     this.bytes += Buffer.byteLength(line) + 1;
     this.waiting.push(line);
@@ -225,6 +256,7 @@ export class TeamLogWriter {
 
   /** The chat is deleted: what was not written yet never is, and nothing comes after it. */
   discard(): void {
+    this.redactionMemo = createRedactionMemo();
     clearTimeout(this.timer);
     this.waiting.length = 0;
     this.failed = true;
@@ -395,7 +427,7 @@ export class TeamLogPlayer {
   end(): TeamBoardModel | undefined {
     const { board } = this;
     board?.close(Math.max(this.last, board.startedAt));
-    return board === undefined || board.helpers.size === 0 ? undefined : board;
+    return board === undefined || board.helpers.size + board.jobs.size === 0 ? undefined : board;
   }
 
   private take(entry: KeptLine): void {

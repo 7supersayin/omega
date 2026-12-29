@@ -11,6 +11,7 @@ import {
   StudioClientError, type StudioChatView, type StudioClient, type StudioPresetRef, type StudioReasoningEffort, type StudioRunView
 } from "@omega/studio-protocol/client";
 import { useConnection } from "../connection/ConnectionProvider.js";
+import { followRun } from "../connection/run-stream.js";
 import { refusedOnAttempt } from "../connection/caller-may.js";
 import { deploymentStopView, noteDeploymentStopRefusal, subscribeDeploymentStop } from "../deployment/stop-state.js";
 import { deploymentRefusal, servedBy, STOP_REFUSED, STOP_REFUSED_SERVER, STOP_REGRESSED } from "../deployment/stop-words.js";
@@ -103,7 +104,7 @@ export function useChat(entryId: string, threadId: string | undefined, leaf: str
     if (followed === undefined || !ready) { setLive(undefined); return; }
     const controller = new AbortController();
     setLive(liveReply(followed));
-    const stream = connection.api.streamRun(followed, {
+    const stream = followRun(connection.api, followed, {
       lastEventId: "0", signal: controller.signal,
       onFrame: (frame) => setLive((current) => applyChatFrame(current?.runId === followed ? current : liveReply(followed), frame)),
       onReconnect: (_attempt, error) => { if (error !== undefined) connection.report(error); }

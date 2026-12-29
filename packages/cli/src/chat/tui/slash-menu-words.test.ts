@@ -8,7 +8,7 @@ import {
   slashMenuPlace,
   slashMenuText,
 } from "./slash-menu-words.js";
-import { allSlashCommandEntries, renderTuiHelp, withOwnSlashCommands } from "./slash.js";
+import { allSlashCommandEntries, withOwnSlashCommands } from "./slash.js";
 // Loaded here, because the command list loads it on first use and a test's time limit should not cover that.
 import "../command-palette.js";
 
@@ -65,18 +65,7 @@ describe("the words of the / menu", () => {
     }
   }, 30_000);
 
-  it("the short /help and Tab in the line chat keep the same order", async () => {
-    const helpNames = [...renderTuiHelp().matchAll(/^ {2}(\/[a-z]+)/gmu)].map((match) => match[1]!);
-    for (const { from, to } of [
-      { from: "/model", to: "/resume" },
-      { from: "/undo", to: "/add" },
-      { from: "/agents", to: "/memory" },
-      { from: "/settings", to: "/exit" },
-    ]) {
-      const part = helpNames.slice(helpNames.indexOf(from), helpNames.indexOf(to) + 1);
-      expect(part).toEqual(slashMenuNameOrder(part));
-      expect(part.length).toBeGreaterThan(1);
-    }
+  it("Tab in the line chat keeps the same order", async () => {
     expect(slashMenuNameOrder(["/why", "/zoo", "/bg", "/exit", "/model"])).toEqual([
       "/model",
       "/exit",

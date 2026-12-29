@@ -39,11 +39,10 @@ class Page {
       }
       top += gap;
       this.drawn.push({ id: RUNNING_ANSWER, top, rows: this.running });
-      const free = this.scroll.atEnd ? this.view : this.view - 1;
       this.columnRows = top + this.running;
-      this.top = this.scroll.layout(this.drawn, this.columnRows, this.view, free);
+      this.top = this.scroll.layout(this.drawn, this.columnRows, this.view);
       const next = this.scroll.window();
-      if (next.start >= start && next.end <= end && this.scroll.atEnd === (free === this.view)) return this;
+      if (next.start >= start && next.end <= end) return this;
     }
     throw new Error("never settles");
   }
@@ -60,7 +59,7 @@ describe("ChatScroll", () => {
     expect(page.top).toBe(0);
     page.scroll.scrollBy(3);
     expect(page.frame().scroll.atEnd).toBe(true);
-    expect(page.scroll.saysNewer).toBe(false);
+    expect(page.scroll.saysNews).toBe(false);
   });
 
   it("moves nothing but by the rows that have no room, while an answer grows past the height of the window", () => {
@@ -249,61 +248,63 @@ describe("ChatScroll", () => {
     expect(page.firstRow()).toBe("answer:19");
   });
 
-  it("knows what stands below the window, and what was said since the end was left", () => {
+  it("says that there is a new message when an answer is finished below, and nothing for the text that only grows", () => {
     const page = new Page(10).add("a", 50);
     page.running = 8;
     page.frame();
     page.scroll.scrollBy(20);
-    page.frame();
-    // One of the ten rows is the one that says it.
-    expect(page.scroll.newer()).toEqual({ rows: 21, isAbout: false, messages: 0, isWriting: true, hasCome: false });
+    const top = page.frame().firstRow();
+    expect([page.scroll.isUp, page.scroll.saysNews]).toEqual([true, false]);
+    page.running = 30;
+    expect(page.frame().scroll.saysNews, "it was being written when the end was left").toBe(false);
     page.running = 0;
+    page.add("answer", 30).frame();
+    expect(page.scroll.saysNews).toBe(true);
+    expect(page.firstRow(), "nothing moves for it").toBe(top);
+    page.scroll.toEnd();
+    expect(page.frame().scroll.saysNews).toBe(false);
+    page.scroll.scrollBy(5);
+    expect(page.frame().scroll.saysNews, "it was seen at the end").toBe(false);
+  });
+
+  it("does not say it of the answer that one reads, and no more once one has come down to its beginning", () => {
+    const page = new Page(10).add("a", 50);
+    page.running = 40;
+    page.frame();
+    page.scroll.scrollBy(20);
+    page.frame();
+    page.running = 0;
+    page.add("answer", 40).frame();
+    expect(page.scroll.isUp).toBe(true);
+    expect(page.scroll.saysNews, "one reads in it").toBe(false);
+    page.scroll.scrollBy(30);
+    page.add("next", 40).frame();
+    expect(page.scroll.saysNews).toBe(true);
+    for (const by of [35, 7, 13]) page.frame().scroll.scrollBy(-by);
+    expect(page.frame().firstRow()).toBe("answer:35");
+    expect(page.scroll.saysNews, "it begins in the window").toBe(false);
+    page.scroll.scrollBy(30);
+    expect(page.frame().scroll.saysNews, "it was read").toBe(false);
+  });
+
+  it("says it when a new answer begins, and not for steps, for the own words or for a row of the program", () => {
+    const page = new Page(10).add("a", 50).frame();
+    page.scroll.scrollBy(20);
+    page.add("steps", 4, "tool").add("next", 3, "user").add("/cost", 2, "user").add("note", 1, "system").frame();
+    expect([page.scroll.isUp, page.scroll.saysNews]).toEqual([true, false]);
+    page.running = 1;
+    expect(page.frame().scroll.saysNews).toBe(true);
+  });
+
+  it("knows what is new also when the steps of a finished answer were folded together meanwhile", () => {
+    const page = new Page(10).add("a", 50);
+    for (let i = 0; i < 20; i += 1) page.add(`step${i}`, 2, "tool");
+    page.frame();
+    page.scroll.scrollBy(60);
+    page.frame();
+    page.messages = [page.messages[0]!, page.messages.at(-1)!];
     page.add("answer", 8).frame();
-    expect(page.scroll.newer()).toEqual({ rows: 21, isAbout: false, messages: 1, isWriting: false, hasCome: false });
-    page.add("steps", 4, "tool").add("next", 3, "user").add("/cost", 2, "user").frame();
-    expect(page.scroll.newer()).toMatchObject({ messages: 2, hasCome: true });
-    expect(page.scroll.saysNewer).toBe(true);
-    page.scroll.toEnd();
-    expect(page.frame().scroll.saysNewer).toBe(false);
-  });
-
-  it("counts every row below the window in every place, as soon as each of them was drawn once", () => {
-    const page = new Page(10);
-    for (let i = 0; i < 700; i += 1) page.add(`m${i}`, 1 + (i % 7));
-    page.frame();
-    const all = page.messages.reduce((sum, message) => sum + page.rows.get(message.id)!, 0);
-    const above = (): number => {
-      const { id, row } = page.scroll.pointAt(0)!;
-      return page.messages.slice(0, page.scroll.order(id)).reduce((sum, message) => sum + page.rows.get(message.id)!, 0) + row;
-    };
-    for (let at = 9; at < all - 20; at += 9) {
-      page.scroll.scrollBy(9);
-      page.frame();
-      expect(page.scroll.newer()).toMatchObject({ rows: all - above() - 9, isAbout: false });
-    }
-    // One of them opens, far below: seen again, it counts as it is now.
-    page.rows.set("m690", 40);
-    page.scroll.toEnd();
-    page.frame();
-    for (let step = 0; step < 40; step += 1) page.scroll.scrollBy(9), page.frame();
-    expect(page.scroll.newer().rows).toBe(all + 35 - above() - 9);
-  });
-
-  it("says that the number is a guess where something below was never drawn at this width, also in a chat of ten thousand steps", () => {
-    const page = new Page(20);
-    for (let i = 0; i < 10_000; i += 1) page.add(`m${i}`, 3);
-    page.frame();
-    page.scroll.show("m100", 0);
-    page.frame();
-    const { rows, isAbout } = page.scroll.newer();
-    expect(isAbout).toBe(true);
-    expect(rows).toBeGreaterThan(20_000);
-    page.scroll.toEnd();
-    page.frame();
-    page.scroll.scrollBy(40);
-    expect(page.frame().scroll.newer().isAbout).toBe(false);
-    page.frame(60);
-    expect(page.scroll.newer().isAbout).toBe(true);
+    expect(page.scroll.saysNews).toBe(true);
   });
 
   it("goes with what has moved within its message, and stays the place that somebody holds", () => {
@@ -324,16 +325,16 @@ describe("ChatScroll", () => {
     expect(page.frame().scroll.atEnd, "it was held at the end, so it follows again").toBe(true);
   });
 
-  it("says that there is newer text when the button is held and the pointer rests, and nothing moves for it", () => {
+  it("says that there is a new message when the button is held and the pointer rests, and nothing moves for it", () => {
     const page = new Page(10).add("a", 40).frame();
     page.scroll.hold(true, false, true);
     expect(page.scroll.rest(true)).toBe(true);
-    expect(page.frame().scroll.saysNewer, "nothing is newer yet").toBe(false);
+    expect(page.frame().scroll.saysNews, "nothing is newer yet").toBe(false);
     page.add("b", 6).frame();
-    expect(page.scroll.saysNewer).toBe(true);
+    expect(page.scroll.saysNews).toBe(true);
     expect(page.firstRow()).toBe("a:30");
     expect(page.scroll.rest(false)).toBe(true);
-    expect(page.frame().scroll.saysNewer).toBe(false);
+    expect(page.frame().scroll.saysNews).toBe(false);
     expect(page.firstRow()).toBe("a:30");
     page.scroll.hold(false);
     expect(page.scroll.rest(true), "nobody holds it").toBe(false);
@@ -351,12 +352,12 @@ describe("ChatScroll", () => {
     expect(page.frame().scroll.atEnd).toBe(true);
   });
 
-  it("says nothing of newer text while a button is held at the end, but does while a search holds the chat", () => {
+  it("says nothing of a new message while a button is held at the end, but does while a search holds the chat", () => {
     for (const isByHand of [true, false]) {
       const page = new Page(10).add("you", 2, "user").add("a", 40).frame();
       page.scroll.hold(true, false, isByHand);
       page.add("more", 6).frame();
-      expect(page.scroll.saysNewer).toBe(!isByHand);
+      expect(page.scroll.saysNews).toBe(!isByHand);
     }
   });
 
@@ -463,6 +464,13 @@ class Working {
   /** Rows that an open list or a higher box takes. */
   list = 0;
   running = 0;
+  /** Rows of the steps in the live block, and whether words are being written in the row below them. */
+  steps = 0;
+  words = false;
+  /** Empty rows above the first words of a message. */
+  above: number | undefined;
+  /** The row below the last one of the chat. */
+  end = 0;
   columns = 80;
   top = 0;
   messages: TuiMessage[] = [];
@@ -485,7 +493,13 @@ class Working {
     }
     drawn.push({ id: RUNNING_ANSWER, top, rows: this.running });
     const free = this.window - 5 - this.live - this.list;
-    this.top = this.scroll.layout(drawn, top + this.running, free, free, { rows: this.live, window: this.window });
+    const { steps, words } = this;
+    this.top = this.scroll.layout(drawn, top + this.running, free, {
+      rows: this.live, window: this.window, hasSteps: steps > 0, hasWords: words, ...(this.above === undefined ? {} : { firstWords: () => this.above }),
+    });
+    this.end = this.top + top + this.running;
+    // They stand right below the text, and below them the words that are being written.
+    if (steps > 0) this.scroll.wordsStandAt(words ? Math.min(this.end, free) + steps : undefined);
     this.places = new Map(drawn.map((item) => [item.id, item.top + this.top]));
     return this;
   }
@@ -648,9 +662,212 @@ describe("when an answer is finished and the live row leaves", () => {
     expect(chat.frame().at("m11")).toBe(at);
   });
 
+  describe("the words below the steps are the answer", () => {
+    /** A question, five steps, and words below them; then the steps go and the answer has so many rows. Returns the row of the words. */
+    const answered = (chat: Working, rows = 3): number => {
+      chat.add(`q${chat.messages.length}`, 3, "user").frame();
+      [chat.live, chat.steps] = [10, 5];
+      chat.frame();
+      chat.words = true;
+      chat.frame();
+      const at = Math.min(chat.end, chat.window - 5 - chat.live) + 5;
+      [chat.live, chat.steps, chat.words, chat.running, chat.above] = [3, 0, false, rows, 1];
+      chat.frame();
+      return at;
+    };
+
+    it.each([24, 40, 61])("their row stays, in a window of %i rows whose chat is short", (window) => {
+      const chat = new Working(window);
+      const at = answered(chat);
+      expect(chat.at(RUNNING_ANSWER)! + 1).toBe(at);
+      // What stands above it comes down to it. It goes on below, and nothing of it moves again: not when it ends, nor with the next question.
+      expect(chat.at("q0")! + 3).toBe(chat.at(RUNNING_ANSWER));
+      const top = chat.top;
+      [chat.running, chat.live] = [0, 0];
+      chat.add("a", 3).frame();
+      expect(chat.at("a")! + 1).toBe(at);
+      chat.add("next", 3, "user").frame();
+      expect(chat.top).toBe(top);
+    });
+
+    it("in a full window it goes up only by the rows for which there is no room below it", () => {
+      // The rows of an empty one and of the words, and two more that were free above the live row.
+      for (const [rows, up] of [[2, 0], [3, 0], [4, 1], [5, 2]] as const) {
+        const chat = filled(40);
+        const at = answered(chat, rows);
+        expect(at - (chat.at(RUNNING_ANSWER)! + 1), `${rows} rows`).toBe(up);
+      }
+    });
+
+    it("rows that stay free below it until it has grown into them do not close by themselves", () => {
+      // A command has just closed its card: its rows are kept below the words, so that the live row stays where it is.
+      const chat = filled(30).add("q", 3, "user");
+      [chat.live, chat.steps, chat.words] = [16, 4, true];
+      chat.frame();
+      const at = Math.min(chat.end, 30 - 5 - 16) + 4;
+      [chat.live, chat.steps, chat.words, chat.running, chat.above] = [3, 0, false, 2, 1];
+      for (let n = 0; n < 3; n += 1) expect(chat.frame().at(RUNNING_ANSWER)! + 1, `picture ${n}`).toBe(at);
+      for (; chat.end < 30 - 5 - 3; chat.running += 1) expect(chat.frame().at(RUNNING_ANSWER)! + 1, `${chat.running} rows`).toBe(at);
+    });
+
+    it("an answer that comes as a message, one picture after the steps have gone, stands there too", () => {
+      const chat = new Working(40).add("q", 3, "user");
+      [chat.live, chat.steps, chat.words] = [10, 5, true];
+      chat.frame();
+      const at = chat.end + 5;
+      [chat.live, chat.steps, chat.words, chat.above] = [0, 0, false, 1];
+      chat.frame();
+      expect(chat.at("q")).toBe(0);
+      chat.add("a", 2).frame();
+      expect(chat.at("a")! + 1).toBe(at);
+    });
+
+    it("a sentence that turns out to stand between two steps moves nothing", () => {
+      const chat = new Working(40).add("q", 3, "user");
+      [chat.live, chat.steps, chat.words] = [10, 5, true];
+      chat.frame();
+      chat.words = false;
+      chat.frame();
+      [chat.live, chat.steps] = [3, 0];
+      chat.add("a", 2).frame();
+      expect([chat.at("q"), chat.at("a")]).toEqual([0, 3]);
+    });
+
+    it("the free rows above the chat are used up when it grows, and never come back", () => {
+      const chat = new Working(40);
+      answered(chat);
+      const { top } = chat;
+      expect(top).toBeGreaterThan(0);
+      for (const rows of [20, 27, 30, 31]) {
+        chat.running = rows;
+        chat.frame();
+        expect(chat.top, `${rows} rows`).toBe(Math.min(top, 40 - 5 - 3 - 3 - rows));
+      }
+    });
+
+    it("a list that opens pushes the chat up, and it is back afterwards", () => {
+      const chat = new Working(40);
+      answered(chat);
+      const { top } = chat;
+      chat.list = 25;
+      expect(chat.frame().top).toBeLessThan(top);
+      chat.list = 0;
+      expect(chat.frame().top).toBe(top);
+    });
+
+    it("another chat and another size of the window begin at the top", () => {
+      for (const change of ["chat", "columns", "window"]) {
+        const chat = new Working(40);
+        answered(chat);
+        expect(chat.top).toBeGreaterThan(0);
+        if (change === "chat") chat.messages = [];
+        if (change === "columns") chat.columns = 100;
+        if (change === "window") chat.window = 50;
+        expect(chat.add("other", 2).frame().top, change).toBe(0);
+      }
+    });
+
+    it("marking with the mouse holds a chat with free rows above it", () => {
+      const chat = new Working(40);
+      answered(chat);
+      const { top } = chat;
+      chat.scroll.hold(true, false, true);
+      expect(chat.frame().top).toBe(top);
+      chat.scroll.hold(false, false, true);
+      expect(chat.frame().top).toBe(top);
+    });
+
+    it("who reads further up stays there when the steps go", () => {
+      const chat = filled(40).add("q", 3, "user");
+      [chat.live, chat.steps, chat.words] = [10, 5, true];
+      chat.frame().scroll.scrollBy(12);
+      const at = chat.frame().at("long");
+      [chat.live, chat.steps, chat.words, chat.running] = [3, 0, false, 3];
+      expect(chat.frame().at("long")).toBe(at);
+    });
+  });
+
   it("a chat that is lower than the window still begins at its top", () => {
     const chat = new Working(40).turn("a").turn("b");
     expect([chat.top, chat.at("b")]).toEqual([0, 8]);
+  });
+
+  it("pins at the top and shows New message when the person wheels up before an overflowing answer lands on a tall viewport", () => {
+    const page = new Page(55)
+      .add("start", 4, "system")
+      .add("u1", 4, "user")
+      .add("a1", 20)
+      .add("u2", 4, "user")
+      .add("a2", 15)
+      .add("u3", 4, "user");
+    page.running = 2; // 53 rows total <= 55 viewport height
+    page.frame();
+    expect(page.scroll.atEnd).toBe(true);
+
+    // Person wheels up 28 times while Omega is still thinking and the chat fits in the tall window.
+    for (let i = 0; i < 28; i += 1) page.scroll.scrollBy(3);
+    page.frame();
+
+    // A 16-row answer now lands (67 rows > 55 viewport height): stays pinned at top with New message!
+    page.running = 0;
+    page.add("a3", 16).frame();
+    expect(page.scroll.isUp).toBe(true);
+    expect(page.scroll.saysNews).toBe(true);
+    expect(page.firstRow()).toBe("start:0");
+
+    // Scrolling down clears New message and reaches the end.
+    page.scroll.scrollBy(-20);
+    page.frame();
+    expect(page.scroll.saysNews).toBe(false);
+    expect(page.scroll.atEnd).toBe(true);
+  });
+
+  it("saves and restores pinnedAtTop and newsNeedsScrollDown across remember() temporary navigation", () => {
+    const page = new Page(55)
+      .add("start", 4, "system")
+      .add("u1", 4, "user")
+      .add("a1", 20)
+      .add("u2", 4, "user")
+      .add("a2", 15)
+      .add("u3", 4, "user");
+    page.running = 2; // 53 rows <= 55 viewport height
+    page.frame();
+
+    // Wheel up while chat still fits -> sets pinnedAtTop = true.
+    page.scroll.scrollBy(3);
+    page.frame();
+
+    // Temporary navigation (e.g., /find or scroll-speed preview) jumps to end, then restores.
+    const restorePinned = page.scroll.remember();
+    page.scroll.toEnd();
+    page.frame();
+    restorePinned();
+
+    // Overflowing answer now lands: restored pinnedAtTop must pin at top and show New message.
+    page.running = 0;
+    page.add("a3", 16).frame();
+    expect(page.scroll.isUp).toBe(true);
+    expect(page.scroll.saysNews).toBe(true);
+    expect(page.firstRow()).toBe("start:0");
+
+    // Another temporary navigation jumps away (clearing newsNeedsScrollDown), then restores.
+    const restoreNews = page.scroll.remember();
+    page.scroll.toEnd();
+    page.frame();
+    expect(page.scroll.saysNews).toBe(false);
+    restoreNews();
+    page.frame();
+
+    // Both scroll position and New message indicator survive restore even though top of a3 is in view.
+    expect(page.scroll.isUp).toBe(true);
+    expect(page.scroll.saysNews).toBe(true);
+    expect(page.firstRow()).toBe("start:0");
+
+    // Explicitly scrolling down still clears New message as expected.
+    page.scroll.scrollBy(-20);
+    page.frame();
+    expect(page.scroll.saysNews).toBe(false);
+    expect(page.scroll.atEnd).toBe(true);
   });
 });
 

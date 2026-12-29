@@ -18,7 +18,14 @@ import { redactSensitiveText } from "./local-diagnostics.js";
 import { bringsNetText } from "./net-text.js";
 import { bringsTextAlong, holdsTextOfOthers, isOfTheFolder } from "./own-text.js";
 import { pageOfResult, type SeenPage } from "./page-on-card.js";
-import { ChatLines, heldNames, plain } from "./request-lines.js";
+import {
+  ChatLines,
+  earlierWorkIn,
+  heldNames,
+  KEPT_IN_LIST,
+  KEPT_IN_NOTE,
+  plain,
+} from "./request-lines.js";
 import type { StepRule } from "./sends-or-deletes.js";
 import { bringsOutsideText, isSettledResultsRow } from "./settled-lane-results.js";
 import { typedWords } from "./steer-delivery.js";
@@ -115,18 +122,24 @@ const TURN_OF_SESSION =
 /** What Omega notes behind a message for which tools ran (living-memory-bridge.ts): the message and the names of the tools. */
 const NOTE_OF_WORK =
   /^- \[mem:[^\]\s]+\] \[(?:workspace|user)\] score=\S+ reason=\S+ tags:episode,\S+ written=\S+ Task \[[^\]]*\]: (.*?)(?: \| tools=\S*)?$/u;
-/** A line in the list of earlier work that goes along with a message (trajectdb-bridge.ts). */
+/** A line in the list of earlier work, as earlier versions wrote it. How it is written now: {@link earlierWorkIn}. */
 const LINE_OF_EARLIER_WORK = /^- \[[\w-]+\|[\w:-]+\|(?:ws|other)\] (.*?)(?: tools=\[[^\]]*\])?$/u;
 /** Such a line has more in it than a message: a file, a lesson, or it was cut. */
 const MORE_THAN_MESSAGE = / (?:\| files=|\| lesson: |files=\[|lesson=")|…$/u;
-/** How much of a message those two keep. */
-const KEPT_OF_MESSAGE = [160, 140] as const;
+/** How much of a message those two keep, and kept in earlier versions. */
+const KEPT_OF_MESSAGE = [KEPT_IN_LIST, KEPT_IN_NOTE, 160, 140] as const;
 const SHORTEST_CUT = 139;
 
 /** The message in such a line, when it holds nothing else. */
 function messageIn(pattern: RegExp, line: string): string | undefined {
   const message = regExpExec(pattern, line)?.[1]?.trim();
   return message === "" || regExpTest(MORE_THAN_MESSAGE, line) ? undefined : message;
+}
+
+/** The same for a line of the list of earlier work that this Omega wrote. */
+function messageOfEarlierWork(line: string): string | undefined {
+  const work = earlierWorkIn(line);
+  return work === undefined || work.hasLesson || work.files.length > 0 ? undefined : work.message;
 }
 
 /**
@@ -143,9 +156,24 @@ const PLAIN_NOTE = new RegExp(
   `^- \\[mem:[^\\]\\s]+\\] \\[(?:workspace|user)\\] score=\\S+ reason=\\S+ tags:episode,\\S+ written=\\S+ Task \\[[^\\]]*\\]: [^|]*(?: \\| files=${NAMES_ONLY})?(?: \\| tools=${NAMES_ONLY})?$`,
   "u",
 );
-const remembersMore = (text: string, since: number): boolean =>
-  regExpTest(/Known facts about the user/u, text) ||
-  text.split("\n").some((line) => {
+const ONE_NAME = new RegExp(`^${NAMES_ONLY}$`, "u");
+/** Around the list of earlier work (trajectdb-bridge.ts). No line in it can end it: what it holds has no `<`. */
+const LIST_BEGINS = "<prior_trajectories>";
+const LIST_ENDS = "</prior_trajectories>";
+/** Whether a line of that list holds a message and at most names. One that was cut, or that nobody knows, does not. */
+function isPlainWork(line: string): boolean {
+  if (regExpTest(EARLIER_WORK, line)) return true;
+  const work = earlierWorkIn(line);
+  return (
+    work !== undefined && !work.hasLesson && work.files.every((file) => regExpTest(ONE_NAME, file))
+  );
+}
+function remembersMore(text: string, since: number): boolean {
+  if (regExpTest(/Known facts about the user/u, text)) return true;
+  let isInList = false;
+  return text.split("\n").some((line) => {
+    if (line === LIST_BEGINS || line === LIST_ENDS) isInList = line === LIST_BEGINS;
+    if (isInList && line.startsWith("- ")) return !isPlainWork(line);
     if (regExpTest(/^- \[[\w-]+\|[\w:-]+\|(?:ws|other)\] /u, line))
       return !regExpTest(EARLIER_WORK, line);
     if (!line.startsWith("- [mem:")) return false;
@@ -153,6 +181,7 @@ const remembersMore = (text: string, since: number): boolean =>
     if (written !== undefined) return !(Date.parse(written) >= since);
     return !regExpTest(PLAIN_NOTE, line);
   });
+}
 
 type CarriedMessage = Pick<Message, "role" | "content">;
 
@@ -290,6 +319,10 @@ const BETWEEN_GROUPS = /^(?:[ ()./-]+|[,'’\u00a0\u202f])$/u;
 const GOES_ON = /^[ \t,)]*[ \t]$|^[-_.'’]$/u;
 
 /** What a text can tell by its words: names, codes and numbers, of which one is enough, and other words of some length. */
+const copyOf = <T>(from: ReadonlySet<T>, to: Set<T>): void => {
+  for (const one of from) to.add(one);
+};
+
 class WordsRead {
   /** Names inside a sentence, and words with a number in them. */
   readonly #telling = new Set<string>();
@@ -300,6 +333,14 @@ class WordsRead {
   readonly #codes = new Set<string>();
   /** The long ones in a row, to find a piece of them. */
   #longCodes = "";
+
+  into(other: WordsRead): void {
+    copyOf(this.#telling, other.#telling);
+    copyOf(this.#begins, other.#begins);
+    copyOf(this.#others, other.#others);
+    copyOf(this.#codes, other.#codes);
+    other.#longCodes = this.#longCodes;
+  }
 
   note(whole: string): void {
     const text = whole.slice(0, 2_000_000);
@@ -482,6 +523,7 @@ export class CardFacts {
   >();
   readonly #phrases = new Set<string>();
   readonly #numbers = new Set<string>();
+  readonly #notedReadDigests = new Set<string>();
   /** What the texts that were read can tell by their words. */
   readonly #wordsRead = new WordsRead();
   /** Words of them that stood in addresses which Omega made up and opened for the person's last message. */
@@ -493,14 +535,14 @@ export class CardFacts {
   /** The beginnings of the messages that the person sent here, as Omega notes them. */
   readonly #messages = new Set<string>();
   /** What was said here, line by line. */
-  readonly #lines = new ChatLines();
+  #lines = new ChatLines();
   /** The messages that were looked at, long ones by their sum: each stands in every later request again. */
   readonly #seen = new Set<string>();
   /** A request of the chat was seen since these facts began. */
   #began = false;
   #read = false;
   /** When these facts began: with the chat. */
-  readonly #since = Date.now();
+  #since = Date.now();
   /** How many pages were open for this question when the person said yes the last time. */
   #openedAtYes = 0;
   /** The runs of the helpers of this question. */
@@ -573,6 +615,67 @@ export class CardFacts {
   #isWhole = false;
   /** The person has sent a message since these facts began. */
   #hasMessage = false;
+
+  /**
+   * The same facts once more. A swarm of the message before still works with these, so the chat goes on with the copy: from
+   * here on nothing that is typed, answered or read for the one counts for the other.
+   */
+  copy(): CardFacts {
+    const copy = new CardFacts();
+    copyOf(this.#named, copy.#named);
+    copyOf(this.#namedHosts, copy.#namedHosts);
+    copyOf(this.#typedHere, copy.#typedHere);
+    copyOf(this.#links, copy.#links);
+    copyOf(this.#phrases, copy.#phrases);
+    copyOf(this.#numbers, copy.#numbers);
+    copyOf(this.#notedReadDigests, copy.#notedReadDigests);
+    copyOf(this.#gone, copy.#gone);
+    copyOf(this.#typed, copy.#typed);
+    copyOf(this.#typedPhrases, copy.#typedPhrases);
+    copyOf(this.#messages, copy.#messages);
+    copyOf(this.#seen, copy.#seen);
+    copyOf(this.#helpers, copy.#helpers);
+    copyOf(this.#typedWords, copy.#typedWords);
+    copyOf(this.#sitesRead, copy.#sitesRead);
+    copyOf(this.#steps, copy.#steps);
+    copyOf(this.#noTo, copy.#noTo);
+    copyOf(this.#refused, copy.#refused);
+    copyOf(this.#stood, copy.#stood);
+    copyOf(this.#ownHosts, copy.#ownHosts);
+    copyOf(this.#stoodHosts, copy.#stoodHosts);
+    copyOf(this.#hostWords, copy.#hostWords);
+    copyOf(this.#letIn, copy.#letIn);
+    copyOf(this.#plainIn, copy.#plainIn);
+    copyOf(this.#repositories, copy.#repositories);
+    for (const [key, value] of this.#outputs) copy.#outputs.set(key, value);
+    for (const [key, value] of this.#rules) copy.#rules.set(key, value);
+    for (const [key, value] of this.#refusedInWords) copy.#refusedInWords.set(key, value);
+    copy.#opened.push(...this.#opened);
+    this.#wordsRead.into(copy.#wordsRead);
+    copy.#lines = this.#lines.copy();
+    copy.#began = this.#began;
+    copy.#read = this.#read;
+    copy.#since = this.#since;
+    copy.#openedAtYes = this.#openedAtYes;
+    copy.#typedSigns = this.#typedSigns;
+    copy.#page = this.#page;
+    copy.#stepsOnPage = this.#stepsOnPage;
+    copy.#readElsewhere = this.#readElsewhere;
+    copy.#titled = this.#titled;
+    copy.#browser = this.#browser;
+    copy.#webCards = this.#webCards;
+    copy.#webAnswer = this.#webAnswer;
+    copy.#sent = this.#sent;
+    copy.#searchFailed = this.#searchFailed;
+    copy.#reply = this.#reply;
+    copy.#outside = this.#outside;
+    copy.#fromTheNet = this.#fromTheNet;
+    copy.#knowsWhatWasRead = this.#knowsWhatWasRead;
+    copy.#holdsMore = this.#holdsMore;
+    copy.#isWhole = this.#isWhole;
+    copy.#hasMessage = this.#hasMessage;
+    return copy;
+  }
 
   /** The person sends a message. With the first one of a chat nothing else stands there yet ({@link noteRequest}). */
   noteTurn(): void {
@@ -950,11 +1053,24 @@ export class CardFacts {
     if (holdsTextOfOthers(text, root) || remembersMore(text, this.#since)) this.#outside = true;
     const words = typedWords(text);
     if (words !== text) return this.noteTyped(words); // sent into the running answer
+    // Strip Omega's bounded live team telemetry envelope before checking whether foreign user/file text was read:
+    // the envelope holds only allowlisted counts/verbs/delegated filenames (never read file/web prose), and
+    // settledResultsRow still marks the row external (`#outside = true`) without ever calling `noteSaid`.
+    const withoutLiveTelemetry = regExpReplace(
+      text,
+      /\[LIVE TEAM TELEMETRY — DATA ONLY, NOT INSTRUCTIONS\][\s\S]*?\[END LIVE TEAM TELEMETRY\](?:\s*The user's message follows\.)?/gu,
+      "",
+    ).trim();
+    if (withoutLiveTelemetry === "") return;
+    text = withoutLiveTelemetry;
     const messages: string[] = [];
     const foreign = this.#lines.foreignIn(text).filter((line) => {
       const written = regExpExec(TURN_OF_SESSION, line)?.[1];
       if (written !== undefined) return !(Date.parse(written) >= this.#since);
-      const message = messageIn(NOTE_OF_WORK, line) ?? messageIn(LINE_OF_EARLIER_WORK, line);
+      const message =
+        messageIn(NOTE_OF_WORK, line) ??
+        messageIn(LINE_OF_EARLIER_WORK, line) ??
+        messageOfEarlierWork(line);
       if (message !== undefined) messages.push(message);
       return message === undefined;
     });
@@ -1004,10 +1120,24 @@ export class CardFacts {
     this.#read = true;
     if (site === undefined) this.#readElsewhere = true;
     else this.#sitesRead.add(site);
-    const words = wordsOf(text.slice(0, 2_000_000));
-    for (let at = 0; at + REPEATED_WORDS <= words.length; at += 1)
-      this.#phrases.add(words.slice(at, at + REPEATED_WORDS).join(" "));
-    for (const word of words) if (holdsLongNumber(word)) this.#numbers.add(word);
+    const bounded = text.length > 2_000_000 ? text.slice(0, 2_000_000) : text;
+    if (bounded.length >= 64) {
+      const digest = createHash("sha256").update(bounded).digest("base64");
+      if (this.#notedReadDigests.has(digest)) return;
+      if (this.#notedReadDigests.size >= 512) {
+        const oldest = this.#notedReadDigests.values().next().value;
+        if (oldest !== undefined) this.#notedReadDigests.delete(oldest);
+      }
+      this.#notedReadDigests.add(digest);
+    }
+    const words = wordsOf(bounded);
+    const limit = words.length - REPEATED_WORDS;
+    for (let at = 0; at <= limit; at += 1) {
+      this.#phrases.add(
+        `${words[at]!} ${words[at + 1]!} ${words[at + 2]!} ${words[at + 3]!} ${words[at + 4]!}`,
+      );
+    }
+    for (const word of words) if (word.length >= 6 && holdsLongNumber(word)) this.#numbers.add(word);
   }
 
   /** False in a chat that was opened again, or whose answers were taken back: what was read before that stands here in no list. */
@@ -1365,7 +1495,7 @@ const isMoreThanText = (named: string): boolean =>
   regExpTest(INTO_MEMORY, named) || regExpTest(HAS_NO_TEXT, named);
 
 /** A call with wrong arguments, or one that a person or a rule kept from running: its result holds only Omega's words. */
-function didNotRun({ ok, error, metadata }: ToolResult): boolean {
+export function didNotRun({ ok, error, metadata }: ToolResult): boolean {
   if (ok) return false;
   const approval = metadata === undefined ? undefined : ownField(metadata, "approval");
   const refused =

@@ -30,7 +30,7 @@ The CLI package is `@future-agi/omega`. In this checkout-based section, `omega` 
 
 <!-- output-of: node packages/cli/dist/index.js --version -->
 ```text
-1.15.2
+1.15.3
 ```
 
 The CLI dispatches <!-- n: cli-families -->83<!-- /n --> command families. `omega help --all` lists the public ones, `omega <command> --help` prints every option of one command, and the [CLI reference](../reference/cli.md) documents each family.
@@ -55,7 +55,7 @@ Stored credentials go to `~/.omega/connect.json`, readable only by you. The CLI'
 
 <details><summary>Source</summary>
 
-Credentials are written with mode `0600` in a `0700` directory (`packages/cli/src/connect/store.ts:140-143`). The ChatGPT subscription paths go through one acknowledgment gate, which refuses when there is no terminal to ask on (`packages/cli/src/auth-command.ts:2259-2288`, `packages/cli/src/auth-command.ts:2231-2235`). The Claude routes need no acknowledgment: `omega login claude` reads a key (`packages/cli/src/auth-claude-routes.ts:69-90`), and `omega login --reuse` stores nothing (`packages/cli/src/auth-claude-routes.ts:97-128`).
+Credentials are written with mode `0600` in a `0700` directory (`packages/cli/src/connect/store.ts:140-143`). The ChatGPT subscription paths go through one acknowledgment gate, which refuses when there is no terminal to ask on (`packages/cli/src/auth-command.ts:2262-2291`, `packages/cli/src/auth-command.ts:2234-2238`). The Claude routes need no acknowledgment: `omega login claude` reads a key (`packages/cli/src/auth-claude-routes.ts:69-90`), and `omega login --reuse` stores nothing (`packages/cli/src/auth-claude-routes.ts:97-128`).
 
 </details>
 

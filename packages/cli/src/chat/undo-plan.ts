@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { regExpReplace } from "../own-fields.js";
 import { commandsOfReply, filesLeftAs, type ChatEditHistory } from "./edit-history-recorder.js";
-import { named, previewUndo, type EditStep } from "./edit-history-step.js";
+import { listUndoFiles, named, previewUndo, type EditStep, type UndoFileItem } from "./edit-history-step.js";
 import {
   isReadOnlyShellPiece,
   shellWords,
@@ -30,6 +30,8 @@ export interface UndoPlan {
   readonly takes: boolean;
   /** The second answer, for files that changed since the message: `also a.txt (a copy is kept)`. */
   readonly anyway: string | undefined;
+  /** Per-file breakdown for inspecting diffs and selectively undoing one file at a time. */
+  readonly files?: readonly UndoFileItem[] | undefined;
 }
 
 const KINDS = ["changed", "new", "deleted", "moved"] as const;
@@ -63,6 +65,7 @@ export function planUndo(
     !(reply?.command === true && (reply.nth ?? 0) > (options.lastMessage?.nth ?? 0));
   const whose = reply === options.lastMessage ? "your last message" : nameOfReply(reply);
   const passed = notesOnPassed(reply, options);
+  const files = listUndoFiles(history, options.workspaceRoot);
   const what = KINDS.filter((kind) => kinds[kind] > 0);
   const question =
     count === 0
@@ -92,6 +95,7 @@ export function planUndo(
         : onOneLine(
             `${count > 0 ? `also ${named(since)}` : "yes"}${changedSince.some(({ gone }) => !gone) ? " (a copy is kept)" : ""}`,
           ),
+    ...(files.length > 0 ? { files } : {}),
   };
 }
 

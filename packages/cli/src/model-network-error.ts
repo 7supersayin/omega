@@ -109,9 +109,9 @@ function nodeReadsProxyVariables(version: string): boolean {
 }
 
 /** Whether Node sends model calls through the proxy variables: it reads them and was asked to. */
-function proxyInUse(env: NodeJS.ProcessEnv): boolean {
+function proxyInUse(env: NodeJS.ProcessEnv, version = process.versions.node): boolean {
   const asked = env.NODE_USE_ENV_PROXY === "1" || process.execArgv.includes("--use-env-proxy") || /(?:^|\s)--use-env-proxy(?:\s|$)/u.test(env.NODE_OPTIONS ?? "");
-  return asked && nodeReadsProxyVariables(process.versions.node);
+  return asked && nodeReadsProxyVariables(version);
 }
 
 /**
@@ -552,4 +552,12 @@ function isInternalFrame(frame: string): boolean {
 function matchesAt(pattern: RegExp, text: string, index: number): boolean {
   pattern.lastIndex = index;
   return pattern.test(text);
+}
+
+/** Whether model requests go through a proxy that is set. Its name and address stay out: the address can hold a password. */
+export function proxyUse(env: NodeJS.ProcessEnv, version = process.versions.node): "none" | "used" | "not asked" | "old Node" {
+  // NODE_USE_ENV_PROXY=0 is the person's own word that no proxy is wanted.
+  if (setProxyNames(env).length === 0 || env.NODE_USE_ENV_PROXY === "0") return "none";
+  if (!nodeReadsProxyVariables(version)) return "old Node";
+  return proxyInUse(env, version) ? "used" : "not asked";
 }

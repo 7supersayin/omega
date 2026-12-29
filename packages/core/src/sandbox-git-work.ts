@@ -74,6 +74,11 @@ export const GIT_LEAVES = "git leaves out: ";
 /** Before the line in short, each git command by its name alone; and before what stands in it beside git and `cd`. */
 export const GIT_OUTLINE = "git commands of the line: ";
 export const GIT_BESIDE = "beside git the line runs: ";
+/**
+ * Before a file that git puts at another place here: `["src/a.txt",".npmrc"]`, from the top. The first is null where no file is moved.
+ * A `/` at the end of the second says that it is a folder, or is one once the line has made it.
+ */
+export const GIT_PUTS = "git puts a file in place: ";
 /** Behind a refusal of a git command that could run if it stood differently. For whoever wrote the line, mostly a model. */
 export const GIT_ALONE =
   "To run it, write the git commands out in a call of their own: no variables, no loops, names with braces in quotes, only the usual options and each of them in full. Then the person is asked. If it stands so already, Omega does not run this form: say so, and that a terminal of their own is the way.";
@@ -96,6 +101,8 @@ export interface GitLook {
   readonly name: string;
   readonly commit: string;
   readonly says: readonly string[];
+  /** The files that `git stash` puts back as the last commit has them. */
+  readonly aside?: readonly string[];
 }
 /** A command whose words take every file but the protected ones: the folder it runs in, from the root, and what it names. */
 export interface GitAdd {
@@ -104,6 +111,8 @@ export interface GitAdd {
   readonly cwd: string;
   readonly files: readonly string[];
 }
+/** From the top of the repository. */
+export type GitPut = readonly [from: string | null, to: string];
 export interface GitWork {
   readonly parts: readonly GitWorkPart[];
   /** `git add`, `git commit`: each once, as the line has them. */
@@ -112,6 +121,8 @@ export interface GitWork {
   readonly says: readonly string[];
   /** What does not run here: the hooks of the project, for these commands or for all that one yes covers. */
   readonly leaves: readonly string[];
+  /** Where files are put without a sentence about each: the name before, if there is one, and the name from then on. */
+  readonly puts: readonly GitPut[];
   /** The files that hold secrets and that the person was told about. */
   readonly secrets: readonly string[];
   /** What the result should say when it worked. */
@@ -124,7 +135,7 @@ export interface GitWork {
   readonly adds: readonly GitAdd[];
   /**
    * `cd sub && git add    && npm test && git commit         `: the line with each word at its place, and blanks for what the
-   * writing git commands and `echo` were given. Everything that shows a file stands there as it is.
+   * writing git commands and `echo` were given. Everything that shows a file or writes one stands there as it is.
    */
   readonly outline: string;
   /** `npm test`; empty for a line of git commands. */
@@ -226,7 +237,7 @@ const newStep = (before: string): Step => ({
   hasText: false,
 });
 
-function stepsOf(line: string): Step[] | undefined {
+export function stepsOf(line: string): Step[] | undefined {
   const { tokens, anomalies, unread, differs, spans } = lexShellLine(line);
   if (anomalies.length > 0 || unread || differs) return undefined;
   const steps: Step[] = [newStep(";")];
@@ -383,8 +394,8 @@ const wordsOfStep = (commands: readonly Command[]): string =>
 
 // Which commands of a line are git's -------------------------------------------------------------------------------
 
-const GIT = /^(?:(?:\/usr(?:\/local)?|\/opt\/homebrew)?\/bin\/)?git(?:\.exe)?$/;
-const SHELL = /^(?:ba|z)?sh(?:\.exe)?$/;
+export const GIT = /^(?:(?:\/usr(?:\/local)?|\/opt\/homebrew)?\/bin\/)?git(?:\.exe)?$/;
+export const SHELL = /^(?:ba|z)?sh(?:\.exe)?$/;
 /** Programs that write no file, whatever their words are. */
 const ONLY_PRINTS = /^(?:\[|cat|echo|false|grep|head|ls|printf|pwd|sleep|tail|test|true|wc|:)$/;
 const ONLY_SPEAKS = /^(?:echo|false|printf|pwd|sleep|true|:)$/;
@@ -399,7 +410,7 @@ const MOST_STEPS = 24;
 const isThere = (place: string): boolean => !isOnThisComputer(place) || existsSync(place);
 
 /** The repository a command in `dir` works in, up to `root`. */
-function repositoryOf(root: string, dir: string): string | undefined {
+export function repositoryOf(root: string, dir: string): string | undefined {
   if (!isOnThisComputer(dir)) return dir;
   for (let at = dir; ; at = path.dirname(at)) {
     if (isThere(path.join(at, ".git"))) return at;
@@ -527,6 +538,9 @@ function workOfLine(
   const parts: Part[] = [];
   /** The steps that only look, print or go to another folder. */
   const quiet = new Set<Step>();
+  /** Folders that a `mkdir` of the line makes, and where git moves files. */
+  const made = new Set<string>();
+  const moves: GitPut[] = [];
   /** Each `cd` before the first other command. */
   let waiting: Step[] = [];
   let dir = start;
@@ -555,6 +569,8 @@ function workOfLine(
       if (isElsewhere) return undefined;
     } else if (own === undefined && isUnsure(step, argv)) return undefined;
     acts.push(...(own ?? []));
+    moves.push(...(own ?? []).flatMap((act) => movesOf(act, top, made)));
+    for (const folder of foldersMade(step, dir)) made.add(folder);
     if (own !== undefined && inside.length === 0) quiet.add(step);
     // What only looks or prints goes with the git commands before it.
     const joins = step.before === "&&" || last?.steps[0]!.before !== "&&";
@@ -648,6 +664,7 @@ function workOfLine(
     commands,
     says: [...says].map(legible),
     leaves: leaves.map(legible),
+    puts: [...moves, ...putBack(look)],
     secrets,
     notes: notes.map(legible),
     makes,
@@ -696,7 +713,12 @@ function shortOf(steps: readonly Step[], line: string): string {
       if (name !== undefined && verb > 0) {
         keep(...first);
         for (const [at, letter] of [...name].entries()) kept[places[verb]![0] + at] = letter;
-      } else keep(first[0], regExpTest(ONLY_SPEAKS, words[0]?.text ?? "") ? first[1] : end);
+      } else {
+        keep(first[0], end);
+        // What they say is no command. Where they write it stays: whoever judges the line has to see each file.
+        if (regExpTest(ONLY_SPEAKS, words[0]?.text ?? ""))
+          for (const [from, to] of places.slice(1)) kept.fill(" ", from, to);
+      }
     }
   }
   return kept.join("");
@@ -795,7 +817,7 @@ const INCLUDES = /\[\s*include(?:if)?\b/i;
  * Whether something in `.git` leads git to another computer, by what stands there. Asked before anything in there is read. On Windows an
  * included file and another store of objects count as well: each can name others, and nobody reads them here.
  */
-const leadsToAnotherComputer = ({ own, common }: GitStore, top: string): boolean =>
+export const leadsToAnotherComputer = ({ own, common }: GitStore, top: string): boolean =>
   repositoryLeadsAway(top, undefined, process.platform === "win32") ||
   leadsAway(own) ||
   (common !== own && leadsAway(common));
@@ -833,7 +855,7 @@ function isFolder(target: string): boolean {
     return false;
   }
 }
-function real(target: string): string | undefined {
+export function real(target: string): string | undefined {
   if (!isOnThisComputer(target)) return undefined;
   try {
     const found = realpathSync(target);
@@ -924,7 +946,7 @@ function askGit(
   return good.includes(asked.status ?? -1) ? asked.stdout : undefined;
 }
 
-interface Setting {
+export interface Setting {
   readonly key: string;
   readonly value: string;
   /** It stands in the repository, and not in the settings of the person or the computer. */
@@ -932,7 +954,7 @@ interface Setting {
   /** It is one for this worktree alone. */
   readonly isOfWorktree: boolean;
 }
-function settingsOf(root: string): readonly Setting[] | undefined {
+export function settingsOf(root: string): readonly Setting[] | undefined {
   const said = ask(root, "config", "--list", "--show-scope", "-z");
   if (said === undefined) return undefined;
   const fields = said.split("\0");
@@ -1023,7 +1045,7 @@ function placesOf(act: GitAct, root: string): readonly string[] {
  * What a command takes along that holds secrets, by the names of the files. The protected ones are left out of a `git add`; the
  * others are files like any other for the chat, but whoever says yes should know that they go into git.
  */
-function secretsTaken(act: GitAct, secret: Protected, root: string): readonly string[] {
+export function secretsTaken(act: GitAct, secret: Protected, root: string): readonly string[] {
   const has = (...names: readonly string[]): boolean =>
     act.words.some(({ text }) => names.includes(text));
   const isAdd = act.name === "git add";
@@ -1053,7 +1075,7 @@ function ignoredTaken(act: GitAct, secret: Protected, root: string): readonly st
   );
 }
 /** What a commit takes that is not in the words: the secrets that lie in the index already, and a file its text comes from. */
-function secretsStaged(act: GitAct, secret: Protected, root: string): readonly string[] {
+export function secretsStaged(act: GitAct, secret: Protected, root: string): readonly string[] {
   const isClosed = (file: string): boolean =>
     secret.holds(file) || isSecret(path.join(root, file), secret, root);
   const texts = act.texts.flatMap((text) => {
@@ -1102,14 +1124,14 @@ function unseen(
   }
   return undefined;
 }
-const COULD_NOT_LOOK = "files that hold secrets, if there are some (Omega could not look),";
+export const COULD_NOT_LOOK = "files that hold secrets, if there are some (Omega could not look),";
 const LOOK_MS = 1_500;
 /** A name of the project in a sentence that the model reads: in quotes, on one line and never long, so that it stays a name. */
 const named = (name: string): string => {
   const plain = name.replace(/\p{C}/gu, "?").replaceAll('"', "'");
   return `"${plain.length > 120 ? `${plain.slice(0, 120)}...` : plain}"`;
 };
-const someOf = (files: readonly string[]): string =>
+export const someOf = (files: readonly string[]): string =>
   files.length > 3
     ? `${files.slice(0, 3).join(", ")} and ${files.length - 3} more`
     : files.join(", ");
@@ -1712,7 +1734,42 @@ function lookAt(
   const tells = found.files.filter((file) => isAny(file, (one) => reads(one) !== undefined));
   const orders =
     tells.length === 0 ? [] : [`this changes ${someOf(tells)}, which tells Omega how to work`];
-  return { act, name, commit, says: [...(found.says ?? []), ...orders] };
+  return {
+    act,
+    name,
+    commit,
+    says: [...(found.says ?? []), ...orders],
+    ...(way === "aside" ? { aside: found.files } : {}),
+  };
+}
+/** `git mv a.txt sub`: what is moved, and the last word of it. `made`: folders that the line has made before. */
+function movesOf(
+  { name, files, target }: GitAct,
+  root: string,
+  made: ReadonlySet<string>,
+): readonly GitPut[] {
+  const last = files.at(-1)?.text;
+  if (name !== "git mv" || last === undefined) return [];
+  const placeOf = (text: string): string => path.relative(root, path.resolve(target, text)) || ".";
+  const place = path.resolve(target, last);
+  const isFolder =
+    /[\\/]$/.test(last) || [...made].some((one) => one === place || isIn(place, one));
+  const to = `${placeOf(last)}${isFolder ? "/" : ""}`;
+  return files.slice(0, -1).map(({ text }) => [placeOf(text), to]);
+}
+/** `mkdir -p docs/old`: each folder it names. */
+function foldersMade({ commands }: Step, dir: string): readonly string[] {
+  return commands.flatMap(({ words }) =>
+    words[0]?.text === "mkdir"
+      ? words.slice(1).flatMap((word) => (word === undefined || word.text.startsWith("-") ? [] : [path.resolve(dir, word.text)]))
+      : [],
+  );
+}
+/** More files than this are not named one by one: the folder itself stands for them. */
+const MOST_PUT_BACK = 200;
+function putBack(look: GitLook | undefined): readonly GitPut[] {
+  const files = look?.aside ?? [];
+  return files.length > MOST_PUT_BACK ? [[null, "."]] : files.map((file) => [null, file]);
 }
 /** `files` by the names of what stands in their places now: a folder with other files, or a file where a folder was. */
 const standsFor = (files: readonly string[], root: string): readonly string[] => [
@@ -2282,6 +2339,7 @@ export class GitWorkRunner {
       ...(work.beside === "" ? [] : [entry(`${GIT_BESIDE}${work.beside}`)]),
       ...work.says.map((text) => entry(`${GIT_SAYS}${text}`)),
       ...work.leaves.map((text) => entry(`${GIT_LEAVES}${text}`)),
+      ...work.puts.map((one) => entry(`${GIT_PUTS}${JSON.stringify(one)}`)),
     ];
     const box = host.sandbox(policyForGitWork(host.policy, host.root, pushes(work)));
     // What only shows something is a line like any other for a person.

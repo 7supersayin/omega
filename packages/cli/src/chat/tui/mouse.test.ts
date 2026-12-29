@@ -136,6 +136,21 @@ describe("a report of the mouse that came in several reads", () => {
     expect(["\u001b[", ...report.slice(2)].flatMap((sign) => read(sign))).toEqual([report]);
   });
 
+  it("gives an Esc that came in the same read before it, wherever the report was cut", () => {
+    expect(reader().read(`\u001b${report}`)).toEqual(["\u001b", report]);
+    for (let cut = 3; cut <= report.length; cut += 1) {
+      const { read } = reader();
+      read(report);
+      const both = `\u001b${report}`;
+      expect([...read(both.slice(0, cut)), ...read(both.slice(cut), 4)], `cut at ${cut}`).toEqual([
+        "\u001b",
+        report,
+      ]);
+    }
+    // No mouse at work: that is Esc and Alt+[, as it came.
+    expect(reader().read("\u001b\u001b[")).toEqual(["\u001b\u001b["]);
+  });
+
   it("swallows nothing that somebody types", () => {
     const { read } = reader();
     // No mouse at work: Alt+[ is a key and does not wait.

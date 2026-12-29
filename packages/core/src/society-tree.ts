@@ -2073,8 +2073,11 @@ async function executeNodeTree(
 
   let grownChildSucceeded = false, helperOnlyStopped = false; // What the person stopped is not a struggle: no helper is grown for it (society-tree-stopped-parts.ts).
   const own = splitUndoneParts(runResult, stoppedSubtasks), stoppedParts = stoppedPartsIn(subResults, own.stopped);
+  const undoneLanes = (runResult.subtaskExecution ?? []).filter((lane) => lane.state !== "done");
+  const allUndoneStalled = undoneLanes.length > 0 && undoneLanes.every((lane) => isStalledSubtaskFailure(lane.failReason));
   // A node grows a helper only with budget left: steps above 0 and its token budget (if any) not spent.
   if (treeWorkBlockReason(options) === undefined && tokenBudget?.blockReason() === undefined && !escalated
+    && !allUndoneStalled
     && updatedNode.charter.budget.steps > 0 && (runResult.status !== "completed" || !verifiedOk)
     && updatedNode.charter.budget.depthRemaining > 0 && !(stoppedParts.length > 0 && own.open === 0 && openForHelp(failedChildren, subResults).length === 0)) {
     const meshDelivered = options.runtimeOptions?.meshBus?.stats().delivered ?? 0;
@@ -2662,8 +2665,12 @@ async function runSocietyTreeImpl(
   };
   signal?.addEventListener("abort", onOuterAbort, { once: true });
   if (signal?.aborted) onOuterAbort();
-  const treeClock = new WorkClock("team", clock); treeClock.after(Math.max(0, endsAtMs - clock()), onDeadline);
-  treeExecutionBudgets.set(normalizedOptions, { get deadlineAtMs() { return endsAtMs + treeClock.stoodMs(); }, maxWallClockMs, controller: deadlineController,
+  const treePausesForModel = maxWallClockMs >= TEAM_MODEL_PAUSE_MIN_MS;
+  const treeClock = new WorkClock("team", clock);
+  const remainingTreeMs = Math.max(0, endsAtMs - clock());
+  if (treePausesForModel) treeClock.after(remainingTreeMs, onDeadline);
+  else treeClock.afterWall(remainingTreeMs, onDeadline);
+  treeExecutionBudgets.set(normalizedOptions, { get deadlineAtMs() { return endsAtMs + (treePausesForModel ? treeClock.stoodMs() : treeClock.wallStoodMs()) + treeClock.extendedMs(); }, maxWallClockMs, controller: deadlineController,
     ...(signal !== undefined ? { outerSignal: signal } : {}) });
   let execution: { node: SocietyNode; result: NodeResult };
   try {
@@ -2904,5 +2911,9 @@ import {
   hasOtherShortfall, splitUndoneParts, stoppedPartsCharterNote, stoppedPartsReason, withoutStoppedParts,
   type SocietyStoppedPart, type SocietyStoppedWork,
 } from "./society-tree-stopped-parts.js";
-import { WorkClock } from "./work-clock.js";
+import { TEAM_MODEL_PAUSE_MIN_MS, WorkClock } from "./work-clock.js";
 import { asTurn, insideTurn } from "./shell-background-jobs.js";
+
+function isStalledSubtaskFailure(reason: string | undefined): boolean {
+  return reason !== undefined && (reason.includes("Model stream stalled") || reason.includes("MODEL_STREAM_STALLED"));
+}

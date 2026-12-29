@@ -485,6 +485,8 @@ describe("GATE-CMP-019 — no assembly may build the chat approval gate without 
       "chat/tui/live-controller.ts",
       // The session's gate the terminal asks before a team member's tool has its tests run.
       "chat/tui/live-controller.ts",
+      // A chat whose teams write, for the writing-team tests (test helper); it says itself that the folder is trusted.
+      "chat/writing-team.test-helper.ts",
       // `omega society run --member-copies` members run on the chat's approval gate over the workspace.
       "society/member-copies-runtime.ts"
     ]);
@@ -534,6 +536,8 @@ describe("GATE-CMP-019 — no assembly may build the chat approval gate without 
       // other request to the chat gate it wraps; it approves nothing itself.
       "chat/chat-forge-wiring.ts": "forwards",
       "chat/clth-fusion-runner.ts": "forwards",
+      // The chat of the writing-team tests (test helper): makeChatApproveTool over the test's own folder (covered by the scan above).
+      "chat/writing-team.test-helper.ts": "constructs",
       // `omega web` — the fourth assembly, over `options.workspace ?? process.cwd()`.
       "web-command.ts": "constructs",
       // `omega run --review` / `--permission-store`: approves from the permission store, whose requests a person answers

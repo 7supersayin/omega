@@ -486,4 +486,10 @@ describe("what is asked of the server", () => {
     await send("http://127.0.0.1:11434/api/tags"); // nothing else is looked at
     expect(server.calls.mock.lastCall![0]).toBe("http://127.0.0.1:11434/api/tags");
   });
+
+  it("never probes /api/ps, /api/v0/models, or /props on an explicitly configured authenticated custom proxy", async () => {
+    const server = serverOf("proxy", [DONE]);
+    const send = endingLocalAnswers(server.send, { ...OPTIONS, vendor: "cliproxy", customProxy: true });
+    expect(send).toBe(server.send);
+  });
 });

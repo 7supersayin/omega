@@ -1,3 +1,4 @@
+import path from "node:path";
 import { useComposerDraft, type ComposerDraft } from "./composer-draft.js"; import { MessageLine, hasNoRow } from "./components/MessageLine.js"; import { omegaBegins, omegaIsNext } from "./who-speaks.js"; import { usePlace } from "./components/surface/place.js";
 import { backgroundComposerDraftStore, memoryComposerDraftStore, type ComposerDraftStore } from "./composer-draft-store.js";
 import { getProviderCredential } from "../../auth/keyring.js";
@@ -14,7 +15,9 @@ import { TuiCrashBoundary } from "./components/TuiCrashBoundary.js";
 import { Transcript } from "./components/Transcript.js";
 import { FindBar } from "./components/FindBar.js";
 import { FullscreenTranscript } from "./components/FullscreenTranscript.js";
-import { useFullscreenTranscript } from "./use-fullscreen-transcript.js"; import type { WaysDown } from "./scroll-rows.js"; import { rowsOfReport } from "./wheel-step.js";
+import { useFullscreenTranscript } from "./use-fullscreen-transcript.js"; import type { WaysDown } from "./scroll-rows.js"; import { stepsInWords, usualRows } from "./wheel-step.js"; import { ScrollSpeedList, type ScrollSpeedChoice } from "./components/ScrollSpeedList.js"; import { onlyWheelsHere } from "./pointing-devices.js";
+import { createWorkFrames } from "./work-frames.js";
+import { aroundAQuestion } from "./keys-at-once.js";
 import { StreamingAssistant } from "./components/StreamingAssistant.js";
 import { createLiveStreamStore, type LiveStreamSnapshot, type LiveStreamStore } from "./live-stream-store.js";
 import { TipsBar } from "./components/TipsBar.js";
@@ -86,10 +89,10 @@ import { PermissionPicker } from "./components/PermissionPicker.js"; import { Sp
 import { tuiSocietyControlOf } from "./society-control.js";
 
 import { ProcessPanel, type ProcessPanelKeyAction } from "./components/ProcessPanel.js";
-import { WorkflowReceiptPanel } from "./components/WorkflowReceiptPanel.js";
-import { workflowReceiptSettledLine, workflowReceiptIsNotable } from "./workflow-receipt-chip.js";
+import { workflowReceiptSettledLine } from "./workflow-receipt-chip.js";
+import { useBottomRunning } from "./use-bottom-running.js";
 import { TodoPanel } from "./components/TodoPanel.js";
-import { annotateTodoChanges, formatTodoArchiveLine, loadResumedTodoModel, readLiveTaskTreeTodo, retireLiveTaskTreeTodo, todoModelFromSocietyTree, type TodoModel } from "./todo-feed.js";
+import { annotateTodoChanges, formatTodoArchiveLine, liveJobsProgressKey, loadResumedTodoModel, readLiveTaskTreeTodo, retireLiveTaskTreeTodo, sameTodoModel, syncTodoModelWithJobs, todoModelFromSocietyTree, type TodoModel } from "./todo-feed.js";
 import { AUTH_MENU_REUSABLE_LOGINS, AuthOverlay, SubscriptionTermsCard, authMenuOffers, oauthMethodToVendor, reuseMethodToVendor, type AuthMethod } from "./components/AuthOverlay.js";
 import { checkManagedLoginPolicy, loadManagedSettings, type ManagedLoginMethod } from "../managed-settings.js";
 import { CONNECT_OAUTH_PROVIDERS, configuredOAuthProviderLabel } from "../../connect/providers.js";
@@ -145,7 +148,7 @@ import {
 import type { TuiSlashCommandInfo } from "./slash.js";
 import type { TuiManagedControlAction } from "./types.js";
 import { allSlashCommandEntries, registeredSlashTokens, unlistedSlashTokens, withOwnSlashCommands } from "./slash.js"; import { ownSlashCommands, setOwnSlashCommands } from "./slash-newer-commands.js"; import { readOwnSlashCommands } from "../own-slash-commands.js";
-import { applyTuiEvent, initialTuiState, type TuiAppState, type TuiEvent } from "./state.js";
+import { applyTuiEvent, boundPendingBusyEchoes, initialTuiState, partitionActiveTurnEchoes, type TuiAppState, type TuiEvent } from "./state.js";
 import { filesTouchedInDiffs, writerCardDiffs } from "./turn-summary.js";
 import { endLine, stoppedWithChat } from "./work-beside.js";
 import { isFileWriterTool } from "./tool-diff-evidence.js";
@@ -258,7 +261,7 @@ import type { ChatTuiController, TuiApprovalDecision, TuiApprovalDenyCause, TuiA
 import { TranscriptPager } from "./components/TranscriptPager.js";
 import { MARKING_DISABLE, MARKING_ENABLE, MOUSE_ENABLE, MOUSE_DISABLE, parseMouseButton, parseMouseEvent } from "./mouse.js";
 import { useTerminalInputGuard } from "./use-terminal-input-guard.js";
-import { questionIsOnScreen } from "./terminal-input-guard.js";
+
 import { YesNoQuestion } from "./components/YesNoQuestion.js";
 import { resolveTypedModelTarget } from "./model-query.js";
 import { vendorForBackend } from "../../connect/vendor-metadata.js";
@@ -525,13 +528,14 @@ const BottomRows = memo(function BottomRows({
   draftStore,
   offersList,
   opens,
+  tray, scheduled, broken, boards, below, cardShown,
   ...rest
-}: StatusBarProps & {
+}: StatusBarProps & BottomSources & {
   readonly draftStore: { readonly subscribe: (listener: () => void) => () => void; readonly hasNonWhitespace: () => boolean };
   readonly offersList: boolean;
 }) {
-  const hasDraft = useSyncExternalStore(draftStore.subscribe, draftStore.hasNonWhitespace);
-  return <StatusBar {...rest} more={offersList && !hasDraft} opens={hasDraft ? undefined : opens} />;
+  const hasDraft = useSyncExternalStore(draftStore.subscribe, draftStore.hasNonWhitespace), running = useBottomRunning({ tray, scheduled, broken, boards, below, cardShown, hasRightSide: rest.hasRightSide });
+  return <StatusBar {...rest} running={running} more={offersList && !hasDraft} opens={hasDraft ? undefined : opens} />;
 });
 
 const ApprovalOverlayWithDraft = memo(function ApprovalOverlayWithDraft({
@@ -728,9 +732,10 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       }
       return;
     }
+    const recordSpeechCost = controller.speechCostScope?.() ?? ((cost) => controller.addSpeechCost?.(cost));
     void speechOutput.speak(text, {
       may: () => controller.maySpeak?.(speechOutput.silentUnderLimit) !== false,
-      paid: (cost) => controller.addSpeechCost?.(cost),
+      paid: (cost) => recordSpeechCost(cost),
       otherWords: (asked, said) => dispatch({ type: "system", text: otherWordsLine(asked, said) }),
     }).catch((error: unknown) => {
       if (!speechNoticeShownRef.current) {
@@ -761,6 +766,12 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       : memoryTuiPreferencesStore();
   }
   const preferencesRef = useRef<TuiPreferences | undefined>(undefined);
+  const usualWheelRef = useRef<number | undefined>(undefined), scrollBeforeSpeedRef = useRef<(() => void) | undefined>(undefined);
+  const usualWheel = (): number => (usualWheelRef.current ??= usualRows(env ?? process.env, process.platform, onlyWheelsHere));
+  /** The speed that has the mark in the list of `/scroll-speed`, so that the wheel can be tried there. */
+  const triedSpeedRef = useRef<ScrollSpeedChoice | undefined>(undefined);
+  /** The rows that one report of the wheel moves the chat: what the person tries or has set, else what is usual in this terminal. */
+  const rowsOfReport = (): number => { const wanted = triedSpeedRef.current ?? preferencesRef.current?.scrollSpeed ?? "usual"; return wanted === "usual" ? usualWheel() : wanted; };
   if (preferencesRef.current === undefined) {
     preferencesRef.current = preferencesStoreRef.current.load();
   }
@@ -909,7 +920,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   /** Long outputs of an earlier run of this chat: for the reader of the whole chat, not for the screen. */
   const restoredStepsRef = useRef<{ readonly after: number; readonly rows: readonly TuiMessage[] }>({ after: 0, rows: [] });
   const dispatch = useCallback((event: TuiEvent): void => {
-    if (event.type === "localEcho") printRows(tally.asked(event.text));
+    if (event.type === "localEcho" && event.delivery !== "waiting" && event.delivery !== "steering" && event.delivery !== "refused") printRows(tally.asked(event.text));
     if (event.type === "system" && !tally.own(event.text)) return;
     if (event.type === "approvalResolved") tally.approvalDone(event.id);
     if (event.type === "loadTranscript") {
@@ -1208,7 +1219,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const [signInAgain, setSignInAgain] = useState<string | undefined>(undefined); // the connected tool that wants it
   const [signsInLater, setSignsInLater] = useState(false);
   const [signInSays, setSignInSays] = useState<TuiMessage | undefined>(undefined); // what is said about it, once no card can take the keys that it names
-  const sessionVendorRef = useRef<string | undefined>(undefined); const [providerKeyPrompt, setProviderKeyPrompt] = useState<{ readonly provider: string; readonly prompt: string; readonly optional: boolean } | undefined>(undefined); const [registryAsks, setRegistryAsks] = useState<string | undefined>(undefined); const modelRegistrySlash = useRef(createModelRegistrySlash(() => ({ asks: setRegistryAsks, echo: (text) => dispatch({ type: "localEcho", text }), say: (text) => dispatch({ type: "system", text: safeTuiText(text) }), requestSecret: (prompt, provider, optional = false) => setProviderKeyPrompt({ provider: provider ?? sessionVendorRef.current ?? "provider", prompt, optional }), run: (argv, stdin) => runModelRegistryArgv(argv, { env: env ?? process.env, ...(workspaceRoot !== undefined ? { cwd: workspaceRoot } : {}), ...(sessionVendorRef.current !== undefined ? { sessionProvider: sessionVendorRef.current } : {}), ...(stdin !== undefined ? { stdin } : {}) }) }))).current; // `/model add`, `/models import`, `/provider add`: inline prompts; the next line answers
+  const sessionVendorRef = useRef<string | undefined>(undefined); const [providerKeyPrompt, setProviderKeyPrompt] = useState<{ readonly provider: string; readonly prompt: string; readonly optional: boolean } | undefined>(undefined); const [registryAsks, setRegistryAsks] = useState<string | undefined>(undefined); const modelRegistrySlashRef = useRef<ReturnType<typeof import("./model-registry-slash.js").createModelRegistrySlash> | undefined>(undefined); const modelRegistrySlash = useRef({ pending: () => modelRegistrySlashRef.current?.pending() ?? false, answer: (input: string) => modelRegistrySlashRef.current?.answer(input) ?? false, cancelSecret: () => modelRegistrySlashRef.current?.cancelSecret(), submitSecret: (value: string) => modelRegistrySlashRef.current?.submitSecret(value), start: (argv: readonly string[], rawLine: string) => { const existing = modelRegistrySlashRef.current; if (existing !== undefined) { existing.start(argv, rawLine); return; } void import("./model-registry-slash.js").then(({ createModelRegistrySlash, runModelRegistryArgv }) => { const slash = (modelRegistrySlashRef.current ??= createModelRegistrySlash(() => ({ asks: setRegistryAsks, echo: (text) => dispatch({ type: "localEcho", text }), say: (text) => dispatch({ type: "system", text: safeTuiText(text) }), requestSecret: (prompt, provider, optional = false) => setProviderKeyPrompt({ provider: provider ?? sessionVendorRef.current ?? "provider", prompt, optional }), run: (argv, stdin) => runModelRegistryArgv(argv, { env: env ?? process.env, ...(workspaceRoot !== undefined ? { cwd: workspaceRoot } : {}), ...(sessionVendorRef.current !== undefined ? { sessionProvider: sessionVendorRef.current } : {}), ...(stdin !== undefined ? { stdin } : {}) }).then((receipt) => { controller.refreshModelOptions?.(); return receipt; }) }))); slash.start(argv, rawLine); }); } }).current; // `/model add`, `/models import`, `/provider add`: inline prompts; the next line answers (loaded lazily on first registry slash command)
   const [commandNames, setCommandNames] = useState<readonly string[]>([]);
   const [commandEntries, setCommandEntries] = useState<readonly TuiSlashCommandInfo[]>([]);
   // OT-FIX-TUI-1-d: the maintainer commands and their aliases, in both settings (the lists offer them only with OMEGA_MAINTAINER=1); Enter runs them as typed.
@@ -1252,6 +1263,11 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   // admitted exactly when /verbose is on at that moment; settled <Static> rows never re-render.
   const verboseRef = useRef(verbose);
   verboseRef.current = verbose;
+  // Open steps are for the person: what Omega notes for whoever repairs it stays out, but for OMEGA_DEBUG. The chat that the terminal scrolls keeps all of it.
+  const isRaw = verbose && (!fullscreen || omegaDebugEnabled(env ?? process.env)), rawRef = useRef(isRaw);
+  rawRef.current = isRaw;
+  const fullscreenRef = useRef(false);
+  fullscreenRef.current = fullscreen;
   useEffect(() => tally.setOpen(verbose), [tally, verbose]);
   /** Steps that the chat began to draw while /verbose was on: they are finished there too. */
   const drawnStepsRef = useRef(new Set<string>());
@@ -1412,7 +1428,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const [termsCard, setTermsCard] = useState<{ readonly request: SubscriptionTermsRequest; readonly answer: (acknowledged: boolean) => void } | undefined>(undefined);
   const [apiKeyOverlayOpen, setApiKeyOverlayOpen] = useState(false);
   /** The questions about a service with its own address are open; Esc goes back to where they were opened. */
-  const [ownService, setOwnService] = useState<"menu" | "chat" | { readonly saved: UnlistedService; readonly from: "chat" | "models" } | undefined>(undefined);
+  const [ownService, setOwnService] = useState<"menu" | "chat" | { readonly saved: UnlistedService; readonly from: "chat" | "models" } | GivenAddress | undefined>(undefined);
   /** The model that a person named for an address without one is used at once. */
   const keepModelOf = (id: string, model: string): void => {
     nameUnlistedModels(id, [model], env ?? process.env, { replaces: true });
@@ -1506,7 +1522,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     }, TRIES_BY_ITSELF_MS);
     return () => clearTimeout(timer);
   }, [accessQuestion, accessTried, waysShown]);
-  const [authPicked, setAuthPicked] = useState<AuthMethod | undefined>(undefined);
+  const [authPicked, setAuthPicked] = useState<AuthMethod | undefined>(undefined); const givenAddressRef = useRef<GivenAddress | undefined>(undefined);
   // TUI-B06 (FR-03): a /model pick of a provider with no key opens the key field for THAT provider; once
   // the key is saved, the switch goes on to the model already chosen.
   const [apiKeyPick, setApiKeyPick] = useState<{ readonly vendor: string; readonly modelId?: string; readonly requestedName?: string; readonly source?: "login" | "model" | "retry" | "question"; readonly makeAt?: { readonly name: string; readonly page: string; readonly says: string } } | undefined>(undefined);
@@ -1666,8 +1682,31 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const societyControl = tuiSocietyControlOf(controller);
   // I10 — queue PREVIEW: a state mirror of the queue's items so the panel above the composer re-renders
   // on change (the queue stays the source of truth for the run-next logic; count drives the indicator).
+  const echoSeqRef = useRef(0);
+  const nextEchoId = useCallback((): string => `echo-${++echoSeqRef.current}`, []);
+  const queueEchoIdsRef = useRef(new Map<number, { readonly echoId: string; readonly input: string }>());
+  const pendingSteerEchoIdsRef = useRef<{ readonly echoId: string; readonly text: string }[]>([]);
   const [queuedItems, setQueuedItems] = useState<readonly ChatActiveTurnQueueItem[]>(() => [...turnQueue.snapshot().items]);
-  useEffect(() => turnQueue.onChanged((snap) => setQueuedItems([...snap.items])), [turnQueue]);
+  useEffect(() => turnQueue.onChanged((snap) => {
+    setQueuedItems([...snap.items]);
+    const liveById = new Map(snap.items.map((item) => [item.id, item]));
+    for (const [id, tracked] of [...queueEchoIdsRef.current.entries()]) {
+      const item = liveById.get(id);
+      if (item === undefined) {
+        queueEchoIdsRef.current.delete(id);
+        const delivery =
+          turnQueue.isDrained?.(id) === true
+            ? "delivered"
+            : turnQueue.isRemoved?.(id) === true
+              ? "refused"
+              : "restored";
+        dispatch({ type: "updateLocalEcho", echoId: tracked.echoId, delivery });
+      } else if (item.input !== tracked.input) {
+        queueEchoIdsRef.current.set(id, { echoId: tracked.echoId, input: item.input });
+        dispatch({ type: "updateLocalEcho", echoId: tracked.echoId, delivery: "waiting", text: item.input });
+      }
+    }
+  }), [turnQueue, dispatch]);
   const queuedCount = queuedItems.length;
   const waiting = useMemo((): readonly WaitingMessage[] => {
     const held = new Set(turnQueue.persistedState({ heldOnly: true }).items.map(({ id }) => id));
@@ -1695,7 +1734,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     readonly hadConversation: boolean;
   } | undefined>(undefined);
   // Session resume picker (SE1).
-  const [sessionPickerOpen, setSessionPickerOpen] = useState(false); const [permissionsOpen, setPermissionsOpen] = useState(false); const [speedOpen, setSpeedOpen] = useState(false); const [effortOpen, setEffortOpen] = useState(false); const [memoryShown, setMemoryShown] = useState<{ readonly rules: readonly Rule[]; readonly facts: readonly string[]; readonly files: readonly InstructionFile[] } | undefined>(undefined); const [things, setThings] = useState<Things | undefined>(undefined); const thingsAsTextRef = useRef(false); const memoryAsTextRef = useRef(false); const [oldRules, setOldRules] = useState<readonly OldRule[]>([]); const [oldRulesShown, setOldRulesShown] = useState(false); const openPermissions = (): void => setPermissionsOpen(true);
+  const [sessionPickerOpen, setSessionPickerOpen] = useState(false); const [permissionsOpen, setPermissionsOpen] = useState(false); const [speedOpen, setSpeedOpen] = useState(false); const [scrollSpeedOpen, setScrollSpeedOpen] = useState(false); const [effortOpen, setEffortOpen] = useState(false); const [memoryShown, setMemoryShown] = useState<{ readonly rules: readonly Rule[]; readonly facts: readonly string[]; readonly files: readonly InstructionFile[]; readonly unused: ReadonlyMap<string, string> } | undefined>(undefined); const [things, setThings] = useState<Things | undefined>(undefined); const thingsAsTextRef = useRef(false); const memoryAsTextRef = useRef(false); const [oldRules, setOldRules] = useState<readonly OldRule[]>([]); const [oldRulesShown, setOldRulesShown] = useState(false); const openPermissions = (): void => setPermissionsOpen(true);
   const [sessions, setSessions] = useState<readonly ChatSessionSummary[]>([]);
   const [otherFolderChats, setOtherFolderChats] = useState<readonly OtherFolderChat[]>([]); const [notLookedInto, setNotLookedInto] = useState<string>();
   // One browse surface for the resources that used to each require a different command.
@@ -1720,10 +1759,14 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   // receipt events (the folded society tree; never model prose) while a plan runs; archived into
   // the transcript when the turn settles; rebuilt from PERSISTED receipts on resume.
   const [todoModel, paintTodoModel, liveTodoModel] = useLiveState<TodoModel | undefined>(undefined);
+  const todoBoardStartedAtRef = useRef<number | undefined>(undefined);
   const setTodoModel = (next: TodoModel | undefined | ((previous: TodoModel | undefined) => TodoModel | undefined)): void => {
     const previous = liveTodoModel();
     const value = typeof next === "function" ? next(previous) : next;
-    if (value === undefined && previous !== undefined) retireLiveTaskTreeTodo(controller, previous);
+    if (value === undefined) {
+      todoBoardStartedAtRef.current = undefined;
+      if (previous !== undefined) retireLiveTaskTreeTodo(controller, previous);
+    }
     paintTodoModel(value);
   };
 
@@ -1747,9 +1790,13 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const [quickHelpOpen, setQuickHelpOpen] = useState(false);
   const [helpAsList, setHelpAsList] = useState(false); // `/help` rather than the keys behind `?`
   // The team of a message: who works for whom, what each one does and what they say (/team, use-team-board.ts).
+  const societyTreeActiveRef = useRef(state.societyTree?.rootId !== undefined);
+  societyTreeActiveRef.current = state.societyTree?.rootId !== undefined;
   const teamMessagesRef = useRef(state.messages);
   teamMessagesRef.current = state.messages;
+  const rowsNow = useRef<TeamBoardSeams["jobs"]>(undefined);
   const team = useTeamBoard({
+    get jobs() { return rowsNow.current; }, openTask: (id) => { openJob({ task: id }); },
     chat: () => draftSessionId,
     place: teamLogPlaceOf(controller),
     messages: () => teamMessagesRef.current,
@@ -2556,7 +2603,11 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       thinking: (thinking) => liveStreamStore.setThinking(thinking),
       statusLabel: (statusLabel) => liveStreamStore.setStatusLabel(statusLabel),
     });
-    const flushStream = streamBatcher.flush;
+    const workFrames = createWorkFrames();
+    const flushStream = (): void => {
+      workFrames.flush();
+      streamBatcher.flush();
+    };
     const statusFrames = createStatusFrames((status) => dispatch({ type: "status", status }));
     let unmounted = false;
     /** The rows of a chat that is opened again come one by one, all in one go: the rows about its work belong between them. */
@@ -2568,7 +2619,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     };
     const startController = (): void => { void controller.start(safeTuiHandlers({
       onServersChanged: () => liveActivity.handle.serversChanged(),
-      onKeyWanted: (wanted) => { keyWanted.current?.answer(undefined); keyWanted.current = wanted; setChatSecretOverlay(false); setMcpSecretEnvVar(wanted.name); },
+      onKeyWanted: (wanted) => { aroundAQuestion(); keyWanted.current?.answer(undefined); keyWanted.current = wanted; setChatSecretOverlay(false); setMcpSecretEnvVar(wanted.name); },
       onMessage: (message) => {
         if (message.id.startsWith("resumed-")) { if (again.push(message) === 1) queueMicrotask(drawAgain); return; }
         drawAgain();
@@ -2601,6 +2652,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           return;
         }
         if (message.verboseOnly !== true) tally.message(message);
+        if (!rawRef.current && message.role === "system" && (message.verboseOnly === true || whereRowGoes(message) === "note")) return;
         flushStream();
         const disposition = message.liveStream ?? (message.role === "assistant" ? "discard" : "keep");
         if (disposition === "fold") {
@@ -2629,10 +2681,17 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       onTool: (tool) => {
         liveActivity.handle.tool(tool);
         const drawn = drawnStepsRef.current;
-        const isRow = tally.step(tool) || verboseRef.current || drawn.has(tool.id);
+        // The steps of an agent stand on its page: of sixteen agents they would push the chat away in seconds.
+        const isOnItsPage = fullscreenRef.current && /^(?:society|elastic):/u.test(tool.name);
+        const isRow = tally.step(tool) || (verboseRef.current && !isOnItsPage) || drawn.has(tool.id);
         if (tool.state !== "queued" && tool.state !== "running") drawn.delete(tool.id);
         else if (isRow) drawn.add(tool.id);
         if (!isRow) return;
+        // Of an agent: these come from many at the same time, and none of them belongs to a place in Omega's own answer.
+        if (/^(?:society|elastic):/u.test(tool.name)) {
+          workFrames.add(`step ${tool.id}`, () => dispatch({ type: "tool", tool }));
+          return;
+        }
         flushStream();
         dispatch({ type: "tool", tool });
       },
@@ -2676,22 +2735,25 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           streamBatcher.statusLabel(status.statusLabel);
           return;
         }
-        flushStream();
+        const stateChange = changesTheState(status);
+        if (stateChange || typeof status.statusLabel === "string") flushStream();
         if (typeof status.statusLabel === "string") {
           liveStreamStore.setStatusLabel(status.statusLabel);
         }
         const backgroundTodo = readLiveTaskTreeTodo(controller);
         const current = liveTodoModel();
         if (backgroundTodo !== undefined && (current === undefined || current.source !== "live" || current.background === true)) {
-          setTodoModel(annotateTodoChanges(backgroundTodo, current));
+          const nextTodo = annotateTodoChanges(backgroundTodo, current);
+          if (!sameTodoModel(current, nextTodo)) setTodoModel(nextTodo);
         }
-        // One model call reports its tokens several times: while the steps are closed the bar below follows once a second.
-        if (verboseRef.current || changesTheState(status)) {
+        // One model call reports its tokens several times: numeric-only frames are coalesced so concurrent agents do not redraw ChatApp on every tick.
+        if (stateChange) {
           statusFrames.flush();
           dispatch({ type: "status", status });
-        } else statusFrames.add(status);
+        } else statusFrames.add(status, verboseRef.current ? VERBOSE_STATUS_FRAME_MS : STATUS_FRAME_MS);
       },
       onApproval: (request) => {
+        aroundAQuestion();
         liveActivity.handle.touch();
         flushStream();
         speakIfEnabled(`Approval requested. ${request.command}`);
@@ -2713,24 +2775,29 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       },
       onSocietyBoardEvent: team.onEvent,
       onTeamWatch: team.onWatch,
-      onSocietyTree: (tree) => {
-        flushStream();
-        team.onTree(tree);
-        dispatch({ type: "societyTree", tree });
+      onSocietyTree: (tree) => { team.onTree(tree); workFrames.add("tree", () => {
+        const isActive = tree?.rootId !== undefined;
+        const activeChanged = isActive !== societyTreeActiveRef.current;
         // W2-04 — fold the execution-event tree into the anchored todo checklist. Only a real
         // decomposition produces a model, so trivial turns never flash a plan line.
         const todo = todoModelFromSocietyTree(tree);
-        if (todo !== undefined) {
-          const previous = liveTodoModel();
-          if (previous?.background === true && !previous.steps.some(step => step.state === "running" || step.state === "pending")) {
-            dispatch({ type: "system", text: formatTodoArchiveLine(previous) });
-            retireLiveTaskTreeTodo(controller, previous);
-          }
-          setTodoModel(annotateTodoChanges(todo, previous?.background === true ? undefined : previous));
+        const previous = todo !== undefined ? liveTodoModel() : undefined;
+        const archiveBackground = todo !== undefined && previous?.background === true && !previous.steps.some(step => step.state === "running" || step.state === "pending");
+        const nextTodo = todo !== undefined ? annotateTodoChanges(todo, previous?.background === true ? undefined : previous) : undefined;
+        const todoChanged = nextTodo !== undefined && !sameTodoModel(previous, nextTodo);
+        societyTreeActiveRef.current = isActive;
+        streamBatcher.flush();
+        dispatch({ type: "societyTree", tree });
+        if (archiveBackground && previous !== undefined) {
+          dispatch({ type: "system", text: formatTodoArchiveLine(previous) });
+          retireLiveTaskTreeTodo(controller, previous);
         }
-      },
+        if (todoChanged && nextTodo !== undefined) {
+          setTodoModel(nextTodo);
+        }
+      }); },
       isWriting: () => liveInput().trim() !== "" && !refusedMessage.shows(liveInput()),
-      onAccessQuestion: (question) => { setWaysShown(false); setAccessQuestion(question); boxAfterTrouble.current(question); },
+      onAccessQuestion: (question) => { aroundAQuestion(); setWaysShown(false); setAccessQuestion(question); boxAfterTrouble.current(question); },
       onLimitWait: setGoesOnAt,
       onUnknownSlash: (line) => unknownSlashRef.current(line), onTextReturned: (text, hasFailed, isKeyRefused) => queueMicrotask(() => {
         const before = liveInput();
@@ -2739,6 +2806,18 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         returnText(() => composerDraft.giveBack(text));
         if (typingReplaces.current || (hasFailed === true && (before.trim() === "" || refusedMessage.shows(before)))) holdRefused();
       }), onModelRefused: (refused) => modelRefusedRef.current(refused),
+      onLocalEchoUpdate: (echoId, delivery, text) => {
+        if (delivery === "waiting" || delivery === "delivered" || delivery === "restored" || delivery === "refused") {
+          pendingSteerEchoIdsRef.current = pendingSteerEchoIdsRef.current.filter((one) => one.echoId !== echoId);
+        }
+        if (delivery === "waiting") {
+          const queuedMatch = turnQueue.snapshot().items.find((item) => turnQueue.echoIdOf?.(item.id) === echoId);
+          if (queuedMatch !== undefined) {
+            queueEchoIdsRef.current.set(queuedMatch.id, { echoId, input: queuedMatch.input });
+          }
+        }
+        dispatch({ type: "updateLocalEcho", echoId, delivery, ...(text !== undefined ? { text } : {}) });
+      },
       onSessionId: syncDraftSession,
       onExit: () => { preserveDraftOnExit(); flushStream(); dispatch({ type: "exit" }); }
     })); };
@@ -2804,6 +2883,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       elic?.onElicitation(undefined);
       questions?.onChange(undefined);
       streamBatcher.dispose();
+      workFrames.dispose();
       statusFrames.dispose();
       cancelBridgedCommands(false);
       preserveDraftOnExit();
@@ -2998,15 +3078,29 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   useEffect(() => {
     if (state.turnsSettled === drainedSettleRef.current) { return; } // mount / no new completion
     drainedSettleRef.current = state.turnsSettled;
+    // Any steering echo still marked `steering` from a controller without `onLocalEchoUpdate` settles with its turn.
+    for (const one of pendingSteerEchoIdsRef.current.splice(0)) {
+      dispatch({ type: "updateLocalEcho", echoId: one.echoId, delivery: "delivered" });
+    }
     if (state.status.busy || controllerBusyRef.current) { return; } // a newer turn already claimed this settle (e.g. slash→turn chain), painted or not
     runNextTuiQueueItem(turnQueue, {
       isBusy: () => controllerBusyRef.current,
+      onDrain: (next) => {
+        const echoId = next.echoId;
+        if (echoId !== undefined) {
+          for (const [id, tracked] of queueEchoIdsRef.current.entries()) {
+            if (tracked.echoId === echoId) queueEchoIdsRef.current.delete(id);
+          }
+          dispatch({ type: "updateLocalEcho", echoId, delivery: "delivered" });
+        }
+        if (next.echoOnDrain === false && next.run === undefined) printRows(tally.asked(next.display));
+      },
       echo: (text) => { dispatch({ type: "localEcho", text }); },
       submit: (text) => { controller.submit(text); },
       slash: (line) => { controller.dispatchSlash?.(line); },
       shell: (command) => { controller.runShell?.(command); }
     });
-  }, [state.turnsSettled, state.status.busy, controller, turnQueue]); useEffect(() => { if (!startupWorkRunning() && startupWorkRef.current) { startupWorkRef.current = false; if (trustAfterStartRef.current) runTrustCommand(false); } }, [state.turnsSettled, state.status.busy]); // the first idle moment of the session: a `/trust` sent before it opens now
+  }, [state.turnsSettled, state.status.busy, controller, turnQueue, dispatch, printRows, tally]); useEffect(() => { if (!startupWorkRunning() && startupWorkRef.current) { startupWorkRef.current = false; if (trustAfterStartRef.current) runTrustCommand(false); } }, [state.turnsSettled, state.status.busy]); // the first idle moment of the session: a `/trust` sent before it opens now
 
   // W2-04 — todo archive: when a turn GENUINELY settles (same settledTurn frames the drain keys on;
   // never a bare busy edge — Esc/interrupt keeps the panel, "your next message steers from here")
@@ -3017,8 +3111,12 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   useEffect(() => {
     if (state.turnsSettled === todoArchiveSettleRef.current) { return; } // mount / no new completion
     todoArchiveSettleRef.current = state.turnsSettled;
-    const current = liveTodoModel();
-    if (current === undefined || current.source !== "live") { return; }
+    const rawCurrent = liveTodoModel();
+    if (rawCurrent === undefined || rawCurrent.source !== "live") { return; }
+    // Never let an external/unrelated right-rail job prematurely archive a still-running background plan.
+    if (rawCurrent.background === true && rawCurrent.steps.some(step => step.state === "running" || step.state === "pending")) return;
+    const activeBoardStartedAt = todoBoardStartedAtRef.current ?? team.boards.message?.startedAt ?? team.boards.ofNewest?.startedAt;
+    const current = syncTodoModelWithJobs(rawCurrent, agentRows.below.current().jobs, { activeBoardStartedAt }) ?? rawCurrent;
     if (current.background === true && current.steps.some(step => step.state === "running" || step.state === "pending")) return;
     dispatch({ type: "system", text: formatTodoArchiveLine(current) });
     setTodoModel(undefined);
@@ -3055,7 +3153,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     if (state.status.busy) { return; } // a newer turn already claimed this settle
     const store = firstTouchHintStoreRef.current;
     const baseline = firstTouchBaselineRef.current;
-    if (store === undefined || baseline === undefined || !verboseRef.current) { return; } // nobody asked: /verbose only
+    if (store === undefined || baseline === undefined || !rawRef.current) { return; } // nobody asked
     // GATE-CT-013 — only a diff from a tool that WRITES counts. Any tool output can parse as a
     // unified diff (`shell` running `git diff`, a review printing the diff it reviewed), and counting
     // those made `/review` end a read-only run by offering to undo an edit that never happened.
@@ -3128,15 +3226,26 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   /** What the person wrote on a card goes to Omega at once: into the running turn, or as the next message. */
   const sendWish = (text: string): void => {
     if (keyQuestion.asks(text, () => sendWishRef.current(text), true)) return;
-    const intoTurn = steerController?.steer(text, text).registered === true;
-    dispatch({ type: "localEcho", text, ...(intoTurn ? { steered: true } : {}) });
-    if (intoTurn) { return; }
+    const echoId = nextEchoId();
+    const intoTurn = steerController?.steer(text, text, echoId).registered === true;
+    if (intoTurn) {
+      pendingSteerEchoIdsRef.current.push({ echoId, text: text.trim() });
+      dispatch({ type: "localEcho", text, echoId, delivery: "steering", steered: true });
+      return;
+    }
     if (!state.status.busy) {
+      dispatch({ type: "localEcho", text });
       controller.submit(text);
       return;
     }
-    const queued = turnQueue.add(text, text, { echoOnDrain: false });
-    if (!queued.accepted) { dispatch({ type: "system", text: formatTuiTurnQueueAddRefusal(queued) }); }
+    const queued = turnQueue.add(text, text, { echoOnDrain: false, echoId });
+    if (queued.accepted) {
+      queueEchoIdsRef.current.set(queued.item.id, { echoId, input: queued.item.input });
+      dispatch({ type: "localEcho", text, echoId, delivery: "waiting" });
+    } else {
+      dispatch({ type: "localEcho", text, echoId, delivery: "refused" });
+      dispatch({ type: "system", text: formatTuiTurnQueueAddRefusal(queued) });
+    }
   };
   const sendWishRef = useRef(sendWish);
   sendWishRef.current = sendWish;
@@ -3195,11 +3304,11 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
 
   // Every overlay that owns the keyboard, other than an approval card. A card that takes over from any
   // of them opens behind the arrival barrier below, so this one list keeps the two in step.
-  const coversChat = editorAsked || keyQuestion.question !== undefined || asksToDelete || memoryShown !== undefined || things !== undefined || forgetAsked !== undefined || oldRulesShown || rewindPoints !== undefined || diffShown !== undefined || (guideShown && slashQuestion === undefined) || state.showModelPicker || state.showCommandPalette || sessionPickerOpen || permissionsOpen || speedOpen || effortOpen || resourceManagerOpen || processPanelOpen || authOverlayOpen || signInCard.view !== undefined || ownService !== undefined || pendingLogoutConfirm !== undefined || undoQuestion !== undefined || termsCard !== undefined || accessCardOpen || apiKeyOverlayOpen || providerKeyPrompt !== undefined || mcpSecretEnvVar !== undefined || mcpToolsChecklist !== undefined || elicitation !== undefined || pagerOpen || stepsRequested !== undefined || quickHelpOpen || team.open || (trustCeremonyOpen && trustCeremony !== undefined) || configurator !== undefined || creditsOverlay !== undefined || gatewayModelPicker !== undefined || toolsExplorer !== undefined || insufficientCredits !== undefined || migrateOverlay !== undefined || subscribeOverlay !== undefined || accountsOpen;
+  const coversChat = editorAsked || keyQuestion.question !== undefined || asksToDelete || memoryShown !== undefined || things !== undefined || forgetAsked !== undefined || oldRulesShown || rewindPoints !== undefined || diffShown !== undefined || (guideShown && slashQuestion === undefined) || state.showModelPicker || state.showCommandPalette || sessionPickerOpen || permissionsOpen || speedOpen || scrollSpeedOpen || effortOpen || resourceManagerOpen || processPanelOpen || authOverlayOpen || signInCard.view !== undefined || ownService !== undefined || pendingLogoutConfirm !== undefined || undoQuestion !== undefined || termsCard !== undefined || accessCardOpen || apiKeyOverlayOpen || providerKeyPrompt !== undefined || mcpSecretEnvVar !== undefined || mcpToolsChecklist !== undefined || elicitation !== undefined || pagerOpen || stepsRequested !== undefined || quickHelpOpen || team.open || (trustCeremonyOpen && trustCeremony !== undefined) || configurator !== undefined || creditsOverlay !== undefined || gatewayModelPicker !== undefined || toolsExplorer !== undefined || insufficientCredits !== undefined || migrateOverlay !== undefined || subscribeOverlay !== undefined || accountsOpen;
   const otherOverlayActive = coversChat || bottomPage !== undefined;
   const overlayActive = otherOverlayActive || activeApproval !== undefined;
   overlayActiveRef.current = overlayActive;
-  const listOpen = editorAsked || memoryShown !== undefined || things !== undefined || forgetAsked !== undefined || oldRulesShown || rewindPoints !== undefined || diffShown !== undefined || pagerOpen || stepsRequested !== undefined || quickHelpOpen || state.showModelPicker || state.showCommandPalette || sessionPickerOpen || permissionsOpen || speedOpen || effortOpen || resourceManagerOpen || processPanelOpen || bottomPage !== undefined || gatewayModelPicker !== undefined || toolsExplorer !== undefined || configurator !== undefined || accountsOpen;
+  const listOpen = editorAsked || memoryShown !== undefined || things !== undefined || forgetAsked !== undefined || oldRulesShown || rewindPoints !== undefined || diffShown !== undefined || pagerOpen || stepsRequested !== undefined || quickHelpOpen || state.showModelPicker || state.showCommandPalette || sessionPickerOpen || permissionsOpen || speedOpen || scrollSpeedOpen || effortOpen || resourceManagerOpen || processPanelOpen || bottomPage !== undefined || gatewayModelPicker !== undefined || toolsExplorer !== undefined || configurator !== undefined || accountsOpen;
   useOverTheChat(listOpen && activeApproval === undefined);
   const lastQuestion = useMemo(() => questionAbove(state.messages, pageColumns(insideMargins(cols))), [state.messages, cols]);
   const underList = useQuestionUnderList({
@@ -3241,18 +3350,34 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   // R3/F35 — full-screen has NO native scrollback, so the transcript scrolls itself, a ROW at a time (a
   // single answer taller than the screen reads top to bottom): PageUp/PageDown page it (handler below),
   // the wheel scrolls it, a new turn jumps back to the newest line. See use-fullscreen-transcript.ts.
-  const drawnMessages = useMemo(() => (fullscreen ? fromTheStart(verbose ? state.messages : drawnOnOwnScreen(state.messages, remoteOrigin === undefined)) : state.messages), [state.messages, fullscreen, verbose, remoteOrigin]); const focusedMessages = useMemo(() => focusMessages(drawnMessages), [drawnMessages]);
-  const ownScreenMessages = fullscreen && focusMode ? focusedMessages : drawnMessages;
-  const omegaRows = useMemo(() => (fullscreen ? omegaBegins(ownScreenMessages, (message) => verbose || !hasNoRow(message)) : undefined), [ownScreenMessages, fullscreen, verbose]);
-  const waysDown = useRef<WaysDown>({ hasKeys: false, escGoesDown: false, escStops: false, hasMouse: false, findKey: undefined }); // written below, where the keys are known
+  const turnActiveForEchoes = state.status.busy || state.streaming.length > 0 || state.tools.length > 0 || state.toolRun.length > 0;
+  const { history: committedMessages, pending: pendingBusyEchoes } = useMemo(
+    () => partitionActiveTurnEchoes(state.messages, turnActiveForEchoes),
+    [state.messages, turnActiveForEchoes],
+  );
+  const boundedPendingEchoes = useMemo(
+    () => boundPendingBusyEchoes(pendingBusyEchoes, rows, cols),
+    [pendingBusyEchoes, rows, cols],
+  );
+  const drawnMessages = useMemo(() => (fullscreen ? fromTheStart(isRaw ? committedMessages : drawnOnOwnScreen(committedMessages, remoteOrigin === undefined)) : committedMessages), [committedMessages, fullscreen, isRaw, remoteOrigin]); const focusedMessages = useMemo(() => focusMessages(drawnMessages), [drawnMessages]);
+  // Where every step is drawn, a long run of them is drawn in pieces.
+  const isOpenRun = fullscreen && !focusMode && (verbose || !progressGrouping), ownScreenMessages = useMemo(() => (isOpenRun ? inPieces(drawnMessages) : fullscreen && focusMode ? focusedMessages : drawnMessages), [isOpenRun, drawnMessages, focusedMessages, fullscreen, focusMode]);
+  const omegaRows = useMemo(() => (fullscreen ? omegaBegins(ownScreenMessages, (message) => isRaw || !hasNoRow(message)) : undefined), [ownScreenMessages, fullscreen, isRaw]);
+  const waysDown = useRef<WaysDown>({ hasKeys: false, escStops: false, hasMouse: false }); // written below, where the keys are known
   const liveBlockRef = useRef<DOMElement | null>(null);
+  /** How high the message box is, as long as it has the keys: on a page it stays as high. */
+  const boxInChat = useRef<DOMElement | null>(null), boxHeight = useRef(4);
+  useEffect(() => { const high = boxInChat.current?.yogaNode?.getComputedHeight(); if (high !== undefined && high > 0 && !/^[/@]/u.test(composerDraft.read())) boxHeight.current = high; });
+  const sideAgentRef = useRef<{ readonly below: { readonly subscribe: (listener: () => void) => () => void }; readonly setSideDrawn: (drawn: boolean) => void } | undefined>(undefined);
+  const sideSubscribe = useCallback((listener: () => void) => sideAgentRef.current?.below.subscribe(listener) ?? (() => {}), []);
+  const sideOnDrawn = useCallback((drawn: boolean) => { sideAgentRef.current?.setSideDrawn(drawn); }, []);
   const fsTranscript = useFullscreenTranscript({
     enabled: fullscreen,
     messages: ownScreenMessages, // a note that is not drawn is no "older message"
     columns: cols,
     layoutKey: `${verbose ? "verbose" : "compact"}${isLowWindow(rows) ? " low" : ""}`,
     fallbackViewportRows: rows - (overlayActive ? 16 : 10),
-    regionRef: liveBudget.windowRef, windowHeight: rows, liveRef: liveBlockRef,
+    boxRef: boxInChat, windowHeight: rows, liveRef: liveBlockRef,
     theme, waysDown, motion: motionLevel, isRead: accessProfileIsOn({ motion: motionLevel, theme: themeName, skin: skinName }),
     copy: (text) => {
       const delivery = deliverCopy(text);
@@ -3261,7 +3386,13 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       return own === undefined ? words : [...words.map((word) => `${word} · ${own}`), ...words]; // also where only the shorter word has room beside it
     },
     copySaid: (word) => { if (word.includes(" · ") && preferencesRef.current?.ownMarkingSaid !== true) persistPreference({ ownMarkingSaid: true }); },
-    open: (address) => clicks.open(address), opensNow: () => !approvalShown, // while Omega asks, the mouse opens nothing
+    open: (address) => address === "omega://steps" || address.startsWith("omega://steps/") ? (setStepsRequested({ kind: "all" }), true) : clicks.open(address), opensNow: () => !approvalShown, // while Omega asks, the mouse opens nothing
+    rightSide: {
+      current: () => { if (!agentRows.below.isThere()) return undefined; const page = team.openPage(); return { jobs: agentRows.below.current(), onTop: agentRows.below.onTop(), open: page === "everything" ? undefined : page, at: agentRows.below.at(), marked: agentRows.markedOpens }; },
+      onOpen: (page) => openJob(page),
+      subscribe: sideSubscribe,
+      onDrawn: sideOnDrawn,
+    },
   });
   // Whatever comes meanwhile waits behind the search: a letter that was meant for it must never answer a question.
   const findIsOpen = fullscreen && bottomPage?.kind === "find", [findWaits, setFindWaits] = useState(false), openFindRef = useRef<() => FindAnswer>(() => "not here");
@@ -3308,16 +3439,18 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     controller.stop();
     dispatch({ type: "exit" });
   };
+  // While a chat starts it counts as busy, but nobody works in it yet: the keys that leave do so as on the first screen before it.
+  const isStarting = state.status.busy && state.status.statusLabel === STARTUP_STATUS_LABEL, isAtWork = state.status.busy && !isStarting;
   // The last frame stays in the terminal. One more is drawn before the end, without the command and its list.
   const [leaving, setLeaving] = useState(false);
   useEffect(() => { if (leaving) exitSession(); }, [leaving]);
   const isLastFrame = (leaving || state.exited) && !fullscreen;
   // Every other way out ends like /exit. While an answer is being written it stops at once, so what is there stays on the screen.
-  const leave = (): void => { if (state.status.busy) exitSession(); else setLeaving(true); };
+  const leave = (): void => { if (isAtWork) exitSession(); else setLeaving(true); };
   const enterAgain = useEnterAgain(linesKept); const inputGuard = useTerminalInputGuard({
     // With something marked on the screen, Ctrl+C copies it and nothing else. The next one is an ordinary one.
     onCopy: () => { const copied = fsTranscript.selection.copySeen(); fsTranscript.selection.clear(); return copied; },
-    onKey: () => { fsTranscript.selection.clear(); },
+    onKey: () => { fsTranscript.selection.clear(); agentRows.keyComes(); },
     // One press ends one thing: the voice first, then what is open, then the work.
     onEsc: () => { if (!speechOutput.isHeard()) return false; controller.personIsHere?.(); speechOutput.stop(); return true; }, find: findDoor,
     exitWindowMs: IDLE_CTRL_C_EXIT_WINDOW_MS, onSlowPaste: setPasteIsSlow, onEnterDropped: () => { trustEnterHold.dropped(); if (!overlayActive && composerDraft.hasNonWhitespace()) enterAgain.say(); },
@@ -3325,7 +3458,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     onExit: leave,
     onArmed: () => {
       // Idle at the prompt the global handler says it, because there the first press can also clear the box.
-      if (!overlayActive && !state.status.busy) { return; }
+      if (!overlayActive && !isAtWork && !(isStarting && queuedCount > 0)) { return; }
       sayCtrlCLeaves();
     },
     chatForWheel: {
@@ -3339,19 +3472,19 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       return true;
     },
     onMouse: (event) => {
-      wheelMayBeKeys.current = false;
+      wheelMayBeKeys.current = false; if (agentRows.clicked(event)) return true; // also while a page stands in the place of the chat
       // Reports that were on their way when the last view that wanted them closed, or a question came: they are no text for anybody.
-      if (!chatHasMouse) { return !mouseOverlayActiveRef.current; }
+      if (!chatHasMouse) { const pressed = pageInPlace ? parseMouseButton(event) : undefined; if (pressed !== undefined && fsTranscript.clicked(pressed)) return true; return !mouseOverlayActiveRef.current; }
       const mouse = parseMouseEvent(event);
       if (mouse?.kind === "wheel-up" || mouse?.kind === "wheel-down") fsTranscript.selection.wheel();
       if (mouse?.kind === "wheel-up") {
-        fsTranscript.wheelBy(rowsOfReport(env ?? process.env, process.platform, preferencesRef.current?.scrollSpeed));
+        fsTranscript.wheelBy(rowsOfReport());
       } else if (mouse?.kind === "wheel-down") {
-        fsTranscript.wheelBy(-rowsOfReport(env ?? process.env, process.platform, preferencesRef.current?.scrollSpeed));
+        fsTranscript.wheelBy(-rowsOfReport());
       }
       const button = parseMouseButton(event);
       if (button !== undefined && fsTranscript.clicked(button)) return true;
-      if (button !== undefined && fsTranscript.selection.mouse(button) === "click" && button.button === "left" && !verboseRef.current && isClosingRow(textInRow(liveBudget.rootRef.current, button.row), state.messages)) {
+      if (button !== undefined && fsTranscript.selection.mouse(button) === "click" && button.button === "left" && !scrollSpeedOpen && !verboseRef.current && isClosingRow(textInRow(liveBudget.rootRef.current, button.row), state.messages)) {
         if (team.ownsKey && textInRow(liveBudget.rootRef.current, button.row)?.includes("Ctrl+O team") === true) team.openBoard(); else setStepsRequested({ kind: "all" });
       }
       return true; // nothing reaches the composer as text
@@ -3359,8 +3492,9 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     // Esc and the next key read as one Alt+key event stay Alt+key only when that chord acts;
     // otherwise the guard delivers Esc, then the key. The LIVE draft decides (a submit in the same read
     // has already emptied it before React repaints).
-    // At a question Esc and a digit in one read are Option and that digit, and no answer.
-    metaChordIsLive: (ch) => (questionIsOnScreen() && /\d/u.test(ch)) || metaChordActs(ch, { composerFocused: !overlayActive, draft: liveInput(), keymap: resolvedKeymap }), takesText: () => !overlayActive,
+    // At a question it is always Esc: that is No, and what stands behind it answers nothing (behind-esc.ts).
+    isAsked: () => overlayActive || slashQuestion !== undefined || searchActiveRef.current || menuActiveRef.current, isBoxMenu: () => menuActiveRef.current && !overlayActive && slashQuestion === undefined && !searchActiveRef.current,
+    metaChordIsLive: (ch) => metaChordActs(ch, { composerFocused: !overlayActive, draft: liveInput(), keymap: resolvedKeymap }), takesText: () => !overlayActive,
     onListenerError: (error) => {
       const text = safeTuiError("TUI-INPUT-001", "Handling that key", error);
       if (reportedInputErrorsRef.current.has(text)) { return; }
@@ -3382,9 +3516,17 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   // the waiting approval as a banner above them instead (see {@link ApprovalWaitingBanner}).
   const approvalHeldBehind = activeApproval !== undefined
     && (apiKeyOverlayOpen || ownService !== undefined || providerKeyPrompt !== undefined || mcpSecretEnvVar !== undefined || team.open || findIsOpen || (guideShown && !authOverlayOpen));
-  useTeamCards(team, state.approvals, approvalTimeoutMs !== undefined);
+  useTeamCards(team, state.approvals, approvalTimeoutMs !== undefined); useEffect(() => { agentRows.below.cardsAre(state.approvals.length); }, [state.approvals]);
   useQuietEsc(team, overlayActive);
   const approvalShown = activeApproval !== undefined && !approvalHeldBehind;
+  /** The team board stands in the place of the chat, and the message box, the rows of the agents and the bottom rows stay where they are. */
+  const pageInPlace = fullscreen && team.open && team.board !== undefined && rows >= FROM_ROWS.twoRows;
+  const agentRows = useAgentRows({
+    boards: team.boards, heard: team.heard, gone: team.gone, tray: liveActivity.tray, chat: draftSessionId, messages: state.messages, draft: composerDraft, columns: cols, rows, isOwnScreen: fullscreen, motion: motionLevel,
+    isCovered: approvalShown || slashQuestion !== undefined || (overlayActive && !pageInPlace), board: pageInPlace ? team.board : undefined, isRead: accessProfileIsOn({ motion: motionLevel, theme: themeName, skin: skinName }),
+  });
+  rowsNow.current = agentRows.below;
+  sideAgentRef.current = agentRows;
   /** The question of Omega is drawn, where the message box was. */
   const cardIsDrawn = approvalShown && activeApproval !== undefined && keyQuestion.question === undefined;
   /** The messages that wait keep one row then, below it. */
@@ -3393,10 +3535,18 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const isFolderAsked = trustCeremonyOpen && trustCeremony !== undefined && !cardIsDrawn && termsCard === undefined && !state.showCommandPalette
     && !authOverlayOpen && !apiKeyOverlayOpen && ownService === undefined && mcpSecretEnvVar === undefined;
   // While Omega asks, the chat above the card can still be read and marked. The mouse never reaches the card.
-  const chatHasMouse = fullscreen && (approvalShown || !overlayActive || findIsOpen) && (env ?? process.env).OMEGA_TUI_FULLSCREEN_MOUSE !== "0";
+  /** The list of `/scroll-speed`. Whoever turned the wheel in it to try one stands where they stood before. */
+  const openScrollSpeed = (): void => { scrollBeforeSpeedRef.current = fsTranscript.remember(); triedSpeedRef.current = undefined; setScrollSpeedOpen(true); };
+  const closeScrollSpeed = (): void => { triedSpeedRef.current = undefined; setScrollSpeedOpen(false); const back = scrollBeforeSpeedRef.current; scrollBeforeSpeedRef.current = undefined; back?.(); };
+  const setScrollSpeed = (choice: ScrollSpeedChoice, where = ""): void => {
+    const set = choice === "usual" ? undefined : choice;
+    const saveOk = persistPreference({ scrollSpeed: set ?? null });
+    dispatch({ type: "system", text: `The chat now moves ${stepsInWords(set, usualWheel())}${savedSuffix(saveOk)}.${where}` });
+  };
+  const chatHasMouse = fullscreen && (approvalShown || !overlayActive || findIsOpen || scrollSpeedOpen) && (env ?? process.env).OMEGA_TUI_FULLSCREEN_MOUSE !== "0";
   // Something else owned the keyboard when the card took over, and the keys on their way were aimed at THAT
   // (↓↓⏎ in a picker would otherwise walk the card to a grant), so the card waits longer before it takes keys.
-  const cardAfterBoard = useCardAfterBoard(team.open || findIsOpen, activeApproval?.id), approvalOverOtherOverlay = approvalShown && (otherOverlayActive || cardAfterBoard);
+  const cardAfterBoard = useCardAfterBoard(team.open || findIsOpen || (agentRows.hadMark && !approvalShown), activeApproval?.id), approvalOverOtherOverlay = approvalShown && (otherOverlayActive || cardAfterBoard);
   // Only the FIRST card of a takeover waits longer. The overlay underneath stays open (so it comes back
   // after the cards), but the person has turned to the cards by then. Cleared once no card is shown.
   const takeoverCardIdRef = useRef<string | undefined>(undefined);
@@ -3947,14 +4097,38 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   // over the restored text. Controllers without steering (mock/demo) keep the queue as it was.
   const returnHeldWorkToComposer = (onlyIds?: ReadonlySet<number>): void => {
     if (steerController === undefined) { return; }
-    const steers = steerController.takePendingSteers();
+    const steerRecords = steerController.takePendingSteerRecords?.();
+    const steers = steerRecords !== undefined ? steerRecords.map((s) => s.text) : steerController.takePendingSteers();
+    if (steerRecords !== undefined) {
+      for (const record of steerRecords) {
+        if (record.echoId !== undefined) {
+          pendingSteerEchoIdsRef.current = pendingSteerEchoIdsRef.current.filter((one) => one.echoId !== record.echoId);
+          dispatch({ type: "updateLocalEcho", echoId: record.echoId, delivery: "restored" });
+        }
+      }
+    } else if (steers.length > 0) {
+      for (const text of steers) {
+        const idx = pendingSteerEchoIdsRef.current.findIndex((one) => one.text === text.trim());
+        if (idx >= 0) {
+          const [matched] = pendingSteerEchoIdsRef.current.splice(idx, 1);
+          if (matched !== undefined) dispatch({ type: "updateLocalEcho", echoId: matched.echoId, delivery: "restored" });
+        }
+      }
+    }
     const queuedItems = turnQueue.snapshot().items.filter((item) => turnQueue.commandOf(item.id) === undefined); // a command joined to a message is no command
     const heldItems = onlyIds === undefined ? queuedItems : queuedItems.filter((item) => onlyIds.has(item.id));
     const queued = heldItems.map((it) => it.input);
+    const heldEchoIds = heldItems
+      .map((item) => turnQueue.echoIdOf?.(item.id) ?? queueEchoIdsRef.current.get(item.id)?.echoId)
+      .filter((id): id is string => id !== undefined);
+    for (const item of heldItems) queueEchoIdsRef.current.delete(item.id);
     if (onlyIds === undefined && queued.length === turnQueue.size()) {
       if (queued.length > 0) { turnQueue.clear(); }
     } else {
       for (const item of heldItems) { turnQueue.remove(item.id); }
+    }
+    for (const echoId of heldEchoIds) {
+      dispatch({ type: "updateLocalEcho", echoId, delivery: "restored" });
     }
     // T7 — the draft this composes with is the LIVE one. The key lands straight off the last
     // keystroke, and the flush then WRITES the composer: composing with the painted copy meant the
@@ -4027,6 +4201,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const lastBusyEscAtRef = useRef(0);
   // I7 — mirrors the Composer's reverse-history-search state (a ref: read inside useInput without re-registering).
   const searchActiveRef = useRef(false);
+  const menuActiveRef = useRef(false);
   const [isSearching, setIsSearching] = useState(false); // the same, for what is drawn
   const sendWaitingEnterRef = useRef<(input: string, key: Key) => void>(undefined);
 
@@ -4116,6 +4291,8 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     if (searchActiveRef.current) {
       return;
     }
+    // While a row of the agents is marked, Esc leads back to writing and stops nothing.
+    if (agentRows.takes(key)) return;
     // One press ends one thing: the waiting for a used-up plan. The message is back in the box then.
     if (key.escape && goesOnAt !== undefined && !accessCardOpen && controller.stopLimitWait?.() === true) return;
     sendWaitingEnterRef.current?.(_input, key);
@@ -4193,14 +4370,15 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       return;
     }
     // Ctrl-D (EOF) on an empty idle composer exits cleanly, matching `--help` ("End with /exit, /quit or EOF.").
-    if (key.ctrl && _input === "d" && !state.status.busy) {
+    if (key.ctrl && _input === "d" && !isAtWork) {
       if (liveInput().length === 0) {
         leave();
         return;
       }
     }
     if (key.ctrl && _input === "c") {
-      if (state.status.busy) {
+      // A message that waits for the start comes back into the box, as from any wait.
+      if (isAtWork || (isStarting && queuedCount > 0)) {
         lastIdleCtrlCRef.current = 0;
         const now = Date.now();
         if (controllerBusyRef.current && now - lastBusyCtrlCRef.current < IDLE_CTRL_C_EXIT_WINDOW_MS) {
@@ -4219,7 +4397,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         clearTimeout(busyCtrlCHintTimerRef.current);
         busyCtrlCHintTimerRef.current = setTimeout(() => {
           busyCtrlCHintTimerRef.current = undefined;
-          if (controllerBusyRef.current && lastBusyCtrlCRef.current === now) {
+          if (!isStarting && controllerBusyRef.current && lastBusyCtrlCRef.current === now) {
             sayInBox("Still stopping. Ctrl+C again leaves.");
           }
         }, 300);
@@ -4259,7 +4437,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       if (state.status.busy || pendingTurnSubmitRef.current || controllerBusyRef.current) {
         lastEscRef.current = 0;
         const escAt = Date.now();
-        // Further up in the chat the first one goes to the newest line, and the next one stops: the row above the message box says so.
+        // Further up in the chat the first one goes to the newest line, and the next one stops.
         if (fullscreen && !vimEnabled && !fsTranscript.atEnd()) {
           const goDown = (): boolean => {
             cancelIdleEscClear();
@@ -4412,24 +4590,43 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       // held the HUD (busy, but no model turn to steer) silently dropped the user's text while the
       // footer was promising `⌃S steer now`. The disposition is the shared policy the footer reads.
       const draft = liveInput();
-      const queued = draft.trim().length === 0 ? turnQueue.popLast({ messagesOnly: true }) : undefined;
-      const display = draft.trim().length > 0 ? draft : queued;
+      const poppedRecord = draft.trim().length === 0
+        ? (turnQueue.popLastRecord !== undefined
+            ? turnQueue.popLastRecord({ messagesOnly: true })
+            : (() => {
+                const text = turnQueue.popLast({ messagesOnly: true });
+                return text === undefined ? undefined : { id: -1, input: text, display: text, echoId: undefined as string | undefined };
+              })())
+        : undefined;
+      const promotedEchoId = poppedRecord === undefined
+        ? undefined
+        : poppedRecord.echoId ?? queueEchoIdsRef.current.get(poppedRecord.id)?.echoId;
+      if (poppedRecord !== undefined && poppedRecord.id >= 0) queueEchoIdsRef.current.delete(poppedRecord.id);
+      const display = draft.trim().length > 0 ? draft : poppedRecord?.display;
       if (display === undefined || display.trim().length === 0) {
         dispatch({ type: "system", text: formatSteerEmptyNotice() });
         return;
       }
       const payload = draft.trim().length > 0
         ? expandPastePlaceholders(draft, composerDraft.pastes()).text
-        : display;
+        : poppedRecord!.input;
       if (draft.trim().length > 0 && keyQuestion.asks(draft, () => submitRef.current(`/steer ${draft}`))) return;
+      fsTranscript.toLatest();
+      const echoId = promotedEchoId ?? nextEchoId();
       const disposition = resolveSteerDisposition({
         busy: state.status.busy,
         modelTurnSteerable: steerController.canSteerNow?.() ?? true,
       });
       if (disposition === "steer") {
-        const ack = steerController.steer(payload, display);
+        const ack = steerController.steer(payload, display, echoId);
         if (ack.registered) {
-          dispatch({ type: "system", text: ack.receipt });
+          pendingSteerEchoIdsRef.current.push({ echoId, text: payload.trim() });
+          if (promotedEchoId !== undefined) {
+            dispatch({ type: "updateLocalEcho", echoId, delivery: "steering", steered: true });
+          } else {
+            dispatch({ type: "localEcho", text: display, echoId, delivery: "steering", steered: true });
+          }
+          dispatch({ type: "system", text: ack.receipt, steerEchoId: echoId });
           composerDraft.setPastes([]);
           queueMicrotask(composerDraft.clear);
           return;
@@ -4438,11 +4635,18 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         // through to the queue path rather than exiting silently, which is the defect itself.
       }
       // Not steerable: keep the text as the next turn instead of dropping it, and say so.
-      dispatch({ type: "localEcho", text: display });
-      const added = turnQueue.add(payload, display, { echoOnDrain: false });
+      const added = turnQueue.add(payload, display, { echoOnDrain: false, echoId });
+      if (added.accepted) {
+        queueEchoIdsRef.current.set(added.item.id, { echoId, input: added.item.input });
+      }
+      if (promotedEchoId !== undefined) {
+        dispatch({ type: "updateLocalEcho", echoId, delivery: added.accepted ? "waiting" : "refused" });
+      } else {
+        dispatch({ type: "localEcho", text: display, echoId, delivery: added.accepted ? "waiting" : "refused" });
+      }
       dispatch({ type: "system", text: added.accepted
         ? formatSteerQueuedInsteadReceipt(liveStreamStore.getSnapshot().statusLabel ?? state.status.statusLabel)
-        : formatTuiTurnQueueAddRefusal(added) });
+        : formatTuiTurnQueueAddRefusal(added), ...(added.accepted ? { steerEchoId: echoId } : {}) });
       composerDraft.setPastes([]);
       queueMicrotask(composerDraft.clear);
       return;
@@ -4692,6 +4896,8 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           });
           return;
         }
+        // A server that was added is only an address and a key: without the key nothing of it is left to list.
+        await Promise.all(removedVendors.map((vendor) => forgetAdded(vendor, env ?? process.env, workspaceRoot).catch(() => false)));
         const invalidation = removedNotes.length > 0
           ? await controller
               .invalidateCredentials?.(plan.requestedAll ? ["all", ...removedVendors] : removedVendors)
@@ -4882,8 +5088,19 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   };
   /** What the person chose for one of the accounts. */
   const isFromListRef = useRef(false);
+  /** The key of a server whose address is known. It goes the way of the card's own row, so the rules of a company for signing in hold here too. */
+  const askKeyOf = (given: GivenAddress): void => { givenAddressRef.current = given; setAuthPicked("own-address"); setAuthOverlayOpen(true); };
   const takeAccountStep = (vendor: string, step: AccountStep): void => {
     accountsUnaskedRef.current = false; setAccountsOpen(false);
+    if (step === "sign-out" && isKeylessServer(vendor, env ?? process.env, workspaceRoot)) {
+      const name = new URL(addedAddress(vendor, env ?? process.env, workspaceRoot)!).host, stays = `${name} could not be removed. Try: omega provider remove ${wordToCopy(vendor, "NAME")}`;
+      void removeKeyless(vendor, env ?? process.env, workspaceRoot).then(async (isGone) => {
+        const now = isGone ? await controller.invalidateCredentials?.([vendor]).catch(() => undefined) : undefined;
+        signedOutRef.current ||= now?.invalidatedActive === true; controller.refreshModelOptions?.();
+        dispatch({ type: "system", text: isGone ? `✓ Removed ${name}.${now?.note !== undefined ? ` ${now.note}` : " /login adds it again."}` : stays });
+      }).catch(() => dispatch({ type: "system", text: stays }));
+      return;
+    }
     if (step === "sign-out") { isFromListRef.current = true; submitWizardCommand(`/logout ${vendor}`); return; }
     if (step === "models") { openModelsOf(vendor, undefined, true); return; }
     if (step === "use") {
@@ -4894,6 +5111,9 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       switchModelFromPicker(vendor);
       return;
     }
+    const own = addedAddress(vendor, env ?? process.env, workspaceRoot);
+    if (step === "test") { void testAdded(vendor, env ?? process.env, workspaceRoot).catch(() => `${vendor} could not be tested now. Try it again.`).then((text) => dispatch({ type: "system", text: safeTuiText(text) })); return; }
+    if (own !== undefined) { askKeyOf({ address: own, from: "accounts", rekeyed: vendor }); return; }
     const isPlan = accountsNow().find((option) => option.configured && option.vendor === vendor)?.authMode === "oauth";
     const method = vendor === "gateway" ? "gateway" : isPlan ? vendorToOAuthMethod(vendor as ConnectVendor, env) : "apikey";
     if (method === "apikey") setApiKeyPick({ vendor, source: "login" });
@@ -4929,7 +5149,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     if (memoryAsTextRef.current || rules === undefined) return false;
     const [asText, sent] = [() => { memoryAsTextRef.current = true; submitWizardCommand("/memory"); }, sentCountRef.current];
     // Whoever writes on meanwhile gets the text in the chat: a list would come over the message.
-    void Promise.all([rules.here(), controller.recallUserFacts?.() ?? []]).then(([kept, facts]) => (sentCountRef.current !== sent || composerDraft.hasNonWhitespace() ? asText() : setMemoryShown({ rules: kept, facts, files: controller.thingsNow?.instructionFiles() ?? [] })), () => dispatch({ type: "system", text: "💭 couldn't read memory just now." }));
+    void Promise.all([rules.here(), controller.recallUserFacts?.() ?? [], controller.unusedFacts?.() ?? new Map<string, string>()]).then(([kept, facts, unused]) => (sentCountRef.current !== sent || composerDraft.hasNonWhitespace() ? asText() : setMemoryShown({ rules: kept, facts, files: controller.thingsNow?.instructionFiles() ?? [], unused })), () => dispatch({ type: "system", text: "💭 couldn't read memory just now." }));
     return true;
   };
 
@@ -4979,7 +5199,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     // Restore the held part before any command (including synchronous /paste and exit) runs.
     const submittedDraft = composerDraft.take(text);
     const sanitizedDraft = sanitizeUserMessageText(submittedDraft);
-    const line = sanitizedDraft.text.trim(); const options = given.asMessage !== true && (beginsWithFile(line, isCommandName) || (unlistedCommandTokens !== undefined && beginsWithTopFile(line, isCommandName))) ? { ...given, asMessage: true } : given; // a file dragged in first is no command
+    const whole = sanitizedDraft.text.trim(), line = given.asMessage === true ? whole : shownCommand(whole); if (line !== whole) queueMicrotask(() => dispatch({ type: "system", text: ONLY_THE_ADDRESS })); const options = given.asMessage !== true && (beginsWithFile(line, isCommandName) || (unlistedCommandTokens !== undefined && beginsWithTopFile(line, isCommandName))) ? { ...given, asMessage: true } : given; // a file dragged in first is no command
     draftStore.clear(draftSessionIdRef.current);
     if (sanitizedDraft.changed) {
       const notice = formatUserMessageSanitizationNotice(sanitizedDraft);
@@ -4995,7 +5215,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       if (/^\/retry(?:\s|$)/u.test(line) && !line.includes("--json") && refusedMessage.keeps(last)) refusedMessage.sent();
       else refusedMessage.commandSent();
     }
-    fsTranscript.toLatest(); // a new turn jumps the full-screen transcript back to the bottom (newest)
+    if (!(options.asMessage !== true && fullscreen && /^\/scroll-speed$/iu.test(line))) fsTranscript.toLatest(); // a new turn jumps the full-screen transcript back to the bottom (newest)
     if (line === "/attach" || line.startsWith("/attach ")) {
       dispatch({ type: "localEcho", text: line });
       const setAttachments = controller.setManagedAttachments;
@@ -5107,8 +5327,22 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     // course correction is explicit via Ctrl+S or `/steer`, so a side question can never silently
     // replace the active objective.
     const queueMessage = (echo: string, payload: string, options?: TuiTurnQueueAddOptions): void => {
-      const queued = turnQueue.add(payload, echo, options);
-      if (!queued.accepted) dispatch({ type: "system", text: formatTuiTurnQueueAddRefusal(queued) });
+      const shouldEchoNow = options?.run === undefined && options?.echoOnDrain !== false;
+      const echoId = options?.echoId ?? (shouldEchoNow ? nextEchoId() : undefined);
+      const queued = turnQueue.add(
+        payload,
+        echo,
+        shouldEchoNow ? { ...options, echoOnDrain: false, ...(echoId !== undefined ? { echoId } : {}) } : { ...options, ...(echoId !== undefined ? { echoId } : {}) },
+      );
+      if (queued.accepted) {
+        if (echoId !== undefined) queueEchoIdsRef.current.set(queued.item.id, { echoId, input: queued.item.input });
+        if (shouldEchoNow && echoId !== undefined) dispatch({ type: "localEcho", text: echo, echoId, delivery: "waiting" });
+        else if (echoId !== undefined) dispatch({ type: "updateLocalEcho", echoId, delivery: "waiting" });
+        return;
+      }
+      if (shouldEchoNow && echoId !== undefined) dispatch({ type: "localEcho", text: echo, echoId, delivery: "refused" });
+      else if (echoId !== undefined) dispatch({ type: "updateLocalEcho", echoId, delivery: "refused" });
+      dispatch({ type: "system", text: formatTuiTurnQueueAddRefusal(queued) });
     };
     const sendAsMessage = (echo: string, payload: string): void => {
       // The ref knows about a busy period before it is painted: the start of the session, or a turn that
@@ -5130,14 +5364,15 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       const submitSeq = ++pendingTurnSubmitSeqRef.current;
       pendingTurnSubmitRef.current = true;
       setPendingTurnSubmit(true);
-      dispatch({ type: "localEcho", text: echo });
+      const submitEchoId = nextEchoId();
+      dispatch({ type: "localEcho", text: echo, echoId: submitEchoId });
       // Ink holds a trailing ESC for one turn of the event loop so it can join an Alt chord. A
       // synchronous provider submit can keep that flush from running, causing the next letter to
       // arrive as Alt+letter and disappear. Let Ink flush its pending escape before starting work;
       // the pending ref keeps Esc in this submit-to-busy window an interrupt rather than an idle edit.
       deferControllerSubmitUntilInkFlush(() => {
         try {
-          if (controllerBusyRef.current) queueMessage(echo, payload, { echoOnDrain: false }); else controller.submit(payload); // a second submit would stop the first turn
+          if (controllerBusyRef.current) queueMessage(echo, payload, { echoOnDrain: false, echoId: submitEchoId }); else controller.submit(payload); // a second submit would stop the first turn
           if ((state.status.keylessFallback === true || controller.waitsForService?.() === true) && controller.signInRefusal === undefined) askForModel(); // the message is kept, and sent once a model is connected and chosen
         } catch (error) {
           dispatch({ type: "system", text: safeTuiError("TUI-TURN-001", "Starting the turn", error) });
@@ -5287,14 +5522,16 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     // steer, so it is sent as a normal message.
     const steerCmd = parseSteerCommand(routed);
     if (steerCmd !== undefined) {
-      dispatch({ type: "localEcho", text: line });
+      const echoId = nextEchoId();
       const ack = steerController !== undefined
         ? (steerCmd.target.kind === "society"
-            ? steerController.steerMember(steerCmd.target.role, steerCmd.text, steerCmd.text)
-            : steerController.steer(steerCmd.text, steerCmd.text))
+            ? steerController.steerMember(steerCmd.target.role, steerCmd.text, steerCmd.text, echoId)
+            : steerController.steer(steerCmd.text, steerCmd.text, echoId))
         : undefined;
       if (ack?.registered === true) {
-        dispatch({ type: "system", text: ack.receipt });
+        pendingSteerEchoIdsRef.current.push({ echoId, text: steerCmd.text.trim() });
+        dispatch({ type: "localEcho", text: line, echoId, delivery: "steering", steered: true });
+        dispatch({ type: "system", text: ack.receipt, steerEchoId: echoId });
         return;
       }
       // OMEGA-QA-003 — `/steer` is the keyboard-independent path to the same policy, so it must reach
@@ -5302,12 +5539,15 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       // steer: queue it (submitting here would start a SECOND turn beside that work). Not registered
       // + idle is an ordinary message, which is what the idle notice has always said.
       if (resolveSteerDisposition({ busy: state.status.busy, modelTurnSteerable: false }) === "queue") {
-        const queued = turnQueue.add(steerCmd.text, steerCmd.text, { echoOnDrain: false });
+        const queued = turnQueue.add(steerCmd.text, steerCmd.text, { echoOnDrain: false, echoId });
+        if (queued.accepted) queueEchoIdsRef.current.set(queued.item.id, { echoId, input: queued.item.input });
+        dispatch({ type: "localEcho", text: line, echoId, delivery: queued.accepted ? "waiting" : "refused" });
         dispatch({ type: "system", text: queued.accepted
           ? formatSteerQueuedInsteadReceipt(liveStreamStore.getSnapshot().statusLabel ?? state.status.statusLabel)
-          : formatTuiTurnQueueAddRefusal(queued) });
+          : formatTuiTurnQueueAddRefusal(queued), ...(queued.accepted ? { steerEchoId: echoId } : {}) });
         return;
       }
+      dispatch({ type: "localEcho", text: line });
       dispatch({ type: "system", text: formatSteerIdleNotice() });
       controller.submit(steerCmd.text);
       return;
@@ -5318,7 +5558,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       help: () => { setHelpAsList(true); setQuickHelpOpen(true); },
       trust: (reset) => { dispatch({ type: "localEcho", text: line }); runTrustCommand(reset); },
       modelPicker: (query) => {
-        if (isModelListRefreshQuery(query)) { dispatch({ type: "localEcho", text: line }); void runModelListRefresh(dispatch, () => controller.refreshModelOptions?.()); return; } // `/model refresh`, `/models refresh`
+        if (isModelListRefreshQuery(query)) { dispatch({ type: "localEcho", text: line }); void runModelListRefresh(dispatch, () => controller.refreshModelOptions?.(), env); return; } // `/model refresh`, `/models refresh`
         const autoArg = parseAutoModelArgument(query);
         if (autoArg !== undefined) {
           dispatch({ type: "localEcho", text: line });
@@ -5537,7 +5777,8 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         const next = mode === "toggle" ? !verbose : mode === "verbose";
         setVerbose(next);
         const saveOk = persistPreference({ stepsOpen: next });
-        dispatch({ type: "system", text: `output mode: ${next ? "verbose (full tool output + thinking)" : "compact (truncated)"}${savedSuffix(saveOk)}` });
+        if (fullscreen) sayInBox(`${next ? "Steps stay open now" : "Steps are one line again"}${saveOk ? "" : savedSuffix(saveOk)}`);
+        else dispatch({ type: "system", text: `output mode: ${next ? "verbose (full tool output + thinking)" : "compact (truncated)"}${savedSuffix(saveOk)}` });
       },
       editor: (name) => { dispatch({ type: "localEcho", text: line }); wantEditor(name); },
       messageBox: (mode) => {
@@ -5551,6 +5792,15 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         setAtBottom(next);
         const saveOk = persistPreference({ messageBox: next ? "bottom" : "end" });
         dispatch({ type: "system", text: `${say} now${savedSuffix(saveOk)}. /message-box switches back.` });
+      },
+      scrollSpeed: (speed) => {
+        const set = preferencesRef.current?.scrollSpeed ?? undefined;
+        if (speed === undefined && fullscreen) { openScrollSpeed(); return; }
+        dispatch({ type: "localEcho", text: line });
+        // Where the terminal scrolls the chat no report comes here.
+        const where = fullscreen ? "" : " Here your terminal scrolls the chat, at its own speed: this counts while the message box stays at the bottom, /message-box.";
+        if (speed === undefined || speed === "status") dispatch({ type: "system", text: `${stepsInWords(set, usualWheel())}. /scroll-speed 1 to 10 changes it.${where}` });
+        else setScrollSpeed(speed, where);
       },
       find: (words) => {
         if (!fullscreen) {
@@ -5622,7 +5872,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         // or long turn stopped by Esc). If nothing is pending, fall back to the session picker — the
         // D5 behavior — so `/continue` is never a dead end.
         if (verbose || controller.hasInterruptedTurn?.() !== true) dispatch({ type: "localEcho", text: line });
-        const resumed = controller.resumeInterrupted?.() ?? false;
+        const resumed = (controller.resumeInterrupted?.() ?? false) || (controller.resumeGoalCheckpoint?.() ?? false);
         if (!resumed) {
           const work = remoteIdentity === undefined ? controller.workElsewhere?.() ?? chatAtWorkElsewhere(draftSessionId, env ?? process.env) : undefined;
           if (work === undefined) { openSessionPicker(); return; }
@@ -6208,6 +6458,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           const requestedToken = requested.trim().split(/\s+/u)[0]!;
           const resolvedArg = resolveVendorArgument(withVendorIds([requestedToken]));
           dispatch({ type: "localEcho", text: line });
+          if (isServiceAddress(requestedToken)) { askKeyOf({ address: requestedToken, from: "chat" }); return; }
           if (resolvedArg.kind === "unknown") {
             dispatch({ type: "system", text: unknownVendorMessage(resolvedArg.token, "login").trim() });
             return;
@@ -6339,7 +6590,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           const vendorsToRemove = [...candidateVendors.values()];
           const summaryLabels: string[] = [
             ...(dropGateway && currentGateway !== undefined ? [`Future AGI (${currentGateway.user.email})`] : []),
-            ...vendorsToRemove.map((v) => signInName(v, loadedCredentials[v]))
+            ...vendorsToRemove.map((v) => signInName(v, loadedCredentials[v], addedAddress(v, env ?? process.env, workspaceRoot)))
           ];
 
           if (summaryLabels.length === 0) {
@@ -6793,10 +7044,16 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           return true;
         });
       },
-      undo: (force = false) => {
-        dispatch({ type: "localEcho", text: force ? "/undo --force" : "/undo" });
+      undo: (force = false, file?: string) => {
+        const echo = ["/undo", ...(force ? ["--force"] : []), ...(file !== undefined ? [file] : [])].join(" ");
+        dispatch({ type: "localEcho", text: echo });
         // Reverting files the running turn is still writing races it; stop the turn first.
         if (refuseSessionMutationWhileBusy("/undo")) { return; }
+        if (file !== undefined && controller.undoFile !== undefined) {
+          const result = controller.undoFile(file, force);
+          dispatch({ type: "system", text: result.note });
+          return;
+        }
         if (controller.undoEdits === undefined) { dispatch({ type: "system", text: "undo isn't available yet (still starting up)." }); return; }
         const plan = force ? undefined : controller.undoPlan?.();
         if (plan?.asks === true) { setUndoQuestion(plan); return; }
@@ -6851,41 +7108,61 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const stepsKey = ![...resolvedKeymap.values()].some((binding) => binding.ctrl && !binding.meta && binding.input === "o");
   const findKey = ![...resolvedKeymap.values()].some((binding) => binding.ctrl && !binding.meta && binding.input === "f");
   findIsHereRef.current = findKey;
-  const plan = todoModel?.source === "live" ? todoModel : undefined;
+  const liveTeamProgressKey = useSyncExternalStore(agentRows.below.subscribe, () =>
+    todoModel?.source === "live" ? liveJobsProgressKey(agentRows.below.current().jobs) : "",
+  );
+  if (todoModel?.source === "live" && todoBoardStartedAtRef.current === undefined && team.boards.message !== undefined) {
+    todoBoardStartedAtRef.current = team.boards.message.startedAt;
+  }
+  const activeTodoBoardStartedAt =
+    todoModel?.source === "live"
+      ? (todoBoardStartedAtRef.current ?? team.boards.message?.startedAt ?? team.boards.ofNewest?.startedAt)
+      : undefined;
+  const liveTodo = useMemo(
+    () =>
+      todoModel?.source === "live"
+        ? syncTodoModelWithJobs(todoModel, agentRows.below.current().jobs, {
+            activeBoardStartedAt: activeTodoBoardStartedAt,
+          })
+        : todoModel,
+    [todoModel, liveTeamProgressKey, agentRows.below, activeTodoBoardStartedAt],
+  );
+  const plan = liveTodo?.source === "live" ? liveTodo : undefined;
   const { inRun: teamOfRun } = team;
-  // Background tasks that the row about the team counts are not listed below the input once more.
-  const restOfTray = team.board?.exists === true ? { ...liveActivity.tray, entries: liveActivity.tray.entries.filter(({ id }) => !team.boards.hasTask(id.replace(/^task:/u, ""))) } : liveActivity.tray;
+  // The live row says the numbers of the rows below the box.
+  const teamOfRunNow = useMemo(() => (teamOfRun?.headline === undefined ? teamOfRun : { ...teamOfRun, headline: () => agentRows.liveWords() ?? teamOfRun.headline!() }), [teamOfRun, agentRows.liveWords]);
   useEffect(() => {
     tally.facts({
-      ...(plan !== undefined && plan.totalCount > 1 ? { plan: { done: plan.doneCount, total: plan.totalCount, now: plan.steps.find(({ state: at }) => at === "running")?.title, finished: plan.steps.filter(({ state: at }) => at === "done").map(({ title }) => title) } } : {}),
+      ...(plan !== undefined && plan.totalCount > 1 ? { plan: { done: plan.doneCount, total: plan.totalCount, now: plan.steps.find(({ state: at }) => at === "running")?.title, finished: plan.steps.filter(({ state: at }) => at === "done").map(({ title }) => title), steps: plan.steps } } : {}),
       // The row of the team counts its background tasks, and those of other teams too.
-      ...(teamOfRun !== undefined ? { team: teamOfRun } : { helpers: state.status.bgTasks }),
+      ...(teamOfRunNow !== undefined ? { team: teamOfRunNow } : { helpers: state.status.bgTasks }),
       ...(sessionCostBudgetUsd !== undefined && state.status.costPriced ? { money: { spent: state.status.costUsd, limit: sessionCostBudgetUsd } } : {}),
       used: { tokens: state.status.usedTokens ?? 0, dollars: state.status.usedUsdIsPart === true ? undefined : state.status.usedUsd },
     });
-  }, [tally, plan, teamOfRun, state.status.bgTasks, state.status.usedTokens, state.status.usedUsd, state.status.costUsd, state.status.costPriced, sessionCostBudgetUsd]);
-  const bottom = useBottomRunning({ tray: liveActivity.tray, scheduled: liveActivity.scheduled, broken: liveActivity.broken, team, cards: state.approvals.length, cardShown: approvalShown, onTick: liveActivity.handle.tick });
+  }, [tally, plan, teamOfRunNow, state.status.bgTasks, state.status.usedTokens, state.status.usedUsd, state.status.costUsd, state.status.costPriced, sessionCostBudgetUsd]);
+  const bottom = { tray: liveActivity.tray, scheduled: liveActivity.scheduled, broken: liveActivity.broken, boards: team.boards, below: agentRows.below, cardShown: approvalShown, hasRightSide: agentRows.sideOwnsRows, onTick: liveActivity.handle.tick };
+  // Beside a list there is room for them in a higher window. A question of Omega has the rows for itself; the bottom row goes on counting.
+  const rowsBesideList = (listLeavesRoom || findIsOpen) && !isLowWindow(rows), rowsStand = agentRows.height > 0 && !approvalShown && (!overlayActive || pageInPlace || rowsBesideList);
+  /** The rows of the agents, and from 30 rows on an empty one below them. */
+  const rowsBelowBox = rowsStand ? agentRows.height + (isLowWindow(rows) ? 0 : 1) : 0;
+  /** With the first Esc: whether all agents of the message stop. Where the running rows do not say it, the box does. */
+  const asksToStop = team.stopAsked(), stopWords = asksToStop && !runRowsSayIt && team.boards.message !== undefined ? stopRow(team.boards.message, insideMargins(cols) - 1).map(({ text }) => text).join("") : undefined;
+  useInput((_, key) => { if (!key.escape) team.dropStop(); }, { isActive: asksToStop });
   const activityLineShown = state.status.busy && !overlayActive && state.societyTree?.rootId === undefined && state.status.statusLabel !== "finalizing";
   const workflowReceipt = state.status.workflowReceipt;
   // Post-turn run report: NEVER auto-rendered after an ordinary reply. Default is one plain settled
   // line (only when agents/planned tasks/background work actually ran — `workflowReceiptSettledLine`
-  // returns undefined for a plain answer); the full panel is opt-in via /verbose.
+  // returns undefined for a plain answer), with /verbose too: the rows below the box say the rest.
   const workflowReceiptSettled =
     !state.status.busy &&
     !overlayActive &&
     workflowReceipt !== undefined &&
     state.societyTree?.rootId === undefined;
-  // The full run panel renders only when the turn actually DID something (agents, planned tasks, tools,
-  // operator action, a non-direct route, or a warn state) — even under /verbose. A plain direct answer
-  // like "hello" has nothing to report, so the "how this ran" panel is suppressed rather than showing an
-  // empty route/routing/plan breakdown.
-  const workflowReceiptPanelVisible =
-    workflowReceiptSettled && verbose && workflowReceipt !== undefined && workflowReceiptIsNotable(workflowReceipt);
   // A failed or stopped turn leaves no receipt: the one still held is an earlier turn's.
   // The row about the team says more. It goes with the next message; the line about the same turn must not come in its place.
   const receiptOfTeam = useRef<typeof workflowReceipt>(undefined);
   if (team.ownsKey) receiptOfTeam.current = workflowReceipt;
-  const workflowReceiptLine = workflowReceiptSettled && !verbose && !team.ownsKey && receiptOfTeam.current !== workflowReceipt && (liveActivity.settle?.outcome ?? "done") === "done"
+  const workflowReceiptLine = workflowReceiptSettled && !team.ownsKey && receiptOfTeam.current !== workflowReceipt && (liveActivity.settle?.outcome ?? "done") === "done"
     ? workflowReceiptSettledLine(workflowReceipt)
     : undefined;
   const teamPhase = useOwnScreen(team.open, { already: fullscreen });
@@ -6968,6 +7245,9 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     searchActiveRef.current = active;
     setIsSearching(active);
   }, []);
+  const stableMenuActive = useCallback((active: boolean) => {
+    menuActiveRef.current = active;
+  }, []);
   const [listOpened, setListOpened] = useState(preferencesRef.current?.listOpened ?? 0);
   const openBottomList = useCallback(() => {
     cameFrom.current = undefined;
@@ -6976,7 +7256,27 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     if (times <= LIST_KNOWN_AFTER) { persistPreference({ listOpened: times }); setListOpened(times); }
   }, [setBottomPage]);
   // On the first screen Down marks the first of the last chats, and the list comes after them.
-  const lastChatsRef = useRef<LastChatsKeys>(undefined), openBelowBox = useCallback(() => { if (lastChatsRef.current?.ownsDown() !== true) openBottomList(); }, [openBottomList]);
+  const lastChatsRef = useRef<LastChatsKeys>(undefined), openBelowBox = useCallback(() => { if (lastChatsRef.current?.ownsDown() !== true && !agentRows.enter()) openBottomList(); }, [openBottomList, agentRows.enter]);
+  const openJob = (opens: JobPage): void => {
+    if (approvalShown) return;
+    if ("task" in opens) { if (team.open) team.closeBoard(); setBottomPage({ kind: "work", id: opens.task, isFromRows: true }); return; }
+    setBottomPage(undefined);
+    team.openBoard(opens);
+  };
+  agentRows.does.current = {
+    below: openBottomList,
+    open: ({ opens, needsYou }) => {
+      if (approvalShown) return;
+      // The question waits behind what is open now. It comes up as after any other screen: with the first keys held back.
+      if (needsYou && activeApproval !== undefined) { if (team.open) team.onEffect({ kind: "question" }); else setBottomPage(undefined); return; }
+      if (opens !== "all") { openJob(opens); return; }
+      if (team.open) team.closeBoard();
+      setBottomPage({ kind: "jobs" });
+    },
+  };
+  // One step back: the mark comes to the row that was opened, as long as nobody has written meanwhile.
+  const isAway = team.open || bottomPage !== undefined || approvalShown, wasAway = useRef(false);
+  useEffect(() => { if (wasAway.current && !isAway) agentRows.cameBack(); wasAway.current = isAway; }, [isAway]);
   const { toOpen, nameToOpen, opensAsItIs } = useFileToOpen({
     messages: state.messages, work: tally.files, isBusy: state.status.busy, settled: state.turnsSettled,
   });
@@ -7019,7 +7319,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   // meanwhile; a header that was printed before the line was known leaves it to the chat.
   // A card needs every row of a small window: it has the header printed at once.
   const hasSpokenRef = useRef(false); if (!nobodySpoke) hasSpokenRef.current = true; // also after /clear
-  const isEmpty = !state.messages.some((message) => verbose || !drawsNothing(message)), headerPrintedRef = useRef<typeof transcriptKey>(undefined);
+  const isEmpty = !state.messages.some((message) => isRaw || !drawsNothing(message)), headerPrintedRef = useRef<typeof transcriptKey>(undefined);
   // The star beside the words of a new chat. One that opens with its messages has none.
   const [mayHaveStar] = useState(() => isEmpty && remoteIdentity === undefined);
   // The star and what is new belong to the start of the program: after `/clear` the header names the place, and no more.
@@ -7048,16 +7348,16 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const starStays = starSizeNow !== undefined && !isLastFrame && !isTooHigh && hasRoomBelow(starSizeNow, rows, rowsOfNotice + ROWS_OF_A_MENU), starIsOpen = starMoves || starStays;
   // A card needs the rows for itself: the star waits, and comes when it is answered. That answer stands below the star at once where it has
   // room, and is printed with the header a few seconds later; anything else that has to be said ends the motion.
-  const isEmptyBelow = !state.messages.some((message) => (verbose || !drawsNothing(message)) && !(starIsOpen && !verbose && remoteOrigin === undefined && (saysSafety(message) || message.text === TRUSTED_FROM_NOW_ON)));
+  const isEmptyBelow = !state.messages.some((message) => (isRaw || !drawsNothing(message)) && !(starIsOpen && !isRaw && remoteOrigin === undefined && (saysSafety(message) || message.text === TRUSTED_FROM_NOW_ON)));
   const nothingDrawn = !fullscreen && isEmptyBelow, starWaits = overlayActive && (starIsOpen || (folderBegun !== undefined && isFolderAsked && trustCommand === undefined)); // the first screen has no header above the question either
   if (!fullscreen && (!isEmptyBelow || isTooHigh || (overlayActive && !starWaits))) headerPrintedRef.current = transcriptKey;
   const headerWaits = nothingDrawn && headerPrintedRef.current !== transcriptKey;
   const trustAnswer = headerWaits && starIsOpen && hasRoomBelow(starSizeNow, rows, 2 + rowsOfNotice) ? state.messages.find(({ text }) => text === TRUSTED_FROM_NOW_ON) : undefined;
   const skinWord = resolveSkin(skinName)?.wordmark, ownWord = resolveSkin(DEFAULT_SKIN_NAME)!.wordmark, isRenamed = skinWord !== undefined && skinWord !== ownWord;
-  const knownSafety = state.messages.find(saysSafety)?.text, safetyForHeader = verbose || remoteOrigin !== undefined ? undefined : knownSafety;
+  const knownSafety = state.messages.find(saysSafety)?.text, safetyForHeader = isRaw || remoteOrigin !== undefined ? undefined : knownSafety;
   const printedHeader = useRef<{ readonly key: number; readonly safety: string | undefined }>(undefined);
   if (headerPrintedRef.current === transcriptKey && printedHeader.current?.key !== transcriptKey) printedHeader.current = { key: transcriptKey, safety: safetyForHeader };
-  const safetyLine = fullscreen ? (verbose || remoteOrigin !== undefined ? undefined : safetyAtStart(state.messages)) : headerWaits ? safetyForHeader : printedHeader.current?.safety;
+  const safetyLine = fullscreen ? (isRaw || remoteOrigin !== undefined ? undefined : neededAtStart(safetyAtStart(state.messages))) : headerWaits ? safetyForHeader : printedHeader.current?.safety;
   /** What the chat prints below its header: without the line that the header has said. */
   const belowHeader = (messages: readonly TuiMessage[]): readonly TuiMessage[] => (printedHeader.current?.safety === undefined ? messages : withoutSafety(messages));
   // With the message box at the bottom the start stands in the same rows of the window on every screen, until somebody speaks. Where a
@@ -7163,22 +7463,32 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
 
   /** `/access on`: a screen reader reads the chat out. */
   const isRead = accessProfileIsOn({ motion: motionLevel, theme: themeName, skin: skinName });
-  waysDown.current = { hasKeys: !overlayActive && slashQuestion === undefined && !isSearching, escGoesDown: !vimEnabled, escStops: state.status.busy, hasMouse: chatHasMouse, findKey: findKey ? "Ctrl+F" : undefined };
-  const beginsOmegaHere = useMemo(() => !isRead && omegaIsNext(state.messages, (message) => !hasNoRow(message)), [state.messages, isRead]);
+  const chatPictures = useChatPictures({
+    enabled: workspaceRoot !== undefined && remoteIdentity === undefined && !isRead,
+    env: env ?? process.env,
+    colorCapability,
+    isPlain: plain === true || isRead,
+    stdout,
+    theme,
+    window: { columns: cols, rows },
+    busy: state.status.busy,
+  });
+  waysDown.current = { hasKeys: !overlayActive && slashQuestion === undefined && !isSearching, escStops: state.status.busy, hasMouse: chatHasMouse };
+  const beginsOmegaHere = useMemo(() => !isRead && omegaIsNext(committedMessages, (message) => !hasNoRow(message)), [committedMessages, isRead]);
 
   // W4-02 — the open configurator's built props (theme/skin/spinner picker), or undefined when none is
   // open; keeps the overlay mount below a thin branch in the ternary chain.
   const activeConfigurator = configurator !== undefined ? buildConfigurator(configurator) : undefined;
 
-  // The team board is as high as the window and stands alone on a screen of its own: the chat above it waits as it is.
-  if (teamPhase !== "chat") {
+  // Where the chat has not the whole screen the team board is as high as the window and stands on a screen of its own: the chat above it waits as it is.
+  if (teamPhase !== "chat" && !pageInPlace) {
     const boardHasBar = rows >= TWO_ROWS_FROM;
     return (
       <TuiCrashBoundary
         recoverOnce
         {...(onRenderCrash !== undefined ? { onCrash: onRenderCrash } : {})}
       >
-        <KeepsPaste.Provider value={keepPaste}>
+        <KeepsPaste.Provider value={keepPaste}><ChatPictures.Provider value={chatPictures}>
         <Box ref={liveBudget.rootRef} flexDirection="column">
           {fullscreen ? null : (
             <Transcript
@@ -7200,9 +7510,9 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
               controls={() => societyControl?.available?.() === true} onEffect={team.onEffect}
             />
           ) : null}
-          {teamPhase === "view" && boardHasBar ? <StatusBar theme={theme} status={effectiveStatus} columns={cols} rows={1} motion={motionLevel} {...bottom} /> : null}
+          {teamPhase === "view" && boardHasBar ? <BottomRows draftStore={composerDraft} offersList={false} theme={theme} status={effectiveStatus} columns={cols} rows={1} motion={motionLevel} {...bottom} /> : null}
         </Box>
-        </KeepsPaste.Provider>
+        </ChatPictures.Provider></KeepsPaste.Provider>
       </TuiCrashBoundary>
     );
   }
@@ -7302,7 +7612,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   if (chatPhase === "between") {
     return (
       <TuiCrashBoundary recoverOnce {...(onRenderCrash !== undefined ? { onCrash: onRenderCrash } : {})}>
-        <KeepsPaste.Provider value={keepPaste}>
+        <KeepsPaste.Provider value={keepPaste}><ChatPictures.Provider value={chatPictures}>
         <Box ref={liveBudget.rootRef} flexDirection="column">
           {printed.current === undefined ? null : (
             <Transcript
@@ -7317,7 +7627,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
             />
           )}
         </Box>
-        </KeepsPaste.Provider>
+        </ChatPictures.Provider></KeepsPaste.Provider>
       </TuiCrashBoundary>
     );
   }
@@ -7333,26 +7643,34 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       motion={activeApproval !== undefined ? "off" : motionLevel}
       columns={cols}
       fullscreen={fullscreen}
-      messages={state.messages}
+      messages={committedMessages}
       activityLine={activityLineShown}
       isRead={isRead}
     />
   );
+  // On a page the box has the height that it had in the chat. One row of words more or less is known from the words, a menu over it is gone.
+  const boxNow = keptMessages(waitingLines, rows), boxRows = composerDraft.hasNonWhitespace() ? boxHeight.current : RESTING_ROWS + boxNow.length;
+  const pageRows = Math.max(4, rows - boxRows - rowsBelowBox - (rows >= TWO_ROWS_FROM ? 2 : 1));
+  const agentRowsHere = rowsStand ? (
+    <Box flexDirection="column" flexShrink={0} height={rowsBelowBox}>
+      <AgentRows theme={theme} below={agentRows.below} height={agentRows.height} columns={cols} marked={agentRows.marked} hasStar={!composerBusy} motion={motionLevel} boxRef={agentRows.boxRef} />
+    </Box>
+  ) : null;
   return (
     <TuiCrashBoundary
       recoverOnce
       {...(onRenderCrash !== undefined ? { onCrash: onRenderCrash } : {})}
     >
-      <KeepsPaste.Provider value={keepPaste}>
+      <KeepsPaste.Provider value={keepPaste}><ChatPictures.Provider value={chatPictures}>
       {/* R3 — full-screen app mode: a fixed-height root with a bounded auto-scroll transcript (justifyContent
           flex-end + overflow hidden clips the OLDEST and pins the newest at the bottom — the live region + composer
           + status stay pinned below). Default (scrollback) keeps the proven Ink <Static> native-scrollback transcript. */}
-      <Box ref={liveBudget.rootRef} flexDirection="column" {...(fullscreen ? { height: Math.max(8, rows) } : {})}>
+      <Box ref={liveBudget.rootRef} flexDirection="column" {...(fullscreen ? { height: Math.max(8, rows), overflow: "hidden" as const } : {})}>
       {/* While the message box is at the bottom this stays as it is, so that coming back writes only what is new. */}
       {fullscreen && printed.current === undefined ? null : (
         <Transcript
           theme={theme}
-          messages={headerWaits ? NO_MESSAGES : belowHeader(fullscreen ? printed.current!.messages : state.messages)}
+          messages={headerWaits ? NO_MESSAGES : belowHeader(fullscreen ? printed.current!.messages : committedMessages)}
           columns={cols}
           resetKey={fullscreen ? printed.current!.key : transcriptKey}
           progressGrouping={progressGrouping}
@@ -7366,18 +7684,25 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         <>
           {/* The transcript is BOTTOM-aligned so the conversation grows up from just above the composer — real
               chat-app behavior. The alt-screen has no native scrollback, so PageUp/PageDown and the wheel scroll it
-              a row at a time; the hints show how much is hidden above/below. */}
+              a row at a time; the bar at the right edge shows where one is. */}
           {focusMode ? (
             <Box paddingLeft={2} flexShrink={0}>
               <Text color={theme.accent} bold>focus · latest turn · /focus off restores the full transcript</Text>
             </Box>
           ) : null}
-          <FullscreenTranscript
+          {pageInPlace ? (
+            <Box flexDirection="column" flexShrink={0} height={pageRows} overflow="hidden">
+              <TeamBoard
+                theme={theme} board={team.board!} view={team.view} columns={cols} rows={rows} height={pageRows} top={focusMode ? 1 : 0} motion={motionLevel}
+                model={state.status.model} others={team.boards.boards.length - 1} elsewhere={team.elsewhere} part={team.part}
+                controls={() => societyControl?.available?.() === true} onEffect={team.onEffect}
+              />
+            </Box>
+          ) : <FullscreenTranscript
             theme={theme}
             messages={fsTranscript.visible}
             begins={omegaRows}
             gap={fsTranscript.gap}
-            below={fsTranscript.below}
             regionRef={liveBudget.windowRef}
             viewportRef={fsTranscript.viewportRef}
             contentRef={fsTranscript.contentRef}
@@ -7389,7 +7714,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
             start={brandingHeader}
           >
             {runningAnswer}
-          </FullscreenTranscript>
+          </FullscreenTranscript>}
         </>
       ) : null}
       {headerWaits && starWaits ? null : headerWaits ? <Box flexDirection="column" flexShrink={0}>{brandingHeader}{trustAnswer === undefined ? null : <MessageLine theme={theme} message={trustAnswer} columns={cols} underHeader />}{remoteOrigin === undefined ? null : <Text> </Text>}</Box> : nothingDrawn && !overlayActive ? <Text> </Text> : null}
@@ -7426,19 +7751,15 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         </Box>
       )}
 
-      <TeamChatLine
+      {/* OMEGA_SOCIETY_TREE keeps the whole team above the input while it works; without it the rows below the box say who works. */}
+      {env?.OMEGA_SOCIETY_TREE === undefined || pageInPlace ? null : <TeamChatLine
         theme={theme} team={team} columns={cols} motion={motionLevel}
         {...(state.status.societyWait !== undefined ? { wait: state.status.societyWait } : {})}
-        // OMEGA_SOCIETY_TREE keeps the whole team above the input while it works.
-        above={env?.OMEGA_SOCIETY_TREE !== undefined ? streamingBodyLineBudget : 0}
+        above={streamingBodyLineBudget}
         door={stepsKey && team.ownsKey ? "Ctrl+O" : "/team"} saidAbove={runRowsSayIt && (runRowsNameTeam || approvalShown)}
         rows={rows} isCovered={otherOverlayActive || approvalShown || isRead || verbose}
-      />
-      {workflowReceiptPanelVisible ? (
-        <Box flexDirection="column" marginTop={1} marginBottom={1}>
-          <WorkflowReceiptPanel theme={theme} receipt={workflowReceipt} />
-        </Box>
-      ) : workflowReceiptLine !== undefined ? (
+      />}
+      {workflowReceiptLine !== undefined && !pageInPlace ? (
         <Box marginTop={1} paddingLeft={2}>
           <Text color={workflowReceiptLine.tone === "warn" ? theme.warn : theme.muted}>{workflowReceiptLine.label}</Text>
         </Box>
@@ -7472,15 +7793,38 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         columns={cols}
         buildActivity={(input) => liveActivity.handle.source({ ...input, verbose, aboutModel: tally.aboutModel(input.room), awaitsFirstWord: tally.awaitsFirstWord(), waitingFor: localModelWait(state.status.model) ?? answerCheckWait(), answerWait: ownWait() ?? unansweredRequest(), toolWait: oldestToolWait() })}
       />
+      {boundedPendingEchoes.visible.length > 0 && !pageInPlace ? (
+        <Box flexDirection="column" flexShrink={0}>
+          {boundedPendingEchoes.hiddenCount > 0 ? (
+            <Box {...wordMargins(cols)}>
+              <Text color={theme.dim} wrap="truncate-end">{`(+${boundedPendingEchoes.hiddenCount} more waiting)`}</Text>
+            </Box>
+          ) : null}
+          {boundedPendingEchoes.visible.map((message) => (
+            <MessageLine
+              key={message.id}
+              theme={theme}
+              message={message}
+              columns={cols}
+              {...(fullscreen ? { fullscreen: true } : {})}
+              {...(plain ? { plain: true } : {})}
+              {...(isRead ? { saysWho: true } : {})}
+              {...(isLowWindow(rows) || rows <= 36 || boundedPendingEchoes.hiddenCount > 0 ? { isLow: true } : {})}
+            />
+          ))}
+        </Box>
+      ) : null}
       </Box>
 
-      {approvalHeldBehind && activeApproval !== undefined ? (
+      {pageInPlace ? null /* the rows and the bottom row say who needs you */ : approvalHeldBehind && activeApproval !== undefined ? (
         <ApprovalWaitingBanner theme={theme} request={activeApproval} pendingCount={state.approvals.length} columns={cols} />
       ) : findIsOpen && coversChat ? (
         <Text color={theme.warn} bold wrap="truncate-end">{"\u26A0 A question waits for you \u00B7 Esc shows it"}</Text>
       ) : null}
 
-      {cardIsDrawn ? (
+      {pageInPlace ? (
+        <RestingBox theme={theme} columns={cols} rows={rows} height={boxRows} words={composerDraft.read()} kept={boxNow} note={ctrlCExitHint ? "Ctrl+C again leaves" : undefined} />
+      ) : cardIsDrawn ? (
         <ApprovalOverlayWithDraft
           key={activeApproval.id}
           draftStore={composerDraft}
@@ -7793,6 +8137,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           theme={theme}
           options={accountsNow()}
           named={namesOfSaved(listProviderSummaries(env))}
+          address={(vendor) => addedAddress(vendor, env ?? process.env, workspaceRoot)}
           isInUse={isInUse}
           env={env ?? process.env}
           columns={cols}
@@ -7900,12 +8245,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
             modelListBehindRef.current = true;
             setAuthOverlayOpen(true);
           }}
-          onRefresh={() => runModelListRefresh(dispatch, () => controller.refreshModelOptions?.(), async () => {
-            // The list of an own service is a saved one: here it is asked for the models it got since. A project's file is not written to.
-            const { ownServicesOf, readListsOf } = await import("./ask-own-services.js");
-            const host = { ...(env !== undefined ? { env } : {}), ...(workspaceRoot !== undefined ? { cwd: workspaceRoot } : {}) };
-            await readListsOf(ownServicesOf(controller.modelOptionsNow?.() ?? state.modelOptions, host, { isOwnFile: true }), host);
-          })}
+          onRefresh={() => runModelListRefresh(dispatch, () => controller.refreshModelOptions?.(), env)}
           // F31 / F26 — Enter on the model in use, or Esc, changes nothing: no rebind, no "saved for this project"
           // write. Enter says so in one line, Esc leaves nothing behind. The list of a new account takes the model also when it is in use already, and Esc
           // goes one step back there: to the ways to connect, or to the whole list where the company was picked in it.
@@ -7944,7 +8284,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       ) : oldRulesShown ? (
         <OldRulesQuestion theme={theme} columns={cols} found={oldRules} onAnswer={(follow) => { setOldRules([]); setOldRulesShown(false); if (follow) followFacts(oldRules); }} onText={(text, isPaste) => { takeForMessage(text, isPaste); setOldRulesShown(false); }} />
       ) : memoryShown !== undefined ? (
-        <MemoryScreen theme={theme} columns={cols} rows={rows} rules={memoryShown.rules} facts={memoryShown.facts} files={memoryShown.files} onFile={() => { setMemoryShown(undefined); submitWizardCommand("/instructions"); }}
+        <MemoryScreen theme={theme} columns={cols} rows={rows} rules={memoryShown.rules} facts={memoryShown.facts} unused={memoryShown.unused} files={memoryShown.files} onFile={() => { setMemoryShown(undefined); submitWizardCommand("/instructions"); }}
           onTakeAway={(rule) => {
             setMemoryShown(undefined);
             void controller.keptRules?.remove(rule.id).catch(() => false).then((gone) => dispatch({ type: "system", text: gone === true ? ruleGoneLine(rule) : `Still a rule, it could not be taken away: ${rule.words}` }));
@@ -7963,20 +8303,26 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           onClose={() => setForgetAsked(undefined)}
           onText={(text, isPaste) => { takeForMessage(text, isPaste); setForgetAsked(undefined); }} />
       ) : permissionsOpen ? (
-        <PermissionPicker theme={theme} rows={rows} editsAllowed={effectiveStatus.editsAllowed} current={controller.permissionModePending?.() === true ? undefined : controller.permissionMode?.()}
+        <PermissionPicker theme={theme} columns={cols} rows={rows} editsAllowed={effectiveStatus.editsAllowed} current={controller.permissionModePending?.() === true ? undefined : controller.permissionMode?.()}
           onLevel={(level) => { cameFrom.current = undefined; setPermissionsOpen(false); submitWizardCommand(`/mode ${level}`); }}
           yeses={() => controller.standingYeses?.() ?? []}
           onTakeBack={(yes) => controller.takeBackYes?.(yes) ?? ""} leftAlone={controller.skillsNotUsed?.()}
           onText={(text, isPaste) => { cameFrom.current = undefined; takeForMessage(text, isPaste); setPermissionsOpen(false); }}
           onCancel={() => { setPermissionsOpen(false); backToBottomList(); }} />
       ) : effortOpen ? (
-        <EffortPicker theme={theme} model={state.status.model ?? "the model"} levels={effortSlashArgChoices(state.status) ?? []}
+        <EffortPicker theme={theme} columns={cols} model={state.status.model ?? "the model"} levels={effortSlashArgChoices(state.status) ?? []}
           current={state.status.effortModelDecides === true ? undefined : state.status.effort}
           onLevel={(level) => { setEffortOpen(false); submitWizardCommand(`/effort ${level}`); }}
           onText={(text, isPaste) => { setEffortOpen(false); takeForMessage(text, isPaste); }}
           onCancel={() => setEffortOpen(false)} />
+      ) : scrollSpeedOpen ? (
+        <ScrollSpeedList theme={theme} columns={cols} set={preferencesRef.current?.scrollSpeed ?? undefined} usual={usualWheel()} canTry={chatHasMouse && !sizesOf(cols, rows).listHidesChat} room={Math.floor(rows / 3)}
+          onMark={(choice) => { triedSpeedRef.current = choice; }}
+          onChoose={(choice) => { closeScrollSpeed(); setScrollSpeed(choice); }}
+          onText={(text, isPaste) => { closeScrollSpeed(); takeForMessage(text, isPaste); }}
+          onCancel={closeScrollSpeed} />
       ) : speedOpen && state.status.speed !== undefined ? (
-        <SpeedPicker theme={theme} speed={state.status.speed}
+        <SpeedPicker theme={theme} columns={cols} speed={state.status.speed}
           onSpeed={(fast) => { setSpeedOpen(false); submitWizardCommand(`/fast ${fast ? "on" : "off"}`); }}
           onModels={() => { setSpeedOpen(false); dispatch({ type: "showModelPicker", show: true }); }}
           onText={(text, isPaste) => { setSpeedOpen(false); takeForMessage(text, isPaste); }}
@@ -8009,7 +8355,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         />
       ) : bottomPage !== undefined && bottomPage.kind !== "find" ? (
         <BottomLists findText={`Find words in this chat${findKey ? " · Ctrl+F" : ""}`} onFind={fullscreen ? undefined : () => openTranscriptPager(undefined, true)}
-          theme={theme} status={effectiveStatus} tally={tally} tray={liveActivity.tray} running={bottom.running} team={team} columns={cols} rows={rows - (runRowsShown ? runRows + 1 : 0)}
+          theme={theme} status={effectiveStatus} tally={tally} tray={liveActivity.tray} jobs={agentRows.below.current()} openJob={openJob} team={team} columns={cols} rows={rows - (runRowsShown ? runRows + 1 : 0) - rowsBelowBox}
           page={bottomPage} turnTo={setBottomPage} motion={motionLevel}
           onText={captureOverlayDraft} onPaste={pasteIntoDraft}
           openWholeChat={() => { cameFrom.current = "whole"; openTranscriptPager(); }}
@@ -8038,6 +8384,9 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           files={() => chatFiles(state.messages, tally.files, tally.steps.output)}
           showLines={(file, lines, back) => setDiffShown({ diff: lines.diff, label: file.name, ofChat: lines, back })}
           fileChoices={(file) => fileChoices(file, { env: env ?? process.env, copy: deliverCopy, opensAsItIs, editor: preferencesRef.current?.editor, inThisWindow: runTerminalEditor, askThenOpen: (one) => clicks.openLater(one), say: sayNote })}
+          {...(controller.canUndoFile !== undefined ? { canUndoFile: (filePath: string) => controller.canUndoFile!(filePath) } : {})}
+          {...(controller.undoFile !== undefined ? { undoFile: (filePath: string) => { if (refuseSessionMutationWhileBusy("/undo")) return; const res = controller.undoFile!(filePath, false); dispatch({ type: "system", text: res.note }); } } : {})}
+          {...(controller.redoFile !== undefined ? { redoFile: (filePath: string) => { if (refuseSessionMutationWhileBusy("/redo")) return; const res = controller.redoFile!(filePath); dispatch({ type: "system", text: res.note }); } } : {})}
           noScreen={noScreen} toOpen={toOpen}
         />
       ) : processPanelOpen ? (
@@ -8121,6 +8470,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
             return true;
           } } : {})}
           onKeyText={(text) => { keyFieldTextRef.current += text; }}
+          onAddress={(address) => { givenAddressRef.current = { address, from: "menu" }; }}
           onChoose={(method: AuthMethod) => {
             keyFieldUnaskedRef.current = loginMenuUnaskedRef.current || keyFieldTextRef.current !== ""; // a key was pasted at the list: the field takes it
             loginMenuUnaskedRef.current = false; accountsBehindRef.current = false;
@@ -8131,6 +8481,8 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
             }
             earlyKeyRef.current = "";
             wayRef.current = method;
+            const givenAddress = method === "own-address" ? givenAddressRef.current : undefined;
+            givenAddressRef.current = undefined;
             const free = method.startsWith("free:") ? wayWithoutKey(method.slice("free:".length)) : keyPageInstead(method, env ?? process.env);
             setAuthOverlayOpen(false); setAuthPicked(undefined);
             // Enforce managed auth policy (forceLoginMethod, allowedLoginMethods, allowedProviders, forceOrgId).
@@ -8189,7 +8541,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
               return;
             }
             if (method === "own-address") {
-              setOwnService("menu");
+              setOwnService(givenAddress ?? "menu");
               return;
             }
             if (method.startsWith("local:")) {
@@ -8353,16 +8705,17 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           theme={theme}
           columns={cols}
           host={{ env: env ?? process.env, ...(workspaceRoot !== undefined ? { cwd: workspaceRoot } : {}) }}
-          {...(typeof ownService === "object" ? { saved: ownService.saved, onMessage: (text: string) => { setOwnService(undefined); setInput(text); } } : {})}
+          {...(typeof ownService === "object" && "address" in ownService ? { startAddress: ownService.address, rekeyed: ownService.rekeyed } : typeof ownService === "object" ? { saved: ownService.saved, onMessage: (text: string) => { setOwnService(undefined); setInput(text); } } : {})}
           onBack={() => {
             setOwnService(undefined);
-            if (ownService === "menu") setAuthOverlayOpen(true);
+            if (ownService === "menu" || (typeof ownService === "object" && ownService.from === "menu")) setAuthOverlayOpen(true);
+            else if (typeof ownService === "object" && ownService.from === "accounts") setAccountsOpen(true);
             else if (typeof ownService === "object" && ownService.from === "models") dispatch({ type: "showModelPicker", show: true });
           }}
           onConnected={(vendor, model) => {
             setOwnService(undefined);
             controller.refreshModelOptions?.();
-            if (typeof ownService === "object") {
+            if (typeof ownService === "object" && "saved" in ownService) {
               if (model !== undefined) keepModelOf(vendor, model);
               // Its list came: the chat goes on with the best of it, as it does at a start where the server answers at once.
               switchModelFromPicker(vendor, model ?? customProviderModels(vendor, env ?? process.env)[0], undefined, model !== undefined, ...(ownService.saved.refused !== undefined ? ["same-provider" as const] : []));
@@ -8512,6 +8865,25 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           onClose={() => { setDiffShown(undefined); if (diffShown.back !== undefined) setBottomPage(diffShown.back); }}
           onText={(text, isPaste) => { setDiffShown(undefined); takeForMessage(text, isPaste); }}
           onCopy={(text) => copiedWords(deliverCopy(text))}
+          {...(workspaceRoot !== undefined ? { onOpenFile: (filePath: string) => clicks.openFile({ path: path.resolve(workspaceRoot, filePath) }) } : {})}
+          {...(workspaceRoot !== undefined ? {
+            onPreviewFile: (filePath: string) => {
+              setDiffShown(undefined);
+              const list = chatFiles(state.messages, tally.files, tally.steps.output);
+              const abs = path.resolve(workspaceRoot, filePath);
+              const found = list.files.find((f) => f.path === abs || f.name === filePath) ?? {
+                name: filePath,
+                path: abs,
+                word: "changed",
+                showsItself: false,
+                isToEdit: true,
+              };
+              setBottomPage(pageFor(found, list));
+            },
+          } : {})}
+          {...(controller.canUndoFile !== undefined ? { canUndoFile: (filePath: string) => controller.canUndoFile!(filePath) } : {})}
+          {...(controller.undoFile !== undefined ? { onUndoFile: (filePath: string) => resolveSessionMutationDisposition({ busy: busyRef.current }) !== "run" ? { ok: false, note: formatSessionMutationRefusedReceipt("/undo", liveStreamStore.getSnapshot().statusLabel ?? state.status.statusLabel) } : controller.undoFile!(filePath, false) } : {})}
+          {...(controller.redoFile !== undefined ? { onRedoFile: (filePath: string) => resolveSessionMutationDisposition({ busy: busyRef.current }) !== "run" ? { ok: false, note: formatSessionMutationRefusedReceipt("/redo", liveStreamStore.getSnapshot().statusLabel ?? state.status.statusLabel) } : controller.redoFile!(filePath) } : {})}
         />
       ) : quickHelpOpen && helpAsList ? (
         <HelpList
@@ -8572,13 +8944,26 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           plan={undoQuestion}
           columns={cols}
           rows={rows}
-          onAnswer={(answer) => {
+          onAnswer={(answer, undoneFiles) => {
             setUndoQuestion(undefined);
+            if (answer === "picked") {
+              const count = undoneFiles?.length ?? 0;
+              const remaining = controller.undoPlan?.()?.files?.length ?? 0;
+              dispatch({
+                type: "system",
+                text: count > 0
+                  ? `Undone: ${undoneFiles!.join(", ")}${remaining > 0 ? ` · ${remaining} ${remaining === 1 ? "file" : "files"} remaining` : ""}`
+                  : UNDO_LEFT,
+              });
+              return;
+            }
             if (answer === "leave" || answer === "message") { dispatch({ type: "system", text: answer === "leave" ? UNDO_LEFT : UNDO_LEFT_FOR_MESSAGE }); return; }
             // A scheduled message can have begun meanwhile.
             if (refuseSessionMutationWhileBusy("/undo")) { return; }
             controller.undoEdits?.(answer === "anyway", undoQuestion);
           }}
+          {...(controller.undoFile !== undefined ? { onUndoFile: (filePath: string, force: boolean) => resolveSessionMutationDisposition({ busy: busyRef.current }) !== "run" ? { ok: false, note: formatSessionMutationRefusedReceipt("/undo", liveStreamStore.getSnapshot().statusLabel ?? state.status.statusLabel) } : controller.undoFile!(filePath, force) } : {})}
+          {...(controller.redoFile !== undefined ? { onRedoFile: (filePath: string) => resolveSessionMutationDisposition({ busy: busyRef.current }) !== "run" ? { ok: false, note: formatSessionMutationRefusedReceipt("/redo", liveStreamStore.getSnapshot().statusLabel ?? state.status.statusLabel) } : controller.redoFile!(filePath) } : {})}
           onStrayInput={addStray}
           draft={composerDraft.read}
         />
@@ -8638,7 +9023,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           {cardIsAbove && hasRowAbove ? (lastChatsCard === undefined ? <CardGap /> : <Box marginTop={1} flexShrink={0}>{lastChatsCard}</Box>)
             : nobodySpoke && hasRowAbove && !cardIsBeside && !isStartPage ? <StartGap theme={theme} columns={cols} isFirst={firstStart && !hasSpokenRef.current} mayHaveLastChat={looksForLastChat && !hasSpokenRef.current} lastChat={lastChat === undefined || hasSpokenRef.current ? undefined : lastChatRow(lastChat, pageColumns(insideMargins(cols)))} /> : null}
           {pendingLogin.view === undefined || (pendingLogin.view.flow !== "browser" && signInCard.nextTryAt === undefined) ? null : <Box paddingX={marginOf(cols)} marginTop={1}><SignInWait theme={theme} view={pendingLogin.view} isOpened={signInCard.browser?.isOpened} nextTryAt={signInCard.nextTryAt} note={signInCard.browser?.note} escStops={!vimEnabled} columns={cols} motion={motionLevel} /></Box>}
-          <RowsForStar.Provider value={isStartPage ? rowsForStar(rows) : 0}><Composer
+          <Box ref={boxInChat} flexDirection="column" flexShrink={0}><RowsForStar.Provider value={isStartPage ? rowsForStar(rows) : 0}><Composer
           key={slashQuestion?.id ?? "composer"}
           theme={theme}
           answeringQuestion={slashQuestion !== undefined}
@@ -8648,7 +9033,8 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           onChange={stableComposerChange}
           onSubmit={slashQuestion === undefined ? stableComposerSubmit : stableQuestionSubmit} holdsEnter={holdsEnter}
           onHistorySearchActive={stableHistorySearchActive}
-          onEscapeConsumed={stableEscapeConsumed} {...(remoteIdentity === undefined ? { onBelow: accessQuestion?.inBox !== undefined && !accessTried ? () => setWaysShown(true) : openBelowBox } : {})} {...(lastChats.marked === undefined ? {} : { isAside: true })}
+          onMenuActiveChange={stableMenuActive}
+          onEscapeConsumed={stableEscapeConsumed} {...(remoteIdentity === undefined ? { onBelow: accessQuestion?.inBox !== undefined && !accessTried ? () => setWaysShown(true) : openBelowBox } : {})} {...(lastChats.marked === undefined && agentRows.marked === undefined ? {} : { isAside: true })} isForRows={agentRows.ownsKey} {...(stopWords === undefined ? {} : { isAsked: true })}
           onSuspend={suspendToShell}
           settleDueEscape={stableSettleDueEscape} sendWaitingEnter={sendWaitingEnterRef} {...(slashQuestion === undefined ? { takeWaiting } : {})}
           {...(slashQuestion === undefined ? {
@@ -8683,36 +9069,40 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           busy={composerBusy}
           columns={cols} rows={rows}
           kept={keptMessages(waitingLines, rows)}
-          note={slashQuestion === undefined ? boxNote({ waiting: waitingLines, rows, isBusy: composerBusy, waitsForCommand: liveActivity.tray.entries.some((entry) => entry.holdsChat === true), takesWordsNow: steerController !== undefined && (steerController.canSteerNow?.() ?? true) }) : undefined}
-          said={ctrlCExitHint ? "Ctrl+C again leaves" : escAgain.said ?? changeLast.said ?? (pasteIsSlow ? "Your paste is still coming in · Esc takes what is there" : enterAgain.said === undefined ? undefined : NOT_SENT[enterAgain.said]) ?? boxSaying.said}
-          isSaidStrongly={ctrlCExitHint || (escAgain.said === undefined && enterAgain.said !== undefined)}
+          note={slashQuestion === undefined ? noteWithRows({ says: stopWords === undefined ? agentRows.says : undefined, saysOfMarked: agentRows.saysOfMarked }, boxNote({ waiting: waitingLines, rows, isBusy: composerBusy, waitsForCommand: liveActivity.tray.entries.some((entry) => entry.holdsChat === true), takesWordsNow: steerController !== undefined && (steerController.canSteerNow?.() ?? true) })) : undefined}
+          said={ctrlCExitHint ? "Ctrl+C again leaves" : (composerDraft.hasNonWhitespace() ? stopWords : undefined) ?? escAgain.said ?? changeLast.said ?? (pasteIsSlow ? "Your paste is still coming in · Esc takes what is there" : enterAgain.said === undefined ? undefined : NOT_SENT[enterAgain.said]) ?? boxSaying.said}
+          isSaidStrongly={ctrlCExitHint || stopWords !== undefined || (escAgain.said === undefined && enterAgain.said !== undefined)}
           placeholder={
             // OMEGA-QA-011 — an open question owns the composer. Saying "working… Esc to interrupt"
             // while the command is waiting on the user is the exact inversion of what is happening.
             slashQuestion !== undefined
               ? "Your answer"
+              : agentRows.saysOfMarked !== undefined ? agentRows.saysOfMarked
+              : stopWords !== undefined ? stopWords /* here, so that the box stays as high as it is */
               : registryAsks !== undefined ? registryAsks
               : composerBusy
-              ? verbose ? `working…${queuedCount > 0 ? ` (${queuedCount} queued)` : ""} Esc or Ctrl-C to interrupt` : nobodySpoke && state.status.statusLabel === "starting" ? emptyBox /* as on the first screen */ : WRITE_WHILE_IT_WORKS
+              ? nobodySpoke && state.status.statusLabel === "starting" ? emptyBox /* as on the first screen */ : WRITE_WHILE_IT_WORKS
               : addressee !== undefined
                 ? `A message to ${addressee} (/talk all: to Omega again)`
                 : state.status.keylessFallback === true || startWaitsForService
                   ? pendingLogin.view !== undefined ? "Write here, it goes out once you are signed in" : isConnecting ? WRITE_WHILE_IT_WORKS : waitsForModel() || unlistedNow !== undefined ? "First choose a model: /model" : "First connect a model: /login"
                   : emptyBox
           }
-          /></RowsForStar.Provider>
+          /></RowsForStar.Provider></Box>
+          {agentRowsHere}
           {/* W2-04 — the receipt-fed plan checklist, anchored under the prompt: statuses flip only
               on task-tree execution events (live) or persisted receipts (resume), never on prose. */}
-          {todoModel !== undefined && !runRowsShown ? <TodoPanel theme={theme} model={todoModel} /> : null}
+          {liveTodo !== undefined && !runRowsShown && !rowsStand ? <TodoPanel theme={theme} model={liveTodo} /> : null}
         </>
       )}
 
       {/* TUI-B08 (X16) — an overlay replaces the composer, and text typed while it is up goes to the draft (each
           overlay's onStrayInput). It used to be kept but invisible; the draft now shows under the overlay, as the
           composer line it will be when the overlay closes. */}
+      {overlayActive ? agentRowsHere : null}
       {waitsBelowCard ? <Box {...wordMargins(cols)}><Text color={theme.muted} wrap="truncate-end">{waitingBelowCard(waiting, insideMargins(cols))}</Text></Box> : null}
-      {overlayActive ? (isFolderAsked ? null /* the question shows the words itself */ : <Box {...wordMargins(cols)}><OverlayStrayDraft theme={theme} draftStore={composerDraft} /></Box>) : enterAgain.said ? <EnterAgainEnds enterAgain={enterAgain} draftStore={composerDraft} /> : null}
-      {!overlayActive ? null /* the last row of the box says it */ : ctrlCExitHint && !isFolderAsked /* that question says it itself */ ? (
+      {pageInPlace ? null : overlayActive ? (isFolderAsked ? null /* the question shows the words itself */ : <Box {...wordMargins(cols)}><OverlayStrayDraft theme={theme} draftStore={composerDraft} /></Box>) : enterAgain.said ? <EnterAgainEnds enterAgain={enterAgain} draftStore={composerDraft} /> : null}
+      {!overlayActive || pageInPlace ? null /* the last row of the box says it */ : ctrlCExitHint && !isFolderAsked /* that question says it itself */ ? (
         <Box {...wordMargins(cols)}><Text color={theme.warn} wrap="truncate-end">{"Ctrl+C again leaves"}</Text></Box>
       ) : pasteIsSlow ? (
         <Box {...wordMargins(cols)}><Text color={theme.muted} wrap="truncate-end">{"Your paste is still coming in · Esc takes what is there"}</Text></Box>
@@ -8724,7 +9114,6 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       {scheduleDaemonArmed && verbose ? (
         <Text color={theme.muted} wrap="truncate-end">{"⏰ daemon armed — schedules fire without this terminal"}</Text>
       ) : null}
-      {!overlayActive && verbose ? <BackgroundTray theme={theme} tray={restOfTray} columns={cols} motion={motionLevel} onTick={liveActivity.handle.tick} /> : null}
       {/* A browser or device sign-in that is still waiting: what, for how long, and how to stop it. */}
       {pendingLogin.view !== undefined && pendingLogin.view.flow !== "browser" && verbose ? (
         <PendingLoginLine theme={theme} view={pendingLogin.view} escCancels={!vimEnabled} motion={motionLevel} />
@@ -8732,18 +9121,18 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       {/* The idle tip: above the status bar (the frame's last row), hidden while the draft holds text. */}
       <TipsBar
         theme={theme}
-        visible={tipsEnabled && !runRowsShown && !overlayActive && rows > 12}
+        visible={tipsEnabled && !runRowsShown && !rowsStand && !overlayActive && rows > 12}
         draftStore={composerDraft} turnCount={state.turnsSettled}
         motion={motionLevel} columns={cols}
       />
       {/* Nothing runs before the question about the folder is answered, so nothing stands below it. */}
       {trustCeremonyOpen && trustCommand === undefined ? null : <BottomRows
         // While the recent chats stand on the start, Down goes to them first, and they say so.
-        draftStore={composerDraft} offersList={hasList && listOpened < LIST_KNOWN_AFTER && !(mayShowCard && chatsLeft !== "none")}
+        draftStore={composerDraft} offersList={hasList && !rowsStand && !agentRows.sideOwnsRows && listOpened < LIST_KNOWN_AFTER && !(mayShowCard && chatsLeft !== "none")}
         // Only where it is the first line of the list: what runs stands above it.
-        opens={hasList && noScreen === undefined && signInAgain === undefined && bottom.running.helpers + bottom.running.works.length === 0 ? nameToOpen : undefined}
+        opens={hasList && noScreen === undefined && signInAgain === undefined && !rowsStand && !agentRows.sideOwnsRows && !liveActivity.tray.entries.some(({ status }) => status === "running") && !team.boards.boards.some(({ exists, endedAt }) => exists && endedAt === undefined) ? nameToOpen : undefined}
         theme={theme}
-        status={remoteIdentity === undefined ? effectiveStatus : withoutLocalWorkspace(effectiveStatus)} details={verbose}
+        status={remoteIdentity === undefined ? effectiveStatus : withoutLocalWorkspace(effectiveStatus)} details={isRaw}
         columns={cols} rows={rows}
         {...bottom}
         {...(pendingLogin.view !== undefined ? { signIn: signInCard.nextTryAt !== undefined ? () => "waits for the network" : signInWords(pendingLogin.view, !vimEnabled) } : {})}
@@ -8751,7 +9140,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         frames={spinnerFrames}
         motion={motionLevel}
         // While it is paused or stopped the running rows say so: "done" below them would contradict.
-        {...(liveActivity.settle !== undefined && !(runRowsSayIt && !state.status.busy) ? { settle: liveActivity.settle } : {})}
+        {...(!fullscreen && liveActivity.settle !== undefined && !(runRowsSayIt && !state.status.busy) ? { settle: liveActivity.settle } : {})}
         society={societyMode || societyAuto}
         {...(sessionCostBudgetUsd !== undefined ? { costBudgetUsd: sessionCostBudgetUsd } : {})}
         {...(state.societyTree !== undefined && state.societyTree.totalAgents > 0
@@ -8760,7 +9149,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       />}
       </Box>{/* end of the chrome group below the live block */}
       </Box>
-      </KeepsPaste.Provider>
+      </ChatPictures.Provider></KeepsPaste.Provider>
     </TuiCrashBoundary>
   );
 }
@@ -8789,16 +9178,19 @@ import { checkManagedProviderSwitchPolicy } from "../../auth/switch-policy.js"; 
 import { useFolderBrings, useTrustReach } from "./use-directory-trust-inventory.js"; import { allowFolder, LEAVE_OUT, leftOutQuestion, refuseFolder, reviewFolder, TAKEN_OVER, type LeftOutQuestion } from "../folder-review.js"; import { forgetFolderThings } from "../folder-things.js"; import { forgetLeftOpen, noteLeftOpen } from "../left-open-folder.js"; import type { FolderBegun } from "./folder-question-words.js"; import { overlayBackendUnavailable, nameUnlistedModels } from "../../connect/model-registry-providers.js"; import { sessionProvidersNote, startAfterTrustAnswer } from "./trust-restart.js"; import { confirmProjectProviders, forgetProjectProviders, forgottenProvidersNote, unconfirmedProvidersNotice } from "../../connect/project-provider-boundary.js"; import { askUnlistedService, ownAddress, unlistedService, type UnlistedService } from "../unlisted-service.js"; import { customProviderModels } from "../custom-providers/options.js"; import { canChat } from "./model-order.js";
 import { useFirstRunLoginMenu, usePendingLogin } from "./use-pending-login.js";
 import { useSignInCard } from "./use-sign-in-card.js";
+// The rows of the agents below the message box.
+import { FROM_ROWS } from "./page.js"; import type { JobPage } from "./agent-groups.js"; import { useAgentRows } from "./use-agent-rows.js"; import { AgentRows } from "./components/AgentRows.js"; import { RestingBox, RESTING_ROWS } from "./components/RestingBox.js"; import { stopRow } from "./team-now.js"; import type { BottomSources } from "./use-bottom-running.js";
 import { keyPageInstead } from "./key-page-instead.js";
 import { GATEWAY_NAME } from "./gateway-sign-in.js";
 import { defaultOpenBrowser } from "../../open-browser.js";
 import { dotenvKeyLine } from "./first-run-login.js";
 import { NO_PENDING_LOGIN_LINE, isLoginCancelRequest } from "./pending-login.js";
-import { PendingLoginLine } from "./components/PendingLoginLine.js"; import { type AccountStep, connectedAccounts, hasAccounts, isOnlyKeys, namesOfSaved, signInName, withSavedSignIns } from "./account-rows.js"; import { SignInWait } from "./components/SignInWait.js"; import { signInWaitRows } from "./sign-in-wait-rows.js"; import { LOGIN_STOPPED } from "./pending-login.js"; import { foundLoginWords } from "./connect-rows.js"; import { accountName } from "../ended-access.js";
+import { wordToCopy } from "../../copy-line.js"; import { isServiceAddress, ONLY_THE_ADDRESS, shownCommand } from "../../connect/service-address.js"; import { addedAddress, forgetAdded, type GivenAddress, isKeylessServer, removeKeyless, testAdded } from "./added-servers.js"; import { PendingLoginLine } from "./components/PendingLoginLine.js"; import { type AccountStep, connectedAccounts, hasAccounts, isOnlyKeys, namesOfSaved, signInName, withSavedSignIns } from "./account-rows.js"; import { SignInWait } from "./components/SignInWait.js"; import { signInWaitRows } from "./sign-in-wait-rows.js"; import { LOGIN_STOPPED } from "./pending-login.js"; import { foundLoginWords } from "./connect-rows.js"; import { accountName } from "../ended-access.js";
 // Imported last for the same reason: the live activity line, its settled summary and the background tray.
-import { BackgroundTray } from "./components/BackgroundTray.js"; import { wantsAnotherModel } from "./model-wish.js"; import { levelChanged, levelWords, LIST_KNOWN_AFTER, TWO_ROWS_FROM } from "./bottom-rows.js"; import { signInWords, useBottomRunning } from "./use-bottom-running.js"; import { useEscAgain } from "./esc-again.js"; import { useBoxSaying } from "./box-saying.js"; import { useChangeLast } from "./change-last.js"; import { ranSinceMessage } from "./up-lines.js"; import { BottomLists, useBottomList } from "./use-bottom-list.js";
+import { wantsAnotherModel } from "./model-wish.js"; import { levelChanged, levelWords, LIST_KNOWN_AFTER, TWO_ROWS_FROM } from "./bottom-rows.js"; import { signInWords } from "./use-bottom-running.js"; import { useEscAgain } from "./esc-again.js"; import { useBoxSaying } from "./box-saying.js"; import { useChangeLast } from "./change-last.js"; import { ranSinceMessage } from "./up-lines.js"; import { BottomLists, useBottomList } from "./use-bottom-list.js";
 import { useLiveActivity } from "./use-live-activity.js";
-import { useChatOnlyNote } from "./use-chat-only-note.js"; import { FindDoor, WORD_IS_OVER_MS, type FindAnswer } from "./find-door.js"; import { firstModelWords } from "../newest-model-of-key.js"; import { NO_SIGN_IN_SAVED } from "../plain-answers.js"; import { cardFitsBelow, hasRoomBelow, hasStartPage, ROWS_OF_A_MENU, rowsAboveStart, starSize, startLook, startMoves, type StartShow, RowsForStar, rowsForStar } from "./start-picture.js"; import { starIsStill } from "./components/StartStar.js"; import { tuiColourDepth } from "./theme.js"; import { LastChats } from "./components/LastChats.js"; import { cardPlace, CHATS_IN_CARD, mayHaveChats, type ChatsInCard } from "./last-chats-card.js"; import { useLastChatsKeys, type LastChatsKeys } from "./use-last-chats.js"; import { chatsForCard, chatsOpenNow, LAST_CHAT_WAIT_MS, lastChatRow, LAST_CHAT_READABLE_MS, lastChatOf, lastSpoken, leftInTheMiddle, SAME_ENTER_MS, type LastChat } from "./last-chat.js"; import { drawnOnOwnScreen, drawsNothing, safetyAtStart } from "./plain-screen.js"; import { CHAT_TELEMETRY_NOTICE, maybeConsumeFirstRunTelemetryNotice, telemetryNoticeIsDue } from "../../telemetry/config.js"; import { chatAtWorkElsewhere, isOpenElsewhere } from "../live-sessions.js"; import { otherWindowRow, useOtherWindow, type OtherWindow } from "./use-other-window.js"; import { fromTheStart } from "./fullscreen-scroll.js"; import { insideMargins, isLowWindow, marginOf, pageColumns, wordMargins } from "./page.js";
+import { useChatOnlyNote } from "./use-chat-only-note.js"; import { FindDoor, WORD_IS_OVER_MS, type FindAnswer } from "./find-door.js"; import { firstModelWords } from "../newest-model-of-key.js"; import { NO_SIGN_IN_SAVED } from "../plain-answers.js"; import { cardFitsBelow, hasRoomBelow, hasStartPage, ROWS_OF_A_MENU, rowsAboveStart, starSize, startLook, startMoves, type StartShow, RowsForStar, rowsForStar } from "./start-picture.js"; import { starIsStill } from "./components/StartStar.js"; import { tuiColourDepth } from "./theme.js"; import { LastChats } from "./components/LastChats.js"; import { cardPlace, CHATS_IN_CARD, mayHaveChats, type ChatsInCard } from "./last-chats-card.js"; import { useLastChatsKeys, type LastChatsKeys } from "./use-last-chats.js"; import { chatsForCard, chatsOpenNow, LAST_CHAT_WAIT_MS, lastChatRow, LAST_CHAT_READABLE_MS, lastChatOf, lastSpoken, leftInTheMiddle, SAME_ENTER_MS, type LastChat } from "./last-chat.js"; import { drawnOnOwnScreen, drawsNothing, safetyAtStart } from "./plain-screen.js"; import { CHAT_TELEMETRY_NOTICE, maybeConsumeFirstRunTelemetryNotice, telemetryNoticeIsDue } from "../../telemetry/config.js"; import { chatAtWorkElsewhere, isOpenElsewhere } from "../live-sessions.js"; import { otherWindowRow, useOtherWindow, type OtherWindow } from "./use-other-window.js"; import { fromTheStart } from "./fullscreen-scroll.js"; import { insideMargins, isLowWindow, marginOf, pageColumns, wordMargins, sizesOf } from "./page.js";
+import { inPieces } from "./long-run.js";
 import { createTrustEnterHold } from "./trust-enter-hold.js";
 
 const NO_MESSAGES: readonly TuiMessage[] = [];
@@ -8823,16 +9215,15 @@ function isModelListRefreshQuery(query: string | undefined): boolean {
  * refresh row; never rejects. `afterRefresh` re-reads the picker's provider rows (a local Ollama it found);
  * it runs only after a refresh that reached the network, so OMEGA_OFFLINE=1 sends no request from here either.
  */
-function runModelListRefresh(dispatch: (event: TuiEvent) => void, afterRefresh?: () => void, askOwnServices?: () => Promise<void>): Promise<string> {
+function runModelListRefresh(dispatch: (event: TuiEvent) => void, afterRefresh?: () => void, env?: NodeJS.ProcessEnv): Promise<string> {
   dispatch({ type: "system", text: "refreshing the model list…" });
   return loadModelListRefresh()
     .then(async (m) => {
-      const result = await m.refreshModelList({ trigger: "manual" });
+      const result = await m.refreshModelList({ trigger: "manual", env: env ?? process.env });
       return { text: m.formatModelListRefresh(result), reachedNetwork: result.status === "refreshed" || result.status === "failed" };
     })
     .catch(() => ({ text: "model list refresh failed: kept the previous list.", reachedNetwork: false }))
     .then(async ({ text, reachedNetwork }) => {
-      if (reachedNetwork) await askOwnServices?.().catch(() => undefined);
       dispatch({ type: "system", text });
       if (reachedNetwork) afterRefresh?.();
       return text;
@@ -8840,7 +9231,6 @@ function runModelListRefresh(dispatch: (event: TuiEvent) => void, afterRefresh?:
 }
 
 // Imported last (imports are hoisted) so the line numbers above stay put for the docs that cite them.
-import { createModelRegistrySlash, runModelRegistryArgv } from "./model-registry-slash.js";
 import { foundLoginRefusal } from "./found-login-rows.js";
 import { useFoundLogins } from "./use-found-logins.js"; import { savedChatId, useUpdateLine } from "./use-update-line.js";
 import { optionsWithoutRefusedKeys, takeBackEnvKeys, withoutRefusedEnvKeys } from "../unnamed-model.js";
@@ -8900,10 +9290,13 @@ import { VIM_KEYS } from "./vim-mode.js";
 import { StepsView, stepsRequest, type StepsRequest } from "./components/StepsView.js";
 import { useOverTheChat } from "./use-over-the-chat.js"; import { questionAbove, useQuestionUnderList } from "./use-question-under-list.js"; import { oneLine } from "./step-words.js"; import { YouRow } from "./components/surface/YouBlock.js";
 import { DiffView } from "./components/DiffView.js";
+import { pageFor } from "./look/look-page.js";
+import { ChatPictures } from "./components/Picture.js";
+import { useChatPictures } from "./inline-media.js";
 import { changesInWords, fitsWindow } from "./diff-rows.js";
-import { changesTheState, createStatusFrames } from "./status-frames.js";
+import { changesTheState, createStatusFrames, STATUS_FRAME_MS, VERBOSE_STATUS_FRAME_MS } from "./status-frames.js";
 import { savedLine } from "./left-out-of-memory.js"; import { shortOnScreen } from "./resumed-transcript.js"; import { isClosingRow, textInRow } from "./terminal-row.js"; import { workBelowAnswer } from "./work-below-answer.js";
-import { clickWords, copiedWords, ownMarkingWord, stepsClosedNotice, waitingBelowCard, type WaitingMessage } from "./run-words.js"; import { boxNote, keptMessages } from "./box-words.js";
+import { clickWords, copiedWords, ownMarkingWord, stepsClosedNotice, waitingBelowCard, type WaitingMessage } from "./run-words.js"; import { boxNote, keptMessages, noteWithRows } from "./box-words.js";
 import type { TuiMessage } from "./types.js";
 
 import { resolveSkillsStorePath } from "../skills-registry.js";
@@ -8911,7 +9304,7 @@ import { useCommandsLook } from "./places-look.js";
 import { savedChatLine } from "../chat-to-copy.js";
 // The team board, last for the same reason.
 import { TeamBoard, TeamChatLine } from "./components/TeamBoard.js";
-import { teamLogPlaceOf, teamRequest, useCardAfterBoard, useQuietEsc, useTeamBoard, useTeamCards, whoAsks } from "./use-team-board.js";
+import { teamLogPlaceOf, teamRequest, useCardAfterBoard, useQuietEsc, useTeamBoard, useTeamCards, whoAsks, type TeamBoardSeams } from "./use-team-board.js";
 import { useChatScreen, useOwnScreen } from "./use-own-screen.js";
 // The question before a key in a message is sent, last for the same reason.
 import { isAskedAbout } from "../key-question.js";
@@ -8929,3 +9322,5 @@ import { wayWithoutKey } from "../ways-without-key.js";
 import { enterScreen, groundBackAfterCrash, leaveScreen } from "./own-ground.js";
 import { useOwnGround } from "./use-own-ground.js";
 import { GO_ON } from "../trouble.js";
+import { omegaDebugEnabled } from "../debug-receipt-lines.js"; import { whereRowGoes } from "./run-rows.js";
+import { neededAtStart } from "./plain-screen.js";

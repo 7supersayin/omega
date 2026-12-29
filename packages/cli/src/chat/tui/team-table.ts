@@ -269,6 +269,7 @@ function workOf(board: TeamBoardModel, helper: TeamHelper, now: number, room: nu
   const tail = ends === undefined ? "" : `, Omega ends it in ${teamClock(ends)}`;
   if (stateOf(helper) === "waiting") {
     if (helper.queued === true) return "Begins when it is its turn";
+    if (helper.asks?.is === "in line") return `Waits until the provider takes more requests${tail}`;
     const [question] = helper.asking.values();
     return question === undefined
       ? `Waits${tail}`

@@ -6,6 +6,7 @@
  * Everything else (the ~250 backend slash commands) is routed to the controller, which bridges them to
  * the real `slashRegistry` (next step). Keeping this resolver pure makes it fully unit-testable.
  */
+import { scrollSpeedIn } from "./wheel-step.js";
 import { ownField } from "../../own-fields.js";
 import type { ChatWorkflowRouteOverride } from "../workflow-route-override.js";
 import { parseBrowserCommandIntent } from "./browser-command-intent.js";
@@ -46,6 +47,8 @@ export type TuiSlashAction =
   | { readonly kind: "steps"; readonly args: string }
   | { readonly kind: "focus"; readonly mode: TuiSwitchCommandMode }
   | { readonly kind: "messageBox"; readonly mode: TuiSwitchCommandMode }
+  /** Without `speed` the list opens; "status" only says it. */
+  | { readonly kind: "scrollSpeed"; readonly speed?: number | "usual" | "status" }
   | { readonly kind: "editor"; readonly name: string }
   /** "Search this chat" of the menu, also `/find` and `/search`. `text`: the whole line, for the list that the backend makes. */
   | { readonly kind: "find"; readonly words: string; readonly text: string }
@@ -107,7 +110,7 @@ export type TuiSlashAction =
   | { readonly kind: "schedule"; readonly argv: readonly string[] }
   | { readonly kind: "import"; readonly tool?: string }
   | { readonly kind: "diff"; readonly argv: readonly string[] }
-  | { readonly kind: "undo"; readonly force?: true }
+  | { readonly kind: "undo"; readonly force?: true; readonly file?: string }
   /** TUI-B08 — `/trust` opens the directory trust card; `/trust reset` forgets a saved `trusted`. */
   | { readonly kind: "trust"; readonly reset?: true }
   | { readonly kind: "redo"; readonly force?: true }
@@ -156,6 +159,7 @@ export const TUI_NATIVE_COMMANDS: readonly TuiSlashCommandInfo[] = [
   { name: "/steps", summary: "see all steps of this chat and what they printed", usage: "/steps [failed|<number>|<words to find>]", acceptsArgs: true },
   { name: "/focus", summary: "keep the latest answer, failures, and edited files in view — /focus on|off|status", usage: "/focus [on|off|status]", acceptsArgs: true },
   { name: "/message-box", summary: "keep the message box at the bottom while the chat scrolls, or let the terminal scroll — on|off", usage: "/message-box [on|off|status]", acceptsArgs: true },
+  { name: "/scroll-speed", summary: "how far the chat moves for a step of the wheel — 1 to 10 rows", usage: "/scroll-speed [1-10|usual|status]", acceptsArgs: true },
   { name: "/editor", summary: "choose where your code opens when you click on a file", usage: "/editor [cursor|vscode|zed|vim|none]", acceptsArgs: true },
   { name: "/resume", summary: "pick up a past conversation" },
   { name: "/continue", summary: "resume cancelled work, or pick a past conversation" },
@@ -276,6 +280,7 @@ const REMOTE_LOCAL_UI_COMMANDS = new Set([
   "/steps",
   "/focus",
   "/message-box",
+  "/scroll-speed",
   "/editor",
   "/copy",
   "/raw"
@@ -315,7 +320,11 @@ export function sessionMutationCommandOf(line: string): string | undefined {
     case "resumeSession":
       return "/resume";
     case "undo":
-      return action.force === true ? "/undo --force" : "/undo";
+      return [
+        "/undo",
+        ...(action.force === true ? ["--force"] : []),
+        ...(action.file !== undefined ? [action.file] : []),
+      ].join(" ");
     case "redo":
       return action.force === true ? "/redo --force" : "/redo";
     case "transcriptRewrite": {
@@ -530,6 +539,7 @@ const TUI_ARGUMENT_HINTS: Readonly<Record<string, string>> = {
   "/steps": "/steps [failed|<number>|<words to find>]",
   "/focus": "/focus [on|off|status]",
   "/message-box": "/message-box [on|off|status]",
+  "/scroll-speed": "/scroll-speed [1-10|usual|status]",
   "/editor": "/editor [cursor|vscode|zed|vim|none]",
   "/access": "/access [on|off|status]",
   "/ime": "/ime [on|off|status]",
@@ -863,6 +873,14 @@ function resolveBuiltinTuiSlash(line: string): TuiSlashAction {
       const mode = parseSwitchArgument(trimmed);
       return mode !== undefined ? { kind: "messageBox", mode } : usageAction("/message-box", trimmed);
     }
+    case "/scroll-speed": {
+      if (hasReceiptFlag(trimmed)) return { kind: "passthrough", text: trimmed };
+      const words = slashArgWords(trimmed);
+      const word = words[0]?.toLowerCase();
+      if (word === undefined) return { kind: "scrollSpeed" };
+      const speed = word === "usual" || word === "status" ? word : /^\d{1,2}$/u.test(word) ? scrollSpeedIn(Number(word)) : undefined;
+      return speed === undefined || words.length > 1 ? usageAction("/scroll-speed", trimmed) : { kind: "scrollSpeed", speed };
+    }
     case "/editor":
       return { kind: "editor", name: slashArgTail(trimmed).toLowerCase() };
     // NOTE: the bare `/society` is a REAL backend command (form/optimize/schedule-plan receipts) and is
@@ -1111,11 +1129,32 @@ function resolveBuiltinTuiSlash(line: string): TuiSlashAction {
     case "/settings":
       return resolveTuiConfigAssignment(trimmed) ?? { kind: "passthrough", text: trimmed };
     case "/undo": {
-      const words = slashArgWords(trimmed);
-      if (words.length === 0) return { kind: "undo" };
-      if (words.every((w) => w === "--force")) return { kind: "undo", force: true };
-      if (words.every((w) => w === "--json")) return { kind: "passthrough", text: trimmed };
-      return usageAction("/undo", trimmed);
+      const tail = slashArgTail(trimmed);
+      if (tail.length === 0) return { kind: "undo" };
+      if (tail === "--json") return { kind: "passthrough", text: trimmed };
+      let rest = tail;
+      let force = false;
+      while (rest.startsWith("--force") && (rest.length === 7 || /\s/u.test(rest[7]!))) {
+        force = true;
+        rest = rest.slice(7).trimStart();
+      }
+      if (rest.length === 0) return force ? { kind: "undo", force: true } : { kind: "undo" };
+      if (/\s--force$/u.test(rest)) {
+        const before = rest.replace(/\s+--force$/u, "").trimEnd();
+        if (before.length > 0) {
+          force = true;
+          rest = before;
+        }
+      }
+      const isQuoted =
+        (rest.startsWith('"') && rest.endsWith('"') && rest.length >= 2) ||
+        (rest.startsWith("'") && rest.endsWith("'") && rest.length >= 2);
+      if (!isQuoted && (rest.startsWith("-") || /\s--/u.test(rest))) {
+        return usageAction("/undo", trimmed);
+      }
+      const file = isQuoted ? rest.slice(1, -1).trim() : rest.trim();
+      if (file.length === 0 || (!isQuoted && file.startsWith("-"))) return usageAction("/undo", trimmed);
+      return { kind: "undo", ...(force ? { force: true as const } : {}), file };
     }
     case "/redo": {
       const words = slashArgWords(trimmed);
@@ -1155,6 +1194,8 @@ export interface TuiSubmitHandlers {
   readonly steps?: (args: string) => void;
   /** `/message-box [on|off|status]`: the message box stays at the bottom while the chat scrolls. */
   readonly messageBox?: (mode: TuiSwitchCommandMode) => void;
+  /** `/scroll-speed [1-10|usual|status]`: how far the chat goes for a step of the wheel. */
+  readonly scrollSpeed?: (speed: number | "usual" | "status" | undefined) => void;
   /** `/editor [<name>]`: where code opens. */
   readonly editor?: (name: string) => void;
   /** Opens the search in the chat, with these words in it. False: it is not here, and the backend lists the messages. */
@@ -1283,7 +1324,7 @@ export interface TuiSubmitHandlers {
   /** UI-G4 — `/diff [--staged|--base [ref]|--commit <ref>]`: render the working-tree diff into the transcript. */
   readonly diff: (argv: readonly string[]) => void;
   /** UI-G1 — `/undo` / `/redo`: revert / re-apply the last turn's file changes. */
-  readonly undo: (force?: boolean) => void;
+  readonly undo: (force?: boolean, file?: string) => void;
   /** TUI-B08 — `/trust` (open the trust card) and `/trust reset` (forget a saved `trusted`). Absent ⇒ inert. */
   readonly trust?: (reset: boolean) => void;
   readonly redo: (force?: boolean) => void;
@@ -1316,6 +1357,7 @@ export function routeChatSubmit(line: string, handlers: TuiSubmitHandlers): TuiS
     case "steps": handlers.steps?.(action.args); return "steps";
     case "focus": handlers.focus?.(action.mode); return "focus";
     case "messageBox": handlers.messageBox?.(action.mode); return "messageBox";
+    case "scrollSpeed": handlers.scrollSpeed?.(action.speed); return "scrollSpeed";
     case "editor": handlers.editor?.(action.name); return "editor";
     case "find":
       if (handlers.find?.(action.words) === true) return "find";
@@ -1392,7 +1434,7 @@ export function routeChatSubmit(line: string, handlers: TuiSubmitHandlers): TuiS
     case "schedule": handlers.schedule(action.argv); return "schedule";
     case "import": handlers.importConfig(action.tool); return "import";
     case "diff": handlers.diff(action.argv); return "diff";
-    case "undo": handlers.undo(action.force === true); return "undo";
+    case "undo": handlers.undo(action.force === true, action.file); return "undo";
     case "trust": handlers.trust?.(action.reset === true); return "trust";
     case "redo": handlers.redo(action.force === true); return "redo";
     case "processes": handlers.processes(); return "processes";
@@ -1810,92 +1852,25 @@ function tuiNativeAcceptsArgs(name: string): boolean {
   ].includes(name);
 }
 
-interface TuiHelpSection {
-  readonly title: string;
-  readonly commands: readonly { readonly name: string; readonly hint: string }[];
-}
-
-/** `/help` on one screen: what people want to do, with the few commands for it. The full catalog stays behind `/help all`. */
-const TUI_HELP_SECTIONS: readonly TuiHelpSection[] = [
-  {
-    title: "Start",
-    commands: [
-      { name: "/model", hint: "choose which AI model to use" },
-      { name: "/login", hint: "connect an AI provider (sign in or paste a key)" },
-      { name: "/new", hint: "start a fresh chat" },
-      { name: "/resume", hint: "pick up a past conversation" },
-    ],
-  },
-  {
-    title: "Work with files & code",
-    commands: [
-      { name: "/undo", hint: "undo the file changes from the last reply" },
-      { name: "/diff", hint: "see what files were changed" },
-      { name: "/add <path>", hint: "share a file or folder with the chat" },
-    ],
-  },
-  {
-    title: "Agents & apps",
-    commands: [
-      { name: "/agents", hint: "see agents working for you in the background" },
-      { name: "/memory", hint: "project memory — /recall <q> searches · /remember <fact>" },
-      { name: "/connect", hint: "connect apps and tools" },
-    ],
-  },
-  {
-    title: "Control",
-    commands: [
-      { name: "/permissions", hint: "what Omega may do without asking (/trust: whether you trust this folder)" },
-      { name: "/settings", hint: "show effective settings" },
-      { name: "/exit", hint: "leave (your chat is saved)" },
-      { name: "/stop", hint: "stop the current response" },
-    ],
-  },
-];
-
-/** The groups of the `/help` list: the ones above, this project's own commands, and the ways to everything else. */
-export function tuiHelpSections(extra: readonly TuiSlashCommandInfo[] = []): readonly TuiHelpSection[] {
+const ownGroup = (extra: readonly TuiSlashCommandInfo[], before = ""): HelpGroup | undefined => {
   const own = extra.filter((entry) => entry.source === "project" && entry.isAlias !== true);
-  return [
-    ...TUI_HELP_SECTIONS,
-    ...(own.length > 0 ? [{ title: "Project commands", commands: own.map(({ name, summary }) => ({ name, hint: summary })) }] : []),
-    {
-      title: "More",
-      commands: [
-        { name: "/keys", hint: "keyboard shortcuts" },
-        { name: "/help all", hint: "every command" },
-        { name: "/help <word>", hint: "search the commands, for example /help git" },
-      ],
-    },
-  ];
+  return own.length === 0
+    ? undefined
+    : { title: "Project commands", commands: own.map(({ name, summary }) => ({ name, wish: `${before}${summary}` })) };
+};
+
+/** The groups of the `/help` list, with this project's own commands. */
+export function tuiHelpSections(extra: readonly TuiSlashCommandInfo[] = []): readonly HelpGroup[] {
+  const own = ownGroup(extra);
+  return [...HELP_GROUPS, ...(own === undefined ? [] : [own]), MORE_HELP];
 }
 
 /** Render the /help body shown in the transcript, including trusted project commands when present. */
 export function renderTuiHelp(extra: readonly TuiSlashCommandInfo[] = [], env: NodeJS.ProcessEnv = process.env): string {
-  const click = clickWords(env);
-  const projectCommands = extra.filter((entry) => entry.source === "project" && entry.isAlias !== true);
-  const nameWidth = Math.max(
-    ...TUI_HELP_SECTIONS.flatMap((section) => section.commands.map((command) => command.name.length)),
-    ...projectCommands.map((command) => command.name.length),
-  );
-  return [
-    "Omega — chat that can read files, run code, and work in the background.",
-    ["Just type what you want. Commands are optional shortcuts.", ...(click === undefined ? [] : [click])].join(" "),
-    "",
-    ...TUI_HELP_SECTIONS.flatMap((section) => [
-      section.title,
-      ...section.commands.map((command) => `  ${command.name.padEnd(nameWidth)}  ${command.hint}`),
-    ]),
-    ...(projectCommands.length > 0
-      ? [
-          "",
-          "Project commands",
-          ...projectCommands.map((command) => `  ${command.name.padEnd(nameWidth)}  [project] ${command.summary}`),
-        ]
-      : []),
-    "More: /help all shows every command · /help <word> searches (e.g. /help git)",
-  ].join("\n");
+  const own = ownGroup(extra, "[project] ");
+  return helpText({ click: clickWords(env), ...(own === undefined ? {} : { own }) }).join("\n");
 }
+import { HELP_GROUPS, helpText, MORE_HELP, type HelpGroup } from "../help-groups.js";
 
 /**
  * OT-FIX-TUI-2 — `/clear <word>`: the words line mode's `/clear` takes (clear-surface.ts). No word or a
@@ -1936,7 +1911,7 @@ function isLineModeImportArgument(words: readonly string[]): boolean {
 }
 
 /** `/model …` and `/models …` verbs that edit the model registry overlay instead of opening the picker. */
-export const TUI_MODEL_REGISTRY_VERBS = ["add", "edit", "remove", "rm", "import", "hide", "unhide", "show", "validate", "compaction"] as const;
+export const TUI_MODEL_REGISTRY_VERBS = ["add", "edit", "remove", "rm", "import", "hide", "unhide", "show", "validate", "compaction", "pin", "unpin", "default"] as const;
 /** `/provider …` verbs (bare `/provider` lists). */
 export const TUI_PROVIDER_REGISTRY_VERBS = ["add", "list", "discover", "edit", "rotate", "default", "remove", "rm"] as const;
 
@@ -1952,6 +1927,8 @@ export function modelRegistrySlashAction(token: string, words: readonly string[]
     const [near] = closestProviderNames(verb, TUI_PROVIDER_REGISTRY_VERBS.map((name) => ({ name })), 1);
     return { kind: "usage", command: "/provider", text: `${near === undefined ? "" : `did you mean /provider ${near}? `}/provider add [--openai-compatible <base-url>] | /provider list | /provider edit <id> | /provider rotate <id> | /provider default <provider> <accountId> | /provider discover <id> | /provider remove <id>` };
   }
+  if ((token === "/model" || token === "/models") && verb === "refresh" && words.length > 1)
+    return { kind: "modelRegistry", argv: ["models", verb, ...words.slice(1)] };
   if ((token === "/model" || token === "/models") && verb !== undefined && (TUI_MODEL_REGISTRY_VERBS as readonly string[]).includes(verb)) {
     return { kind: "modelRegistry", argv: ["models", verb, ...words.slice(1)] };
   }

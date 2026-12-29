@@ -19,7 +19,7 @@
  */
 import { carryOneKeyGatewayEvidence, createOneKeyGatewayReplayScope, oneKeyGatewayEvidenceOf, withOneKeyGatewayEvidence } from "./one-key-gateway-evidence.js";
 import { OneKeyGatewayOutcomeUnknownError } from "./one-key-gateway-outcome.js";
-import { ModelStreamStalledError, resolveModelStreamStallLimits, resolveModelTotalTimeoutMs, type ModelStreamStallOptions } from "./model-stream-stall.js";
+import { ModelStreamStalledError, resolveModelStreamStallLimits, resolveModelTotalTimeoutMs, silenceBeforeAnswer, type ModelStreamStallOptions } from "./model-stream-stall.js";
 
 /**
  * The deadline options every HTTP model provider takes. `firstByteTimeoutMs` and `streamIdleTimeoutMs` (the
@@ -94,7 +94,7 @@ export function modelCall(
   const idleMs = limit(options.timeoutMs ?? defaultTimeoutMs);
   const total = resolveModelTotalTimeoutMs(options.totalTimeoutMs), totalMs = limit(total); const line = stream !== undefined && stream.firstByteOnly !== true ? answerLine() : undefined; if (total !== undefined) noteOwnLimit(line);
   const resolvedStall = stream !== undefined ? resolveModelStreamStallLimits(options, stream) : { firstByteMs: undefined, idleMs: undefined };
-  const stall = stream?.firstByteOnly === true ? { firstByteMs: resolvedStall.firstByteMs, idleMs: undefined } : resolvedStall;
+  const stall = stream?.firstByteOnly === true ? { firstByteMs: resolvedStall.firstByteMs, idleMs: undefined } : resolvedStall; const before = silenceBeforeAnswer(options, stall, stream !== undefined && stream.firstByteOnly !== true);
   if (idleMs === undefined && totalMs === undefined && stall.firstByteMs === undefined && stall.idleMs === undefined) return { fetch: insideModelAttempt() ? trackedFetch(fetchImpl) : fetchImpl, signal: callerSignal };
 
   const controller = new AbortController();
@@ -136,26 +136,48 @@ export function modelCall(
     }
   };
   const fail = (message: string): void => abortWith(new DOMException(message, "TimeoutError"));
-  /** Starts a stream-idle guard timer; the returned function stops it. */
-  const stallTimer = (phase: "first-byte" | "idle", ms: number): (() => void) => {
-    const timer = setTimeout(() => {
-      stallTimers.delete(timer);
-      abortWith(new ModelStreamStalledError({ phase, afterMs: ms, ...(stream?.providerId !== undefined ? { providerId: stream.providerId } : {}) }));
-    }, ms);
-    unref(timer);
-    stallTimers.add(timer);
+  /** Starts a stream-idle guard timer; the returned function stops it. `longer` is asked when `ms` are over: only then is it known whether the answer had begun. */
+  const stallTimer = (phase: "first-byte" | "idle", ms: number, longer = (): number => ms): (() => void) => {
+    let timer: ReturnType<typeof setTimeout>;
+    const start = (wait: number, afterMs: number): void => {
+      timer = setTimeout(() => {
+        stallTimers.delete(timer);
+        const next = longer();
+        if (next === Number.POSITIVE_INFINITY) return;
+        if (next > afterMs) start(next - afterMs, next);
+        else abortWith(new ModelStreamStalledError({ phase, afterMs, ...(stream?.providerId !== undefined ? { providerId: stream.providerId } : {}) }));
+      }, wait);
+      unref(timer);
+      stallTimers.add(timer);
+    };
+    start(ms, ms);
     return () => {
       clearTimeout(timer);
       stallTimers.delete(timer);
     };
   };
   /** Runs `work` (a wait on the vendor) under the idle limit; the limit restarts for each wait. */
-  const waitOnVendor = async <T>(work: () => Promise<T>): Promise<T> => {
+  const waitOnVendor = async <T>(work: () => Promise<T>, isBefore: () => boolean): Promise<T> => {
     if (idleMs !== undefined && !controller.signal.aborted) {
       waiting += 1;
       clearIdle();
-      idleTimer = setTimeout(() => fail(`The operation was aborted due to timeout: the model call received nothing for ${idleMs} ms (timeoutMs, the idle limit). To wait longer, pass a larger timeoutMs, or 0 to turn this limit off${totalMs !== undefined ? `; totalTimeoutMs, ${totalMs} ms, still bounds the whole call` : ""}.`), idleMs);
-      unref(idleTimer);
+      const start = (wait: number, afterMs: number): void => {
+        idleTimer = setTimeout(() => {
+          if (isBefore()) {
+            if (before.call === Number.POSITIVE_INFINITY) return;
+            // Give the armed stream-stall guard a clear margin so the unset default idle limit never races
+            // and fires a non-stall TimeoutError at the exact same millisecond.
+            const target = stallTimers.size > 0 && before.call > 0 ? before.call + 1_000 : before.call;
+            if (target > afterMs) {
+              start(target - afterMs, target);
+              return;
+            }
+          }
+          fail(`The operation was aborted due to timeout: the model call received nothing for ${afterMs} ms (timeoutMs, the idle limit). To wait longer, pass a larger timeoutMs, or 0 to turn this limit off${totalMs !== undefined ? `; totalTimeoutMs, ${totalMs} ms, still bounds the whole call` : ""}.`);
+        }, wait);
+        unref(idleTimer);
+      };
+      start(idleMs, idleMs);
     }
     try {
       return await work();
@@ -236,7 +258,7 @@ export function modelCall(
           if (onAbort !== undefined) controller.signal.removeEventListener("abort", onAbort);
           if (abortTimer !== undefined) clearTimeout(abortTimer);
         }
-      });
+      }, () => true);
     } catch (error) {
       sendDone = true;
       firstByteSeen();
@@ -277,10 +299,11 @@ export function modelCall(
       },
       async pull(streamController) {
         let next: ReadableStreamReadResult<Uint8Array>;
-        // After the first byte, each read waits on the vendor under the stream idle limit.
-        const stopIdle = firstByteArrived && response.ok && stall.idleMs !== undefined && !controller.signal.aborted ? stallTimer("idle", stall.idleMs) : undefined;
+        // After the first byte, each read waits on the vendor under the stream idle limit; a model that only thinks so far may take longer.
+        const isBefore = (): boolean => !firstByteArrived || (line !== undefined && line.hasBegun !== true);
+        const stopIdle = firstByteArrived && response.ok && stall.idleMs !== undefined && !controller.signal.aborted ? stallTimer("idle", stall.idleMs, () => (isBefore() ? before.stream : 0)) : undefined;
         try {
-          next = await waitOnVendor(() => reader.read());
+          next = await waitOnVendor(() => reader.read(), isBefore);
           if (!next.done && next.value.byteLength > 0) { if (response.ok) { noteLife(line); clock?.take(next.value); }
             firstByteArrived = true;
             firstByteSeen();

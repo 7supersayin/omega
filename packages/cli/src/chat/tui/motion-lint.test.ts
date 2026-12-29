@@ -58,6 +58,9 @@ const TIMER_ALLOWLIST: readonly string[] = [
   // Non-animation: reports of the wheel that come within one picture go with the next one (PICTURE_MS).
   // Also with motion off, or the last movement of the fingers would be missing.
   "wheel-step.ts",
+  // Non-animation: a change of the list beside the chat that came while the wheel turned is shown once it rests (WHEEL_RESTS_MS). Also
+  // with motion off, or it would go on saying what is no longer true.
+  "right-side.ts",
   // Non-animation: the offline slash-command bridge's time-out and "still running" notice
   // (TUI-BRIDGE-003) — a deadline on a boot that can hang, which must fire with motion off.
   "backend-bridge.ts",
@@ -123,8 +126,10 @@ const TIMER_ALLOWLIST: readonly string[] = [
   // Non-animation: the live society tree's rate limit. Its trailing flush forwards the newest tree
   // (a member that just started) and must fire with motion off, or the team stands there without its newest helper.
   "society-tree-throttle.ts",
-  // Non-animation: the team board draws at most about eight times a second however many events come.
+  // Non-animation: for the events of a team the chat is drawn once a second however many of them come.
   "use-team-board.ts",
+  // Non-animation: an event of an agent is looked at a moment later for what is urgent, at most five times a second; with motion off too.
+  "use-agent-rows.ts",
   // Non-animation: what happens in a team is collected for a moment and then written in one go.
   "team-log.ts",
   // Non-animation: the rate limit of the words about waiting requests. Forty refused calls are one update, which must also come with
@@ -197,6 +202,10 @@ const TIMER_ALLOWLIST: readonly string[] = [
   // motion is off (the same class as useApprovalAutoDeny), or a reduced-motion session would never
   // paint the streamed answer.
   "stream-event-batcher.ts",
+  // Non-animation: the pause between two looks at the table of processes that only take note; it draws nothing.
+  "shared-look.ts",
+  // Coalesces the steps of many agents into a few App renders a second. Not an animation, as stream-event-batcher.ts.
+  "work-frames.ts",
   // Non-animation: a key's own frame waits as long as the last one took, so that keys take at most half of the time. With motion off
   // a letter has to be drawn as soon.
   "key-painter.ts",

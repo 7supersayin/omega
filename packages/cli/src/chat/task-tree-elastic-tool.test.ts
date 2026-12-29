@@ -159,9 +159,9 @@ describe("task-tree elastic tool", () => {
 
     expect(waits).toEqual([2000]);
     expect(elasticCalls).toHaveLength(1);
-    // Any member count; how many work at once is the host's width (6 unless the host raised it), never the model's.
+    // Any member count; as many at once as were asked for, up to the most that a chat lets work at once.
     expect(elasticCalls[0]?.maxMembers).toBe(99);
-    expect(elasticCalls[0]?.maxConcurrent).toBe(6);
+    expect(elasticCalls[0]?.maxConcurrent).toBe(32);
     expect(elasticCalls[0]?.text).toContain("Task-tree node integrate");
     expect(elasticCalls[0]?.text).toContain("Planning context:");
     expect(elasticCalls[0]?.text).toContain("planning intent: organism_entry");
@@ -342,7 +342,7 @@ describe("task-tree elastic tool", () => {
 });
 
 describe("a model's elastic width on every task-tree route", () => {
-  it("run, drive, advance and elastic cap maxConcurrent 10000 at the host's width (6 unless raised); members stay as asked", async () => {
+  it("run, drive, advance and elastic cap maxConcurrent 10000 at the most that work at once; members stay as asked", async () => {
     const { parseTaskTreeRunInput } = await import("./task-tree-run/input.js");
     const { parseTaskTreeDriveInput } = await import("./task-tree-drive/input.js");
     const { parseTaskTreeAdvanceInput } = await import("./task-tree-advance/input.js");
@@ -356,7 +356,7 @@ describe("a model's elastic width on every task-tree route", () => {
     ]) {
       expect(parsed.ok, JSON.stringify(parsed)).toBe(true);
       if (!parsed.ok) continue;
-      expect(parsed.request).toMatchObject({ maxMembers: 10_000, maxConcurrent: 6 });
+      expect(parsed.request).toMatchObject({ maxMembers: 10_000, maxConcurrent: 32 });
     }
   });
 });

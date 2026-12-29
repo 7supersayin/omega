@@ -5,7 +5,7 @@
  * NOT the UI — the `SocietyEvent` contract is the only thing the UI sees.
  */
 import {
-  resolveSocietyFanOutConcurrency,
+  OMEGA_FAN_OUT_DEFAULT_CONCURRENCY,
   runSocietyTree,
   type Charter,
   type ModelProvider,
@@ -350,7 +350,7 @@ export async function runSociety(task: SocietyTask, opts: SocietyRunOptions, emi
       enabled: true,
       survivalPressure: { enabled: true, ...(Number.isFinite(seats) ? { carryingCapacity: seats } : {}), selection: { atRiskBelow: 0.4, cullAtRisk: true } },
     },
-    // Chat-appropriate backstop: a stalled subtask fails in 60s, not the 180s global default.
+    // A model may think for minutes before it says anything, so a member has as long as an agent of the chat, not the 180s global default.
     termination: { perSubtaskMs: opts.perSubtaskMs ?? memberCopiesSubtaskMs(opts) ?? SOCIETY_SUBTASK_MS, ...societyNodeTermination(seats), ...societyNodeClock(opts) },
     // Nothing in the CLI resumes a society run, so each node keeps its work queue in memory: no file under
     // .omega/societies to write, lock or prune per subtask, and none left behind when a run fails.
@@ -360,7 +360,7 @@ export async function runSociety(task: SocietyTask, opts: SocietyRunOptions, emi
     // Bounded parallel waves — the shared core fan-out contract (same source as the direct delegate
     // tool): low enough that a rate-limited member path is not amplified, high enough that
     // independent subtasks overlap; an explicit caller value always wins.
-    maxConcurrentSubtasks: opts.maxConcurrentSubtasks ?? resolveSocietyFanOutConcurrency(process.env), ...societyRunWideLimiter(opts, cap.maxAgents),
+    maxConcurrentSubtasks: opts.maxConcurrentSubtasks ?? atOnceSet() ?? OMEGA_FAN_OUT_DEFAULT_CONCURRENCY, ...societyRunWideLimiter(opts, cap.maxAgents),
     // Core's default: above width 1 a planner's chain needs its reason, or the fallback lanes run and the answer says why.
     ...(opts.requireChainReason !== undefined ? { requireChainReason: opts.requireChainReason } : {}),
     ...(opts.capabilityPlane !== undefined ? { capabilityPlane: opts.capabilityPlane } : {}),
@@ -634,7 +634,7 @@ function memberCopiesRuntimeOptionsOf(opts: SocietyRunOptions): Partial<SocietyR
   const binding = memberCopiesBindings.get(opts);
   if (binding === undefined) return {};
   return binding.copies.runtimeOptions({
-    maxConcurrentSubtasks: opts.maxConcurrentSubtasks ?? resolveSocietyFanOutConcurrency(process.env),
+    maxConcurrentSubtasks: opts.maxConcurrentSubtasks ?? atOnceSet() ?? OMEGA_FAN_OUT_DEFAULT_CONCURRENCY,
     ...(opts.integratorMode !== undefined ? { integratorMode: opts.integratorMode } : {}),
   });
 }
@@ -765,7 +765,7 @@ export function societyNodeTermination(maxAgents: number): NonNullable<SocietyRu
  * never slower than 4 teams were, and never sends more at once.
  */
 function societyRunWideLimiter(opts: SocietyRunOptions, maxAgents: number): Partial<SocietyRuntimeOptions> {
-  const width = opts.maxConcurrentSubtasks ?? resolveSocietyFanOutConcurrency(process.env);
+  const width = opts.maxConcurrentSubtasks ?? atOnceSet() ?? OMEGA_FAN_OUT_DEFAULT_CONCURRENCY;
   const explicit = opts.maxConcurrentSubtasks !== undefined ||
     (process.env[OMEGA_SOCIETY_FAN_OUT_CONCURRENCY_ENV] ?? "").trim().length > 0 ||
     !Number.isFinite(maxAgents);
@@ -805,7 +805,7 @@ function societyPlanFailureReason(root: NodeResult, rootFailure: string | undefi
 /** The member time limit, merged into the `SocietyRunOptions` declared above (declared here so the lines above do not move). */
 export interface SocietyRunOptions {
   /**
-   * How long one member may work before it fails, in milliseconds. Default 60 s, chat's backstop for a stalled member;
+   * How long one member may work before it fails, in milliseconds. Default 20 minutes, chat's backstop for a stalled member;
    * `omega society run` passes `--member-timeout`, else its `--max-seconds`, so a long run's members get its time.
    */
   readonly perSubtaskMs?: number;
@@ -839,11 +839,12 @@ function unfinishedOf(log: SocietyPlanLog, root: NodeResult): { readonly unfinis
 import { createSocietyPlanLog, societyPlanningFailure, type SocietyPlanLog, type SocietyUnfinishedPart } from "./unfinished-parts.js";
 
 /** How long one part of a chat's society may take, unless the caller or its members' copies say otherwise. */
-const SOCIETY_SUBTASK_MS = 60_000;
+const SOCIETY_SUBTASK_MS = 20 * 60_000;
 
 /** Tells the screen that a team is being put together, with what its way allows: an elastic team's members cannot ask each other. */
 export function teamForming(elastic: boolean, memberCopies = false): Extract<TeamWatchEvent, { readonly kind: "forming" }> {
-  return { kind: "forming", at: Date.now(), talk: !elastic, ...(elastic ? { teamLimitMs: ELASTIC_TEAM_DEADLINE_MS } : memberCopies ? {} : { helperLimitMs: SOCIETY_SUBTASK_MS }) };
+  return { kind: "forming", at: Date.now(), talk: !elastic, ...(elastic ? { teamLimitMs: ELASTIC_TEAM_DEADLINE_MS, helperLimitMs: SOCIETY_SUBTASK_MS } : memberCopies ? {} : { helperLimitMs: SOCIETY_SUBTASK_MS }) };
 }
 import { ELASTIC_TEAM_DEADLINE_MS } from "./elastic-execution-bound.js";
 import type { TeamWatchEvent } from "./member-watch.js";
+import { atOnceSet } from "./how-many-at-once.js";

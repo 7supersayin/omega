@@ -89,7 +89,7 @@ const plays: Record<
     ],
     2,
     usual("Opus 5\\.6 is thinking"),
-    /nothing more comes from Anthropic/u,
+    /opus is thinking/u,
   ],
   "a text is opened, then nothing": [
     [
@@ -97,7 +97,7 @@ const plays: Record<
       [2, block("text")],
     ],
     2,
-    usual("Opus 5\\.6 works on your message"),
+    usual("Waiting for Opus 5\\.6"),
     /^/u,
   ],
   "the service searches by itself, then nothing": [
@@ -106,14 +106,14 @@ const plays: Record<
       [2, SEARCH],
     ],
     2,
-    usual("Opus 5\\.6 works on your message"),
+    usual("Waiting for Opus 5\\.6"),
     /^/u,
   ],
   "the answer is only opened, then nothing": [
     [[1, OPEN]],
     1,
-    usual("Opus 5\\.6 works on your message"),
-    /Anthropic has not answered yet/u,
+    usual("Waiting for Opus 5\\.6"),
+    /Waiting for opus/u,
   ],
   "thoughts of Chat Completions, then nothing": [
     [[2, THOUGHT]],
@@ -130,8 +130,8 @@ const plays: Record<
   "only signs of life, then nothing": [
     pings,
     12,
-    silence(/^Nothing more has come\. Esc stops/u, 62),
-    /Anthropic has not answered yet/u,
+    silence(/^$/u, 62),
+    /Waiting for opus/u,
   ],
 };
 it.each(Object.entries(plays))(

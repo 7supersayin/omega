@@ -19,7 +19,7 @@ import { runningToolsPhrase } from "./live-activity.js";
 import { formatSocietyRunTruthLine } from "./society-narration.js";
 import { StreamingAssistant } from "./components/StreamingAssistant.js";
 import { defaultTuiTheme } from "./theme.js";
-import { oldFailure, saidFailure, screenNotice } from "./plain-screen.js";
+import { oldFailure, saidFailure, screenNotice , drawsNothing, neededAtStart } from "./plain-screen.js";
 import { wordsNotForThePerson } from "./plain-screen-words.test-helper.js";
 import { formatTodoLine, todoModelFromSocietyTree } from "./todo-feed.js";
 import { buildTranscriptEntries, pagerLines } from "./transcript-source.js";
@@ -346,7 +346,7 @@ describe("the default view holds no words for the model, the planner or support"
         .replace(/[│╭╮╰╯─\s]+/gu, " ")
         .trim(),
     ).toMatch(
-      /^✗ Edit \(1\.5s\) Edit was declined — you chose deny on its approval card\. It did not run and nothing was changed\. Ask again to bring the prompt back, then .+ to allow it\.$/u,
+      /^✗ Edit \(1\.5s\) Not run: you said no\. Nothing was changed\. If you want it after all, say so in your next message\.$/u,
     );
   });
 
@@ -363,7 +363,7 @@ describe("the default view holds no words for the model, the planner or support"
       "its question got no answer, so it did not run",
       "Declined: high-risk command not confirmed.",
       "you declined it, so it did not run",
-      "you declined this change earlier, so it did not run",
+      "it could make a change that was not allowed, so it did not run",
       "Protected path: .git",
     ]);
   });
@@ -566,6 +566,18 @@ describe("rows nobody asked for", () => {
     notice("File check could not complete: /w/greet.test.js", "completion-file-check-1-b"),
     notice(formatDreamReadyNotice(5), "dream-ready-1-a"),
   ];
+  it("neededAtStart keeps only actionable trust/warning lines and hides routine API key lines", () => {
+    expect(neededAtStart("As last time, it edits files without asking, and asks before most commands that change or send something.")).toBeUndefined();
+    expect(neededAtStart("It asks before it does more than read here. /trust changes that.")).toBe(
+      "It asks before it does more than read here. /trust changes that.",
+    );
+    expect(neededAtStart("It edits files without asking. Commands can also change files outside this folder.")).toBe(
+      "Commands can also change files outside this folder.",
+    );
+    expect(drawsNothing(notice("Using Anthropic (Opus 5.6) with the key in ANTHROPIC_API_KEY.", "sys-payer"))).toBe(true);
+    expect(drawsNothing(notice("OpenAI answers and is paid with the key in OPENAI_API_KEY, not with your ChatGPT sign-in.", "sys-payer"))).toBe(false);
+  });
+
   it("the lines of a start that the one safety line stands for", () => {
     const details = [
       notice("⚠ FULL-ACCESS mode: every tool call is auto-approved", "full-access-1"),

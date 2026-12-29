@@ -355,8 +355,9 @@ describe("the trust card of a folder whose path does not fit the window", () => 
     async (_name, columns, rows) => {
       const { window, keys, approved } = await openCard(80, 30, ["plain"]);
       await keys.press(UP);
-      window.resizeUnseen(columns, rows);
+      // The card has stood for long enough at the old size. No frame comes between the change and the key: a frame would ask as well.
       await pause(SEEN_AFTER_RESIZE_MS);
+      window.resizeUnseen(columns, rows);
       await keys.press("\r");
       await noTrust(window, approved);
     },

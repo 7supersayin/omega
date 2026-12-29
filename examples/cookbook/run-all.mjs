@@ -10,6 +10,7 @@
  *     node examples/cookbook/run-all.mjs                         # keyless gate (exit 1 on any failure)
  *     node examples/cookbook/run-all.mjs --only 02-tool-calling-agent
  *     node examples/cookbook/run-all.mjs --verbose               # show each child's output
+ *     node examples/cookbook/run-all.mjs --shard 2/5             # one CI job's part of the test files; the parts together run them all
  *     node examples/cookbook/run-all.mjs --results results.json  # also write one result per test file
  *     OMEGA_VERTEX_CREDS=/path/to/key OMEGA_LIVE_SPEND_LOG=live-spend.jsonl node examples/cookbook/run-all.mjs --live
  *     OPENAI_API_KEY=... OMEGA_LIVE_MODEL=openai:gpt-6-luna OMEGA_LIVE_SPEND_LOG=live-spend.jsonl node examples/cookbook/run-all.mjs --live
@@ -22,7 +23,7 @@
  *
  * `--results <file>` writes `[{ file, runner, pass, durationMs, reason? }]`: one entry per file the
  * run tried (repo-relative, the test path a page's "Tested" chip names), one per FAIL line above,
- * and, on a full keyless run, one for this runner itself. It is written before the exit, on a
+ * and, on a full keyless run and each part of one, one for this runner itself. It is written before the exit, on a
  * failing run too. scripts/docs/evidence/collect.mjs merges these files into docs-evidence.json.
  */
 
@@ -30,6 +31,8 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { parseShard, shardOf } from "../../scripts/lib/shard.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, "../..");
@@ -48,6 +51,15 @@ const resultsAt = args.indexOf("--results");
 const resultsFile = resultsAt === -1 ? undefined : args[resultsAt + 1];
 if (resultsAt !== -1 && (resultsFile === undefined || resultsFile.startsWith("--"))) {
   process.stderr.write("--results needs a file path, e.g. --results cookbook-results.json\n");
+  process.exit(2);
+}
+
+const shardAt = args.indexOf("--shard");
+let shard;
+try {
+  if (shardAt !== -1) shard = parseShard(args[shardAt + 1]);
+} catch (error) {
+  process.stderr.write(`${error.message}\n`);
   process.exit(2);
 }
 
@@ -75,18 +87,21 @@ const cookbooks = folders.filter((name) => COOKBOOK_NAME.test(name));
 const problems = [
   ...folders.filter((name) => !COOKBOOK_NAME.test(name)).map((name) => ({ name, why: "is not named <nn>-<slug> (two digits, lowercase slug), so the runner would never run it" })),
   ...cookbooks.filter((name) => !existsSync(join(HERE, name, entryFile))).map((name) => ({ name, why: `has no ${entryFile}` }))
-].filter((problem) => only === undefined || problem.name === only);
+].filter((problem) => only === undefined || problem.name === only)
+  // A problem belongs to no test file, so the first part reports it.
+  .filter(() => shard === undefined || shard.index === 1);
 
 // The harness tests run with the keyless gate (never live, never filtered away by a cookbook --only).
-const jobs = cookbooks
+const allJobs = cookbooks
   .filter((name) => only === undefined || name === only)
   .filter((name) => existsSync(join(HERE, name, entryFile)))
   .map((name) => ({ name, file: join(HERE, name, entryFile) }));
 if (!live && only === undefined) {
   for (const file of readdirSync(join(HERE, "_shared")).filter((f) => f.endsWith(".test.mjs")).sort()) {
-    jobs.unshift({ name: `_shared/${file}`, file: join(HERE, "_shared", file) });
+    allJobs.unshift({ name: `_shared/${file}`, file: join(HERE, "_shared", file) });
   }
 }
+const jobs = shardOf(allJobs, shard);
 
 // --results: what this run tried, keyed by the repo path a page's "Tested" chip names.
 const RUNNER = live ? "docs:cookbooks --live" : "docs:cookbooks";
@@ -101,7 +116,7 @@ function writeResults() {
 }
 
 if (jobs.length === 0 && problems.length === 0) {
-  process.stderr.write(only !== undefined
+  process.stderr.write(shard !== undefined ? `--shard ${shard.index}/${shard.count} selects no test file.\n` : only !== undefined
     ? `No cookbook named "${only}". Known: ${cookbooks.join(", ") || "(none)"}\n`
     : `No cookbooks found under ${HERE}\n`);
   writeResults();
@@ -171,7 +186,8 @@ for (const job of jobs) {
 const total = jobs.length + problems.length;
 process.stdout.write(`\ncookbooks: ${total} | pass ${total - failed} | fail ${failed}\n`);
 // The runner's own entry stands for the whole gate (`verified-by: examples/cookbook/run-all.mjs`),
-// so it is recorded only when the whole keyless gate ran.
+// so it is recorded only when the whole keyless gate ran. Each part of a sharded run records it, and collect.mjs counts it
+// as failed when any part failed.
 if (!live && only === undefined) record(fileURLToPath(import.meta.url), failed === 0, results.reduce((sum, entry) => sum + entry.durationMs, 0));
 writeResults();
 process.exit(failed > 0 ? 1 : 0);

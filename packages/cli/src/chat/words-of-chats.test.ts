@@ -1897,6 +1897,44 @@ it("a background task that began at a provider is given nothing of a chat here, 
   }
 }, 60_000);
 
+it("a background task that runs here is not told to a provider when a failure moves its chat there", async () => {
+  let ends = (): void => undefined;
+  const isTime = new Promise<void>((resolve) => {
+    ends = resolve;
+  });
+  let isDown = false;
+  const here = await startFakeOpenAIServer({
+    turns: Array(80).fill(async (body: Body) => {
+      if (JSON.stringify(body.messages).includes("Task: sort the bulbs")) {
+        await isTime;
+        return { content: "Sorted." };
+      }
+      if (isDown) throw new Error("down");
+      return { content: "It is done." };
+    }),
+  });
+  const there = await startFakeOpenAIServer({ turns: Array(80).fill({ content: "That is all." }) });
+  const env = { ...envOf(here.baseUrl, there.baseUrl), OMEGA_ALLOW_REMOTE_FAILOVER: "1" };
+  const window = await openWindowWith({ env, workspace: root }, argsOf("ollama"));
+  const ofTask = (requests: readonly { readonly body: unknown }[]) =>
+    requests.filter(({ body }) => JSON.stringify(body).includes("sort the bulbs"));
+  try {
+    await window.ask("Good morning.");
+    window.controller.dispatchSlash!("/bg sort the bulbs of the tulips");
+    await vi.waitFor(() => expect(ofTask(here.requests)).toHaveLength(1), { timeout: 20_000 });
+    isDown = true;
+    await window.ask("How is the weather?");
+    await window.ask("And what is the status of the team?");
+    expect(there.requests.length).toBeGreaterThan(1);
+    expect(ofTask(there.requests)).toEqual([]);
+  } finally {
+    ends();
+    await window.close();
+    await here.close();
+    await there.close();
+  }
+}, 60_000);
+
 /** Every text that leaves for the other server, whatever asks for it; none of `marks` may be in one. */
 const leaves = (
   requests: readonly { readonly body: unknown }[],
@@ -1942,8 +1980,11 @@ it.each(["/new", "another window"])(
     });
     const here = await startFakeOpenAIServer({
       turns: Array(80).fill(async (body: Body) => {
-        const whole = JSON.stringify(body.messages);
-        if (whole.includes("sort the bulbs")) {
+        // The task itself: a turn of the chat names it too while it runs, as what its team is doing.
+        const isTask = body.messages.some(({ content }) =>
+          JSON.stringify(content).includes("Task: sort the bulbs"),
+        );
+        if (isTask) {
           await isTime;
           return { content: `Sorted: ${MARKS.helper}.` };
         }

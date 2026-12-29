@@ -180,6 +180,69 @@ describe("a ripgrep that does not run here", () => {
     expect(find.engine).toBe("find");
   });
 
+  it.each([
+    ["finds that out once: the next search is one command, and says the same", "", ["other"]],
+    ["asks again when something else ended with 127", "exec failed: the container is starting", ["rg", "other"]],
+  ])("%s", async (_name, stderr, next) => {
+    const commands: string[] = [];
+    const context = {
+      sandbox: {
+        root,
+        run: async ({ args }: { readonly args: readonly string[] }) => {
+          const isRipgrep = args.some((arg) => arg.includes("command -v rg"));
+          commands.push(isRipgrep ? "rg" : "other");
+          return isRipgrep
+            ? { exitCode: 127, stdout: "", stderr, timedOut: false }
+            : { exitCode: 0, stdout: "live.ts:1:fooBaz\n", stderr: "", timedOut: false };
+        },
+      },
+      runId: "r",
+      agentId: "a",
+      turn: 1,
+    } as never;
+    const tools = createBaselineBashTools({ loginShell: false });
+    const run = (name: string, input: Record<string, string>) =>
+      tools.find((tool) => tool.name === name)!.execute(input, context) as Promise<{ degraded?: string; engine: string }>;
+    const first = await run("grep", { pattern: "fooBaz" });
+    expect(commands.splice(0)).toEqual(["rg", "other"]);
+    const second = await run("grep", { pattern: "fooBaz" });
+    expect(commands.splice(0)).toEqual(next);
+    expect(second).toEqual(first);
+    expect((await run("find_files", { name: "*.ts" })).engine).toBe("find");
+    expect(commands.splice(0)).toEqual(next);
+    const login = createBaselineBashTools({ loginShell: true }).find((tool) => tool.name === "grep")!;
+    await login.execute({ pattern: "fooBaz" }, context); // it can have another PATH
+    expect(commands.splice(0)).toEqual(["rg", "other"]);
+  });
+
+  it.each([".env", ".git/config", "live.ts", "*.ts"])("a search for %s, or in files of that name, has the same answer whether or not one before found no ripgrep", async (name) => {
+    const bin = mkdtempSync(path.join(tmpdir(), "omega-find-norg-"));
+    try {
+      for (const program of ["bash", "sh", "grep", "find", "head", "xargs", "cat"])
+        symlinkSync(execFileSync("which", [program], { encoding: "utf8" }).trim(), path.join(bin, program));
+      const tools = createBaselineBashTools({ loginShell: false });
+      const search = async (tool: string, input: Record<string, string | boolean>, knows: boolean): Promise<string> => {
+        const sandbox = new LocalSandbox({ mode: "local", root, confineShell: "off", env: { PATH: bin }, antiLeak: { forbiddenPaths: [".git", ".env"] } });
+        const context = { sandbox, runId: "r", agentId: "a", turn: 1 } as never;
+        const run = (named: string, given: Record<string, string | boolean>): unknown => tools.find((one) => one.name === named)!.execute(given as never, context);
+        if (knows) await run("find_files", { name: "*.md" });
+        try {
+          return JSON.stringify(await run(tool, input));
+        } catch (error) {
+          return String(error);
+        }
+      };
+      const isRefused = name.startsWith(".");
+      for (const [tool, input] of [["find_files", { name, includeHidden: true }], ["grep", { pattern: "fooBaz", glob: name }], ["grep", { pattern: name, literal: true }]] as const) {
+        const fresh = await search(tool, input, false);
+        expect(await search(tool, input, true)).toBe(fresh);
+        if (!("literal" in input)) expect(fresh).toContain(isRefused ? "forbids command referencing protected path" : "live.ts");
+      }
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
+  });
+
   it("says so too when a login profile calls the missing ripgrep", async () => {
     const profile = path.join(root, "profile.sh");
     writeFileSync(profile, "rg --version\n");

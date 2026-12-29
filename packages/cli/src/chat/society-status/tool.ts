@@ -32,6 +32,7 @@ export function createSocietyStatusTool(
     }),
     execute(): SocietyStatusToolResult {
       const societyLanes = options.getSocietyLanes?.();
+      const liveTeams = options.getLiveTeams?.();
       return societyStatusReceipt({
         workspaceRoot: options.workspaceRoot,
         projectId: options.getProjectId(),
@@ -44,6 +45,7 @@ export function createSocietyStatusTool(
         routing: options.getRouting?.() ?? {},
         backgroundTasks: options.getBackgroundTasks?.() ?? [],
         ...(societyLanes !== undefined ? { societyLanes } : {}),
+        ...(liveTeams !== undefined ? { liveTeams } : {}),
         taskTreeReceiptCount: options.getTaskTreeReceiptCount?.() ?? 0,
         lastWorkflowReceipt: options.getLastWorkflowReceipt?.(),
         flags: options.getFlags?.() ?? {},

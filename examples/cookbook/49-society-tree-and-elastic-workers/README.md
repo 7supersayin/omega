@@ -126,7 +126,7 @@ The workers' model (`createWorkerModel` in `index.mjs`) reads each subtask's obj
 
 <details><summary>Source</summary>
 
-A node calls `runSociety` unless work or its token budget is already blocked (`packages/core/src/society-tree.ts:1973-1986`); its runtime options carry the remaining tree wall-clock budget (`packages/core/src/society-tree.ts:1920-1931`). The planner's prompt is built at `packages/core/src/society-runtime.ts:3334-3345`. The child handoff block is built at `packages/core/src/society-child-handoff.ts:16-40`.
+A node calls `runSociety` unless work or its token budget is already blocked (`packages/core/src/society-tree.ts:1973-1986`); its runtime options carry the remaining tree wall-clock budget (`packages/core/src/society-tree.ts:1920-1931`). The planner's prompt is built at `packages/core/src/society-runtime.ts:3339-3350`. The child handoff block is built at `packages/core/src/society-child-handoff.ts:16-40`.
 
 </details>
 
@@ -173,7 +173,7 @@ export async function runVendorTree({ planner = createPlannerModel(), workers = 
 
 <details><summary>Source</summary>
 
-The options and the budget check: `packages/core/src/society-tree.ts:2496-2506`. Seeded children and their depth: `packages/core/src/society-tree.ts:2637-2654`. A charter at depth 0 cannot expand: `packages/core/src/society-tree.ts:1040`. Children run concurrently: `packages/core/src/society-tree.ts:1813-1815`. Verification and its event: `packages/core/src/society-tree.ts:1579-1614`, `packages/core/src/society-tree.ts:2061-2072`.
+The options and the budget check: `packages/core/src/society-tree.ts:2499-2509`. Seeded children and their depth: `packages/core/src/society-tree.ts:2640-2657`. A charter at depth 0 cannot expand: `packages/core/src/society-tree.ts:1040`. Children run concurrently: `packages/core/src/society-tree.ts:1813-1815`. Verification and its event: `packages/core/src/society-tree.ts:1579-1614`, `packages/core/src/society-tree.ts:2061-2072`.
 
 </details>
 
@@ -223,7 +223,7 @@ The merged artifact keeps everything, root first: the rejected `RECOMMEND Bolt` 
 
 <details><summary>Source</summary>
 
-Verification comes first in the growth decision: `packages/core/src/society-tree.ts:1360-1372`. The helper's charter: `packages/core/src/society-tree.ts:2077-2119`. The merge and the post-merge check: `packages/core/src/society-tree.ts:2244-2272`.
+Verification comes first in the growth decision: `packages/core/src/society-tree.ts:1360-1372`. The helper's charter: `packages/core/src/society-tree.ts:2079-2122`. The merge and the post-merge check: `packages/core/src/society-tree.ts:2247-2275`.
 
 </details>
 
@@ -289,7 +289,7 @@ If every member fails for `circuitBreakerRounds` rounds in a row (default 3), th
 
 <details><summary>Source</summary>
 
-The loop, its defaults and the breaker: `packages/core/src/elastic-society.ts:241-495`. A whitespace output is a failed member: `packages/core/src/elastic-society.ts:424`. The next round's feedback: `packages/core/src/elastic-society.ts:491`.
+The loop, its defaults and the breaker: `packages/core/src/elastic-society.ts:241-551`. A whitespace output is a failed member: `packages/core/src/elastic-society.ts:480`. The next round's feedback: `packages/core/src/elastic-society.ts:547`.
 
 </details>
 
@@ -341,7 +341,7 @@ The loop, its defaults and the breaker: `packages/core/src/elastic-society.ts:24
 >
 <details><summary>Source</summary>
 
-The spend-ledger check: `packages/core/src/society-runtime.ts:2885-2915`. The peer review default: `packages/core/src/society-runtime.ts:3031`, `packages/core/src/society-peer-review.ts:62-119`. Membership, the `whole` unit and the round cap: `packages/core/src/elastic-society.ts:269-293`, `packages/core/src/elastic-society.ts:118-128`. The empty-reply retry and the error: `packages/core/src/runtime.ts:6469-6513`, `packages/core/src/runtime.ts:908-943`.
+The spend-ledger check: `packages/core/src/society-runtime.ts:2886-2916`. The peer review default: `packages/core/src/society-runtime.ts:3036`, `packages/core/src/society-peer-review.ts:62-119`. Membership, the `whole` unit and the round cap: `packages/core/src/elastic-society.ts:269-293`, `packages/core/src/elastic-society.ts:118-128`. The empty-reply retry and the error: `packages/core/src/runtime.ts:6471-6515`, `packages/core/src/runtime.ts:905-940`.
 
 </details>
 

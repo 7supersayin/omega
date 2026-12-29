@@ -7,6 +7,7 @@ import {
   getRunCalls, STUDIO_MODEL_CALL_EVENT_KIND, STUDIO_MODEL_DELTA_EVENT_KIND, type StudioModelDelta, type StudioNodeCalls
 } from "@omega/studio-protocol/client";
 import { useConnection } from "../connection/ConnectionProvider.js";
+import { followRun } from "../connection/run-stream.js";
 
 export interface NodeCallsState {
   readonly calls: StudioNodeCalls | undefined;
@@ -57,7 +58,7 @@ export function useNodeCalls(runId: string, nodeId: string, follow: boolean, cha
       if (first === undefined || !follow || controller.signal.aborted) return;
       following = true;
       setLive(first.streaming);
-      const stream = connection.api.streamRun(runId, {
+      const stream = followRun(connection.api, runId, {
         lastEventId: String(first.throughSeq),
         signal: controller.signal,
         onFrame: (frame) => {

@@ -116,4 +116,24 @@ describe("a long message of the person, on the screen of a chat that is opened a
     const answer = { id: "resumed-2", role: "assistant" as const, text: "row\n".repeat(300) };
     expect(shortOnScreen(answer)).toBe(answer);
   });
+
+  it("unwraps unbounded /goal start prompts and hides internal goal-round scaffolds on reopen", () => {
+    const rows = resumedConversationMessages([
+      {
+        role: "user",
+        content: "Standing objective: move all 40 pages to the new cart\n\nThis is autonomous iteration 1. End your reply with [[goal-met]].",
+      },
+      { role: "assistant", content: "Migrated 10 pages." },
+      {
+        role: "user",
+        content: "Continue the standing objective: move all 40 pages to the new cart\n\nThis is autonomous iteration 2. End your reply with [[goal-met]].",
+      },
+      { role: "assistant", content: "Migrated 20 pages." },
+    ]);
+    expect(rows.map((r) => [r.role, r.text])).toEqual([
+      ["user", "move all 40 pages to the new cart"],
+      ["assistant", "Migrated 10 pages."],
+      ["assistant", "Migrated 20 pages."],
+    ]);
+  });
 });

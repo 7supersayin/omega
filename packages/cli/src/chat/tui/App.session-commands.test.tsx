@@ -232,7 +232,17 @@ describe("typed /resume and /rewind keep the visible transcript in step with the
     await submitLine(stdin, lastFrame, "/resume");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Open a saved chat"));
     await settleInkInput();
-    stdin.write("\x1b[<0;5;3M");
+    const lines = (lastFrame() ?? "").split("\n");
+    const clickAt = (column: number, row: number): void => {
+      stdin.write(`\x1b[<0;${column};${row}M`);
+      stdin.write(`\x1b[${lines.length + 1};1R`); // the terminal says where its cursor is, below the last row
+    };
+    const row = lines.findIndex((line) => line.includes("2 messages")) + 1;
+    expect(row).toBeGreaterThan(0);
+    clickAt(5, row); // beside the list
+    await pause();
+    expect(controller.dispatched).toEqual([]);
+    clickAt(20, row);
     await vi.waitFor(() => expect(controller.dispatched).toEqual(["/resume s-old"]));
   });
 

@@ -3,7 +3,8 @@
 // its checkpoints, leaving a tombstone (action `rollback`). A run executing in this server is aborted
 // cooperatively (the step in flight gets the signal and no further node starts); a run nobody executes
 // (interrupted, paused at a breakpoint, or waiting for an answer) is marked cancelled at once, and its waiting
-// core record stays claimed by the cancel so nothing can resume it later; a queued run never starts.
+// core record stays claimed by the cancel so nothing can resume it later; a queued run never starts. A run executing in
+// another server on the same store is stopped by that server, when a caller asks for it (runs/run-wishes.ts).
 // A waiting Omega Agents approval must instead be rejected in DECISION so the harness session can continue.
 
 import { claimWaitingWorkflowRun, workflowRunClaimId, releaseWorkflowRunClaim, type WorkflowRunStore } from "@omega/core";
@@ -14,6 +15,7 @@ import type { StudioServerState } from "../routes/route.js";
 import { readRunView } from "../threads/run-views.js";
 import { recoverInterruptedRun } from "./interrupted-recovery.js";
 import type { StudioRunIndexStore } from "./run-store.js";
+import { askToStopRun, type StudioRunAsker } from "./run-wishes.js";
 import { oweRollback } from "./owed-rollback.js";
 import { existingStudioScheduler } from "./schedule.js";
 import { isOmegaAgentWorkflow } from "../chat/omega-agent-admission.js";
@@ -98,10 +100,12 @@ export interface StudioCancelOptions {
   /** The abort reason signalled to the attempt (a bridge rollback carries its own). */
   readonly reason?: StudioRunCancelled;
   readonly onDeadline?: (finished: Promise<void>) => void;
+  /** Who asks: a run executing in another server on this store is then stopped there. Without it such a run is refused at once. */
+  readonly asker?: StudioRunAsker;
 }
 
 export async function cancelStudioRun(ctx: StudioCancelContext, runId: string, options: StudioCancelOptions = {}): Promise<void> {
-  const { timeoutMs = CANCEL_DEADLINE_MS, assertRunning, onSignalled, onDeadline, reason = new StudioRunCancelled(runId) } = options;
+  const { timeoutMs = CANCEL_DEADLINE_MS, assertRunning, onSignalled, onDeadline, asker, reason = new StudioRunCancelled(runId) } = options;
   assertRunning?.();
   const active = ctx.registry.active.get(runId);
   if (active !== undefined) {
@@ -135,6 +139,11 @@ export async function cancelStudioRun(ctx: StudioCancelContext, runId: string, o
   }
   let entry = await runRow(ctx.index, runId);
   if (entry !== undefined && await recoverInterruptedRun(ctx.index, entry)) entry = await runRow(ctx.index, runId);
+  if (asker !== undefined && entry?.status === "running") {
+    // Whatever became of it, the run is read again: it was stopped, ended by itself, rests now, or still runs where nobody heard.
+    if (await askToStopRun(ctx.index, entry, asker, timeoutMs, onSignalled) === "taken") throw notInTime();
+    entry = await runRow(ctx.index, runId);
+  }
   if (entry === undefined) {
     const record = await ctx.runs.get(runId);
     if (record === undefined) throw new StudioProtocolError("not_found", `run ${runId} was not found`, 404);
@@ -179,13 +188,15 @@ export async function holdWaitingRecord(runs: WorkflowRunStore, runId: string): 
   }
 }
 
+const notInTime = () => new StudioProtocolError("run_failed",
+  "The run did not stop within the cancel deadline; its step may ignore cancellation. It will be cancelled when that step returns.", 503);
+
 function bounded(promise: Promise<void>, ms: number): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   return Promise.race([
     promise,
     new Promise<void>((_, reject) => {
-      timer = setTimeout(() => reject(new StudioProtocolError("run_failed",
-        "The run did not stop within the cancel deadline; its step may ignore cancellation. It will be cancelled when that step returns.", 503)), ms);
+      timer = setTimeout(() => reject(notInTime()), ms);
     })
   ]).finally(() => { if (timer !== undefined) clearTimeout(timer); });
 }
@@ -193,10 +204,11 @@ function bounded(promise: Promise<void>, ms: number): Promise<void> {
 /**
  * The cancel `/studio/v1` and the multitask strategies use: a queued run is taken out of the queue, any other
  * run is cancelled as above, and with `rollback` it is then deleted (its record, index row, event log, thread
- * link and policy) and a tombstone left. Returns the run as it was once cancelled; 409 when it ended first.
+ * link and policy) and a tombstone left. Returns the run as it was once cancelled; 409 when it ended first. With `asker` (a
+ * person's own stop, `interrupt` only) a run executing in another server on the store is stopped there; without it, refused.
  */
 export async function cancelStudioRunWith(state: StudioServerState, runId: string, action: StudioCancelAction, assertRunning?: () => void,
-  onSignalled?: () => void, options: { readonly timeoutMs?: number; readonly stoppedBy?: StudioRunStopper } = {}): Promise<StudioRunView> {
+  onSignalled?: () => void, options: { readonly timeoutMs?: number; readonly stoppedBy?: StudioRunStopper; readonly asker?: StudioRunAsker } = {}): Promise<StudioRunView> {
   let late: Promise<void> | undefined;
   // Only admission supplies this guard; explicit user cancels remain available while stopped.
   assertRunning?.();
@@ -225,6 +237,7 @@ export async function cancelStudioRunWith(state: StudioServerState, runId: strin
         ...(timeoutMs === undefined ? {} : { timeoutMs }),
         ...(assertRunning === undefined ? {} : { assertRunning }), ...(onSignalled === undefined ? {} : { onSignalled }),
         ...(bridgeRollback ? { reason: new StudioRunRollback(runId) } : {}),
+        ...(action === "interrupt" && options.asker !== undefined ? { asker: options.asker } : {}),
         ...(action === "rollback" ? { onDeadline: (finished: Promise<void>) => { late = finished; } } : {})
       });
     }

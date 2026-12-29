@@ -13,7 +13,9 @@ import { SPAWN_OBSERVER, type ObservedCommand } from "../second-signal.js";
 import { keepingResult } from "./kept-result.js"; import { withWordsForModel } from "./refusal-words.js"; import { chatSandboxPolicy, type ChatSandboxPolicyOptions } from "./sandbox-policy.js";
 import { startToolWait } from "./tool-wait.js";
 import { saysLeftOut } from "./yes-kinds.js";
-import { withChangedRun } from "./changed-run.js";
+import type { SandboxRunCommand } from "@omega/core";
+import { commandApprovalPrefix } from "./operator-state.js";
+import { withChangedRun } from "./changed-run.js"; import { passingOverOwnStores } from "./own-stores.js"; import { LEFT_OUT_OF_SEARCHES, searchesLeaveOut } from "./searches-leave-out.js";
 import { withOpenedFiles } from "./opened-files.js";
 import { hasYesToLine, withYesToLine } from "./unfinished-line.js";
 
@@ -72,7 +74,7 @@ export class ReadRootSandbox extends LocalSandbox {
     const stderr = command.onStderrChunk === undefined ? undefined : createSecretChunkMasker(values, command.onStderrChunk);
     const other = Object.hasOwn(command, SPAWN_OBSERVER) ? (command as ObservedCommand)[SPAWN_OBSERVER] : undefined;
     let endWait = startToolWait("not started yet: looking at the protected files in this folder");
-    const started = withChangedRun(this, command);
+    const changed = withChangedRun(this, command), started = await passingOverOwnStores(changed, this.primaryRoot);
     const observed: ObservedCommand = {
       ...started,
       env: this.withChatSecrets(command.env),
@@ -86,7 +88,7 @@ export class ReadRootSandbox extends LocalSandbox {
     };
     const result = await withYesToLine(this, command, () => keepingResult(() => withOpenedFiles(this, command, observed, (opened) => super.run(opened)))).catch(throwWithWayToRead).finally(() => endWait());
     // Only what Omega itself put into the line keeps files out of a search. Beside the errors, so that the model and the step say the same.
-    const says = started === command ? undefined : saysLeftOut(this.primaryRoot, command.args?.at(-1) ?? "", command.cwd);
+    const says = changed === command || result.exitCode === 127 ? undefined : saysLeftOut(this.primaryRoot, lineOf(command), command.cwd);
     if (says !== undefined) stderr?.push(`${says}\n`);
     await Promise.all([stdout?.flush(), stderr?.flush()]);
     return { ...result, stdout: maskSecretValues(result.stdout, values), stderr: maskSecretValues(says === undefined ? result.stderr : `${result.stderr}${result.stderr === "" || result.stderr.endsWith("\n") ? "" : "\n"}${says}\n`, values) };
@@ -323,7 +325,7 @@ export class ReadRootSandbox extends LocalSandbox {
     const rule = primary.protectedPathOf;
     const onTheWay = new Set(allowed.flatMap(({ root }) => path.relative(this.primaryRoot, root).toLowerCase().split(path.sep)));
     return {
-      // An entry that holds an allowed dir is walked; the check of each result decides what is shown from it.
+      ...(this.containerFullAccess ? {} : { [LEFT_OUT_OF_SEARCHES]: searchesLeaveOut(this.primaryRoot, allowed.map(({ root }) => root))(path.relative(this.primaryRoot, resolvedSearch)) }), // An entry that holds an allowed dir is walked; the check of each result decides what is shown from it.
       ...(primary.excludedNames !== undefined ? { excludedNames: primary.excludedNames.filter((name) => !onTheWay.has(name.toLowerCase())) } : {}),
       ...(primary.readAllowed === true ? { readAllowed: true } : {}),
       excluded: primary.excluded.filter((entry) => !allowed.some(({ root }) => isPathInsideRoot(path.join(this.primaryRoot, entry.fromRoot), root))),
@@ -391,6 +393,12 @@ export class ReadRootSandbox extends LocalSandbox {
     }
     return roots;
   }
+}
+
+/** The line that `command` runs: what a shell gets, or a program with its words as the gate writes them. */
+export function lineOf({ command, args = [] }: Pick<SandboxRunCommand, "command" | "args">): string {
+  const isShell = /(?:^|[\\/])(?:ba|z|da|k)?sh(?:\.exe)?$/iu.test(command) && /^-\w*c$/u.test(args.at(-2) ?? "");
+  return isShell ? args.at(-1)! : commandApprovalPrefix([command, ...args]);
 }
 
 /** The refusal of an `.ssh` folder below the root, with the way to read it. A person has to type it, so nothing is opened by saying so. */

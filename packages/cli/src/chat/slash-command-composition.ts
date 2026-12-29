@@ -1,3 +1,4 @@
+import type { PersistedSessionGoalState } from "./goal-checkpoint.js";
 import { runAsSessionSpend } from "./turn-cost.js"; import { endEdits } from "./take-back-yes.js";
 import { emptyTurnOutcomes } from "./turn-outcomes.js";
 import { randomUUID } from "node:crypto"; import { fencedJsonString } from "@omega/memory";
@@ -27,6 +28,9 @@ import type {
 } from "@omega/core";
 import type { ConnectVendor } from "../connect/store.js";
 import { resolveConnectBackend } from "../connect/backend.js";
+import { anthropicBaseUrlFromEnv } from "../connect/vendor-metadata.js";
+import { detectAllProviderOptions } from "./custom-providers/options.js";
+import { loadCustomProviders } from "./custom-providers/with-overlay.js";
 import { clientModelTotalTimeoutMs } from "../model-total-timeout.js";
 import type { ChatMemoryBlockSendSetting } from "./memory-block-send.js";
 import type { CognitionClassification } from "../chat-cognition-header.js";
@@ -43,10 +47,8 @@ import { registerChatWorkflowRuntimeProvider } from "./workflow-runtime-provider
 import type { ChatToolSurface } from "./tool-surface.js";
 import type { ChatSurfaceCommand } from "./command-palette.js";
 import { resolveChatLocale } from "./locale.js";
-import { createWorkflowRouteSlashCommand } from "./workflow-route-surface.js";
 import type { ChatWorkflowRouteOverride } from "./workflow-route-override.js";
 import type { ChatWorkflowTurnReceipt } from "./workflow-turn-receipt.js";
-import { createConfigSafetySlashCommands } from "./config-surface.js";
 import { createSessionsSlashCommand } from "./sessions-surface.js";
 import { createClearSlashCommand } from "./clear-surface.js";
 import { createDiffSlashCommand } from "./diff-surface.js";
@@ -55,13 +57,8 @@ import { createCopySlashCommand } from "./copy-surface.js";
 import { createPasteSlashCommand, type ChatClipboardReader } from "./paste-surface.js";
 import { createLastResponseSlashCommand } from "./last-response-surface.js";
 import { createCostSlashCommand } from "./cost-surface.js"; import { createBudgetSlashCommand, standing } from "./budget-surface.js";
-import { createWorkflowModeSlashCommands } from "./workflow-mode-surface.js";
-import { createLocalWorkflowSlashCommands } from "./local-workflow-surface.js";
-import { createPromptWorkflowSlashCommands } from "./prompt-workflow-surface.js";
 import type { IndependentReviewRunner } from "./independent-review.js";
-import { createEvalSlashCommands } from "./eval-surface.js";
 import { createForgeSlashCommands, forgeToolInventoryRows } from "./forge-surface.js";
-import { createTourSlashCommands } from "./tour-surface.js";
 import {
   createOnboardingSlashCommands,
   onboardingWizardActiveStep,
@@ -69,14 +66,10 @@ import {
 } from "./onboarding-wizard.js";
 import type { ChatBrowserOriginPolicy } from "./browser-origin-policy.js";
 import { createBrowserSlashCommands, type ChatBrowserProfileControl, type ChatBrowserTakeover } from "./browser-surface.js";
-import { createContextSlashCommands } from "./context-surface.js";
-import { createOperatorControlSlashCommands } from "./operator-controls-surface.js";
 import { createSideQuestionSlashCommand, runSideQuestionTurn } from "./side-question-surface.js";
 import { createTerminalPreferenceSlashCommands } from "./terminal-preferences-surface.js";
 import { createSafetyControlSlashCommands } from "./safety-controls-surface.js";
-import { createFeedbackSlashCommand } from "./feedback-surface.js";
-import { createPrivacySlashCommand } from "./privacy-surface.js";
-import { capabilityCommandsLater, externalPlatformCommandsLater, realtimeCommandLater } from "./commands-later.js";
+import { backgroundLaneCommandsLater, capabilityCommandsLater, configSafetyCommandsLater, contextCommandsLater, dreamCommandLater, evalCommandsLater, evolveCommandLater, externalPlatformCommandsLater, feedbackCommandLater, localWorkflowCommandsLater, operatorControlCommandsLater, privacyCommandLater, promptWorkflowCommandsLater, realtimeCommandLater, sessionLifecycleCommandsLater, teamCommandsLater, tourCommandsLater, workflowModeCommandsLater, workflowRouteCommandLater } from "./commands-later.js";
 import { createAgentControlSlashCommand } from "./agent-control-surface.js";
 import { createProcessSlashCommand } from "./process-surface.js";
 import { createNewChatSlashCommand } from "./new-chat-surface.js";
@@ -85,14 +78,12 @@ import { rewindCheckpointStoreForApp, type RewindCheckpointStore } from "./rewin
 import { createHistoryCharCount, type HistoryCharCount } from "./tui/history-char-count.js";
 import { CHECKPOINT_SOURCE_METADATA_KEY, CHECKPOINT_SOURCE_METADATA_VALUE } from "./turn-checkpoint.js";
 import { createRetrySlashCommand } from "./retry-surface.js";
-import { createSessionLifecycleSlashCommands, type SessionLifecycleSlashCommandInput } from "./session-lifecycle-surface.js"; import type { SavedSessionRoute } from "./session-route.js"; import { chatIsDeleted, forgetChat, forgetDeletedChatsLater, forgetsEpisodesOfDeletedChats, goesWithDeletedChats, memoryLeftNotice } from "./deleted-chat-memory.js"; import { noteMemoryLeft } from "./shared-session.js"; import { findChatWordsLeft } from "../chat-words-left.js";
+import type { SessionLifecycleSlashCommandInput } from "./session-lifecycle-surface.js"; import type { SavedSessionRoute } from "./session-route.js"; import { chatIsDeleted, forgetChat, forgetDeletedChatsLater, forgetsEpisodesOfDeletedChats, goesWithDeletedChats, memoryLeftNotice } from "./deleted-chat-memory.js"; import { noteMemoryLeft } from "./shared-session.js"; import { findChatWordsLeft } from "../chat-words-left.js";
 import { createFreshStartSlashCommand } from "./fresh-start-surface.js";
 import { recordSavedFile } from "./edit-history-recorder.js"; import { personTypesLines } from "./own-slash-commands.js";
 import { createEditHistorySlashCommands } from "./edit-history-surface.js";
 import path from "node:path";
 import { chatScopeMemoryBlockReader, createMemoryTransparencySlashCommand } from "./memory-transparency-surface.js"; import type { SocietyBrain } from "../society/brain.js"; import type { ForgottenRecords } from "./forgotten-records.js";
-import { createDreamSlashCommand } from "./dream-slash-command.js";
-import { createEvolveSlashCommand } from "./evolve-slash-command.js";
 import type { LivingMemoryCoordinator } from "./living-memory-bridge.js";
 import type { McpSmartRoutingPlan } from "./mcp-tool-selection.js";
 import {
@@ -101,8 +92,8 @@ import {
   type TrajectDbBridge
 } from "./trajectdb-bridge.js";
 import type { VerifyTreeController } from "./verify-tree.js";
-import { createTeamSlashCommands } from "./team-surface.js";
-import { createBackgroundLaneSlashCommands } from "./background-lane-surface.js"; import type { CommandOfTasks } from "./tui/work-beside.js";
+import { liftDeclinedWritesForNewUserTurn } from "./declined-write-gate.js";
+ import type { CommandOfTasks } from "./tui/work-beside.js";
 import type { OrchestrationRunRegistry } from "./orchestration-script-registry.js";
 import { createOrchestrationScriptSlashCommands } from "./orchestration-script-slash.js";
 import { createTaskTreeSlashCommand } from "./task-tree-surface.js";
@@ -182,7 +173,7 @@ import { createDirectoryTrustLineCommand } from "./directory-trust-line-command.
 import { hardBudgetSpentUsd, type ChatHardBudgetController } from "./hard-budget.js"; import { CHAT_VERIFY_TREE_ENV } from "./verify-tree.js"; import { createCdSlashCommand, type CdSlashCommandInput } from "./cd-surface.js"; import { createRestartSlashCommand } from "./restart-surface.js";
 import { createShareSlashCommand } from "./share-surface.js";
 import { confirmAddressed, withControlPrompt } from "./terminal-io.js";
-import { chatEffortRouteFor, hasEffortLevels, isEchoEffortRoute, type ChatEffortRoute } from "./model-effort-profile.js";
+import { chatEffortRouteFor, chatModelEffortProfile, resolveChatEffort, isEchoEffortRoute, type ChatEffortRoute } from "./model-effort-profile.js";
 
 export type ChatSlashContext = ChatSlashRuntimeContext;
 
@@ -294,7 +285,9 @@ export interface ChatSlashCompositionInput {
   readonly editActiveTurnQueueItem?: (id: number, text: string) => ChatActiveTurnQueueMutationReceipt;
   readonly moveActiveTurnQueueItem?: (id: number, position: number) => ChatActiveTurnQueueMutationReceipt;
   readonly clearActiveTurnQueue?: () => ChatActiveTurnQueueMutationReceipt;
-  readonly restoreActiveTurnQueue?: (value: unknown) => number; /** For /run, /test, /lint and /git on the full screen: the sandbox whose commands stand in the list of what runs, and their limit. */ readonly ownLines?: { readonly sandbox: LocalSandbox; readonly timeoutMs: number; readonly onStart: () => void; readonly endsOf: NonNullable<QuickShellInput["endsOf"]> };
+  readonly restoreActiveTurnQueue?: (value: unknown) => number;
+  readonly restoreGoalState?: (state: PersistedSessionGoalState | undefined) => void;
+  readonly onGoalStateChanged?: () => void; /** For /run, /test, /lint and /git on the full screen: the sandbox whose commands stand in the list of what runs, and their limit. */ readonly ownLines?: { readonly sandbox: LocalSandbox; readonly timeoutMs: number; readonly onStart: () => void; readonly endsOf: NonNullable<QuickShellInput["endsOf"]> };
   /** The commands the chat started in the background that still run, and how `/restart` ends them. */
   readonly backgroundCommands?: { readonly running: () => readonly string[]; readonly end: () => Promise<void> };
   /** The waiting messages move to the session `/cd` makes in the other folder. */
@@ -417,6 +410,7 @@ export interface ChatSlashCompositionInput {
   /** Fresh-context reviewer used by `/review --independent`, when the live surface can spawn one. */
   readonly independentReviewer?: IndependentReviewRunner;
   readonly getGatewayMonthlyQuota?: () => import("../gateway-auth-store.js").GatewayMonthlyQuota | undefined;
+  /** Connected account/proxy counts for plain `/status` summary (excluding echo). */ readonly getConnectedAccounts?: () => { readonly total: number; readonly proxies: number };
 }
 
 export function createChatSlashComposition(
@@ -496,7 +490,7 @@ export function createChatSlashComposition(
   };
 
   const healthSlashCommands = createHealthSlashCommands<ChatSlashContext>({
-    io: io, person: () => readsPlainly(input),
+    io: io, person: () => readsPlainly(input), columns: input.inputLayer === "ink" ? Infinity : undefined,
     json: input.json,
     cfgArgs: input.cfgArgs,
     workspaceRoot: input.workspaceRoot,
@@ -517,7 +511,7 @@ export function createChatSlashComposition(
     ...(input.getShellReadinessFailure !== undefined ? { getShellReadinessFailure: input.getShellReadinessFailure } : {}),
     getTurn: input.getTurn,
     getHistoryMessages: () => input.history.length,
-    getCost: () => input.sessionCost,
+    getCost: () => input.sessionCost, getTrajectDb: () => input.trajectDb?.getStatus(),
     getSentinel: () => input.sentinel.status, limit: { tokens: input.sentinelTokenBudget, usd: input.sentinelCostBudgetUsd },
     getBackgroundTasks: () => input.backgroundTasks,
     ...(input.getProviderUsageStatus !== undefined ? { getProviderUsageStatus: input.getProviderUsageStatus } : {}),
@@ -649,7 +643,7 @@ export function createChatSlashComposition(
     }
   });
 
-  const configSafetySlashCommands = createConfigSafetySlashCommands<ChatSlashContext>({
+  const configSafetySlashCommands = configSafetyCommandsLater<ChatSlashContext>({
     io: io, person: () => readsPlainly(input),
     json: input.json,
     launchArgs: input.cfgArgs,
@@ -688,7 +682,8 @@ export function createChatSlashComposition(
     operatorState: input.operatorState,
     rich: input.rich,
     getLastWorkflowReceipt: input.getLastWorkflowReceipt,
-    getEffortRoute: liveEffortRoute
+    getEffortRoute: liveEffortRoute,
+    ...(input.onGoalStateChanged !== undefined ? { onGoalStateChanged: input.onGoalStateChanged } : {})
   });
 
   const sessionsSlashCommand = createSessionsSlashCommand<ChatSlashContext>({
@@ -775,6 +770,7 @@ export function createChatSlashComposition(
       priced: false,
       unpricedTurns: 0,
       unpricedReasons: [],
+      voiceNotCounted: false,
       requests: [],
       cacheReadInputTokens: 0,
       cacheWriteInputTokens: 0,
@@ -862,7 +858,7 @@ export function createChatSlashComposition(
     getLastWorkflowReceipt: input.getLastWorkflowReceipt,
     getLimit: () => { const budget = input.personTypes?.() === true ? input.getHardBudget?.() : undefined; return budget === undefined ? undefined : standing(budget); }
   });
-  const workflowRouteSlashCommand = createWorkflowRouteSlashCommand<ChatSlashContext>({
+  const workflowRouteSlashCommand = workflowRouteCommandLater<ChatSlashContext>({
     io,
     json: input.json,
     getMode: input.getWorkflowOverride,
@@ -870,12 +866,12 @@ export function createChatSlashComposition(
     getLastReceipt: input.getLastWorkflowReceipt,
     societyRoutesViaTaskTree: true,
   });
-  const workflowModeSlashCommands = createWorkflowModeSlashCommands<ChatSlashContext>({
+  const workflowModeSlashCommands = workflowModeCommandsLater<ChatSlashContext>({
     io: io,
     json: input.json,
     getLastWorkflowReceipt: input.getLastWorkflowReceipt
   });
-  const localWorkflowSlashCommands = createLocalWorkflowSlashCommands<ChatSlashContext>({
+  const localWorkflowSlashCommands = localWorkflowCommandsLater<ChatSlashContext>({
     io: io,
     json: input.json,
     workspaceRoot: input.workspaceRoot,
@@ -902,13 +898,13 @@ export function createChatSlashComposition(
     },
     getLastWorkflowReceipt: input.getLastWorkflowReceipt
   });
-  const promptWorkflowSlashCommands = createPromptWorkflowSlashCommands<ChatSlashContext>({
+  const promptWorkflowSlashCommands = promptWorkflowCommandsLater<ChatSlashContext>({
     io: io, person: () => readsPlainly(input),
     json: input.json,
     getLastWorkflowReceipt: input.getLastWorkflowReceipt,
     ...(input.independentReviewer !== undefined ? { independentReviewer: input.independentReviewer } : {})
   });
-  const evalSlashCommands = createEvalSlashCommands<ChatSlashContext>({
+  const evalSlashCommands = evalCommandsLater<ChatSlashContext>({
     io: io,
     json: input.json,
     getLatestAssistantText: () => latestAssistantMessageText(input.history),
@@ -920,7 +916,7 @@ export function createChatSlashComposition(
     forgeEnabled: input.forgeEnabled, ...(input.forgeTools !== undefined ? { forgeTools: input.forgeTools } : {}), app: input.app, workspaceRoot: input.workspaceRoot, // app, workspaceRoot: the forge's store, tools and health (chat-forge-wiring.ts)
     getLastWorkflowReceipt: input.getLastWorkflowReceipt
   });
-  const tourSlashCommands = createTourSlashCommands<ChatSlashContext>({
+  const tourSlashCommands = tourCommandsLater<ChatSlashContext>({
     io: io,
     json: input.json,
     getLastWorkflowReceipt: input.getLastWorkflowReceipt
@@ -950,7 +946,7 @@ export function createChatSlashComposition(
   const recordFileUndo = (delta: ChatEditDelta): void => {
     recordSavedFile({ undoStack: input.editUndoStack, redoStack: input.editRedoStack }, input.workspaceRoot, delta, input.getTurn());
   };
-  const contextSlashCommands = createContextSlashCommands<ChatSlashContext>({
+  const contextSlashCommands = contextCommandsLater<ChatSlashContext>({
     recordFileUndo,
     io: io, person: () => readsPlainly(input), projectInstructions: input.getProjectInstructionStatus,
     json: input.json,
@@ -965,7 +961,7 @@ export function createChatSlashComposition(
     getLatestAssistantMessage: input.getLastAssistantMessage,
     getLastWorkflowReceipt: input.getLastWorkflowReceipt, listMemoryBlocks: chatScopeMemoryBlockReader(input.memory, () => ({ projectId: input.projectId, agentId: input.getAgent().spec.id })), ...(input.getMemoryBlockSend !== undefined ? { getMemoryBlockSend: input.getMemoryBlockSend } : {})
   });
-  const operatorControlSlashCommands = createOperatorControlSlashCommands<ChatSlashContext>({
+  const operatorControlSlashCommands = operatorControlCommandsLater<ChatSlashContext>({
     io: io,
     json: input.json,
     rich: input.rich,
@@ -1011,7 +1007,7 @@ export function createChatSlashComposition(
     state: input.operatorState,
     getLastWorkflowReceipt: input.getLastWorkflowReceipt
   });
-  const feedbackSlashCommand = createFeedbackSlashCommand<ChatSlashContext>({
+  const feedbackSlashCommand = feedbackCommandLater<ChatSlashContext>({
     io: io,
     json: input.json,
     state: input.operatorState,
@@ -1022,7 +1018,7 @@ export function createChatSlashComposition(
     getProviderId: input.getActiveProviderId,
     get forPerson() { return readsPlainly(input); }
   });
-  const privacySlashCommand = createPrivacySlashCommand<ChatSlashContext>({
+  const privacySlashCommand = privacyCommandLater<ChatSlashContext>({
     io: io,
     json: input.json,
     workspaceRoot: input.workspaceRoot
@@ -1251,7 +1247,7 @@ export function createChatSlashComposition(
   /** What this program would still tell the model of a chat that was deleted. */ const forgetForModel = (deletedAt = new Date().toISOString(), sessionId = liveSessionId()): void => { forgetCalls(input.app.runtime, sessionId); input.forgetResults?.(sessionId, deletedAt); void chatWasDeleted?.(sessionId, deletedAt).catch(() => undefined); };
   callsAreOf(input.app.runtime, liveSessionId); const { tasksWithMessagesOf, stopTasks, chatWasDeleted } = input.backgroundRuntime, goalAndNotes = goalAndSideNotes(input.operatorState, input.goalRun);
   /** Another window deleted the chat, though one here still worked with its messages: it can have begun in that moment. */ const stopThoseOf = async (sessionId: string, deletedAt: string): Promise<void> => { const began = ({ startedAt }: { readonly startedAt: string }): boolean => Date.parse(startedAt) <= Date.parse(deletedAt); await stopTasks?.((await tasksWithMessagesOf?.(sessionId) ?? []).filter((task) => task.elsewhere !== true && began(task))); };
-  const chatMemory = { isDeleted: (sessionId: string) => chatIsDeleted(input.memory, sessionId), forget: (sessionId: string, deletedAt: string, isWhole: boolean) => forgetChat(input.memory, { sessionId, projectId: input.projectId, userId: ownField(input, "userId") }, deletedAt, isWhole ? undefined : 1_500, (end) => { if (end.left !== 0) noteMemoryLeft(input.sessionStore, liveChatSessionRef(input.sessionStore)?.recordId ?? input.sessionRecord.id, memoryLeftNotice(end)); }) }; followDeletion(input.sessionStore, input.history, (deletedAt) => { forgetForModel(deletedAt); if (deletedAt !== undefined) void stopThoseOf(liveSessionId(), deletedAt).catch(() => undefined); input.invalidateContextLedger?.(); historyCharCount.replace(input.history); rewindCheckpoints?.clear(); input.setLastAssistantMessage(latestAssistantMessageText(input.history)); }, async ({ sessionId, deletedAt, isNews }) => { if (isNews) { chatMemory.isDeleted(sessionId); noteWentToo(input.sessionStore, goalAndNotes.forget()?.line); } const came = await chatMemory.forget(sessionId, deletedAt, false); return came.left !== 0 ? "left" : came.going > 0 ? "going" : "gone"; }, async ({ sessionId, deletedAt }) => { forgetForModel(deletedAt, sessionId); chatIsDeleted(input.memory, sessionId, true); void stopThoseOf(sessionId, deletedAt).catch(() => undefined); await chatMemory.forget(sessionId, deletedAt, false); }, () => { input.invalidateContextLedger?.(); historyCharCount.replace(input.history); input.setLastAssistantMessage(latestAssistantMessageText(input.history)); }); forgetsEpisodesOfDeletedChats(input.memory, input.app.runtime.embodiment?.memory); goesWithDeletedChats(input.memory, () => { if (Array.isArray(input.taskTreeReceipts)) (input.taskTreeReceipts as ChatTaskTreeReceiptRecord[]).length = 0; }); forgetDeletedChatsLater(input.memory, input.sessionStore, { projectId: input.projectId, sessionId: liveSessionId }, io.env, { marked: () => trajectDbBridge.chatsMarkedDeleted?.(), userId: ownField(input, "userId"), ...(isForPerson && input.sayAtOnce !== undefined ? { tell: input.sayAtOnce } : {}) }); const sessionLifecycleSlashCommands = createSessionLifecycleSlashCommands<ChatSlashContext>({
+  const chatMemory = { isDeleted: (sessionId: string) => chatIsDeleted(input.memory, sessionId), forget: (sessionId: string, deletedAt: string, isWhole: boolean) => forgetChat(input.memory, { sessionId, projectId: input.projectId, userId: ownField(input, "userId") }, deletedAt, isWhole ? undefined : 1_500, (end) => { if (end.left !== 0) noteMemoryLeft(input.sessionStore, liveChatSessionRef(input.sessionStore)?.recordId ?? input.sessionRecord.id, memoryLeftNotice(end)); }) }; followDeletion(input.sessionStore, input.history, (deletedAt) => { forgetForModel(deletedAt); if (deletedAt !== undefined) void stopThoseOf(liveSessionId(), deletedAt).catch(() => undefined); input.invalidateContextLedger?.(); historyCharCount.replace(input.history); rewindCheckpoints?.clear(); input.setLastAssistantMessage(latestAssistantMessageText(input.history)); }, async ({ sessionId, deletedAt, isNews }) => { if (isNews) { chatMemory.isDeleted(sessionId); noteWentToo(input.sessionStore, goalAndNotes.forget()?.line); } const came = await chatMemory.forget(sessionId, deletedAt, false); return came.left !== 0 ? "left" : came.going > 0 ? "going" : "gone"; }, async ({ sessionId, deletedAt }) => { forgetForModel(deletedAt, sessionId); chatIsDeleted(input.memory, sessionId, true); void stopThoseOf(sessionId, deletedAt).catch(() => undefined); await chatMemory.forget(sessionId, deletedAt, false); }, () => { input.invalidateContextLedger?.(); historyCharCount.replace(input.history); input.setLastAssistantMessage(latestAssistantMessageText(input.history)); }); forgetsEpisodesOfDeletedChats(input.memory, input.app.runtime.embodiment?.memory); goesWithDeletedChats(input.memory, () => { if (Array.isArray(input.taskTreeReceipts)) (input.taskTreeReceipts as ChatTaskTreeReceiptRecord[]).length = 0; }); forgetDeletedChatsLater(input.memory, input.sessionStore, { projectId: input.projectId, sessionId: liveSessionId }, io.env, { marked: () => trajectDbBridge.chatsMarkedDeleted?.(), userId: ownField(input, "userId"), ...(isForPerson && input.sayAtOnce !== undefined ? { tell: input.sayAtOnce } : {}) }); const sessionLifecycleSlashCommands = sessionLifecycleCommandsLater<ChatSlashContext>({
     ...(input.anotherChat !== undefined ? { anotherChat: input.anotherChat } : {}), afterSwitchToFork: (from) => { otherChatIsOpen(); input.chatBranched?.(from); },
     recordFileUndo, sessionStorePath: planUser.sessionStorePath, ...(input.goOnWithRoute !== undefined ? { goOnWithRoute: input.goOnWithRoute } : {}), ...(input.openWhereItRan !== undefined ? { openWhereItRan: input.openWhereItRan } : {}),
     io: io,
@@ -1309,6 +1305,7 @@ export function createChatSlashComposition(
       input.setTurn(turns);
     },
     ...(input.restoreActiveTurnQueue !== undefined ? { restoreActiveTurnQueue: input.restoreActiveTurnQueue } : {}),
+    ...(input.restoreGoalState !== undefined ? { restoreGoalState: input.restoreGoalState } : {}),
     restoreTaskTreeReceipts: async (restored) => {
       // This is a session switch, not an in-place merge. Replacing the active registry keeps an
       // older session's late tool result out of the resumed session; the late result is persisted
@@ -1403,7 +1400,7 @@ export function createChatSlashComposition(
     ...(input.livingMemory !== undefined ? { getLivingMemoryTelemetry: () => input.livingMemory!.telemetry() } : {}),
     onForgotten: async () => { dropTurnWork(input.history); await persistCurrent(); }
   }));
-  const memoryDreamSlashCommand = createDreamSlashCommand<ChatSlashContext>({
+  const memoryDreamSlashCommand = dreamCommandLater<ChatSlashContext>({
     memory: input.memory, userId: ownField(input, "userId"),
     json: input.json,
     io: io,
@@ -1412,7 +1409,7 @@ export function createChatSlashComposition(
       ? { onDreamComplete: (receipt) => input.livingMemory!.observeDreamCycle(receipt) }
       : {})
   });
-  const memoryEvolveSlashCommand = createEvolveSlashCommand<ChatSlashContext>({
+  const memoryEvolveSlashCommand = evolveCommandLater<ChatSlashContext>({
     memory: input.memory,
     getAgentSpec: () => input.getAgent().spec,
     workspaceId: input.projectId,
@@ -1433,7 +1430,7 @@ export function createChatSlashComposition(
     json: input.json
   });
   const compositionUserId = Object.hasOwn(input, "userId") ? input.userId : undefined;
-  const teamSlashCommands = createTeamSlashCommands<ChatSlashContext>({
+  const teamSlashCommands = teamCommandsLater<ChatSlashContext>({
     io: io, person: () => readsPlainly(input),
     json: input.json,
     workspaceRoot: input.workspaceRoot,
@@ -1450,6 +1447,10 @@ export function createChatSlashComposition(
       historyCharCount.appendMany(messages);
     },
     runSubAgent: async (spec, task, carriedHistory) => {
+      // A fresh operator-invoked `/delegate` starts a new user turn so a single No from an earlier
+      // turn or `/delegate` asks cleanly again instead of staying stuck refused.
+      liftDeclinedWritesForNewUserTurn(input.operatorState.declinedWritePaths);
+      input.operatorState.approvedToolCalls.nextMessage(task);
       const signal = input.getSignal?.();
       return runAsSessionSpend(input.getSessionSpend?.(), "side", { id: spec.id, model: input.getModel() }, () => input.app.runtime.run(spec, {
         input: task,
@@ -1465,7 +1466,7 @@ export function createChatSlashComposition(
     },
     getLastWorkflowReceipt: input.getLastWorkflowReceipt
   });
-  const backgroundLaneSlashCommands = createBackgroundLaneSlashCommands<ChatSlashContext>({
+  const backgroundLaneSlashCommands = backgroundLaneCommandsLater<ChatSlashContext>({
     io: io, workspaceRoot: input.workspaceRoot,
     json: input.json, subagents: chatSubagents,
     getBackgroundTasks: () => input.backgroundTasks,
@@ -2270,6 +2271,12 @@ export function createChatSlashComposition(
         const lmTelemetry = input.livingMemory?.telemetry();
         const monthlyQuota = input.getGatewayMonthlyQuota?.();
         const smartRouting = input.getMcpSmartRouting?.();
+        const route = readsPlainly(input) ? liveEffortRoute() : undefined;
+        const effort = route && resolveChatEffort(input.operatorState, chatModelEffortProfile(route));
+        const statusEnv = io.env ?? process.env;
+        const accountSummary = readsPlainly(input)
+          ? buildPlainAccountSummary(route, liveRouteProvider(), statusEnv, input.getConnectedAccounts)
+          : undefined;
         return {
           sessionId: liveSessionId(),
           agentId: input.getAgent().spec.id,
@@ -2285,7 +2292,9 @@ export function createChatSlashComposition(
           ...(readsPlainly(input) ? { forPerson: {
             version: cliVersion(), branch: currentGitBranch(input.workspaceRoot), context: input.contextWords?.(),
             isTrusted: directoryTrustAllowsRelaxations({ workspaceRoot: input.workspaceRoot, env: io.env ?? process.env }),
-            backgroundTasks: input.backgroundTasks.filter(({ status }) => status === "running").length, hasEffort: hasEffortLevels(liveEffortRoute()),
+            backgroundTasks: input.backgroundTasks.filter(({ status }) => status === "running").length, hasEffort: effort === undefined || effort.profile.levels.length > 0,
+            effortLabel: effort?.modelDecides ? "automatic" : effort?.level ?? effort?.requested,
+            account: accountSummary, hasTeam: (input.getSocietyLanes?.()?.running ?? 0) > 0,
           } } : {}),
           ...(input.inputLayer === "ink" || speaksToPerson(input.io) ? { personRows: personStatusRows({
             plain: readsPlainly(input), workspaceRoot: input.workspaceRoot, env: io.env ?? process.env, mode: input.operatorState.permissionMode, platformNotes: input.platformNotes,
@@ -2510,7 +2519,7 @@ export function createChatSlashComposition(
       // The runtime's own seams, with the task list read the same way the lane commands above read it, so a
       // runtime double without `getBackgroundTasks` still answers `/workflow-approve <id>` with `not_found`.
       backgroundRuntime: {
-        startExternalLane: (spec) => input.backgroundRuntime.startExternalLane(spec),
+        startExternalLane: (spec) => input.backgroundRuntime.startExternalLane(spec), ...(input.backgroundRuntime.showsJobs === true ? { showsJobs: true as const } : {}),
         getBackgroundTasks: () =>
           typeof input.backgroundRuntime.getBackgroundTasks === "function"
             ? input.backgroundRuntime.getBackgroundTasks()
@@ -3038,3 +3047,59 @@ import { dropTurnWork } from "./turn-work.js"; import { callsAreOf, forgetCalls 
 import { chatFileOf, endKeptAnswers, leaveKeptAnswers, removeKeptAnswers, reopenKeptAnswers } from "./session-tool-approvals.js";
 import type { ChatRules } from "./rules.js"; import type { SortSaid } from "./sort-said.js"; import { goalAndSideNotes } from "./goal-and-side-notes.js"; import type { GoalLoop } from "./goal-loop.js"; import { noteWentToo } from "./shared-session.js";
 import { refusedByCompany } from "./tool-rules-in-force.js"; import { didInTheirPlace, noteTakenBack } from "./finished-steps.js"; import { forgetEpisodes } from "./words-of-chats.js"; // last, so no line above moves
+
+function safeRouteHost(raw: string | undefined): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  try {
+    const host = new URL(trimmed).host;
+    return host.length > 0 ? host : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function buildPlainAccountSummary(
+  route: ChatEffortRoute | undefined,
+  provider: string,
+  env: NodeJS.ProcessEnv,
+  getConnectedAccounts?: () => { readonly total: number; readonly proxies: number },
+): {
+  readonly vendor?: string | undefined;
+  readonly authMode?: string | undefined;
+  readonly routeHost?: string | undefined;
+  readonly isCustomProxy?: boolean | undefined;
+  readonly connectedCount?: number | undefined;
+  readonly connectedProxies?: number | undefined;
+} | undefined {
+  const vendor = route?.vendor ?? (provider !== "echo" ? provider : undefined);
+  if (vendor === undefined) return undefined;
+  const customProviders = loadCustomProviders(env);
+  const activeCustom = customProviders.find((entry) => entry.id.toLowerCase() === vendor.toLowerCase());
+  const routeHost =
+    activeCustom !== undefined
+      ? safeRouteHost(activeCustom.baseUrl)
+      : vendor === "anthropic"
+        ? safeRouteHost(anthropicBaseUrlFromEnv(env))
+        : vendor === "openai"
+          ? safeRouteHost(env.OPENAI_BASE_URL)
+          : undefined;
+  const connected = (() => {
+    if (getConnectedAccounts !== undefined) return getConnectedAccounts();
+    const customIds = new Set(customProviders.map((entry) => entry.id.toLowerCase()));
+    const active = detectAllProviderOptions(env).filter(
+      (option) => option.configured && option.vendor !== "echo" && option.waiting !== true,
+    );
+    return {
+      total: active.length,
+      proxies: active.filter((option) => customIds.has(option.vendor.toLowerCase())).length,
+    };
+  })();
+  return {
+    vendor,
+    ...(route?.authMode !== undefined ? { authMode: route.authMode } : {}),
+    ...(routeHost !== undefined ? { routeHost } : {}),
+    ...(activeCustom !== undefined ? { isCustomProxy: true } : {}),
+    ...(connected.total > 1 ? { connectedCount: connected.total, connectedProxies: connected.proxies } : {}),
+  };
+}

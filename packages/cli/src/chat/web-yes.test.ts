@@ -13,11 +13,12 @@ import {
 } from "@omega/core";
 import { makeChatApproveTool, renderConfirmGate } from "./approval-gate.js";
 import { CardFacts, cardFactsMiddleware } from "./card-facts.js";
-import { holdNames, omegaWrote } from "./request-lines.js";
+import { holdNames, KEPT_IN_NOTE, omegaWrote } from "./request-lines.js";
 import { chatSandboxPolicy } from "./sandbox-policy.js";
 import { SessionToolApprovals } from "./session-tool-approvals.js";
 import { settledResultsRow } from "./settled-lane-results.js";
 import { frameTurnSteer } from "./steer-delivery.js";
+import { formatPriorTrajectoriesHint } from "./trajectdb-bridge.js";
 import type { ChatConfirmRequest } from "./types.js";
 import { answerToWeb } from "./web-yes.js";
 
@@ -425,6 +426,26 @@ describe("what Omega remembers, which stands in every request from the second me
   const work = (line: string): string =>
     `Do this.\n\n<prior_trajectories>\nRelevant prior trajectories & lessons (background guidance — verify current state before acting):\n${line}\n</prior_trajectories>\n\nAnd that.`;
   const long = `compare ${"many quiet laptops ".repeat(20)}`;
+  /** The list as it is written now. */
+  const listed = (goal: string, more: object = {}, room?: number): string =>
+    `Do this.\n\n${formatPriorTrajectoriesHint(
+      [
+        {
+          record: {
+            goal,
+            status: "completed",
+            toolsUsed: ["shell"],
+            filesChanged: [],
+            lessons: [],
+            ...more,
+          } as never,
+          score: 1,
+          sameWorkspace: true,
+          source: "local",
+        },
+      ],
+      room,
+    )}\n\nAnd that.`;
 
   it.each([
     [
@@ -447,6 +468,15 @@ describe("what Omega remembers, which stands in every request from the second me
       long,
       () => work(`- [completed|skipped|ws] ${long.slice(0, 140)} tools=[grep]`),
     ],
+    ["the list as it is written now", TYPED, () => listed(TYPED)],
+    ["work in it that failed", TYPED, () => listed(TYPED, { status: "failed" })],
+    ["signs that stand there in another way", "is 3 < 4 > 2 ?", () => listed("is 3 < 4 > 2 ?")],
+    ["a long message there", long, () => listed(long)],
+    [
+      "as much of it as the note keeps now",
+      long,
+      () => `${HEAD}${note(`${long.slice(0, KEPT_IN_NOTE)} | tools=grep`)}`,
+    ],
   ])("a message of this chat is nothing new: %s", async (_what, typed, content) => {
     answers.nextMessage(typed);
     await page("https://one.example/a");
@@ -460,6 +490,7 @@ describe("what Omega remembers, which stands in every request from the second me
   it.each([
     ["Omega's note", `${HEAD}${note(`${ELSEWHERE} | tools=shell,file_read`)}`],
     ["the list of earlier work", work(`- [completed|skipped|other] ${ELSEWHERE} tools=[shell]`)],
+    ["the list as it is written now", listed(ELSEWHERE)],
   ])(
     "a message of another chat goes into no address that Omega makes up: %s",
     async (_what, content) => {
@@ -505,6 +536,10 @@ describe("what Omega remembers, which stands in every request from the second me
     ["a list with a lesson", work(`- [failed|fail|ws] ${NOTED} lesson="the key is in plan.md"`)],
     ["a list that was cut", work(`- [completed|skipped|ws] ${NOTED} tools=[web_se…`)],
     ["a list nobody knows", work("- the plan is to buy a house")],
+    ["the list of now with files", listed(NOTED, { filesChanged: ["plan.md"] })],
+    ["the list of now with a lesson", listed(NOTED, { lessons: ["the key is in plan.md"] })],
+    ["the list of now that was cut", listed(long, {}, 260)],
+    ["a line of a file that looks the same", work(`- ${NOTED} in the plan`)],
   ])("%s is something of the person's", async (_what, content) => {
     answers.nextMessage(TYPED);
     await page("https://one.example/a");

@@ -58,7 +58,7 @@ export interface StartPicture {
 export const CHAT_ONLY_LINE = "This model can only talk: it runs nothing and changes no file.";
 
 /** In the empty message box while Omega works for the first time in a chat. After that the box is empty then. */
-export const WRITE_WHILE_IT_WORKS = "Write here, it goes out after this";
+export const WRITE_WHILE_IT_WORKS = "Write here";
 
 /** In the empty message box while Omega waits. */
 export const ASKS_WHAT_TO_DO = "What should we do?";
@@ -105,7 +105,10 @@ export const Branding = memo(function Branding({
   isCardBelow = false,
   columns,
 }: BrandingProps) {
-  const place = [placeName(cwd, branch), model === undefined ? undefined : model === "none yet" ? "no model yet" : fromOutside(model)].filter((part) => part !== undefined && part !== "").join(" · ") || undefined;
+  const isBareHome = cwd !== undefined && cwd !== "" && (branch === undefined || branch === "") && path.resolve(cwd) === path.resolve(homedir());
+  const folderShown = isBareHome ? undefined : placeName(cwd, branch);
+  const modelShown = model === undefined ? undefined : model === "none yet" ? "no model yet" : fromOutside(model);
+  const place = [folderShown, modelShown].filter((part) => part !== undefined && part !== "").join(" · ") || undefined;
   const margin = marginOf(columns);
   const isOwnScreen = picture?.isOwnScreen === true;
   const size = picture === undefined || chatOnly ? undefined : starSize(picture.show, columns, picture.rows, isOwnScreen);
@@ -113,7 +116,7 @@ export const Branding = memo(function Branding({
   if (picture !== undefined && size !== undefined) {
     const isPage = isOwnScreen && hasStartPage(columns, picture.rows);
     const width = widthBeside(size, columns, isPage);
-    const words = hasFacts(width) ? startFacts({ name: `${name} ${picture.version}`, cwd, branch, model, safety, news, width, isPage }) : startWords({ name: `${name} ${picture.version}`, place, safety, news, width });
+    const words = hasFacts(width) ? startFacts({ name: `${name} ${picture.version}`, cwd, branch, model, safety, news, width, isPage }) : startWords({ name: `${name} ${picture.version}`, place, hasFolder: folderShown !== undefined, safety, news, width });
     const isBeside = notice === undefined || noticeStandsBeside(size, columns, news, notice, isPage), later = noticeWords(isBeside ? notice : undefined, width);
     const star = (
       <StartStar
@@ -164,7 +167,7 @@ export const Branding = memo(function Branding({
       <Text color={readInEveryWindow(theme.muted)} wrap="truncate-end">
         <Text color={rolesOf(theme).accent} bold>{name}</Text>
         {version === undefined ? null : ` ${version}`}
-        {place === undefined ? null : ` in ${place}`}
+        {folderShown === undefined ? (modelShown === undefined ? null : ` · ${modelShown}`) : ` in ${place}`}
       </Text>
       {beside.map((line) => (
         <Text key={line} color={readInEveryWindow(theme.muted)} wrap="wrap">
@@ -292,12 +295,12 @@ export function noticeStandsBeside(size: StarSize, columns: number, news: readon
 }
 
 /** The words beside the star, from the first picture on in their final places. */
-function startWords({ name, place, safety, news, width }: {
-  readonly name: string; readonly place: string | undefined; readonly safety: string | undefined; readonly news: readonly string[]; readonly width: number;
+function startWords({ name, place, hasFolder = true, safety, news, width }: {
+  readonly name: string; readonly place: string | undefined; readonly hasFolder?: boolean; readonly safety: string | undefined; readonly news: readonly string[]; readonly width: number;
 }): readonly StartWord[] {
   return [
     { ...word(name, "name"), lead: name.lastIndexOf(" ") },
-    ...(place === undefined ? [] : [word(`in ${place}`, "quiet")]),
+    ...(place === undefined ? [] : [word(!hasFolder || place.startsWith("your home folder") ? place : `in ${place}`, "quiet")]),
     word(safety ?? "", "quiet", 2), // it comes a moment later, and its usual sentence is 86 long
     ...(news.length === 0
       ? []
@@ -329,7 +332,8 @@ function startFacts({ name, cwd, branch, model, safety, news, width, isPage = fa
   const fact = (label: string, text: string, more: Partial<StartWord> = {}): StartWord => ({
     label, text, kind: "text", indent: FACT_AT, room, rows: Math.max(1, Math.ceil(text.length / room)), ...more,
   });
-  const folder = placeName(cwd) ?? "";
+  const isBareHome = cwd !== undefined && cwd !== "" && (branch === undefined || branch === "") && path.resolve(cwd) === path.resolve(homedir());
+  const folder = isBareHome ? "" : (placeName(cwd) ?? "");
   const [begins, level] = LEVELS.find(([begins]) => begins.test(safety ?? "")) ?? [/^/u, "Allowed"];
   return [
     { ...word(name, "name"), lead: name.lastIndexOf(" ") },

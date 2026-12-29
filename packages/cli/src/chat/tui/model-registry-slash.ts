@@ -15,6 +15,7 @@ import { isEnvironmentVariableName } from "../../environment-variable-name.js";
 import { looksLikeSecretValue, looksLikeTypedKey } from "../credential-value.js";
 import { baseUrlCharacterProblem, baseUrlProblem } from "../../connect/model-registry-overlay.js";
 import { providerIdFromBaseUrl } from "../../connect/provider-id-of-address.js";
+import { withShownAddresses } from "../../connect/service-address.js";
 import { ownField } from "../../own-fields.js";
 
 export interface ModelRegistrySlashHost {
@@ -137,6 +138,7 @@ export function wizardFor(argv: readonly string[]): Wizard | undefined {
   if (
     family === "models" &&
     sub === "add" &&
+    !firstPositional(argv, 2)?.includes("/") &&
     (!hasPositional(argv, 2) ||
       !rest.some((arg) => arg === "--provider" || arg.startsWith("--provider=")))
   ) {
@@ -318,7 +320,7 @@ export function wizardFor(argv: readonly string[]): Wizard | undefined {
   }
   const needsId =
     (family === "models" &&
-      ["edit", "remove", "rm", "show", "hide", "unhide"].includes(sub ?? "")) ||
+      ["edit", "remove", "rm", "show", "hide", "unhide", "pin", "unpin", "default"].includes(sub ?? "")) ||
     (family === "providers" && ["discover", "edit", "remove", "rm"].includes(sub ?? ""));
   if (needsId && !hasPositional(argv, 2)) {
     return {
@@ -438,7 +440,7 @@ export function createModelRegistrySlash(host: () => ModelRegistrySlashHost): Mo
       const question = open.wizard.questions[open.index]!;
       const isKey = looksLikeTypedKey(text);
       const quiet = isKey || question.quiet?.(text) === true;
-      if (!quiet) h.echo(text === "" ? "(Enter)" : text);
+      if (!quiet) h.echo(text === "" ? "(Enter)" : withShownAddresses(text));
       if (text === "" && question.optional === undefined) {
         h.say("  An answer is needed here (or type cancel).");
         askNext();

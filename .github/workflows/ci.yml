@@ -14,24 +14,25 @@ concurrency:
 permissions: {} # the workflow-level token has no scope; each job names its own (.github/workflow-policy.json)
 
 jobs:
-  verify:
+  # `pnpm build`, once per run. Every job below that names it in `needs` installs, then restores this artifact instead of
+  # building: packages/*/dist is all the build writes, except the @future-agi aliases in node_modules, which
+  # scripts/link-published-workspace-aliases.mjs links again. The jobs that build (hub, cli-bundle-update, the platform
+  # smokes and the database and container jobs) prove other things about the build or need a small part of it.
+  build-workspace:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-    timeout-minutes: 360
+    timeout-minutes: 30
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0 # full history: the docs build dates each page from git log
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10.12.1
 
-      # Node 22 at 22.15 or later in every job (module.registerHooks, --frozen-intrinsics); the firewall step checks that
-      # floor on the Node it runs and writes the exact version into the job summary (check-ci-workflows.test.mjs).
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22 >=22.15.0"
@@ -40,11 +41,51 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
-      - name: Install PTY release-gate dependencies
-        run: npm ci --ignore-scripts --prefix bench/harnesses/tui-real-simulation/pty-harness
+      - name: Build workspace packages
+        env:
+          # tsc of packages/cli exceeds Node's default heap (~2 GB) and dies with "JavaScript heap out of memory".
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: pnpm build
 
-      - name: Assert clean Docker residue baseline
-        run: node scripts/check-docker-residue.mjs --ci
+      - name: Pack the build
+        run: mkdir -p "$RUNNER_TEMP/workspace-build" && tar --zstd -cf "$RUNNER_TEMP/workspace-build/dist.tar.zst" packages/*/dist
+
+      - name: Keep the build for the jobs of this run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: workspace-build
+          path: ${{ runner.temp }}/workspace-build/dist.tar.zst
+          if-no-files-found: error
+          overwrite: true # a re-run of this job replaces its earlier build
+          compression-level: 0 # it is compressed already
+          retention-days: 3 # long enough to re-run a failed job of this run
+
+  # `pnpm verify`, `pnpm docs:check` and the gates beside them, in jobs that run at the same time; `verify` fails unless all of
+  # them passed. Together they run every command of the `verify` script but its lint and format (the lint job), its build
+  # (build-workspace) and its `pnpm test` (workspace-tests); check-ci-workflows.test.mjs fails when one is missing.
+  # verify-static and verify-prototypes read only the source, so they start without waiting for the build.
+  verify-static:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.12.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22 >=22.15.0"
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
 
       - name: Check Docker residue gate behavior
         run: node --test scripts/check-docker-residue.test.mjs
@@ -56,8 +97,27 @@ jobs:
       - name: Check module-evaluation import order
         run: pnpm check:late-imports
 
-      - name: Install Playwright Chromium
-        run: pnpm --filter @omega/browser-tools-provider exec playwright install --with-deps chromium
+      - name: Check the product boundary
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: pnpm check:product-boundary
+
+      - name: Check the repository hygiene
+        run: pnpm check:repository-hygiene
+
+      - name: Check the benchmark claims
+        run: pnpm check:benchmark-claims
+
+      - name: Check contract drift
+        run: pnpm check:contract-drift
+
+      - name: Check weak identifiers
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: pnpm check:weak-identifiers
+
+      - name: Check env contract
+        run: pnpm check:env-contract
 
       - name: Check Terminal-Bench Python adapter
         env:
@@ -76,20 +136,251 @@ jobs:
           compile(source, str(path), "exec")
           PY
 
-      # The bridge's ASGI tests run real uvicorn and Starlette, installed only from their hash lock.
+      - name: Check .dockerignore keeps secrets out of the image
+        run: pnpm test:dockerignore
+
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - name: Prepare the hash-locked ASGI test venv
-        run: bash scripts/python-fixtures/setup-venvs.sh "$RUNNER_TEMP/python-fixtures" asgi asgi-nouvicorn
 
-      - name: Verify OSS workspace
+      - name: Check the Python package removal boundary
+        run: node --test scripts/python-sdk-removed.test.mjs
+
+      - name: Check the installer PATH-shadow warning
+        run: node --test scripts/install-path-shadow.test.mjs
+
+      - name: Check the benchmark tooling (bench/tests, bench/sources/tests)
         env:
-          # `pnpm verify` runs `pnpm build` (tsc of packages/cli exceeds Node's ~2 GB default heap); its `pnpm test` is skipped here, as workspace-tests runs it.
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: pnpm test:bench
+
+      - name: Check the TUI PTY harness (packages/cli/scripts/tui-e2e/tests)
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: pnpm test:tui-harness
+
+      # The G1 entry: the learned-block cut, the line-channel client, the generation loop through the dev stub and the
+      # entry's start refusals and import closure. Node only, no model and no network. The cases against the hand-over
+      # fake adapter skip here because OMEGA_G1_FAKE_ADAPTER_DIR is not set.
+      - name: Check the RSI G1 entry
+        run: pnpm test:rsi-g1
+
+  verify-prototypes:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.12.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22 >=22.15.0"
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Check that no option or tenancy read reaches a built-in prototype
+        env:
           NODE_OPTIONS: --max-old-space-size=6144
-          ASGI_TEST_VENV: ${{ runner.temp }}/python-fixtures/asgi
-          ASGI_NOUVICORN_VENV: ${{ runner.temp }}/python-fixtures/asgi-nouvicorn
-        run: OMEGA_VERIFY_SKIP_WORKSPACE_TESTS=1 pnpm verify
+        run: pnpm check:no-proto-reads
+
+  verify-types:
+    needs: [build-workspace]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    steps:
+      - name: Require the workspace build
+        env:
+          RESULT: ${{ needs.build-workspace.result }}
+        run: echo "$RESULT" && test "$RESULT" = success
+
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.12.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22 >=22.15.0"
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Fetch the workspace build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: workspace-build
+          path: ${{ runner.temp }}/workspace-build
+
+      # -m: the files take this moment's time, not the build's, so no freshness check finds them older than the checkout.
+      - name: Restore the workspace build
+        run: tar --zstd -xmf "$RUNNER_TEMP/workspace-build/dist.tar.zst" && node scripts/link-published-workspace-aliases.mjs
+
+      # tsc of packages/cli exceeds Node's default heap (~2 GB).
+      - name: Type-check every package
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: pnpm typecheck
+
+  verify-docs:
+    needs: [build-workspace]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    steps:
+      - name: Require the workspace build
+        env:
+          RESULT: ${{ needs.build-workspace.result }}
+        run: echo "$RESULT" && test "$RESULT" = success
+
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # docs:check's changelog gate compares with the merge base, and skips without one
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.12.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22 >=22.15.0"
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Fetch the workspace build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: workspace-build
+          path: ${{ runner.temp }}/workspace-build
+
+      # -m: the files take this moment's time, not the build's, so no freshness check finds them older than the checkout.
+      - name: Restore the workspace build
+        run: tar --zstd -xmf "$RUNNER_TEMP/workspace-build/dist.tar.zst" && node scripts/link-published-workspace-aliases.mjs
+
+      # Executable docs and output blocks run in the independent docs-examples and docs-outputs jobs below.
+      - name: Check public docs (includes, citations, citation lock, links, CLI families)
+        run: pnpm docs:check
+
+      - name: Check developer-guide examples
+        run: pnpm check:guide-examples
+
+      - name: Check the docs evidence tools and the weekly link checker
+        run: node --test "scripts/docs/evidence/*.test.mjs"
+
+  verify-memory-docs:
+    needs: [build-workspace]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    steps:
+      - name: Require the workspace build
+        env:
+          RESULT: ${{ needs.build-workspace.result }}
+        run: echo "$RESULT" && test "$RESULT" = success
+
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.12.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22 >=22.15.0"
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Fetch the workspace build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: workspace-build
+          path: ${{ runner.temp }}/workspace-build
+
+      # -m: the files take this moment's time, not the build's, so no freshness check finds them older than the checkout.
+      - name: Restore the workspace build
+        run: tar --zstd -xmf "$RUNNER_TEMP/workspace-build/dist.tar.zst" && node scripts/link-published-workspace-aliases.mjs
+
+      - name: Check memory citations
+        run: pnpm check:memory-citations
+
+      - name: Check memory snippets
+        run: pnpm check:memory-snippets
+
+  verify-runtime:
+    needs: [build-workspace]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    steps:
+      - name: Require the workspace build
+        env:
+          RESULT: ${{ needs.build-workspace.result }}
+        run: echo "$RESULT" && test "$RESULT" = success
+
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.12.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22 >=22.15.0"
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Install PTY release-gate dependencies
+        run: npm ci --ignore-scripts --prefix bench/harnesses/tui-real-simulation/pty-harness
+
+      - name: Fetch the workspace build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: workspace-build
+          path: ${{ runner.temp }}/workspace-build
+
+      # -m: the files take this moment's time, not the build's, so no freshness check finds them older than the checkout.
+      - name: Restore the workspace build
+        run: tar --zstd -xmf "$RUNNER_TEMP/workspace-build/dist.tar.zst" && node scripts/link-published-workspace-aliases.mjs
+
+      - name: Assert clean Docker residue baseline
+        run: node scripts/check-docker-residue.mjs --ci
 
       # Blocking: the Node floor, then the self-edit firewall: it must agree with both selftests, keep
       # rsi/runtime/omega-org/ default-deny, list no grading, gating, oracle, verifier, promotion, ledger or firewall module
@@ -104,61 +395,10 @@ jobs:
       - name: Check Final-50 freeze foundation
         run: pnpm check:final50
 
-      - name: Check contract drift
-        run: pnpm check:contract-drift
-
-      - name: Check env contract
-        run: pnpm check:env-contract
-
-      - name: Check developer-guide examples
-        run: pnpm check:guide-examples
-
-      - name: Check memory citations
-        run: pnpm check:memory-citations
-
-      - name: Check memory snippets
-        run: pnpm check:memory-snippets
-
-      # `pnpm verify` builds the packages used by the remaining docs gates. Executable docs and
-      # output blocks run in the independent docs-examples and docs-outputs jobs below.
-      - name: Check public docs (includes, citations, citation lock, links, CLI families)
-        run: pnpm docs:check
-
-      - name: Check .dockerignore keeps secrets out of the image
-        run: pnpm test:dockerignore
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-
-      - name: Check the Python package removal boundary
-        run: node --test scripts/python-sdk-removed.test.mjs
-      - name: Check the installer PATH-shadow warning
-        run: node --test scripts/install-path-shadow.test.mjs
-
-      - name: Check the benchmark tooling (bench/tests, bench/sources/tests)
-        env:
-          PYTHONDONTWRITEBYTECODE: "1"
-        run: pnpm test:bench
-
-      - name: Check the TUI PTY harness (packages/cli/scripts/tui-e2e/tests)
-        env:
-          PYTHONDONTWRITEBYTECODE: "1"
-        run: pnpm test:tui-harness
-
-      - name: Check the docs evidence tools and the weekly link checker
-        run: node --test "scripts/docs/evidence/*.test.mjs"
-
       # The RSI runners and the two checks they start freeze the built-in prototypes (P-POLL ruling 51); a genome's
       # policy env passes only its allowlist; the freeze imports no module a source promotion can edit (ruling 59 (7)).
       - name: Check the self-improvement runners freeze the built-in prototypes
         run: pnpm test:rsi-hardening
-
-      # The G1 entry: the learned-block cut, the line-channel client, the generation loop through the dev stub and the
-      # entry's start refusals and import closure. Node only, no model and no network. The cases against the hand-over
-      # fake adapter skip here because OMEGA_G1_FAKE_ADAPTER_DIR is not set.
-      - name: Check the RSI G1 entry
-        run: pnpm test:rsi-g1
 
       # The ubuntu-24.04 image has a Docker daemon: run the live container suites in real containers. First
       # DockerSandbox's opt-in tests (network none, the memory and cpus limits); then the container
@@ -199,18 +439,53 @@ jobs:
         if: ${{ always() }}
         run: node scripts/check-docker-residue.mjs --ci
 
-  # Examples, clients, demos and the generated pages need only the built packages. Beside verify: they took almost half its time.
+  verify:
+    needs: [verify-static, verify-prototypes, verify-types, verify-docs, verify-memory-docs, verify-runtime]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      # A job whose needs failed is skipped, and a skipped check does not block a merge, so this job always runs and
+      # accepts nothing but success from every part.
+      - name: Require every part to have passed
+        env:
+          RESULTS: ${{ needs.verify-static.result }} ${{ needs.verify-prototypes.result }} ${{ needs.verify-types.result }} ${{ needs.verify-docs.result }} ${{ needs.verify-memory-docs.result }} ${{ needs.verify-runtime.result }}
+        run: echo "$RESULTS" && test "$RESULTS" = "success success success success success success"
+
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Node 22 at 22.15 or later in every job (module.registerHooks, --frozen-intrinsics); this step checks that floor on
+      # the Node it runs and writes the exact version into the job summary (check-ci-workflows.test.mjs).
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22 >=22.15.0"
+
+      - name: Record the Node version the checks ran on
+        run: node scripts/check-node-floor.mjs 22.15.0
+
+  # Examples, clients, demos and the generated pages need only the built packages. They run beside verify, in four jobs.
   verify-examples:
+    needs: [build-workspace]
+    if: ${{ always() }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
     timeout-minutes: 60
     steps:
+      - name: Require the workspace build
+        env:
+          RESULT: ${{ needs.build-workspace.result }}
+        run: echo "$RESULT" && test "$RESULT" = success
+
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0 # full history: the docs build dates each page from git log
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -224,14 +499,67 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
-      - name: Build workspace packages
-        env:
-          # tsc of packages/cli exceeds Node's default heap (~2 GB) and dies with "JavaScript heap out of memory".
-          NODE_OPTIONS: --max-old-space-size=6144
-        run: pnpm build
+      - name: Fetch the workspace build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: workspace-build
+          path: ${{ runner.temp }}/workspace-build
 
-      - name: Install Playwright Chromium
-        run: pnpm --filter @omega/browser-tools-provider exec playwright install --with-deps chromium
+      # -m: the files take this moment's time, not the build's, so no freshness check finds them older than the checkout.
+      - name: Restore the workspace build
+        run: tar --zstd -xmf "$RUNNER_TEMP/workspace-build/dist.tar.zst" && node scripts/link-published-workspace-aliases.mjs
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Run the SDK examples
+        run: pnpm test:sdk-examples
+
+      # Every demo's replay test (each test:demo-* script): recorded model replies, no key and no network. The runner
+      # keeps going past a failed demo and lists each result.
+      - name: Run the demo replay tests
+        run: pnpm test:demos
+
+  verify-clients:
+    needs: [build-workspace]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 60
+    steps:
+      - name: Require the workspace build
+        env:
+          RESULT: ${{ needs.build-workspace.result }}
+        run: echo "$RESULT" && test "$RESULT" = success
+
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.12.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22 >=22.15.0"
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Fetch the workspace build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: workspace-build
+          path: ${{ runner.temp }}/workspace-build
+
+      # -m: the files take this moment's time, not the build's, so no freshness check finds them older than the checkout.
+      - name: Restore the workspace build
+        run: tar --zstd -xmf "$RUNNER_TEMP/workspace-build/dist.tar.zst" && node scripts/link-published-workspace-aliases.mjs
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -240,21 +568,96 @@ jobs:
       - name: Check the Python deployment client
         run: pnpm test:python-client
 
-      - name: Run the SDK examples
-        run: pnpm test:sdk-examples
+      - name: Check the local docs MCP server and its client configs
+        run: pnpm docs:mcp-test
+
+  docs-generated:
+    needs: [build-workspace]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 60
+    steps:
+      - name: Require the workspace build
+        env:
+          RESULT: ${{ needs.build-workspace.result }}
+        run: echo "$RESULT" && test "$RESULT" = success
+
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.12.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22 >=22.15.0"
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Fetch the workspace build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: workspace-build
+          path: ${{ runner.temp }}/workspace-build
+
+      # -m: the files take this moment's time, not the build's, so no freshness check finds them older than the checkout.
+      - name: Restore the workspace build
+        run: tar --zstd -xmf "$RUNNER_TEMP/workspace-build/dist.tar.zst" && node scripts/link-published-workspace-aliases.mjs
 
       # tsc type-checks examples/docs/** strictly against the built .d.ts. The cookbook checkJs error
       # count it also prints is a report, not a gate.
       - name: Type-check the docs snippets (strict) and count cookbook checkJs errors (report only)
         run: pnpm docs:typecheck
 
-      - name: Check the local docs MCP server and its client configs
-        run: pnpm docs:mcp-test
+      - name: Check generated reference pages are current
+        run: pnpm docs:generated-check:pages
 
-      # Every demo's replay test (each test:demo-* script): recorded model replies, no key and no network. The runner
-      # keeps going past a failed demo and lists each result.
-      - name: Run the demo replay tests
-        run: pnpm test:demos
+  docs-reference:
+    needs: [build-workspace]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 60
+    steps:
+      - name: Require the workspace build
+        env:
+          RESULT: ${{ needs.build-workspace.result }}
+        run: echo "$RESULT" && test "$RESULT" = success
+
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.12.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22 >=22.15.0"
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Fetch the workspace build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: workspace-build
+          path: ${{ runner.temp }}/workspace-build
+
+      # -m: the files take this moment's time, not the build's, so no freshness check finds them older than the checkout.
+      - name: Restore the workspace build
+        run: tar --zstd -xmf "$RUNNER_TEMP/workspace-build/dist.tar.zst" && node scripts/link-published-workspace-aliases.mjs
 
       # The generic Python reference extractor fixtures use griffe. The
       # interpreter is only used through REFERENCE_PYTHON; python3 for the steps above stays as it was set.
@@ -272,11 +675,11 @@ jobs:
           "$REFERENCE_PYTHON_PATH" -m venv "$RUNNER_TEMP/reference-python"
           "$RUNNER_TEMP/reference-python/bin/pip" install --require-hashes -r scripts/reference/python/requirements.txt
 
-      - name: Check generated reference pages are current
+      - name: Check the API reference extractor and its output
         env:
           # Naming the interpreter makes a missing griffe an error here, not the local-only skip.
           REFERENCE_PYTHON: ${{ runner.temp }}/reference-python/bin/python
-        run: pnpm docs:generated-check
+        run: pnpm docs:generated-check:reference
 
   # pnpm lint (Biome, biome.json) and pnpm format --check on the files the change adds, the same commands
   # CONTRIBUTING asks for and pnpm verify starts with, as a fast check of its own.
@@ -315,19 +718,29 @@ jobs:
       - name: Test the format script
         run: pnpm test:format
 
-  # Run executable docs beside verify. Each job builds its own packages. The parts of docs-snippets and
-  # docs-outputs-part are the runners' own --shard: together they run every test file and every page once.
-  docs-cookbooks:
+  # Run executable docs beside verify. The parts of docs-cookbooks-part, docs-snippets and docs-outputs-part are the
+  # runners' own --shard: together they run every test file and every page once.
+  docs-cookbooks-part:
+    needs: [build-workspace]
+    if: ${{ always() }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-    timeout-minutes: 90
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5]
     steps:
+      - name: Require the workspace build
+        env:
+          RESULT: ${{ needs.build-workspace.result }}
+        run: echo "$RESULT" && test "$RESULT" = success
+
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0 # full history: the docs build dates each page from git log
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -341,11 +754,76 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
-      - name: Build workspace packages
+      - name: Fetch the workspace build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: workspace-build
+          path: ${{ runner.temp }}/workspace-build
+
+      # -m: the files take this moment's time, not the build's, so no freshness check finds them older than the checkout.
+      - name: Restore the workspace build
+        run: tar --zstd -xmf "$RUNNER_TEMP/workspace-build/dist.tar.zst" && node scripts/link-published-workspace-aliases.mjs
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      # One result per keyless test file; docs-examples collects them.
+      - name: Run this part of the cookbooks keyless
         env:
-          # tsc of packages/cli exceeds Node's default heap (~2 GB) and dies with "JavaScript heap out of memory".
-          NODE_OPTIONS: --max-old-space-size=6144
-        run: pnpm build
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/omega-node-compile-cache
+          PART: ${{ matrix.part }}
+        run: pnpm docs:cookbooks --results "$RUNNER_TEMP/docs-results/cookbooks-$PART.json" --shard "$PART/5"
+
+      - name: Keep the results for docs-examples
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-results-cookbooks-${{ matrix.part }}
+          path: ${{ runner.temp }}/docs-results/cookbooks-${{ matrix.part }}.json
+          if-no-files-found: error
+          overwrite: true # a re-run of this job replaces its earlier results
+          retention-days: 30
+
+  docs-cookbooks-setup:
+    needs: [build-workspace]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 60
+    steps:
+      - name: Require the workspace build
+        env:
+          RESULT: ${{ needs.build-workspace.result }}
+        run: echo "$RESULT" && test "$RESULT" = success
+
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.12.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22 >=22.15.0"
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Fetch the workspace build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: workspace-build
+          path: ${{ runner.temp }}/workspace-build
+
+      # -m: the files take this moment's time, not the build's, so no freshness check finds them older than the checkout.
+      - name: Restore the workspace build
+        run: tar --zstd -xmf "$RUNNER_TEMP/workspace-build/dist.tar.zst" && node scripts/link-published-workspace-aliases.mjs
 
       - name: Install Playwright Chromium
         run: pnpm --filter @omega/browser-tools-provider exec playwright install --with-deps chromium
@@ -368,48 +846,33 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y python3.12-venv
           bash scripts/python-fixtures/setup-venvs.sh "$RUNNER_TEMP/python-fixtures"
+
       - name: Run the Python bridge fixtures the docs include
         env:
           OMEGA_PYTHON_FIXTURE_VENVS: ${{ runner.temp }}/python-fixtures
         run: pnpm test:python-fixtures
 
-      # One result per keyless test file; docs-examples collects them.
-      - name: Run every cookbook keyless
-        env:
-          NODE_COMPILE_CACHE: ${{ runner.temp }}/omega-node-compile-cache
-        run: pnpm docs:cookbooks --results "$RUNNER_TEMP/docs-results/cookbooks.json"
-
       - name: Check README TypeScript examples
         run: pnpm docs:readme-examples
 
-      - name: Check the docs site builder, sidebar and cookbook index
-        run: pnpm docs:site-test
-
-      - name: Keep the results for docs-examples
-        if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: docs-results-cookbooks
-          path: ${{ runner.temp }}/docs-results/cookbooks.json
-          if-no-files-found: error
-          overwrite: true # a re-run of this job replaces its earlier results
-          retention-days: 30
-
-  docs-snippets:
+  docs-site-test:
+    needs: [build-workspace]
+    if: ${{ always() }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2, 3, 4, 5]
+    timeout-minutes: 60
     steps:
+      - name: Require the workspace build
+        env:
+          RESULT: ${{ needs.build-workspace.result }}
+        run: echo "$RESULT" && test "$RESULT" = success
+
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0 # full history: the docs build dates each page from git log
+          fetch-depth: 0 # the docs build dates each page from git log
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -423,13 +886,86 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
-      - name: Build workspace packages
+      - name: Fetch the workspace build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: workspace-build
+          path: ${{ runner.temp }}/workspace-build
+
+      # -m: the files take this moment's time, not the build's, so no freshness check finds them older than the checkout.
+      - name: Restore the workspace build
+        run: tar --zstd -xmf "$RUNNER_TEMP/workspace-build/dist.tar.zst" && node scripts/link-published-workspace-aliases.mjs
+
+      - name: Check the docs site builder, sidebar and cookbook index
+        run: pnpm docs:site-test
+
+  docs-cookbooks:
+    needs: [docs-cookbooks-part, docs-cookbooks-setup, docs-site-test]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 5
+    steps:
+      # A job whose needs failed is skipped, and a skipped check does not block a merge, so this job always runs and
+      # accepts nothing but success from every part.
+      - name: Require every part to have passed
         env:
-          # tsc of packages/cli exceeds Node's default heap (~2 GB) and dies with "JavaScript heap out of memory".
-          NODE_OPTIONS: --max-old-space-size=6144
-        run: pnpm build
+          RESULTS: ${{ needs.docs-cookbooks-part.result }} ${{ needs.docs-cookbooks-setup.result }} ${{ needs.docs-site-test.result }}
+        run: echo "$RESULTS" && test "$RESULTS" = "success success success"
+
+  docs-snippets:
+    needs: [build-workspace]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+    steps:
+      - name: Require the workspace build
+        env:
+          RESULT: ${{ needs.build-workspace.result }}
+        run: echo "$RESULT" && test "$RESULT" = success
+
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.12.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22 >=22.15.0"
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Fetch the workspace build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: workspace-build
+          path: ${{ runner.temp }}/workspace-build
+
+      # -m: the files take this moment's time, not the build's, so no freshness check finds them older than the checkout.
+      - name: Restore the workspace build
+        run: tar --zstd -xmf "$RUNNER_TEMP/workspace-build/dist.tar.zst" && node scripts/link-published-workspace-aliases.mjs
+
+      # Prints browser=false only for a part with no test in run-snippets.mjs's BROWSER_DIRS; the install runs unless it says false.
+      - name: Read whether this part's tests start Chromium
+        id: needs
+        env:
+          PART: ${{ matrix.part }}
+        run: node scripts/docs/run-snippets.mjs --needs --shard "$PART/24" >> "$GITHUB_OUTPUT"
 
       - name: Install Playwright Chromium
+        if: steps.needs.outputs.browser != 'false'
         run: pnpm --filter @omega/browser-tools-provider exec playwright install --with-deps chromium
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -442,13 +978,13 @@ jobs:
           cp packages/agent-server/src/serve/langgraph-sdk-v3/js/package.json packages/agent-server/src/serve/langgraph-sdk-v3/js/package-lock.json "$RUNNER_TEMP/langgraph-docs-sdk/"
           npm ci --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/langgraph-docs-sdk"
 
-      # Explicitly use both cores: the runner's default cpus-1 selects one worker on GitHub's runner.
+      # Two workers: a snippet's test starts processes of its own, and more workers only make each file slower.
       - name: Run this part of the docs snippets keyless (wire replay, no network)
         env:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/omega-node-compile-cache
           LANGGRAPH_JS_SDK_DIR: ${{ runner.temp }}/langgraph-docs-sdk
           PART: ${{ matrix.part }}
-        run: pnpm docs:snippets --results "$RUNNER_TEMP/docs-results/snippets-$PART.json" --jobs 2 --shard "$PART/5"
+        run: pnpm docs:snippets --results "$RUNNER_TEMP/docs-results/snippets-$PART.json" --jobs 2 --shard "$PART/24"
 
       - name: Keep the results for docs-examples
         if: ${{ always() }}
@@ -460,9 +996,8 @@ jobs:
           overwrite: true # a re-run of this job replaces its earlier results
           retention-days: 30
 
-  # The evidence and the site need the results of every part.
   docs-examples:
-    needs: [docs-cookbooks, docs-snippets]
+    needs: [build-workspace, docs-cookbooks, docs-snippets]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     permissions:
@@ -473,14 +1008,14 @@ jobs:
       # accepts nothing but success from every part.
       - name: Require every part to have passed
         env:
-          RESULTS: ${{ needs.docs-cookbooks.result }} ${{ needs.docs-snippets.result }}
-        run: echo "$RESULTS" && test "$RESULTS" = "success success"
+          RESULTS: ${{ needs.build-workspace.result }} ${{ needs.docs-cookbooks.result }} ${{ needs.docs-snippets.result }}
+        run: echo "$RESULTS" && test "$RESULTS" = "success success success"
 
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0 # full history: the docs build dates each page from git log
+          fetch-depth: 0 # the docs build dates each page from git log
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -494,11 +1029,15 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
-      - name: Build workspace packages
-        env:
-          # tsc of packages/cli exceeds Node's default heap (~2 GB) and dies with "JavaScript heap out of memory".
-          NODE_OPTIONS: --max-old-space-size=6144
-        run: pnpm build
+      - name: Fetch the workspace build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: workspace-build
+          path: ${{ runner.temp }}/workspace-build
+
+      # -m: the files take this moment's time, not the build's, so no freshness check finds them older than the checkout.
+      - name: Restore the workspace build
+        run: tar --zstd -xmf "$RUNNER_TEMP/workspace-build/dist.tar.zst" && node scripts/link-published-workspace-aliases.mjs
 
       - name: Fetch the results of every part
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -509,7 +1048,7 @@ jobs:
 
       # check:guide-examples remains a blocking gate in verify for the same commit.
       - name: Collect the docs test evidence for this commit
-        run: node scripts/docs/evidence/collect.mjs --results "$RUNNER_TEMP/docs-results/cookbooks.json" --results "$RUNNER_TEMP/docs-results/snippets-1.json" --results "$RUNNER_TEMP/docs-results/snippets-2.json" --results "$RUNNER_TEMP/docs-results/snippets-3.json" --results "$RUNNER_TEMP/docs-results/snippets-4.json" --results "$RUNNER_TEMP/docs-results/snippets-5.json" --passed-step "check:guide-examples=docs/developer-guide/examples/run-all.mjs,docs/developer-guide/examples/0*.mjs" --out "$RUNNER_TEMP/docs-evidence.json"
+        run: node scripts/docs/evidence/collect.mjs --results "$RUNNER_TEMP/docs-results/cookbooks-1.json" --results "$RUNNER_TEMP/docs-results/cookbooks-2.json" --results "$RUNNER_TEMP/docs-results/cookbooks-3.json" --results "$RUNNER_TEMP/docs-results/cookbooks-4.json" --results "$RUNNER_TEMP/docs-results/cookbooks-5.json" --results "$RUNNER_TEMP/docs-results/snippets-1.json" --results "$RUNNER_TEMP/docs-results/snippets-2.json" --results "$RUNNER_TEMP/docs-results/snippets-3.json" --results "$RUNNER_TEMP/docs-results/snippets-4.json" --results "$RUNNER_TEMP/docs-results/snippets-5.json" --results "$RUNNER_TEMP/docs-results/snippets-6.json" --results "$RUNNER_TEMP/docs-results/snippets-7.json" --results "$RUNNER_TEMP/docs-results/snippets-8.json" --results "$RUNNER_TEMP/docs-results/snippets-9.json" --results "$RUNNER_TEMP/docs-results/snippets-10.json" --results "$RUNNER_TEMP/docs-results/snippets-11.json" --results "$RUNNER_TEMP/docs-results/snippets-12.json" --results "$RUNNER_TEMP/docs-results/snippets-13.json" --results "$RUNNER_TEMP/docs-results/snippets-14.json" --results "$RUNNER_TEMP/docs-results/snippets-15.json" --results "$RUNNER_TEMP/docs-results/snippets-16.json" --results "$RUNNER_TEMP/docs-results/snippets-17.json" --results "$RUNNER_TEMP/docs-results/snippets-18.json" --results "$RUNNER_TEMP/docs-results/snippets-19.json" --results "$RUNNER_TEMP/docs-results/snippets-20.json" --results "$RUNNER_TEMP/docs-results/snippets-21.json" --results "$RUNNER_TEMP/docs-results/snippets-22.json" --results "$RUNNER_TEMP/docs-results/snippets-23.json" --results "$RUNNER_TEMP/docs-results/snippets-24.json" --passed-step "check:guide-examples=docs/developer-guide/examples/run-all.mjs,docs/developer-guide/examples/0*.mjs" --out "$RUNNER_TEMP/docs-evidence.json"
 
       - name: Build the docs site (fails on a broken link or anchor)
         run: pnpm docs:site --evidence "$RUNNER_TEMP/docs-evidence.json"
@@ -528,20 +1067,26 @@ jobs:
           retention-days: 30
 
   docs-outputs-part:
+    needs: [build-workspace]
+    if: ${{ always() }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-    timeout-minutes: 90
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5]
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
     steps:
+      - name: Require the workspace build
+        env:
+          RESULT: ${{ needs.build-workspace.result }}
+        run: echo "$RESULT" && test "$RESULT" = success
+
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0 # output-of wrappers may inspect the checkout's git history
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -555,29 +1100,26 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
-      - name: Build workspace packages
-        env:
-          # tsc of packages/cli exceeds Node's default heap (~2 GB) and dies with "JavaScript heap out of memory".
-          NODE_OPTIONS: --max-old-space-size=6144
-        run: pnpm build
+      - name: Fetch the workspace build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: workspace-build
+          path: ${{ runner.temp }}/workspace-build
 
-      - name: Install Playwright Chromium
-        run: pnpm --filter @omega/browser-tools-provider exec playwright install --with-deps chromium
+      # -m: the files take this moment's time, not the build's, so no freshness check finds them older than the checkout.
+      - name: Restore the workspace build
+        run: tar --zstd -xmf "$RUNNER_TEMP/workspace-build/dist.tar.zst" && node scripts/link-published-workspace-aliases.mjs
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
-      # Output commands use browser and Python examples. Conservatively retain the original PTY
-      # harness setup; Docker examples use stand-ins and do not need pulled images.
-      - name: Install PTY release-gate dependencies
-        run: npm ci --ignore-scripts --prefix bench/harnesses/tui-real-simulation/pty-harness
-
-      # Every output-of block runs keyless, with a scrubbed environment, and must match the page.
+      # Every output-of block runs keyless, with a scrubbed environment, and must match the page. Its HOME is a new empty
+      # directory, which hides a Chromium installed here, so the browser examples start the runner image's own Chrome.
       - name: Check this part of the expected output shown in the docs
         env:
           PART: ${{ matrix.part }}
-        run: pnpm docs:outputs --shard "$PART/5"
+        run: pnpm docs:outputs --shard "$PART/24"
 
   docs-outputs:
     needs: [docs-outputs-part]
@@ -1197,12 +1739,14 @@ jobs:
   # The workspace package tests (the root `pnpm test`, which verify skips), beside verify and waiting for none of its checks, so a red check in verify cannot
   # hide a failing test. scripts/workspace-tests.mjs names each shard's packages, or its part of a large package, and runs them the way the root `pnpm test`
   # does; the files test/quarantine.json lists are skipped until they are fixed (`pnpm test:quarantined` runs them).
-  # The machine setup is CONTRIBUTING's: Chromium with its libraries and the ASGI test venvs.
+  # The machine setup is CONTRIBUTING's, Chromium with its libraries and the ASGI test venvs, on the shards whose packages use them.
   workspace-tests:
+    needs: [build-workspace]
+    if: ${{ always() }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-    timeout-minutes: 120
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -1210,29 +1754,117 @@ jobs:
           - core-1
           - core-2
           - core-3
+          - core-4
+          - core-5
+          - core-6
+          - core-7
+          - core-8
+          - core-9
+          - core-10
+          - core-11
+          - core-12
+          - core-13
+          - core-14
           - cli-1
           - cli-2
           - cli-3
           - cli-4
           - cli-5
           - cli-6
-          - cli-serial
-          - memory
-          - agent-harness
-          - browser
+          - cli-7
+          - cli-8
+          - cli-9
+          - cli-10
+          - cli-11
+          - cli-12
+          - cli-13
+          - cli-14
+          - cli-15
+          - cli-16
+          - cli-17
+          - cli-18
+          - cli-19
+          - cli-20
+          - cli-21
+          - cli-22
+          - cli-23
+          - cli-24
+          - cli-25
+          - cli-26
+          - cli-27
+          - cli-28
+          - cli-29
+          - cli-30
+          - cli-31
+          - cli-32
+          - cli-long-1
+          - cli-long-2
+          - cli-long-3
+          - cli-long-4
+          - cli-cases-1
+          - cli-cases-2
+          - cli-cases-3
+          - cli-help
+          - cli-serial-1
+          - cli-serial-2
+          - cli-serial-3
+          - cli-serial-4
+          - cli-hub
+          - cli-browser
+          - memory-1
+          - memory-2
+          - memory-3
+          - agent-harness-1
+          - agent-harness-2
+          - agent-harness-3
+          - agent-harness-4
+          - browser-1
+          - browser-2
+          - browser-3
+          - computer-use
           - studio-1
           - studio-2
           - studio-3
+          - studio-4
+          - studio-5
+          - studio-6
+          - studio-7
+          - studio-8
+          - studio-9
+          - studio-10
+          - studio-serial
+          - studio-ui-1
+          - studio-ui-2
+          - studio-adapters
           - servers-1
           - servers-2
           - servers-3
-          - providers
+          - servers-4
+          - servers-5
+          - servers-6
+          - servers-7
+          - servers-8
+          - servers-9
+          - servers-10
+          - servers-11
+          - servers-12
+          - servers-13
+          - servers-14
+          - server-packages
+          - bench
+          - providers-1
+          - providers-2
+          - providers-3
     steps:
+      - name: Require the workspace build
+        env:
+          RESULT: ${{ needs.build-workspace.result }}
+        run: echo "$RESULT" && test "$RESULT" = success
+
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0 # the same full history as verify; these shards are the root `pnpm test`, which verify skips
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -1246,19 +1878,33 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
-      - name: Build workspace packages
+      - name: Fetch the workspace build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: workspace-build
+          path: ${{ runner.temp }}/workspace-build
+
+      # -m: the files take this moment's time, not the build's, so no freshness check finds them older than the checkout.
+      - name: Restore the workspace build
+        run: tar --zstd -xmf "$RUNNER_TEMP/workspace-build/dist.tar.zst" && node scripts/link-published-workspace-aliases.mjs
+
+      # Prints browser=false or asgi=false only for a shard whose packages have no test for it (TEST_NEEDS); each step
+      # below runs unless it says false.
+      - name: Read what this shard's tests need
+        id: needs
         env:
-          # tsc of packages/cli exceeds Node's default heap (~2 GB) and dies with "JavaScript heap out of memory".
-          NODE_OPTIONS: --max-old-space-size=6144
-        run: pnpm build
+          SHARD: ${{ matrix.shard }}
+        run: node scripts/workspace-tests.mjs --needs --shard "$SHARD" >> "$GITHUB_OUTPUT"
 
       - name: Install Playwright Chromium
+        if: steps.needs.outputs.browser != 'false'
         run: pnpm --filter @omega/browser-tools-provider exec playwright install --with-deps chromium
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - name: Prepare the hash-locked ASGI test venv
+        if: steps.needs.outputs.asgi != 'false'
         run: bash scripts/python-fixtures/setup-venvs.sh "$RUNNER_TEMP/python-fixtures" asgi asgi-nouvicorn
 
       - name: Run the workspace tests of this shard
@@ -1266,7 +1912,7 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=6144
           ASGI_TEST_VENV: ${{ runner.temp }}/python-fixtures/asgi
           ASGI_NOUVICORN_VENV: ${{ runner.temp }}/python-fixtures/asgi-nouvicorn
-          # The core shard's machine-exec live proof must run here (a missing Docker fails it instead of skipping it).
+          # The core shards' machine-exec live proof must run here (a missing Docker fails it instead of skipping it).
           OMEGA_MACHINE_EXEC_DOCKER_TEST: "1"
           SHARD: ${{ matrix.shard }}
         run: node scripts/workspace-tests.mjs --shard "$SHARD"

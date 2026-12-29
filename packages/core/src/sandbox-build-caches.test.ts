@@ -467,6 +467,8 @@ describe("the project's folder for caches", () => {
           root,
           confineShell: "auto",
           env: { HOME: home },
+          // Commands may write the shared /tmp. Where they may not, they always get a temp directory.
+          extraWritablePaths: ["/tmp"],
           [BUILD_CACHES]: given,
         } as ConstructorParameters<typeof LocalSandbox>[0]);
         // An account without a folder for sockets, as in a container.

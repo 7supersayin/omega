@@ -363,7 +363,9 @@ describe("a project in the user's home folder", () => {
     const { hits, hint } = await bridge.recallForPrompt("Please repair the invoice parser and the printer of this project");
     expect(found(hits)[0]).toEqual([ROW_APP, true]);
     expect(found(hits).slice(1)).toEqual([[ROW_OTHER, false], [ROW_OTHER, false]]);
-    expect(hint).toContain("|ws] repair the invoice printer");
+    expect(hint).toContain("- repair the invoice printer");
+    expect(hint).not.toContain("|ws]");
+    expect(hint).not.toContain("tools=[");
   });
 
   it("is counted in the status", async () => {

@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import path from "node:path";
 import { Box, Text, useStdout } from "ink";
 import { memo, useEffect, useState } from "react";
 import { useSignWidths } from "../ink-widths.js";
@@ -38,6 +40,7 @@ import {
 export function statusEffortTag(status: Pick<TuiStatus, "effort" | "effortLevels" | "effortModelDecides">): string | undefined {
   if (status.effortLevels === undefined || status.effortLevels.length === 0 || status.effortModelDecides === true) return undefined;
   const effort = (status.effort ?? "").trim().toLowerCase();
+  if (effort === "off") return "off";
   return effort.length === 0 || !status.effortLevels.includes(effort) ? undefined : effort;
 }
 
@@ -102,7 +105,7 @@ export function cacheExpiryWarning(
 export function modelLabel(model: string): string {
   if (model === "openrouter/free") return "OpenRouter free"; // "free" alone would read like a price
   const bare = model.includes("/") ? model.slice(model.indexOf("/") + 1) : model;
-  return bare.replace(/^claude[-_]/, "");
+  return bare.replace(/^claude[-_](?=(?:opus|sonnet|haiku|fable|mythos|instant|\d)(?:[-._]|$))/iu, "");
 }
 
 /** The name of the model as the second row says it: `Opus 5.6`. */
@@ -114,8 +117,9 @@ export function modelOnScreen(status: Pick<TuiStatus, "model" | "keylessFallback
 /** Keep workspace identity readable without letting an absolute home path consume the HUD. */
 export function shortWorkspacePath(workspacePath: string, home = process.env.HOME): string {
   const normalized = workspacePath.replaceAll("\\", "/").replace(/\/+$/, "") || "/";
-  const shortened = home !== undefined && home.length > 0 && (normalized === home || normalized.startsWith(`${home}/`))
-    ? `~${normalized.slice(home.length)}`
+  const cleanHome = home === undefined ? "" : home.replaceAll("\\", "/").replace(/\/+$/, "");
+  const shortened = cleanHome.length > 0 && (normalized === cleanHome || normalized.startsWith(`${cleanHome}/`))
+    ? `~${normalized.slice(cleanHome.length)}`
     : normalized;
   return nameOnScreen(shortened.length <= 28 ? shortened : `…${shortened.slice(-27)}`);
 }
@@ -123,7 +127,9 @@ export function shortWorkspacePath(workspacePath: string, home = process.env.HOM
 /** The folder and the branch, for the second row: the name, `shop`, and with `/verbose` the whole way to it. */
 export function workspaceStatusLabel(status: Pick<TuiStatus, "workspacePath" | "branch">, whole = false): { readonly folder?: string; readonly branch?: string } {
   const { workspacePath, branch } = status;
-  const folder = workspacePath === undefined
+  const home = process.env.HOME || homedir();
+  const isHome = workspacePath !== undefined && home !== "" && path.resolve(workspacePath) === path.resolve(home);
+  const folder = workspacePath === undefined || (isHome && (branch === undefined || branch === ""))
     ? undefined
     : (whole ? undefined : workspacePath.replace(/[\\/]+$/u, "").split(/[\\/]/u).at(-1)) || shortWorkspacePath(workspacePath);
   return { ...(folder === undefined ? {} : { folder: nameOnScreen(folder) }), ...(branch === undefined ? {} : { branch: nameOnScreen(branch) }) };
@@ -158,11 +164,11 @@ const TONES: Readonly<Record<Exclude<BottomTone, "context">, Tone>> = {
 const WITH_TIMES = /(, (?:\d+h )?\d+[smh](?: \d+s)?)(?= · |$)/u;
 const quietTimes = (words: string): readonly Word[] =>
   words.split(WITH_TIMES).map((text, index) => (index % 2 === 0 ? { text } : { text, tone: "muted", bold: false }));
-/** `5 working · npm run dev, 12m`: helpers in the colour of Omega, commands in that of what runs. */
+/** `npm run dev, 12m · npm test, 4s`. */
 const runWords = (words: string): readonly Word[] =>
   words.split(BETWEEN).flatMap((part, index): readonly Word[] => [
     ...(index === 0 ? [] : [{ text: BETWEEN, tone: "dim", bold: false } as const]),
-    ...(/^\d+ working$/u.test(part) ? [{ text: part, tone: "omega" } as const] : quietTimes(part)),
+    ...quietTimes(part),
   ]);
 
 /** Behind these the model and what it cost stand at the right end of the second row. */
@@ -247,7 +253,7 @@ function secondBottomRow({ status, details, columns, settle, cacheWarning, runni
     const sum = `${status.usedUsdIsPart === true ? "at least " : ""}${fmtCost(status.usedUsd)}`;
     add("money", "quiet", status.voiceNotCounted === true ? [[withVoiceNote(sum, status), 39], [`${sum} + voice`, 40]] : [[sum, 40]]);
   }
-  else if ((status.usedTokens ?? 0) > 0 && status.keylessFallback !== true) add("money", "quiet", [[`${fmtTokens(status.usedTokens!)} tokens in all`, 5], [`${fmtTokens(status.usedTokens!)} tokens`, 40]]);
+  // Raw total tokens live in /cost; keep the footer uncluttered when no dollar price is known.
   if (gateway !== undefined) {
     if (gateway.authenticated && gateway.balanceUsd !== undefined && !low) add("credit", "quiet", [[`gateway credit ${fmtCost(gateway.balanceUsd)}`, 36]]);
     const who = gateway.userName || gateway.userEmail;
@@ -264,7 +270,7 @@ function secondBottomRow({ status, details, columns, settle, cacheWarning, runni
       add("cache", "quiet", [[`cache ${fmtTokens(status.cacheReadInputTokens ?? 0)}r/${fmtTokens(status.cacheWriteInputTokens ?? 0)}w${status.cacheHitRate === undefined ? "" : ` · ${Math.round(status.cacheHitRate * 100)}% hit`}${status.cacheMissNotice === undefined ? "" : " · ⚠ drop"}`, 28]]);
   }
   if (showSettle)
-    add("settle", settle!.outcome === "failed" ? "danger" : "quiet", [...(settle!.details === undefined ? [] : [[settle!.details, 14] as const]), [settle!.text, 15]]);
+    add("settle", settle!.outcome === "failed" ? "danger" : "quiet", [...(settle!.details === undefined ? [] : [[settle!.details, 14] as const]), [settle!.text, 15], ...(settle!.short === undefined ? [] : [[settle!.short, 38] as const])]);
   return parts.map((part) => (AT_THE_LEFT.has(part.id) ? part : { ...part, right: true }));
 }
 
@@ -359,8 +365,8 @@ export const StatusBar = memo(function StatusBar({
   const low = rows !== undefined && rows < TWO_ROWS_FROM;
   const first = firstBottomRow({
     ...status,
-    // The second row says it in a sentence when it is there.
-    running: low || keys !== undefined ? running : { ...running, needsYou: 0 },
+    // In one row the question above says itself that it waits, and the model needs the room.
+    running: low ? { ...running, isAsked: false } : running,
     context: context === undefined ? undefined : contextPart(context, details),
     signIn: signIn?.(now),
     goesOnAt,
@@ -374,7 +380,7 @@ export const StatusBar = memo(function StatusBar({
         <Box marginLeft={marginOf(width)} width={room}><Text wrap="wrap" color={rolesOf(theme).muted}>{keys}</Text></Box>
       </Box>
     );
-  const second = secondBottomRow({ status, details, columns: room, settle, cacheWarning, running: low ? { ...running, needsYou: 0 } : running });
+  const second = secondBottomRow({ status, details, columns: room, settle, cacheWarning, running });
   const listBelow = opens !== undefined ? [opensBelow(opens)] : more ? [LIST_BELOW] : [];
   // In one row the model and the chat give way before anything of the first row but its long words.
   if (low)
@@ -397,6 +403,8 @@ export interface StatusBarSettle {
   readonly text: string;
   /** The same with the number of tokens, where there is room. */
   readonly details?: string;
+  /** What did not run and what failed: this stays where there is no room for the rest. */
+  readonly short?: string;
   readonly outcome: "done" | "failed" | "interrupted";
 }
 

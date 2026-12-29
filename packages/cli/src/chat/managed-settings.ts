@@ -21,6 +21,7 @@
  */
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
+import { expandHomeInPath, expandHomeSlashed, ownUserHome } from "./home-signs.js";
 import path from "node:path";
 import type { SandboxNetworkPolicy, SandboxShellConfinementMode, CommandsForRules } from "@omega/core";
 import { canonicalizeModelAlias, modelAliasNames } from "../connect/model-aliases.js";
@@ -2012,7 +2013,7 @@ const isFromTheTop = (place: string): boolean => /^(?:\/|[a-z]:\/)/iu.test(place
 
 function waysToWrite(place: string): readonly string[] {
   const text = slashed(place.trim());
-  const plain = [text, withoutDetours(text)].map((one) => one.replace(/^~(?=\/)/u, slashed(homedir())));
+  const plain = [text, withoutDetours(text)].map((one) => expandHomeSlashed(one));
   return [...new Set([text, ...plain.flatMap((one) => (isFromTheTop(one) ? andReal(one) : [one]))])];
 }
 
@@ -2024,7 +2025,8 @@ function filesNamed(written: string): Pick<ToolRule & { readonly kind: "files" }
   const text = written.trim().replaceAll("\\", "/");
   if (text.startsWith("!")) return undefined;
   const parts = withoutDetours(text).split("/").filter((part) => part !== "" && part !== ".");
-  const first = parts.findIndex((part) => !["~", "..", "**"].includes(part));
+  const ownUserSign = ownUserHome() !== undefined ? `~${ownUserHome()!.username}` : undefined;
+  const first = parts.findIndex((part) => !["~", "$HOME", "${HOME}", "..", "**", ...(ownUserSign === undefined ? [] : [ownUserSign])].includes(part));
   let end = parts.length;
   while (end > 0 && /^\*+$/u.test(parts[end - 1] ?? "")) end -= 1;
   if (first === -1 || end <= first) return "all";
@@ -2032,7 +2034,8 @@ function filesNamed(written: string): Pick<ToolRule & { readonly kind: "files" }
   // `//c/work` is `C:\\work`.
   const names = /^\/\/[a-z]\//iu.test(text) ? [named, `${named.slice(0, 1)}:${named.slice(1)}`] : [named];
   const andUnder = (from: string): readonly string[] => [from, `${from}/*`, `${from}:*`];
-  const top = text.startsWith("~/") ? [homedir(), realPlace(homedir())].map((home) => `${slashed(home)}/${named}`)
+  const homeBase = text.startsWith("~/") || text.startsWith("$HOME/") || text.startsWith("${HOME}/") ? homedir() : (ownUserSign !== undefined && text.startsWith(`${ownUserSign}/`) ? ownUserHome()!.homedir : undefined);
+  const top = homeBase !== undefined ? [homeBase, realPlace(homeBase)].map((home) => `${slashed(home)}/${named}`)
     : isOnShare(text) ? [`//${named}`]
     : text.startsWith("/") ? names.map((name) => (name.includes(":") ? name : `/${name}`))
     : /^[a-z]:\//iu.test(text) ? names : [];
@@ -2074,7 +2077,7 @@ export interface NamedPlace {
 /** The places that a rule about files names, as far as they can be said without a pattern: `Read(./vault/**)` is the path `vault`, `Read(.env)` the name `.env`. */
 export function placesNamed(rule: string): readonly NamedPlace[] {
   const isOther = OTHER_FORM.test(rule);
-  const text = withoutDetours(writtenPlace(rule)).replace(/^~(?=\/)/u, slashed(homedir()));
+  const text = expandHomeSlashed(withoutDetours(writtenPlace(rule)));
   if (text === "" || text.startsWith("!")) return [];
   const isTop = isFromTheTop(text);
   const parts = text.split("/").filter((part) => part !== "" && part !== ".");
@@ -2146,7 +2149,7 @@ export interface CallFile {
 /** `root`: the folder that a path of this call starts from. */
 export function callFile(written: string, root: string = process.cwd()): CallFile {
   const plain = withoutDetours(written);
-  const top = path.resolve(root, plain.replace(/^~(?=\/|$)/u, homedir()));
+  const top = path.resolve(root, expandHomeInPath(plain));
   const real = realPlace(top, [root]);
   const inRoot = path.relative(realPlace(root, [root]), real);
   const byItsPlace = inRoot.startsWith("..") || path.isAbsolute(inRoot) ? real : inRoot;

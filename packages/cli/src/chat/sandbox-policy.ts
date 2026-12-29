@@ -227,7 +227,7 @@ export function chatSandboxPolicy(root: string, options: ChatSandboxPolicyOption
     forbiddenPaths: containerFullAccess
       ? [".omega", ...chatHomeSecretPaths(), ...chatOmegaVaultPaths(root)]
       : chatForbiddenPaths(root),
-    forbiddenNames: containerFullAccess ? [] : CHAT_FORBIDDEN_NAMES, readOnlyNames: containerFullAccess ? [] : CHAT_READ_ONLY_NAMES, forbiddenCommandTokens: [...CHAT_FORBIDDEN_COMMAND_TOKENS], [READABLE_FOLDERS]: chatSkillFolders(root),
+    forbiddenNames: containerFullAccess ? [] : CHAT_FORBIDDEN_NAMES, readOnlyNames: containerFullAccess ? [] : CHAT_READ_ONLY_NAMES, forbiddenCommandTokens: [...CHAT_FORBIDDEN_COMMAND_TOKENS], [READABLE_FOLDERS]: chatSkillFolders(root), ...(containerFullAccess ? {} : { [LEFT_OUT_OF_SEARCHES]: searchesLeaveOut(root) }),
     // Reading every Git object and runtime-state artifact before and after each terminal command
     // makes one shell turn proportional to repository history + local session history, and can
     // transiently buffer multi-gigabyte files. Keep both trees forbidden and mutation-checked, but
@@ -574,7 +574,7 @@ function resolveEffectiveChatNetworkFields(
   };
 }
 
-import { ownField, regExpTest } from "../own-fields.js"; import { isSecretForGit } from "./looking-commands.js"; import { readWithoutAsking } from "./read-without-asking.js";
+import { ownField, regExpTest } from "../own-fields.js"; import { isSecretForGit } from "./looking-commands.js"; import { LEFT_OUT_OF_SEARCHES, searchesLeaveOut } from "./searches-leave-out.js"; import { readWithoutAsking } from "./read-without-asking.js";
 
 /** Read by core's `LocalSandbox` alone (`sandbox.ts`, the look at the protected paths before a command). */
 const PROTECTED_LOOK_MS: symbol = Symbol.for("omega.sandbox.protected-look-ms"), GIT_WORK: symbol = Symbol.for("omega.sandbox.git-work"), GIT_READS: symbol = Symbol.for("omega.sandbox.git-reads");

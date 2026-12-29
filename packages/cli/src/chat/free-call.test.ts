@@ -266,4 +266,42 @@ describe("a server that the person added", () => {
       "omega models edit same --provider third --input-price <usd>",
     );
   });
+
+  it("never fires local-server probes against authenticated custom proxies or Anthropic custom proxies on loopback", async () => {
+    const asked = vi.fn(async () => new Response("{}", { status: 401 }));
+    vi.stubGlobal("fetch", asked);
+    writeFileSync(
+      path.join(home, "models.json"),
+      JSON.stringify({
+        version: 1,
+        providers: {
+          cliproxy: {
+            baseUrl: "http://127.0.0.1:8317/v1",
+            auth: { env: "CLIPROXY_KEY" },
+            defaultModel: "local-coder-70b",
+          },
+        },
+      }),
+    );
+    writeFileSync(
+      path.join(home, "providers.json"),
+      JSON.stringify({
+        providers: [
+          {
+            id: "antproxy",
+            label: "Anthropic Proxy",
+            kind: "anthropic",
+            baseUrl: "http://127.0.0.1:8318",
+            apiKeyEnv: "ANTPROXY_KEY",
+            defaultModel: "claude-proxy-opus",
+          },
+        ],
+      }),
+    );
+    vi.stubEnv("CLIPROXY_KEY", "secret");
+    vi.stubEnv("ANTPROXY_KEY", "secret");
+    expect(askWhereItRuns({ providerId: "local-coder-70b", model: "local-coder-70b", endpoint: "cliproxy" })).toBeUndefined();
+    expect(askWhereItRuns({ providerId: "claude-proxy-opus", model: "claude-proxy-opus", endpoint: "antproxy" })).toBeUndefined();
+    expect(asked).not.toHaveBeenCalled();
+  });
 });

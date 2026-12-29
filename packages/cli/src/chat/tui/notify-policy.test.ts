@@ -304,3 +304,43 @@ describe("FH645-1 closed turn-failure headline decision table", () => {
     expect(turnFailureHeadline(`Message stopped: an independent check rejected the final answer after ${fragment}.`)).toBe("");
   });
 });
+
+describe("multi-agent notification truthfulness (#56)", () => {
+  it("never claims finished while beside-chat agents still work (OpenClaw #232188)", () => {
+    const stillWorking = decideTurnNotification({
+      kind: "turn-complete",
+      elapsedMs: 15_000,
+      toolCalls: 1,
+      replyPreview: "Physics is almost done",
+      runningAgents: 8,
+    });
+    expect(stillWorking).toEqual({
+      message: "Omega — 8 agents still work: Physics is almost done",
+      bell: false,
+    });
+    const oneWorking = decideTurnNotification({
+      kind: "turn-complete",
+      elapsedMs: 15_000,
+      toolCalls: 1,
+      replyPreview: "",
+      runningAgents: 1,
+    });
+    expect(oneWorking).toEqual({
+      message: "Omega — 1 agent still works",
+      bell: false,
+    });
+  });
+
+  it("names the requesting agent in approval notifications when supplied (Cursor/OpenCode #13715)", () => {
+    const decision = decideTurnNotification({
+      kind: "approval",
+      command: "npm test",
+      agentName: "Physics",
+    });
+    expect(decision).toEqual({
+      message: "Omega (Physics) needs approval: npm test",
+      title: "● Omega — action required",
+      bell: true,
+    });
+  });
+});

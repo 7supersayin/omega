@@ -44,6 +44,7 @@ export interface ChatEffortSelection {
   /** The model the selection was made on, when the route is known. */
   readonly model?: string;
   /** The level sent on that model (undefined when it takes none, or with no route). */
+  readonly sendsNone?: boolean;
   readonly applied?: ChatNativeReasoningEffort | "off";
   /** True when `applied` stands in for a level the model lacks. */
   readonly fellBack: boolean;
@@ -75,9 +76,9 @@ export function applyChatEffortSelection(
   if (requested === "off") {
     state.effortByModel = {
       ...(state.effortByModel ?? {}),
-      [effortMemoryKey(route.model)]: "off",
+      [profile.memoryKey ?? effortMemoryKey(route.model)]: "off",
     };
-    return { requested, model: route.model, applied: "off", fellBack: false, levels: profile.levels, ...endsFast };
+    return { requested, model: route.model, applied: "off", ...(profile.sendsNone ? { sendsNone: true } : {}), fellBack: false, levels: profile.levels, ...endsFast };
   }
   const fitted = fitEffortToProfile(requested, profile);
   if (fitted === undefined) {
@@ -91,7 +92,7 @@ export function applyChatEffortSelection(
   }
   state.effortByModel = {
     ...(state.effortByModel ?? {}),
-    [effortMemoryKey(route.model)]: fitted.level,
+    [profile.memoryKey ?? effortMemoryKey(route.model)]: fitted.level,
   };
   return {
     requested,
@@ -191,7 +192,7 @@ export function formatChatEffortSelection(selection: ChatEffortSelection, kept: 
 function effortLine(selection: ChatEffortSelection, kept: string): string {
   if (selection.model === undefined) return `effort ${selection.requested}.`;
   if (selection.applied === "off") {
-    return `reasoning off on ${selection.model} (no effort is sent).`;
+    return `reasoning off on ${selection.model} (${selection.sendsNone ? "sending none" : "no effort is sent"}).`;
   }
   if (selection.applied === undefined) {
     return `${selection.noLevelsReason ?? noLevelsOf(selection.model)}. ${selection.requested} counts again on a model that has them.`;

@@ -35,6 +35,7 @@ type SocietyMemberRunnerFactory = (
 ) => ReturnType<typeof createToolCapableSocietyMemberRunner> | undefined;
 
 export interface ChatCommandMemberToolBridgeConfigureInput {
+  readonly nestingDepth?: number;
   readonly runtime: ToolCapableMemberRuntime;
   readonly baseAgent: AgentSpec;
   readonly tools: readonly ToolDefinition[];
@@ -144,11 +145,12 @@ export function createChatCommandMemberToolBridge(): ChatCommandMemberToolBridge
         ...(hooks?.onToolResult !== undefined ? { onToolResult: hooks.onToolResult } : {}), ...(input.memberCopies !== undefined ? { memberCopies: input.memberCopies } : {}),
       });
       delegateSociety.attachMemberBinding({
+        ...(input.nestingDepth !== undefined ? { nestingDepth: input.nestingDepth } : {}),
         runtime: input.runtime,
         baseAgent: input.baseAgent,
         tools: input.tools,
         sessionId: input.sessionId,
-        workspaceId: input.workspaceId,
+        workspaceId: input.workspaceId, ...(input.writing !== undefined ? { writing: input.writing } : {}),
         ...(input.userId !== undefined ? { userId: input.userId } : {}),
       });
     },
@@ -220,3 +222,9 @@ export interface ChatCommandMemberToolBridgeConfigureInput {
 
 // Imports for the opt-in member copies, at the end so the cited lines above do not move.
 import type { SocietyMemberCopyTools } from "../society/tool-member-runner.js";
+import type { TeamWriting } from "../chat/writing-team.js";
+
+/** Agents that write, merged into the input declared above (declared here so the cited lines keep their numbers). */
+export interface ChatCommandMemberToolBridgeConfigureInput {
+  readonly writing?: TeamWriting;
+}

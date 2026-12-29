@@ -4,7 +4,7 @@ import path from "node:path";
 import { InMemoryDurableRunStore, InMemoryMemoryStore } from "@omega/core";
 import { describe, expect, it } from "vitest";
 import { chatCommand } from "../chat-command.js";
-import { chatWelcome } from "./welcome-surface.js";
+import { chatWelcome, shortWorkspace } from "./welcome-surface.js";
 import { lineColours } from "./line-colours.js";
 
 describe("chat welcome surface (restrained premium launcher)", () => {
@@ -163,5 +163,15 @@ describe("chat welcome surface (restrained premium launcher)", () => {
     expect(text).toContain("control=/route elastic|auto|direct|organism|society");
     expect(text).not.toContain("Ready path:");
     expect(text.split("\n").length).toBeLessThan(20);
+  });
+});
+
+describe("shortWorkspace boundary safety", () => {
+  it("replaces HOME with ~ only at a path boundary and never mangles sibling home names", () => {
+    expect(shortWorkspace("/home/alice/proj", "/home/alice")).toBe("~/proj");
+    expect(shortWorkspace("/home/alice/proj", "/home/alice/")).toBe("~/proj");
+    expect(shortWorkspace("/home/alice", "/home/alice")).toBe("~");
+    expect(shortWorkspace("/home/user/proj", "/home/u")).toBe("/home/user/proj");
+    expect(shortWorkspace("/home/alice", "/")).toBe("/home/alice");
   });
 });

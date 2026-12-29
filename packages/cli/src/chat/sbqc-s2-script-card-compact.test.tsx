@@ -8,9 +8,11 @@
  *   Deny stays the marked choice. No model or provider is called; the card comes from the real chat approval gate.
  */
 import { createHash } from "node:crypto";
-import { keyAlone } from "./tui/prompt-ready.test-helper.js";
+import { keyAlone, noAnswerBefore } from "./tui/prompt-ready.test-helper.js";
 import { render } from "ink-testing-library";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+beforeEach(noAnswerBefore);
 import { CONSENT_SHORTCUT_ARM_MS } from "./tui/consent-gesture.js";
 import { ApprovalOverlay } from "./tui/components/ApprovalOverlay.js";
 import { defaultTuiTheme } from "./tui/theme.js";

@@ -740,4 +740,60 @@ describe("what the next requests say of the earlier messages", () => {
     const mails = withWhatItDid(answer(mail("ada")), mail("ada"));
     expect(lines(onlyCounted(mails))).toEqual(["- send_mail: answered"]);
   });
+
+  it("preserves user permission denials distinctly across busy turns, >10 messages, /compact, /resume, and /forget", () => {
+    const userDenied = JSON.stringify({
+      approval: "rejected",
+      refusedBy: "operator",
+      promptShown: true,
+      reason: "Declined: the operator chose deny on the approval prompt for this command.",
+    });
+    const policyRefused = JSON.stringify({
+      approval: "rejected",
+      refusedBy: "sandbox_policy",
+      promptShown: false,
+      reason: "Sandbox command is denied by policy.",
+    });
+
+    // Distinguishes user denial from policy refusal.
+    const row = did(
+      ...step("shell", { command: "grep -niE shutdown token-issuer.log" }, userDenied),
+      ...step("shell", { command: "rm -rf /" }, policyRefused),
+    );
+    expect(lines(row)).toEqual([
+      "- shell `grep`: declined by the person, not run, shell `rm`: refused, not run",
+    ]);
+
+    // Never evicted when a single turn executes more than 8 distinct tool kinds after the refusal.
+    const busyTurn = did(
+      ...step("shell", { command: "grep -niE shutdown token-issuer.log" }, userDenied),
+      ...Array.from({ length: 12 }, (_, at) => step(`tool_${at}`, {}, "done")).flat(),
+    );
+    expect(lines(busyTurn)[0]).toContain("shell `grep`: declined by the person, not run");
+
+    // Never dropped by isMadeGood when a later call to the same tool & file succeeds.
+    const declinedThenAllowed = did(
+      ...step("file_write", { path: "a.js" }, userDenied),
+      ...step("file_write", { path: "a.js" }, '{"ok":true}'),
+    );
+    expect(lines(declinedThenAllowed)).toEqual([
+      '- file_write "a.js": declined by the person, not run, file_write "a.js": ok',
+    ]);
+
+    // Survives >10 subsequent messages in didBefore() as a compact marker.
+    const laterMessages = Array.from({ length: 15 }, (_, at) => did(...step(`tool_${at}`, {}, "done")));
+    const afterMany = lines(busyTurn, ...laterMessages);
+    expect(afterMany.some((line) => line.includes("shell `grep`: declined by the person, not run"))).toBe(true);
+
+    // Survives /compact (didInTheirPlace) and save/restore (/resume via withSavedDeeds).
+    const compacted = didInTheirPlace({ role: "user", content: "Summary" }, [busyTurn, ...laterMessages]);
+    const saved = JSON.parse(JSON.stringify(savedWhatItDid(compacted)));
+    const restored = withSavedDeeds({ role: "user", content: "Summary" }, saved);
+    expect(lines(restored).some((line) => line.includes("shell `grep`: declined by the person, not run"))).toBe(true);
+
+    // /forget scrubs names while keeping that the person declined the step.
+    const forgotten = withoutNamesOfSteps(restored);
+    expect(lines(forgotten).some((line) => line.includes("shell: declined by the person, not run"))).toBe(true);
+    expect(lines(forgotten).join("\n")).not.toContain("grep");
+  });
 });

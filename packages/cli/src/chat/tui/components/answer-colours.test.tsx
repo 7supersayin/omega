@@ -5,19 +5,21 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { contrastRatio } from "../readable-palette.js";
 import type { TuiTheme } from "../theme.js";
 
-const savedForceColor = vi.hoisted(() => {
-  // chalk looks once, when it is loaded, whether colours are wanted.
-  const saved = process.env.FORCE_COLOR;
-  process.env.FORCE_COLOR = "3";
-  return saved;
+const saved = vi.hoisted(() => {
+  // chalk and the theme look once, when they are loaded, whether colours are wanted and how many there are.
+  const before = { FORCE_COLOR: process.env.FORCE_COLOR, COLORTERM: process.env.COLORTERM };
+  Object.assign(process.env, { FORCE_COLOR: "3", COLORTERM: "truecolor" });
+  return before;
 });
 const { Box, renderToString } = await import("ink");
 const { MessageLine } = await import("./MessageLine.js");
 const { defaultTuiTheme, lightTuiTheme, rolesOf } = await import("../theme.js");
 
 beforeAll(() => {
-  if (savedForceColor === undefined) delete process.env.FORCE_COLOR;
-  else process.env.FORCE_COLOR = savedForceColor;
+  for (const [name, value] of Object.entries(saved)) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -153,7 +155,12 @@ describe("the colours of an answer", () => {
     const code = rowWith(screen, "items.map(");
     expect(new Set(code.map(({ fill }) => fill))).toEqual(new Set([roles.surface]));
     const change = rowWith(screen, "many more of them");
-    expect(new Set(change.map(({ fill }) => fill))).toEqual(new Set([roles.added]));
+    // All of these words are new, so they are lit; what stands before and behind them has the fill of the row.
+    const isWord = change.map(({ sign }) => sign !== " ");
+    const [from, to] = [isWord.indexOf(true), isWord.lastIndexOf(true) + 1];
+    const fillsOf = (cells: readonly Cell[]) => new Set(cells.map(({ fill }) => fill));
+    expect(fillsOf(change.slice(from, to))).toEqual(new Set([roles.addedWords]));
+    expect(fillsOf([...change.slice(0, from), ...change.slice(to)])).toEqual(new Set([roles.added]));
     const link = rowWith(screen, "long/name/in/it)");
     expect(link.find(({ sign }) => sign === "/")!.colour).toBe(roles.muted);
     const quote = rowWith(screen, "of sixty columns");

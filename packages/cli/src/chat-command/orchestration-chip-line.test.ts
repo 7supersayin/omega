@@ -8,6 +8,8 @@ import type { ChatCommandIo } from "../chat/types.js";
 
 const RUN = "osr-aaaaaaaaaaaaaaaa";
 const T0 = 1_700_000_000_000;
+/** A terminal that can redraw a line, whatever terminal the tests run in: TERM=dumb gets no activity line. */
+const env = { ...process.env, TERM: "xterm-256color" };
 
 function run(phase: string | undefined, counts: Partial<OrchestrationRunSnapshot["counts"]>, status: OrchestrationRunSnapshot["status"] = "running"): OrchestrationLiveRun {
   return {
@@ -42,7 +44,7 @@ function fakeRegistry() {
 function captureTurn(columns: number) {
   const frames: string[] = [];
   const stdout = { columns, isTTY: true, write: (text: string) => { frames.push(text); return true; } };
-  const io: ChatCommandIo = { stdout, color: false };
+  const io: ChatCommandIo = { stdout, color: false, env };
   const activity = createChatActiveTurnActivity({
     io, enabled: true, turn: 2, model: "fixture", maxAttempts: 1,
     getQueueSnapshot: () => emptyChatActiveTurnQueueSnapshot(), interruptHint: "Ctrl-C to interrupt", maxWidth: columns
@@ -148,7 +150,7 @@ describe("line-mode orchestration chip", () => {
 
   it("the activity status line shows the chip as its label", () => {
     const frames: string[] = [];
-    const io = { stdout: { write: (text: string) => { frames.push(text); return true; }, isTTY: true } } as unknown as ChatCommandIo;
+    const io = { stdout: { write: (text: string) => { frames.push(text); return true; }, isTTY: true }, env } as unknown as ChatCommandIo;
     const activity = createChatActiveTurnActivity({
       io, enabled: true, turn: 2, model: "fixture", maxAttempts: 1,
       getQueueSnapshot: () => emptyChatActiveTurnQueueSnapshot(), interruptHint: "Ctrl-C to interrupt", maxWidth: 400

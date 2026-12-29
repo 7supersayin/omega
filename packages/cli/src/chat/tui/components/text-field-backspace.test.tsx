@@ -14,7 +14,7 @@ import { ResourceManager } from "./ResourceManager.js";
 import { SessionPicker } from "./SessionPicker.js";
 import { FIRST_VIEW } from "../team-draw.js";
 import { TeamBoardModel } from "../team-rows.js";
-import { TeamBoard } from "./TeamBoard.js";
+import { TeamBoardScreen as TeamBoard } from "./TeamBoardScreen.js";
 import { ToolsExplorerOverlay } from "./ToolsExplorerOverlay.js";
 import { TranscriptPager } from "./TranscriptPager.js";
 

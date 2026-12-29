@@ -9,6 +9,7 @@ export interface EffortPickerProps extends WithTheme {
   readonly levels: readonly SlashArgChoice[];
   /** The level of now; undefined while the model decides itself. */
   readonly current?: string | undefined;
+  readonly columns?: number | undefined;
   readonly onLevel: (level: string) => void;
   readonly onCancel: () => void;
   /** Text is the begin of a message and goes there; the caller closes the page. */
@@ -24,6 +25,7 @@ export function EffortPicker({
   model,
   levels,
   current,
+  columns,
   onLevel,
   onCancel,
   onText,
@@ -49,10 +51,11 @@ export function EffortPicker({
           words: WORDS[value] ?? `${value.slice(0, 1).toUpperCase()}${value.slice(1)}`,
           more:
             value === "off" ? "answers without thinking first" : summary.replace("in use · ", ""),
-          isNow: value === current,
+          isNow: value === current || (value === "none" && current === "off"),
         })),
       ]}
       marked={current ?? MODEL_DECIDES}
+      columns={columns}
       onChoose={(level) => (level === (current ?? MODEL_DECIDES) ? onCancel() : onLevel(level))}
       onBack={onCancel}
       onText={onText}

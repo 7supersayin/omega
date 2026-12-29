@@ -16,11 +16,15 @@ import {
   chatSessionStoreV2Root,
 } from "./session-store-v2.js";
 import {
+  CHAT_TOOL_OUTPUTS_METADATA_KEY,
+  persistToolOutputArtifact,
+} from "./tui/tool-output-artifacts.js";
+import {
   CHAT_WORKFLOW_TURN_RECEIPT_PROTOCOL,
   type ChatWorkflowTurnReceipt,
 } from "./workflow-turn-receipt.js";
 
-const work = vi.hoisted(() => ({ strings: 0, writes: 0, bytes: 0 }));
+const work = vi.hoisted(() => ({ strings: 0, writes: 0, bytes: 0, reads: 0 }));
 vi.mock("@omega/core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@omega/core")>();
   return {
@@ -35,6 +39,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   return {
     ...actual,
+    readFile: ((...args: Parameters<typeof actual.readFile>) => {
+      if (/[/\\]records[/\\]/.test(String(args[0]))) work.reads += 1;
+      return actual.readFile(...args);
+    }) as typeof actual.readFile,
     writeFile: (...args: Parameters<typeof actual.writeFile>) => {
       if (/[/\\]records[/\\]/.test(String(args[0]))) {
         work.writes += 1;
@@ -117,6 +125,71 @@ describe("the cost of saving one turn", () => {
     const long = await turnCost(600);
     expect(long.strings).toBe(short.strings);
     expect(long.strings).toBeLessThan(20);
+  });
+
+  it("reads nothing of the chat, and takes apart no more of it than of a short one", async () => {
+    const cost = async (turns: number): Promise<{ reads: number; read: number }> => {
+      const store = open();
+      const id = await start(store);
+      await saveTurn(store, id, turns - 1);
+      work.reads = 0;
+      const parse = vi.spyOn(JSON, "parse");
+      try {
+        await saveTurn(store, id, turns);
+        await store.get(id);
+        const read = parse.mock.calls.reduce((sum, [text]) => sum + String(text).length, 0);
+        return { reads: work.reads, read };
+      } finally {
+        parse.mockRestore();
+      }
+    };
+    const [short, long] = [await cost(20), await cost(600)];
+    expect([short.reads, long.reads]).toEqual([0, 0]);
+    // The list of the chats is read too: it has one more row for the second chat.
+    expect(long.read).toBeLessThan(short.read + 20_000);
+  });
+
+  it("masks nothing again when a turn in the middle goes, or one comes there", async () => {
+    const store = open();
+    const id = await start(store);
+    await saveTurn(store, id, 600);
+    const all = history(600);
+    const saved = async (messages: Message[]): Promise<number> => {
+      work.strings = 0;
+      expect((await persistTranscriptToRecord(store, id, messages)).saved).toBe(true);
+      const rows = (await open().get(id))?.metadata?.["transcript"] as unknown as Message[];
+      expect(rows.map(({ content }) => content)).toEqual(messages.map(({ content }) => content));
+      return work.strings;
+    };
+    expect(await saved([...all.slice(0, 200), ...all.slice(202)])).toBeLessThan(20);
+    const added: Message = { role: "user", content: "Another question in the middle" };
+    expect(await saved([...all.slice(0, 200), added, ...all.slice(202)])).toBeLessThan(20);
+  });
+
+  // 205 saves, each one on the disk: more than the usual 5 seconds on a slow one.
+  it("masks the text of a new card alone, however many cards stand there", { timeout: 60_000 }, async () => {
+    const store = open();
+    const id = await start(store);
+    const card = (index: number) => ({
+      artifactId: `call-${index}`,
+      name: "shell",
+      state: "ok" as const,
+      outputPath: `/chat/tool-output/s/${index}.txt`,
+      output: `${index} ${"a line of the output\n".repeat(1_500)}`,
+    });
+    const strings: number[] = [];
+    for (let index = 0; index < 205; index += 1) {
+      work.strings = 0;
+      await persistToolOutputArtifact(store, id, card(index));
+      strings.push(work.strings);
+    }
+    expect(Math.max(...strings.slice(5))).toBeLessThan(20);
+    const saved = (await open().get(id))?.metadata?.[CHAT_TOOL_OUTPUTS_METADATA_KEY] as { output?: string }[];
+    expect(saved.map(({ output }) => output === undefined)).toEqual(
+      saved.map((_, index) => index < 5),
+    );
+    expect(saved.at(-1)!.output).toMatch(/\n…\(\d{5} chars truncated\)$/u);
+    expect(saved.at(-2)!.output).toHaveLength(saved.at(-1)!.output!.length);
   });
 
   it("writes the record twice, not three times, when the workflow receipt is the one already saved", async () => {

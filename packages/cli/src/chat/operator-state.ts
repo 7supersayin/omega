@@ -179,7 +179,7 @@ export interface ChatOperatorState extends MutableChatEffortPosture {
    * The effort level last set per model (`/effort` on that model), keyed by `effortMemoryKey`. A model with no
    * entry takes the session's `effort`, fitted to the levels it offers (`model-effort-profile.ts`).
    */
-  effortByModel?: Record<string, ChatNativeReasoningEffort>;
+  effortByModel?: Record<string, ChatNativeReasoningEffort | "off">;
   /** True once `/effort` (or a launch flag) has chosen an effort this session. */
   effortChosen?: boolean;
   /**

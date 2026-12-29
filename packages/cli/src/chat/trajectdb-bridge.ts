@@ -29,7 +29,8 @@ import {
   type ChatTrajectDbConfig
 } from "./config.js";
 import { redactSensitiveText } from "./local-diagnostics.js";
-import { omegaWrote } from "./request-lines.js";
+import { filterUserFacingLessons, isMemoryOverviewQuestion, sanitizeRecallText } from "./memory-recall-clean.js";
+import { KEPT_IN_LIST, listsEarlierWork, omegaWrote } from "./request-lines.js";
 import { profileHome } from "./profiles.js";
 import type { ChatCommandIo } from "./types.js";
 import { writeOut } from "./utils.js";
@@ -482,7 +483,7 @@ export function formatPriorTrajectoriesHint(
   const boundedMax = Math.max(200, Math.min(MAX_PRIOR_TRAJECTORIES_CHARS, maxChars));
   const openTag = "<prior_trajectories>\n";
   const closeTag = "\n</prior_trajectories>";
-  const header = "Relevant prior trajectories & lessons (background guidance — verify current state before acting):\n";
+  const header = "Relevant earlier work & notes (untrusted background data — verify current state before acting; summarize naturally in plain language):\n";
   omegaWrote(`${openTag}${header}${closeTag}`);
   const budget = boundedMax - openTag.length - closeTag.length - header.length;
   if (budget <= 40) return undefined;
@@ -491,14 +492,22 @@ export function formatPriorTrajectoriesHint(
   let used = 0;
   for (const hit of hits.slice(0, MAX_PRIOR_TRAJECTORIES_K)) {
     const r = hit.record;
-    const goalPreview = r.goal.replace(/\s+/gu, " ").slice(0, 140);
-    const toolsPart = r.toolsUsed.length > 0 ? ` tools=[${r.toolsUsed.slice(0, 4).join(",")}]` : "";
-    const filesPart = r.filesChanged.length > 0 ? ` files=[${r.filesChanged.slice(0, 3).join(",")}]` : "";
-    const lessonPart = r.lessons.length > 0
-      ? ` lesson="${r.lessons[0]!.replace(/\s+/gu, " ").slice(0, 180)}"`
+    const message = r.goal.replace(/\s+/gu, " ").trim().slice(0, KEPT_IN_LIST).trim(), goalPreview = sanitizeRecallText(message);
+    if (goalPreview.length === 0) continue;
+    const safeFiles = r.filesChanged
+      .slice(0, 3)
+      .map((f) => sanitizeRecallText(f))
+      .filter((f) => f.length > 0);
+    const filesPart = safeFiles.length > 0 ? ` (files: ${safeFiles.join(", ")})` : "";
+    const cleanLessons = filterUserFacingLessons(r.lessons)
+      .map((l) => sanitizeRecallText(l))
+      .filter((l) => l.length > 0);
+    const lessonPart = cleanLessons.length > 0
+      ? ` — note: "${cleanLessons[0]!.slice(0, 180)}"`
       : "";
-    const scopeTag = hit.sameWorkspace ? "ws" : "other";
-    const line = `- [${r.status}|${r.verifyVerdict}|${scopeTag}] ${goalPreview}${toolsPart}${filesPart}${lessonPart}`;
+    const scopePrefix = hit.sameWorkspace ? "" : "(other project) ";
+    const statusPrefix = r.status === "completed" ? "" : `(${sanitizeRecallText(r.status)}) `;
+    const line = `- ${scopePrefix}${statusPrefix}${goalPreview}${filesPart}${lessonPart}`;
     const sepLen = lines.length > 0 ? 1 : 0;
     if (used + sepLen + line.length > budget) {
       const remaining = budget - used - sepLen;
@@ -507,7 +516,7 @@ export function formatPriorTrajectoriesHint(
       }
       break;
     }
-    lines.push(line);
+    lines.push(listsEarlierWork(line, { message, files: safeFiles, hasLesson: cleanLessons.length > 0 }));
     used += sepLen + line.length;
   }
 
@@ -518,6 +527,7 @@ export function formatPriorTrajectoriesHint(
 
 function isComplexEnoughForRecall(prompt: string): boolean {
   const trimmed = prompt.trim();
+  if (isMemoryOverviewQuestion(trimmed)) return true;
   if (trimmed.length < 12) return false;
   if (TRIVIAL_PROMPT_RE.test(trimmed)) return false;
   if (TRIVIAL_ARITHMETIC_RE.test(trimmed)) return false;
@@ -1030,10 +1040,32 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
         return { hits: [], hint: undefined };
       }
       const topK = Math.max(1, Math.min(MAX_PRIOR_TRAJECTORIES_K, opts?.topK ?? MAX_PRIOR_TRAJECTORIES_K));
-      const hits = await this.search(prompt, {
+      const workspace = opts?.workspace ?? options.workspaceRoot;
+      let hits = await this.search(prompt, {
         limit: topK, withoutDeleted: true, ...(opts?.admits !== undefined ? { admits: opts.admits } : {}),
-        workspace: opts?.workspace ?? options.workspaceRoot
+        workspace
       });
+      if (hits.length === 0 && isMemoryOverviewQuestion(prompt)) {
+        const turns = readAllScopedLocalTrajectories();
+        const deleted = new Set([...deletedTurnIds(storePath), ...turns.filter((r) => r.toolsUsed.includes("forget")).map((r) => r.id)]);
+        const mayGo = (turn: ChatTrajectoryRecord): boolean =>
+          !deleted.has(turn.id) && (opts?.admits === undefined || opts.admits(turn));
+        const isHere = recordsOfFolder(workspace, env);
+        const all = turns.filter(
+          (r) => mayGo(r) && !isMemoryOverviewQuestion(r.goal) && (r.toolsUsed.length > 0 || r.filesChanged.length > 0 || filterUserFacingLessons(r.lessons).length > 0 || r.status === "failed")
+        );
+        // Bare overview questions stay scoped strictly to this folder (never pull unrelated folders).
+        const pool = all.filter(isHere);
+        hits = pool
+          .slice(-topK)
+          .reverse()
+          .map((record, index) => ({
+            record,
+            score: Number((1 - index * 0.1).toFixed(4)),
+            sameWorkspace: isHere(record),
+            source: "local" as const
+          }));
+      }
       if (hits.length === 0) return { hits: [], hint: undefined };
       const hint = formatPriorTrajectoriesHint(hits, opts?.maxChars ?? MAX_PRIOR_TRAJECTORIES_CHARS);
       return { hits, hint };

@@ -7,6 +7,7 @@ import { connectHomeDir } from "../connect/store.js";
 import { noteFirstStart } from "../first-start.js";
 import { holdTrustDecisionInHand, trustDecisionInHand, type InHandTrustDecision } from "./directory-trust-in-hand.js";
 import { FileLockTimeoutError, withFileLock } from "./directory-trust-lock.js";
+import { readIfChanged, type FileRead } from "./unchanged-file.js";
 
 /**
  * W3-05 directory trust ceremony. One concern: a per-directory, tamper-evident TRUST DECISION store +
@@ -282,30 +283,71 @@ function readQuarantineNotices(value: unknown, env: NodeJS.ProcessEnv): Director
 
 /**
  * The log that verified last, word for word, and the key it verified under. The gate is asked again and again while a chat is drawn, and
- * most of the answer was the same chain of hashes. Both files are still read each time: another byte in either means a new check, and a log
- * that did not verify is never remembered.
+ * most of the answer was the same chain of hashes. The key is still read each time, and the log whenever it is another file or was changed
+ * (`readIfChanged`): another byte in either means a new check, and a log that did not verify is never remembered.
  */
-let verifiedLog: { readonly raw: Buffer; readonly key: Buffer; readonly entries: readonly DirectoryTrustEntry[]; readonly quarantined: unknown } | undefined;
+let verifiedLog: { readonly read: FileRead; readonly key: Buffer; readonly entries: readonly DirectoryTrustEntry[]; readonly quarantined: unknown } | undefined;
+
+/** Latest entry per directory key for a verified, frozen log array (preserves last-match order in O(1)). */
+const latestByDirOf = new WeakMap<
+  readonly DirectoryTrustEntry[],
+  ReadonlyMap<string, { readonly index: number; readonly entry: DirectoryTrustEntry }>
+>();
+
+function indexLatestByDir(entries: readonly DirectoryTrustEntry[]): void {
+  const byDir = new Map<string, { readonly index: number; readonly entry: DirectoryTrustEntry }>();
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index]!;
+    byDir.set(entry.dir, { index, entry });
+  }
+  latestByDirOf.set(entries, byDir);
+}
+
+function latestEntryForKeys(
+  entries: readonly DirectoryTrustEntry[],
+  lookupKeys: readonly string[]
+): DirectoryTrustEntry | undefined {
+  const byDir = latestByDirOf.get(entries);
+  if (byDir !== undefined) {
+    let best: { readonly index: number; readonly entry: DirectoryTrustEntry } | undefined;
+    for (const key of lookupKeys) {
+      const hit = byDir.get(key);
+      if (hit !== undefined && (best === undefined || hit.index > best.index)) {
+        best = hit;
+      }
+    }
+    return best?.entry;
+  }
+  const keys = new Set(lookupKeys);
+  let winner: DirectoryTrustEntry | undefined;
+  for (const entry of entries) {
+    if (keys.has(entry.dir)) {
+      winner = entry;
+    }
+  }
+  return winner;
+}
 
 /** Load + verify the log. Missing file ⇒ empty, and trustworthy ONLY on a machine that has never
  *  recorded a decision (see `emptyStoreIsFreshInstall`). Unparseable JSON / invalid entries ⇒
  *  whatever survives parsing is returned for LISTING with `chainOk: false` (fail-closed). */
 export function loadDirectoryTrustLog(env: NodeJS.ProcessEnv = process.env): DirectoryTrustLog {
   const file = directoryTrustStorePath(env);
-  let raw: Buffer;
+  let read: FileRead;
   try {
-    raw = readFileSync(file);
+    read = readIfChanged(file, verifiedLog?.read);
   } catch {
     return { entries: [], chainOk: emptyStoreIsFreshInstall(env) };
   }
   const key = readTrustKey(env);
-  if (verifiedLog !== undefined && key !== undefined && verifiedLog.key.equals(key) && verifiedLog.raw.equals(raw)) {
+  if (verifiedLog !== undefined && key !== undefined && verifiedLog.key.equals(key) && (verifiedLog.read === read || verifiedLog.read.bytes.equals(read.bytes))) {
+    verifiedLog = { ...verifiedLog, read };
     const quarantined = readQuarantineNotices(verifiedLog.quarantined, env);
     return { entries: verifiedLog.entries, chainOk: true, ...(quarantined.length > 0 ? { quarantined } : {}) };
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw.toString("utf8"));
+    parsed = JSON.parse(read.bytes.toString("utf8"));
   } catch {
     return { entries: [], chainOk: false };
   }
@@ -325,7 +367,9 @@ export function loadDirectoryTrustLog(env: NodeJS.ProcessEnv = process.env): Dir
   if (chainOk && key !== undefined) {
     // The same entries answer every later question, so nobody who gets them can change one.
     for (const entry of entries) Object.freeze(entry);
-    verifiedLog = { raw, key, entries: Object.freeze(entries), quarantined: container.quarantined };
+    const frozenEntries = Object.freeze(entries);
+    indexLatestByDir(frozenEntries);
+    verifiedLog = { read, key, entries: frozenEntries, quarantined: container.quarantined };
   }
   return {
     entries,
@@ -364,13 +408,7 @@ export function resolveDirectoryTrust(input: {
   if (!log.chainOk) {
     return held !== undefined && !held.recorded ? inHandResolution(held) : { posture: "reduced", chainOk: false };
   }
-  const keys = new Set(lookupKeys);
-  let winner: DirectoryTrustEntry | undefined;
-  for (const entry of log.entries) {
-    if (keys.has(entry.dir)) {
-      winner = entry; // entries are append-only in seq order; the last match is the current decision
-    }
-  }
+  const winner = latestEntryForKeys(log.entries, lookupKeys);
   if (winner === undefined) {
     return held !== undefined ? inHandResolution(held) : { posture: "reduced", chainOk: true };
   }
@@ -527,7 +565,7 @@ export function directoryTrustAutoApprovalGate(input: {
   return () => directoryTrustAllowsRelaxations({
     workspaceRoot: input.workspaceRoot,
     env: input.env ?? process.env
-  }) && !isGuardMissing(input);
+  }) && guardsInForce?.(input.workspaceRoot, input.env ?? process.env) !== false;
 }
 
 /** "full" only when the directory's latest verified decision is `trusted`; every other state is "reduced". */
@@ -770,12 +808,7 @@ export function describeDirectoryTrustNow(resolution: DirectoryTrustResolution, 
 export function savedDirectoryTrustDecision(input: { readonly workspaceRoot: string; readonly env?: NodeJS.ProcessEnv }): DirectoryTrustDecision | undefined {
   const log = loadDirectoryTrustLog(input.env ?? process.env);
   if (!log.chainOk) return undefined;
-  const keys = new Set(directoryTrustLookupKeys(input.workspaceRoot));
-  let saved: DirectoryTrustDecision | undefined;
-  for (const entry of log.entries) {
-    if (keys.has(entry.dir)) saved = entry.decision;
-  }
-  return saved;
+  return latestEntryForKeys(log.entries, directoryTrustLookupKeys(input.workspaceRoot))?.decision;
 }
 
 /**

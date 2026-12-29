@@ -73,15 +73,17 @@ const searchText = new WeakMap<readonly string[], ReadonlySet<number>>();
 /**
  * `args` of a search, with its pattern and its glob marked as text, so that the sandbox's command check does not read them
  * as files the search opens. The caller must keep what the search shows inside the sandbox's rules. The mark belongs to
- * this array: a command a model writes never has one, and a command built anew from the words loses it.
+ * this array: a command a model writes never has one, and a command built anew from the words loses it. `second`: where the words of a
+ * second search begin in the same `args`.
  */
-export function withSearchText(args: string[]): string[] {
+export function withSearchText(args: string[], second?: number): string[] {
   const text = new Set<number>();
   // A value is never read as a flag, and after `--` come paths.
-  for (let index = 0; index < args.length && args[index] !== "--"; index += 1) {
-    if (["--regexp", "-e", "--glob"].includes(args[index]!)) text.add((index += 1));
-    else if (args[index]!.startsWith("--include=")) text.add(index);
-  }
+  for (const from of second === undefined ? [0] : [0, second])
+    for (let index = from; index < args.length && args[index] !== "--"; index += 1) {
+      if (["--regexp", "-e", "--glob"].includes(args[index]!)) text.add((index += 1));
+      else if (args[index]!.startsWith("--include=")) text.add(index);
+    }
   searchText.set(args, text);
   return args;
 }

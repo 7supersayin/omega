@@ -11,7 +11,7 @@ const UPPER_EDGE = /^ *▄+\s*$/u;
 const LOWER_EDGE = /^ *▀+\s*$/u;
 const NOTE = /^(?:Up: |Enter: |Ctrl\+|Esc |Cleared|The pasted text|It goes out in full|looks like a key)| · (?:Enter|Esc|Ctrl\+)/u;
 const HINTS =
-  /^(?:What should we do\?|First connect a model: \/login|First choose a model: \/model|Finish the sign-in in the browser(?: · Esc stops)?|Your answer|Write here, it goes out after this)/u;
+  /^(?:What should we do\?|First connect a model: \/login|First choose a model: \/model|Finish the sign-in in the browser(?: · Esc stops)?|Your answer|Write here(?:, it goes out after this)?)/u;
 
 const plainRows = (frame: string): readonly string[] =>
   frame.replace(/\u001b\[[0-9;]*m/gu, "").split("\n");
@@ -89,7 +89,7 @@ export const messageBoxNote = (frame: string): string => boxIn(frame)?.note ?? "
 
 const WAITING = "(?: *(?:(?:goes out next|then|from last time) {3}.*|and \\d+ more *|\\d+ messages wait, next: .*)\\n)";
 const BESIDE = "(?: *You +)?";
-const NOTHING = " *▍? *(?:Write here, it goes out after this)? *";
+const NOTHING = " *▍? *(?:Write here(?:, it goes out after this)?)? *";
 const BOTTOM_ROWS = " *(?:asks |edits |only plans|rarely asks|read only|reading your|starting)";
 /**
  * The message box while Omega works and nothing is typed, also with messages that wait in it. Not the words of an idle chat. In a frame,

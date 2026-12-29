@@ -63,6 +63,8 @@ export const WRITERS: Readonly<Record<string, Writer>> = {
   [cli("doctor/home-drive.ts")]: { writes: [] },
   [cli("connect/local-model-file.ts")]: { writes: [], other: ["config.json"] },
   [cli("connect/hook-word.ts")]: { writes: ["hook.key"] },
+  // Reads which home the Omega above a command was started with, and writes nothing.
+  [cli("connect/inside-omega.ts")]: { writes: [] },
   [cli("chat/default-model-notice.ts")]: { writes: ["default-model-notices.json"], other: ["trajectories.jsonl"] },
   [cli("providers/provider-store.ts")]: { writes: ["providers.json", "providers.lock"] },
   [cli("chat/custom-providers/path.ts")]: { writes: ["providers.json"] },
@@ -201,8 +203,6 @@ export const WRITERS: Readonly<Record<string, Writer>> = {
   [cli("chat/session-tool-approvals.ts")]: { writes: ["chat-answers"] },
   // Copies of files that an answer names or a command throws away, and the list of the chats they belong to.
   [cli("chat/kept-files.ts")]: { writes: ["kept", "chats.jsonl"], via: cli("telemetry/config.ts") },
-  // Asks only whether a folder is the home folder, and what stands in the .omega of a project.
-  [cli("chat/trust-answer-kept.ts")]: { writes: [], other: ["trajectories.jsonl"] },
   [cli("chat/directory-trust.ts")]: {
     writes: ["directory-trust", "decisions.json", "directory-trust.key"],
     derived: ["decisions.json.lock", "decisions.json.corrupt-<time>"]
@@ -229,12 +229,14 @@ export const WRITERS: Readonly<Record<string, Writer>> = {
   [cli("deploy-targets.ts")]: { writes: ["deploy-targets.json"], derived: ["deploy-targets.json.lock"] },
   [cli("user-data-migration.ts")]: {
     writes: ["state-version.json", "backups"],
-    other: ["config.json", "connect.json", "chat.config.json", "memory.json", "chat-memory.json", "profiles", "brain"]
+    other: ["config.json", "connect.json", "chat.config.json", "memory.json", "chat-memory.json", "chat-memory.json.key", "profiles", "brain"]
   },
   // When this release first ran on an existing home, and a hash of each project memory key it made.
   [cli("first-start.ts")]: { writes: ["first-start.json"] },
   [cli("chat/earlier-chats.ts")]: { writes: ["earlier-chats.json"] },
   [cli("own-memory-keys.ts")]: { writes: ["memory-keys"] },
+  // Keyed hashes of the facts this person saved in a memory that is not surely theirs.
+  [cli("own-facts.ts")]: { writes: ["memory-facts"], derived: ["memory-facts.lock"] },
   // Reads the records of earlier chats to tell whether this person worked in a folder before.
   // Copies personal instruction files of another tool into the home's own AGENTS.md; the servers file lies in the migration's backup in the project.
   [cli("migrate/chat-takeover.ts")]: { writes: ["AGENTS.md"], other: ["chat-servers.json"] },
@@ -317,7 +319,13 @@ export const WRITERS: Readonly<Record<string, Writer>> = {
   "packages/gateway/src/fs-stores.ts": { writes: ["gateway.json", "gateway-pairing.json", "gateway-identity.json", "gateway-salt", "gateway-dedupe.json"] },
   "packages/core/src/mcp-config.ts": { writes: [], other: ["config.json"] },
   // Only read: which files in a folder are Omega's own when it asks whether to trust the folder.
-  [cli("chat/trust-answer-kept.ts")]: { writes: [], other: ["chat.config.json", "config-history.json", "chat-memory.json", "chat-memory.json.key", "chat-memory.json.tombstones.json", "chat-memory.json.dreams.json", "trajectories.jsonl"] },
+  [cli("chat/trust-answer-kept.ts")]: {
+    writes: [],
+    other: [
+      ...["chat.config.json", "config-history.json", "chat-memory.json", "chat-memory.json.key", "chat-memory.json.tombstones.json"],
+      ...["chat-memory.json.dreams.json", "memory.json", "memory.json.dream-schedule.json", "trajectories.jsonl"]
+    ]
+  },
   // The key of the run, session and approval file stores, made on first use when OMEGA_STORE_KEY is not set.
   "packages/core/src/store-encryption.ts": { writes: ["store.key"] },
   "packages/core/src/harness-os/sandbox-docker/provider.ts": { writes: ["container-sandboxes"] },

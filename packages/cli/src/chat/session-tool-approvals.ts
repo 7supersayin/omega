@@ -5,6 +5,7 @@ import { placeIn } from "./looking-commands.js";
 import { CardFacts } from "./card-facts.js";
 import type { CardSources } from "./own-tool-cards.js";
 import { OutsideFiles } from "./outside-files.js";
+import { heldFor, type KeepsForMessage } from "./beside-scope.js";
 
 /**
  * How often each MCP server was connected or changed a tool while the chat ran. The definition below does not show
@@ -86,29 +87,45 @@ interface SaidNo {
   readonly message: number;
 }
 
+/** What holds until the person's next message. */
+interface OfMessage {
+  message: number;
+  /** Calls that stood on the card of another call of the same reply, with what they were then. One yes, one run. */
+  readonly together: Map<string, string>;
+  /** The same for new files (several-new-files.ts), where a no counts for all of them too. */
+  readonly files: Map<string, AnswerOfFile>;
+  /** Pages that Omega makes up after it has read something of the person's: for this message, and so many of them. */
+  madeUp?:
+    | { readonly standing: Standing; readonly message: number; readonly sites: string[] }
+    | undefined;
+  readonly facts: CardFacts;
+}
+const ofFirstMessage = (): OfMessage => ({
+  message: 0,
+  together: new Map(),
+  files: new Map(),
+  facts: new CardFacts(),
+});
+
 /**
  * What a person allowed on the cards of a chat, for the rest of it. An entry stands for one call of a tool, as the tool
  * was defined then and with these arguments; for one command line, word for word; for one script or tool of the project
  * in one folder, however it is started; or for edits, new files and renames in one folder. Kept in memory until the chat
  * ends or a new one starts; the scripts, tools and edits hold again when the person opens the same chat ({@link openKeptAnswers}).
  */
-export class SessionToolApprovals {
+export class SessionToolApprovals implements KeepsForMessage {
   #calls = new Map<string, AllowedCall>();
   #commands = new Map<string, Given<string>>();
   #families: Given<AllowedFamily>[] = [];
   #edits = new Map<string, Standing>();
   /** Searches and pages: for the whole chat, or until the message after the one with this number. */
   #pages: { readonly standing: Standing; readonly message?: number }[] = [];
-  /** Pages that Omega makes up after it has read something of the person's: for the message with this number, and so many of them. */
-  #madeUp: { readonly standing: Standing; readonly message: number; readonly sites: string[] } | undefined;
   /** What the person said no to. It is not asked again before their next message, and after a second no not in this chat. */
   #noes = new Map<string, SaidNo>();
-  #message = 0;
-  /** Calls that stood on the card of another call of the same reply, with what they were then. One yes, one run. */
-  #together = new Map<string, string>();
-  /** The same for new files (several-new-files.ts), where a no counts for all of them too. */
-  #files = new Map<string, AnswerOfFile>();
-  #facts = new CardFacts();
+  /** All that holds for one message of the person only. */
+  #chat: OfMessage = ofFirstMessage();
+  /** The same of messages that a swarm still works for, which goes on beside the chat (beside-scope.ts). */
+  #held = new Map<OfMessage, number>();
   #outside = new OutsideFiles();
   /** Other computers, by name: files there that a message names are read without a further question. */
   #computers = new Set<string>();
@@ -122,6 +139,7 @@ export class SessionToolApprovals {
   #notKept = new Set<string>();
   /** Whether helpers may begin without a question. What they want to change or run is not part of it. */
   #helpers = { approved: false };
+  #writingHelpers = { approved: false };
   /** What the tools of this chat tell their cards. It has no answers, so it stays when they are taken back. */
   sources: CardSources = {};
 
@@ -206,6 +224,20 @@ export class SessionToolApprovals {
     return this.#helpers;
   }
 
+  /** The same for agents that write files. It holds for those that only read too, and never the other way round. */
+  helpersThat(write: boolean): { approved: boolean } {
+    const [reading, writing] = [this.#helpers, this.#writingHelpers];
+    if (write) return writing;
+    return {
+      get approved() {
+        return reading.approved || writing.approved;
+      },
+      set approved(yes) {
+        reading.approved = yes;
+      },
+    };
+  }
+
   /** The single files outside the open folder that were allowed. */
   get outside(): OutsideFiles {
     return this.#outside;
@@ -221,16 +253,24 @@ export class SessionToolApprovals {
   /** The person chose no on a card. `keys` say what it was, `label` names it in a sentence. */
   noteNo(keys: readonly string[], label: string): void {
     // A line of git commands is its own kind, so the same key comes twice: that is one no.
-    for (const key of new Set(keys)) this.#noes.set(key, { label, times: (this.#noes.get(key)?.times ?? 0) + 1, message: this.#message });
+    for (const key of new Set(keys)) {
+      this.#noes.set(key, { label, times: (this.#noes.get(key)?.times ?? 0) + 1, message: this.#own.message });
+      this.#seen.delete(key);
+    }
     for (const { answer } of this.#families) if (label.includes(answer.name)) this.#notKept.add(answer.name);
     this.#changed();
+  }
+
+  /** Forget an earlier one-time approval for this exact command key (for example after a later No). */
+  forgetSeen(key: string): void {
+    this.#seen.delete(key);
   }
 
   /** What the person said no to, when one of `keys` may not be asked about now. */
   saidNo(keys: readonly string[]): string | undefined {
     return keys
       .map((key) => this.#noes.get(key))
-      .find((no) => no !== undefined && (no.message === this.#message || no.times > 1))?.label;
+      .find((no) => no !== undefined && (no.message === this.#own.message || no.times > 1))?.label;
   }
 
   /** The person allowed it after all. */
@@ -240,13 +280,54 @@ export class SessionToolApprovals {
 
   /** The person sent a message: Omega may ask once more, and about something they name now as if for the first time. */
   nextMessage(text: string): void {
-    this.#message += 1;
-    this.#together.clear();
-    this.#files.clear();
+    // A swarm of the message before still works: what holds for it stays as it is, and the chat goes on with a copy.
+    if (this.#held.has(this.#chat)) {
+      const { message, madeUp, facts } = this.#chat;
+      this.#chat = { ...ofFirstMessage(), message, madeUp, facts: facts.copy() };
+    }
+    this.#chat.message += 1;
+    this.#chat.together.clear();
+    this.#chat.files.clear();
     this.#outside.nextMessage();
-    this.#facts.noteTurn();
-    this.#facts.noteTyped(text);
+    this.#chat.facts.noteTurn();
+    this.#chat.facts.noteTyped(text);
     for (const [key, { label }] of this.#noes) if (text.includes(label)) this.#noes.delete(key);
+  }
+
+  /**
+   * Omega takes a turn by itself, because a swarm has ended. It begins with what others have written, so a yes that was given for the
+   * message of the person does not reach it. A no does: only their next message lifts that.
+   */
+  ownTurn(): void {
+    if (this.#held.has(this.#chat)) {
+      const { message, madeUp, facts } = this.#chat;
+      this.#chat = { ...ofFirstMessage(), message, madeUp, facts: facts.copy() };
+    }
+    this.#chat.together.clear();
+    this.#chat.files.clear();
+    this.#outside.nextMessage();
+  }
+
+  /** For the message that is answered now, or for that of the swarm that asks. */
+  get #own(): OfMessage {
+    return heldFor<OfMessage>(this) ?? this.#chat;
+  }
+
+  /** A swarm begins that goes on after the answer: what holds for this message holds for it until it is over. */
+  hold(): { readonly held: unknown; readonly release: () => void } {
+    const held = this.#own;
+    this.#held.set(held, (this.#held.get(held) ?? 0) + 1);
+    let isHeld = true;
+    return {
+      held,
+      release: () => {
+        if (!isHeld) return;
+        isHeld = false;
+        const left = (this.#held.get(held) ?? 1) - 1;
+        if (left === 0) this.#held.delete(held);
+        else this.#held.set(held, left);
+      },
+    };
   }
 
   /** What the person said no to, for the lists. */
@@ -257,13 +338,13 @@ export class SessionToolApprovals {
   /** For the card of a search or a page: `forChat` keeps the answer for the chat, else it holds for the question that runs. */
   pagesOnCard(standing: Standing, forChat: boolean): () => void {
     const pages = this.#pages;
-    const message = this.#message;
+    const message = this.#own.message;
     return () => void pages.push({ standing, ...(forChat ? {} : { message }) });
   }
 
   /** Whether searches and pages are allowed now. */
   allowsPages(now: Standing): boolean {
-    return this.#pages.some(({ standing, message }) => stillStands(standing, now) && (message === undefined || message === this.#message));
+    return this.#pages.some(({ standing, message }) => stillStands(standing, now) && (message === undefined || message === this.#own.message));
   }
 
   /**
@@ -271,21 +352,23 @@ export class SessionToolApprovals {
    * person's was read. After that a page could get Omega to send some of it away in such an address.
    */
   allowsMadeUpPages(now: Standing): boolean {
-    return !this.#facts.hasRead && this.#pages.some(({ standing, message }) => message === undefined && stillStands(standing, now));
+    return !this.#own.facts.hasRead && this.#pages.some(({ standing, message }) => message === undefined && stillStands(standing, now));
   }
 
   /** For the card of such a page: the answer holds until the person's next message, and never longer. */
   madeUpOnCard(standing: Standing, sites: readonly string[]): () => void {
-    const message = this.#message;
-    return () => void (this.#madeUp = { standing, message, sites: [...sites] });
+    // The answer comes from the screen, where nobody knows any more who asked.
+    const own = this.#own;
+    const { message } = own;
+    return () => void (own.madeUp = { standing, message, sites: [...sites] });
   }
 
   /** Whether pages of these sites are allowed now. */
   allowsMadeUpForMessage(now: Standing, sites: readonly string[]): boolean {
-    const given = this.#madeUp;
+    const given = this.#own.madeUp;
     return (
       given !== undefined &&
-      given.message === this.#message &&
+      given.message === this.#own.message &&
       given.sites.length + sites.length <= MADE_UP_FOR_ONE_MESSAGE &&
       sites.every(
         (site) =>
@@ -297,7 +380,7 @@ export class SessionToolApprovals {
 
   /** Pages of these sites were opened on that answer. */
   madeUpOpened(sites: readonly string[]): void {
-    this.#madeUp?.sites.push(...sites);
+    this.#own.madeUp?.sites.push(...sites);
   }
 
   /** Searches and pages are allowed for the whole chat. */
@@ -307,30 +390,30 @@ export class SessionToolApprovals {
 
   /** What the cards have to know of the chat so far. */
   get facts(): CardFacts {
-    return this.#facts;
+    return this.#own.facts;
   }
 
   /** The person said yes to a card that also named the call `callId`, exactly as `key` describes it. */
   allowTogether(callId: string, key: string): void {
-    this.#together.set(callId, key);
+    this.#own.together.set(callId, key);
   }
 
   /** Whether this call stood on such a card; the yes is used up here. */
   takeTogether(callId: string, key: string): boolean {
-    const given = this.#together.get(callId);
-    this.#together.delete(callId);
+    const given = this.#own.together.get(callId);
+    this.#own.together.delete(callId);
     return given === key;
   }
 
   /** The person answered the card of several new files, on which the call `callId` stood. */
   answerFile(callId: string, answer: AnswerOfFile): void {
-    this.#files.set(callId, answer);
+    this.#own.files.set(callId, answer);
   }
 
   /** What was said there about this call; it is used up here. */
   takeAnswerOfFile(callId: string): AnswerOfFile | undefined {
-    const given = this.#files.get(callId);
-    this.#files.delete(callId);
+    const given = this.#own.files.get(callId);
+    this.#own.files.delete(callId);
     return given;
   }
 
@@ -371,12 +454,18 @@ export class SessionToolApprovals {
   /** Searches and pages ask again. */
   endPages(): void {
     this.#pages.length = 0;
-    this.#madeUp = undefined;
+    this.#endMadeUp();
+  }
+
+  /** Also for the swarms that still work: what the person takes back is taken back for everybody. */
+  #endMadeUp(): void {
+    for (const own of [this.#chat, ...this.#held.keys()]) own.madeUp = undefined;
   }
 
   /** Helpers ask again. In place: a card that is open now keeps its answer here. */
   endHelpers(): void {
     this.#helpers.approved = false;
+    this.#writingHelpers.approved = false;
   }
 
   /** Everything allowed for this chat in words, for `/permissions`. */
@@ -388,7 +477,8 @@ export class SessionToolApprovals {
       ...this.#outside.files.map((file) => `changes to the one file ${file}`),
       ...this.computers.map((name) => `reading files on ${name} that you name`),
       ...(this.pagesForChat ? ["searches and public pages"] : []),
-      ...(this.#helpers.approved ? ["agents that work on a message"] : []),
+      ...(this.#helpers.approved || this.#writingHelpers.approved ? ["agents that work on a message"] : []),
+      ...(this.#writingHelpers.approved ? ["agents that write files"] : []),
       ...new Set([...this.#calls.values()].map(({ tool, covers }) => `${tool} (${covers ?? "this exact tool call"})`)),
     ];
   }
@@ -423,16 +513,15 @@ export class SessionToolApprovals {
     this.#families = [];
     this.#edits = new Map();
     this.#noes = new Map();
-    this.#together = new Map();
-    this.#files = new Map();
     this.#pages = [];
-    this.#madeUp = undefined;
-    this.#facts = new CardFacts();
+    this.#endMadeUp();
+    this.#chat = { ...ofFirstMessage(), message: this.#chat.message };
     this.#outside = new OutsideFiles();
     this.#computers = new Set();
     this.#seen = new Set();
     this.#notKept = new Set();
     this.#helpers = { approved: false };
+    this.#writingHelpers = { approved: false };
     this.#changed();
   }
 
@@ -480,15 +569,15 @@ export class SessionToolApprovals {
     copy.sources = this.sources;
     copy.#calls = new Map(this.#calls);
     copy.#helpers = { ...this.#helpers };
+    copy.#writingHelpers = { ...this.#writingHelpers };
     copy.#commands = new Map(this.#commands);
     copy.#families = [...this.#families];
     copy.#edits = new Map(this.#edits);
     copy.#noes = new Map(this.#noes);
-    copy.#facts = this.#facts;
     copy.#outside = this.#outside.copy();
     copy.#computers = new Set(this.#computers);
     copy.#pages = [...this.#pages];
-    copy.#message = this.#message;
+    copy.#chat = { ...ofFirstMessage(), message: this.#own.message, facts: this.#own.facts };
     copy.#seen = new Set(this.#seen);
     return copy;
   }

@@ -277,8 +277,8 @@ describe("a digit that waits to be alone", () => {
     expect(message()).toBe("22 files");
   });
 
-  it("is taken back by another digit that comes too early itself", async () => {
-    const { decided, says, asks, type } = await chat();
+  it("is taken back by another digit that comes too early itself, at a card that needs care", async () => {
+    const { decided, says, asks, type } = await chat(DELETE);
     answeredWithKey("1");
     asks();
     await pause(QUESTION_NEW_MS + 60);
@@ -288,6 +288,19 @@ describe("a digit that waits to be alone", () => {
     await pause(KEY_ALONE_MS + 200);
     expect(decided()).toEqual([]);
     await type("1", KEY_ALONE_MS + 150);
+    expect(decided()).toEqual(["once"]);
+  });
+
+  it("gives its place to another digit, also the one that answered the last card: the card says so, and only that one counts", async () => {
+    const { decided, says, asks, type } = await chat();
+    answeredWithKey("1");
+    asks();
+    await pause(QUESTION_NEW_MS + 60);
+    await type("2", 150);
+    await type("1", 50);
+    expect(says()).toContain("1: once · counts in a moment");
+    expect(decided()).toEqual([]);
+    await pause(KEY_ALONE_MS + 200);
     expect(decided()).toEqual(["once"]);
   });
 });

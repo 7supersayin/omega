@@ -391,7 +391,7 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
         };
         // The walk also leaves out the Windows mounts below the search path.
         const left = searchWithoutWslMounts(protection, wsl, searchPathFromRoot(baseCwd, searchPath), context.sandbox.root);
-        const plan = buildGrepArgs(request, left === undefined ? undefined : { ripgrepGlobs: protectedRipgrepGlobs(left, baseCwd), grepOptions: protectedGrepOptions(left) });
+        const leftOut = leftOutOf(protection), plan = buildGrepArgs(request, left === undefined ? undefined : { ripgrepGlobs: [...protectedRipgrepGlobs(left, baseCwd), ...(leftOut?.ripgrepGlobs ?? [])], grepOptions: [...protectedGrepOptions(left), ...(leftOut?.grepOptions ?? [])] });
         const cap = String(Math.max(1, optNumber(input, "maxMatches") ?? 500));
         // $1 is the line cap; everything after it is the searcher's own argv, passed positionally so
         // no pattern, glob or path is ever interpolated into a shell string. Preserve real searcher
@@ -399,15 +399,16 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
         // head's early-close SIGPIPE (141) as clean 0.
         // `cappedSearch` and `ripgrepProblem` are shared with find_files, so both give up on ripgrep in the same cases.
         const named = searchPathArgument(protection, searchPath);
-        let result = await context.sandbox.run({
+        const asked = named.without(plan.ripgrep);
+        let result = noRipgrepIn(context.sandbox, bashCommandFlag) ?? await context.sandbox.run({
           command: "bash",
-          args: withSearchText([bashCommandFlag, named.read + cappedSearch("rg"), "grep", cap, ...named.without(plan.ripgrep)]),
+          args: withSearchText([bashCommandFlag, named.read + cappedSearch("rg"), "grep", cap, ...asked]),
           cwd: baseCwd, ...named.input,
           timeoutMs,
           ...(context.signal !== undefined ? { signal: context.signal } : {}),
         });
         let engine = "ripgrep";
-        const problem = ripgrepProblem(result);
+        const problem = ripgrepProblem(result, context.sandbox, bashCommandFlag);
         if (problem !== undefined) {
           engine = "grep";
           const start = findStart(searchPath);
@@ -415,9 +416,11 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
           const walk = left === undefined ? [] : unprotectedFindTests(left, start);
           result = await context.sandbox.run({
             command: "bash",
+            // The words of the ripgrep search come first and are passed over: grep cannot follow every one of them, and what the sandbox
+            // refuses there has to be refused here too, whether or not the ripgrep search ran before.
             args: withSearchText(left === undefined
-              ? [bashCommandFlag, cappedSearch("grep"), "grep", cap, ...plan.posix]
-              : [bashCommandFlag, root.read + PROTECTED_POSIX_GREP, "grep", cap, String(walk.length), String(plan.posix.length), ...walk, ...plan.posix, ...root.without([start])]),
+              ? [bashCommandFlag, `shift "$1"; ${cappedSearch("grep")}`, "grep", String(asked.length + 1), ...asked, cap, ...plan.posix]
+              : [bashCommandFlag, `shift "$1"; ${root.read}${PROTECTED_POSIX_GREP}`, "grep", String(asked.length + 1), ...asked, cap, String(walk.length), String(plan.posix.length), ...walk, ...plan.posix, ...root.without([start])], asked.length + 4),
             cwd: baseCwd, ...root.input,
             timeoutMs,
             ...(context.signal !== undefined ? { signal: context.signal } : {}),
@@ -425,8 +428,8 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
         }
         const printed = result.stdout.split("\n").filter((line) => line.length > 0).length;
         // Checked again here by resolved path, whatever the engine printed.
-        const matches = left === undefined ? result.stdout : await allowedGrepOutput(result.stdout, request.mode ?? "content", searchPath, async (file) => skipped === undefined || await skipped.allows(file), result.truncated === true);
-        const matchCount = matches.split("\n").filter((line) => line.length > 0).length;
+        const matches = left === undefined ? result.stdout : await allowedGrepOutput(result.stdout, request.mode ?? "content", searchPath, async (file) => leftOut?.hides(fromSearched(baseCwd, searchPath, file)) !== true && (skipped === undefined || await skipped.allows(file)), result.truncated === true);
+        const notSearched = leftOut?.says({ hidden: engine === "grep" || request.includeHidden === true, ...(request.glob === undefined ? {} : { glob: request.glob }) }), matchCount = matches.split("\n").filter((line) => line.length > 0).length;
         const exitCode = engine === "grep" && left !== undefined ? posixGrepExitCode(result.exitCode, printed >= Number(cap)) : result.exitCode;
         // A searcher that failed (a bad pattern, a file it could not read) and shows nothing may have missed a match:
         // say so, so the result never reads as a clean "nothing found". Matches printed before a failure still count.
@@ -437,7 +440,7 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
           engine,
           matches: truncate(withoutKeysCutBySearch(matches), maxOut),
           matchCount,
-          truncated: printed >= Number(cap), ...skipped?.field(),
+          truncated: printed >= Number(cap), ...skipped?.field(), ...(notSearched === undefined ? {} : { notSearched }),
           ...notice,
           ...(wsl.skippedMounts.length > 0 ? { skippedMounts: wsl.skippedMounts, hint: wslMountSkipHint() } : {}),
           ...(engine === "grep" && plan.posixDropped.length > 0
@@ -514,16 +517,17 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
           ? [...rgArgs.slice(0, rgSepIndex), "--glob", "![.]git", "--glob", "![.]git/**", ...(left === undefined ? [] : protectedRipgrepGlobs(left, baseCwd)).flatMap((glob) => ["--glob", glob]), ...rgArgs.slice(rgSepIndex)]
           : rgArgs;
         const named = searchPathArgument(protection, path);
-        let result = await context.sandbox.run({
+        const asked = named.without(safeRgArgs);
+        let result = noRipgrepIn(context.sandbox, bashCommandFlag) ?? await context.sandbox.run({
           command: "bash",
-          args: withSearchText([bashCommandFlag, named.read + cappedSearch("rg"), "find", String(cap), ...named.without(safeRgArgs)]),
+          args: withSearchText([bashCommandFlag, named.read + cappedSearch("rg"), "find", String(cap), ...asked]),
           cwd: baseCwd, ...named.input,
           timeoutMs: findFilesTimeoutMs,
           ...(context.signal !== undefined ? { signal: context.signal } : {}),
         });
         let engine = "ripgrep";
         let paths = result.stdout.split("\n").filter((line) => line.length > 0);
-        if (ripgrepProblem(result) !== undefined) {
+        if (ripgrepProblem(result, context.sandbox, bashCommandFlag) !== undefined) {
           // No ripgrep that runs: `find` LISTS and we do the globbing, because `find -name` matches
           // the basename only — the exact reason `**/*.ts` used to return zero against a tree of .ts.
           // Prune hidden entries (unless includeHidden) and large ignored directories (unless includeIgnored),
@@ -543,7 +547,9 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
               : 'cap="$1"; root="${@: -1}"; set -- "${@:2:$#-2}"; find "$root" \\( -name "[.]git" "$@" -o ! -path "$root" -name ".*" -o -name node_modules -o -name __pycache__ -o -name target -o -name dist -o -name build \\) -prune -o -type f -print 2>/dev/null | head -n "$cap"';
           result = await context.sandbox.run({
             command: "bash",
-            args: [bashCommandFlag, root.read + findScript, "find", String(cap * 40), ...(left === undefined ? [] : protectedFindTests(left, findTarget)), ...root.without([findTarget])],
+            // The words of the ripgrep search come first and are passed over: `find` lists without the name that is asked for, and a
+            // name the sandbox refuses has to be refused here too, whether or not the ripgrep search ran before.
+            args: withSearchText([bashCommandFlag, `shift "$1"; ${root.read}${findScript}`, "find", String(asked.length + 1), ...asked, String(cap * 40), ...(left === undefined ? [] : protectedFindTests(left, findTarget)), ...root.without([findTarget])]),
             cwd: baseCwd, ...root.input,
             timeoutMs: findFilesTimeoutMs,
             ...(context.signal !== undefined ? { signal: context.signal } : {}),
@@ -853,7 +859,7 @@ async function applyMultiFilePatch(input: JsonObject, context: ToolExecutionCont
 }
 
 // Background shell jobs. At the end so that no line above it moves (the docs cite this file by line number).
-import { createShellJobTools, observeBlockingShell, startBackgroundShell } from "./shell-background-jobs.js";
+import { createShellJobTools, observeBlockingShell, startBackgroundShell } from "./shell-background-jobs.js"; import { fromSearched, leftOutOf } from "./left-out-of-searches.js";
 // Kept to the bare schema: the chat's lean core surface carries `shell` on every request; `shell_output` describes the jobs.
 const SHELL_BACKGROUND_PROPERTIES = {
   background: { type: "boolean" },
@@ -943,11 +949,31 @@ const RIPGREP_DOES_NOT_RUN: ReadonlySet<number> = new Set([126, 127, 132, 134, 1
  * 127 means two things: no `rg` on the PATH, which prints nothing, or one whose interpreter or library is missing, which the
  * shell or the loader names after `rg: `. A login profile that calls a missing `rg` prints "command not found" there.
  */
-function ripgrepProblem(result: Pick<SandboxCommandResult, "exitCode" | "stderr">): string | undefined {
+function ripgrepProblem(result: Pick<SandboxCommandResult, "exitCode" | "stderr">, sandbox: object, shellFlag: string): string | undefined {
   if (!RIPGREP_DOES_NOT_RUN.has(result.exitCode)) return undefined;
   const words = /\brg: (?!command not found)(\S[^\n]*)/u.exec(result.stderr)?.[1];
-  if (result.exitCode === 127 && words === undefined) return "ripgrep is not installed";
+  if (result.exitCode === 127 && words === undefined) {
+    // Other words are from something else, such as a container that starts anew: that says nothing about the next search.
+    const isSure = result.stderr.trim() === "" || result.stderr.includes("command not found");
+    if (isSure && noRipgrepIn(sandbox, shellFlag) === undefined) searchedWithout.set(sandbox, { ...searchedWithout.get(sandbox), [shellFlag]: performance.now() });
+    return "ripgrep is not installed";
+  }
   return `ripgrep is installed but does not run here (${truncate(words ?? `exit ${result.exitCode}`, 200)})`;
+}
+
+/**
+ * Where a search found no ripgrep, and when. Without this every search there is two commands, the first only to find that out again, and
+ * with many agents at work each command is dear. After ten minutes it is asked again: it can be installed meanwhile. By the flag of the
+ * shell: a login shell can have another PATH.
+ */
+const searchedWithout = new WeakMap<object, Readonly<Record<string, number>>>();
+const ASK_AGAIN_MS = 600_000;
+
+/** What {@link cappedSearch} would answer in this sandbox, as far as a search shortly before has shown that there is no ripgrep. */
+function noRipgrepIn(sandbox: object, shellFlag: string): SandboxCommandResult | undefined {
+  const at = searchedWithout.get(sandbox)?.[shellFlag];
+  if (at === undefined || performance.now() - at > ASK_AGAIN_MS) return undefined;
+  return { exitCode: 127, stdout: "", stderr: "", timedOut: false };
 }
 
 /** Said with the result of a line that put something behind itself: a model that reads a process number says that it runs. */

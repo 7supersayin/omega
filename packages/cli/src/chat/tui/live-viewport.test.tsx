@@ -66,6 +66,7 @@ const CORPUS: readonly string[] = [
   "```diff\n@@ -1 +1 @@\n-" + "old ".repeat(70) + "\n+" + "新しい ".repeat(50) + "\n```",
   "```\n┌" + "─".repeat(230) + "┐\n" + "a line of the diagram with 全角 text ".repeat(8) + "\n```",
   "```ts src/a.ts\nconst a = 1;\n```\n\n## A table on its heading\n\n| a | b |\n|---|---|\n| 1 | 2 |",
+  "| Log | Event |\n|---|---|\n| msg-broker.log:12096<br>05:40:33 | **start<br/>done** |",
   // Only a line of the opening mark, as long and with nothing after it, closes a block.
   "````md\n```js\nconst inner = 1;\n```\n````\nafter\n\n~~~\n```\n~~~\nend",
   "```a``` is code in a sentence\n\nnext"
@@ -87,6 +88,17 @@ describe("live-viewport: row estimates match what Ink paints", () => {
       }
     });
   }
+
+  it("a body cut in a window wider than the lines of an answer takes the rows that were counted", () => {
+    const columns = insideMargins(200);
+    const words = "words that go on over the edge of the row ".repeat(8);
+    for (const body of [`\`\`\`js\n${longCode(12).join("\n")}\n\`\`\``, `| a | b |\n|---|---|\n${`| ${words}| ${words}|\n`.repeat(9)}`, `${words}\n`.repeat(9)]) {
+      const fit = fitLiveBody({ stable: body, air: 1, width: columns, columns, maxRows: 14 });
+      expect(fit.hiddenLines).toBeGreaterThan(0);
+      expect(fit.rows).toBeLessThanOrEqual(13);
+      expect({ body: body.slice(0, 20), rows: fit.rows }).toEqual({ body: body.slice(0, 20), rows: paintedRows(fit.stable, columns, defaultTuiTheme) + fit.tailRows.length });
+    }
+  });
 
   it("wrapped text rows mirror Ink's word wrap (a plain ceil under-counts)", () => {
     const text = `${"a".repeat(41)} ${"b".repeat(41)} ${"c".repeat(39)}`;
@@ -140,7 +152,7 @@ describe("live-viewport: fitting the body", () => {
     expect(fit.rows).toBe(9);
     expect(fit.hiddenLines).toBe(2 + 1 + 21); // "Here is code:" + blank, the fence opener, 21 code lines
     const airy = fitLiveBody({ stable: `Here is code:\n\n\`\`\`js\n${code.join("\n")}`, air: 1, width: 80, columns: 80, maxRows: 10 });
-    expect(airy.stable.split("\n")).toEqual(["```js", ...code.slice(-7)]);
+    expect(airy.stable.split("\n")).toEqual(["```js", ...code.slice(-5)]);
     expect(airy.rows).toBe(paintedRows(airy.stable, 80, defaultTuiTheme));
   });
 

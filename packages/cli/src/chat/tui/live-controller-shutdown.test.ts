@@ -29,6 +29,17 @@ import {
   useLiveControllerHooks,
 } from "./live-controller.test-helper.js";
 
+/** Called at each look that the controller takes at /proc itself; what it throws is what the look gets. */
+const procLook = vi.hoisted(() => ({ begins: undefined as (() => void) | undefined }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  const readdir = async (...args: Parameters<typeof actual.readdir>) => {
+    if (args[0] === "/proc") procLook.begins?.();
+    return actual.readdir(...args);
+  };
+  return { ...actual, readdir: readdir as typeof actual.readdir };
+});
+
 useLiveControllerHooks();
 
 describe("live TUI controller — /processes lists running shell work (f0000)", () => {
@@ -702,7 +713,11 @@ describe("live TUI controller — background shutdown lifecycle", () => {
     30_000,
   );
 
-  /** A `ps` earlier on PATH that logs its argv; it fails, or execs the real `ps` when given. */
+  /**
+   * Stands in for the process table: a `ps` earlier on PATH that logs its argv, and on Linux also the
+   * controller's own reads of /proc, which come first there. Both fail, or both read the real table
+   * when the real `ps` is given.
+   */
   const shadowPs = async (
     name: string,
     realPs?: string,
@@ -726,7 +741,9 @@ describe("live TUI controller — background shutdown lifecycle", () => {
     );
     await chmod(path.join(bin, "ps"), 0o755);
     const originalPath = process.env.PATH;
+    let procReads = 0;
     const restore = (): void => {
+      procLook.begins = undefined;
       if (originalPath === undefined) delete process.env.PATH;
       else process.env.PATH = originalPath;
     };
@@ -735,10 +752,16 @@ describe("live TUI controller — background shutdown lifecycle", () => {
     return {
       install: () => {
         process.env.PATH = `${bin}${path.delimiter}${originalPath ?? ""}`;
+        procLook.begins = () => {
+          if (realPs === undefined) throw Object.assign(new Error("no /proc"), { code: "EMFILE" });
+          procReads += 1;
+        };
       },
       restore,
-      // One governed snapshot reads the whole table once with `ps -axo` (darwin adds `ps -Eww`).
+      // One governed snapshot reads the whole table once: from /proc on Linux, else with `ps -axo`
+      // (darwin adds `ps -Eww`). A look at /proc that fails counts by the `ps` that follows it.
       tableReads: async () =>
+        procReads +
         (await readFile(log, "utf8").catch(() => ""))
           .split("\n")
           .filter((line) => line.startsWith("-axo")).length,
@@ -817,7 +840,7 @@ describe("live TUI controller — background shutdown lifecycle", () => {
         // Let the command settle and its survivor be observed through a working table first.
         await new Promise((resolve) => setTimeout(resolve, 750));
         failingPs.install();
-        // ps exits 1: Linux reads an empty table and darwin also loses its lifetime metadata. Wait
+        // No /proc and ps exits 1: Linux reads an empty table and darwin also loses its lifetime metadata. Wait
         // for one periodic observation to read that failed table; it is synchronous, so once the
         // shadow ps has logged, the controller has finished acting on the failed snapshot.
         await vi.waitFor(async () => expect(await failingPs.tableReads()).toBeGreaterThan(0), {
@@ -1029,7 +1052,9 @@ describe("live TUI controller — background shutdown lifecycle", () => {
         await vi.waitFor(async () => expect(await readState()).toBe("hidden"), { timeout: 4_000 });
         await expect(readFile(`/proc/${survivorPid}/environ`)).rejects.toThrow();
         loggingPs.install();
-        await vi.waitFor(async () => expect(await loggingPs.tableReads()).toBeGreaterThan(0), {
+        // A look counts when it begins, and the next one begins after it ended: at two, one whole look
+        // has met the unreadable environment.
+        await vi.waitFor(async () => expect(await loggingPs.tableReads()).toBeGreaterThan(1), {
           timeout: 8_000,
         });
         loggingPs.restore();

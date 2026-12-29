@@ -7,9 +7,11 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { commandsWrittenIn, lookupSpelling, namesShare } from "@omega/core";
+import { expandHomeInCommand } from "./home-signs.js";
 import { foldersOfLine, placeElsewhere, programElsewhere } from "./other-computer.js";
 import { regExpExec, regExpReplace, regExpTest } from "../own-fields.js";
 import { farActOfScript, programOf, UNREAD, withoutQuotes } from "./far-acts.js";
+import { goesOnInText } from "./goes-on.js";
 
 interface Script {
   readonly text: string;
@@ -20,26 +22,26 @@ interface Script {
 }
 
 const listOf = (words: string): ReadonlySet<string> => new Set(words.split(" "));
-const PACKAGES = listOf(
+export const PACKAGES = listOf(
   "npm pnpm yarn bun bunx npx run-s run-p npm-run-all npm-run-all2 concurrently turbo nx lerna wireit",
 );
-const TARGETS = listOf("make gmake just");
-const TASKS = listOf("task go-task composer deno");
+export const TARGETS = listOf("make gmake just");
+export const TASKS = listOf("task go-task composer deno");
 /** What a package manager runs by itself around these. */
 const AROUND_INSTALL = ["preinstall", "install", "postinstall", "prepare"];
-const OTHER_NAMES: Readonly<Record<string, string>> = {
+export const OTHER_NAMES: Readonly<Record<string, string>> = {
   ...{ t: "test", tst: "test", it: "test", cit: "test", "install-test": "test" },
   ...{ ver: "version", verison: "version", urn: "run", rum: "run" },
 };
 const RUNS_AROUND = listOf("version pack publish test start stop restart uninstall");
 /** Words behind which a package manager starts no script of that name: `npm ls deploy`. */
-const NAMES_PACKAGES = listOf(
+export const NAMES_PACKAGES = listOf(
   "ls list ll la why explain view info show help uninstall remove rm un install i add outdated search docs repo bugs home owner pkg config",
 );
-const SHELLS = listOf("sh bash zsh dash ksh source . cmd powershell pwsh");
-const SHELL_FILE = /\.(?:sh|bash|zsh|cmd|bat|ps1)$/iu;
+export const SHELLS = listOf("sh bash zsh dash ksh source . cmd powershell pwsh");
+export const SHELL_FILE = /\.(?:sh|bash|zsh|cmd|bat|ps1)$/iu;
 /** Programs that start the command behind them. */
-const BEFORE = listOf(
+export const BEFORE = listOf(
   "npx bunx pnpx env sudo time timeout nohup nice corepack volta mise direnv op doppler aws-vault infisical cross-env dotenv dotenvx env-cmd",
 );
 /** Words that make a package manager look through all packages of the project. */
@@ -64,6 +66,28 @@ export function farActOfScripts(line: string, cwd: string): string | undefined {
   }
 }
 
+/** The commands of every script that `line` starts in the folder `cwd`, with those that they start; as many as are read for one question. */
+export function commandsOfScripts(line: string, cwd: string): readonly string[] {
+  kept = new Map();
+  try {
+    let size = 0;
+    const scripts: Script[] = [{ text: line, dir: cwd }];
+    const seen = new Set<string>();
+    for (const script of scripts)
+      for (const next of startedBy(script)) {
+        const key = `${next.dir}\0${next.text}`;
+        if (seen.has(key)) continue;
+        size += next.text.length;
+        if (scripts.length > MOST_SCRIPTS || size > LARGEST_IN_ALL) break;
+        seen.add(key);
+        scripts.push(next);
+      }
+    return scripts.slice(1).flatMap(({ text }) => commandsIn(text));
+  } finally {
+    kept = undefined;
+  }
+}
+
 /** What was read of a file for this one question: a chain of scripts can go through the same file many times. */
 let kept: Map<string, unknown> | undefined;
 function once<T>(what: string, read: () => T): T {
@@ -78,7 +102,8 @@ function farActIn(line: string, cwd: string): string | undefined {
   const scripts: Script[] = [{ text: line, dir: cwd }];
   const seen = new Set<string>();
   const brought = regExpTest(STARTS_PACKAGE, line) ? packageElsewhere(scripts[0]!) : undefined;
-  if (brought !== undefined) return brought;
+  const written = brought ?? goesOnInText(line, cwd);
+  if (written !== undefined) return written;
   for (const script of scripts) {
     for (const next of startedBy(script)) {
       const key = `${next.dir}\0${next.text}`;
@@ -87,7 +112,9 @@ function farActIn(line: string, cwd: string): string | undefined {
       if (scripts.length > MOST_SCRIPTS || size > LARGEST_IN_ALL) return UNREAD;
       seen.add(key);
       const found =
-        next.unread === true ? UNREAD : (farActOfScript(next.text) ?? elsewhereIn(next));
+        next.unread === true
+          ? UNREAD
+          : (farActOfScript(next.text) ?? goesOnInText(next.text, next.dir) ?? elsewhereIn(next));
       if (found !== undefined) return found;
       scripts.push(next);
     }
@@ -192,7 +219,9 @@ function startedBy({ text, dir }: Script): readonly Script[] {
   // `n''pm run deploy` is npm for the shell.
   if (![text, withoutQuotes(text)].some((one) => regExpTest(MAY_START, one))) return [];
   const commands = commandsIn(text).map((command) =>
-    command.split(/[\s'"`;|&()<>{}]+/u).filter((word) => word !== ""),
+    expandHomeInCommand(command)
+      .split(/[\s'"`;|&()<>{}]+/u)
+      .filter((word) => word !== ""),
   );
   const dirs = [
     dir,
@@ -259,7 +288,7 @@ function packageScripts(
 ): readonly Script[] {
   const written = own.find((word) => !word.startsWith("-")) ?? "";
   const isManager = regExpTest(/^(?:npm|pnpm|yarn|bun)$/u, program);
-  const verb = isManager ? (OTHER_NAMES[written] ?? written) : written;
+  const verb = isManager && Object.hasOwn(OTHER_NAMES, written) ? OTHER_NAMES[written]! : written;
   if (isManager && regExpTest(/^(?:|install|i|ci|clean-install)$/u, verb))
     return [...dirs, ...foldersNamed(dirs, own)].flatMap((place) => {
       const at = nearestPackage(place);

@@ -227,6 +227,8 @@ export const SAVED_UNASKED =
 
 const REFUSED = {
   empty: "Not saved: there are no words in `said`.",
+  "inside-omega":
+    "Not saved: this chat was started from inside Omega, so it makes no rules for the person.",
   "too-long": `Not saved: one rule has at most ${LONGEST_RULE} characters. Save each rule on its own; save one long text as a fact, without \`rule\`.`,
   "holds-key": "Not saved: it looks like a key or a password, and Omega keeps none.",
   unseen: "Not saved: it holds signs that nobody can see. Write it again without them.",

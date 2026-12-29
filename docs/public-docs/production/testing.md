@@ -257,7 +257,7 @@ An output-stage check or active final-answer verifier holds provider events. The
 
 <details><summary>Source</summary>
 
-The provider contract: `packages/core/src/types.ts:881-967`. `scriptedModel`: `packages/core/src/testing/scripted-model.ts:88-102`, and its `stream()`: `packages/core/src/testing/scripted-model.ts:151-166`. The echo model: `packages/core/src/models.ts:584-621`, `packages/core/src/framework.ts:4340-4352`. The runtime streams only when the provider has `stream()`: `packages/core/src/runtime.ts:1821-1828`, `packages/core/src/runtime.ts:10697`. The replay's event streams: `packages/core/src/testing/wire-replies.ts:1-13`.
+The provider contract: `packages/core/src/types.ts:881-967`. `scriptedModel`: `packages/core/src/testing/scripted-model.ts:88-102`, and its `stream()`: `packages/core/src/testing/scripted-model.ts:151-166`. The echo model: `packages/core/src/models.ts:584-621`, `packages/core/src/framework.ts:4340-4352`. The runtime streams only when the provider has `stream()`: `packages/core/src/runtime.ts:1818-1825`, `packages/core/src/runtime.ts:10699`. The replay's event streams: `packages/core/src/testing/wire-replies.ts:1-13`.
 
 </details>
 
@@ -366,7 +366,7 @@ A failed tool result does not end the run: the model reads the error and decides
 
 <details><summary>Source</summary>
 
-The script behind the table: [`examples/docs/production/testing/test-values.ts`](../../../examples/docs/production/testing/test-values.ts), pinned by its test. Input validation: `packages/core/src/tools.ts:631-654`. The allowlist refusal: `packages/core/src/runtime.ts:7262`. A tool error becomes a failed result: `packages/core/src/tools.ts:943-973`.
+The script behind the table: [`examples/docs/production/testing/test-values.ts`](../../../examples/docs/production/testing/test-values.ts), pinned by its test. Input validation: `packages/core/src/tools.ts:631-654`. The allowlist refusal: `packages/core/src/runtime.ts:7264`. A tool error becomes a failed result: `packages/core/src/tools.ts:943-973`.
 
 </details>
 
@@ -607,7 +607,7 @@ Keep the assertions a model's wording cannot break, such as tool names, argument
 
 <details><summary>Source</summary>
 
-`liveOrScripted`: `packages/core/src/testing/live-model.ts:180-190`. The call budget and spend log: `packages/core/src/testing/call-budget.ts:50-141`. Which model a live run uses: `packages/core/src/testing/live-model.ts:42-52`. What `--live` requires and sets: `examples/cookbook/run-all.mjs:55-63` and `examples/cookbook/run-all.mjs:113-123`.
+`liveOrScripted`: `packages/core/src/testing/live-model.ts:180-190`. The call budget and spend log: `packages/core/src/testing/call-budget.ts:50-141`. Which model a live run uses: `packages/core/src/testing/live-model.ts:42-52`. What `--live` requires and sets: `examples/cookbook/run-all.mjs:67-75` and `examples/cookbook/run-all.mjs:128-138`.
 
 </details>
 

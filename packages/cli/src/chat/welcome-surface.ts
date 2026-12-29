@@ -48,10 +48,12 @@ function compactModelLabel(model: string): string {
   return model.replace(/^claude-/, "").replace(/^(openai|anthropic|google|gemini)[-:]/, "");
 }
 
-/** Replace the home-dir prefix with `~` for a short, readable workspace path. */
-function shortWorkspace(workspace: string): string {
-  const home = process.env.HOME ?? "";
-  if (home.length > 0 && workspace.startsWith(home)) {
+/** Replace the home-dir prefix with `~` for a short, readable workspace path, only at a path boundary. */
+export function shortWorkspace(workspace: string, homeDir = process.env.HOME ?? ""): string {
+  const home = homeDir.replace(/[\\/]+$/u, "");
+  if (home.length === 0) return workspace;
+  if (workspace === home) return "~";
+  if (workspace.startsWith(home + "/") || workspace.startsWith(home + "\\")) {
     return `~${workspace.slice(home.length)}`;
   }
   return workspace;

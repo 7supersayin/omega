@@ -199,6 +199,9 @@ class MutableSocietyTreeFold implements SocietyTreeFold {
           this.setAgentStatus(location, event.ok ? "ok" : "failed");
           if (event.summary !== undefined) location.agent.activity = event.summary;
           if (event.at !== undefined) location.agent.endedAt = event.at;
+          if (event.attempts !== undefined && event.attempts > 1) {
+            location.agent.attempts = (location.agent.attempts ?? 1) + (event.attempts - 1);
+          }
         }
         break;
       }

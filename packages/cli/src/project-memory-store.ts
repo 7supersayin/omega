@@ -35,6 +35,9 @@ import {
   withPath,
 } from "./project-data-gate.js";
 import { needsPlaintextMemoryMigration } from "./user-data-migration.js";
+import type * as WhoSaved from "./chat/who-saved-a-fact.js";
+import type { MemoryRecord } from "@omega/core";
+import type * as OwnFacts from "./own-facts.js";
 
 type FileMemoryStoreOptions = NonNullable<ConstructorParameters<typeof FileMemoryStore>[1]>;
 
@@ -217,13 +220,110 @@ const saidUsed = new Set<string>();
 /** The store of a memory that came with the project, for a person who asked for it: opened as in 1.9.0, with one line on stderr. A clear-text one is only read. */
 function openForeignMemory(filePath: string, options?: FileMemoryStoreOptions): FileMemoryStore {
   const file = path.resolve(filePath);
-  if (!saidUsed.has(file))
+  // Not for a line that was typed in a chat: it cannot always read what Omega noted about the folder, and the chat knows.
+  if (!saidUsed.has(file) && process.env["OMEGA_TYPED_IN_CHAT"] === undefined) {
     process.stderr.write(`${foreignMemoryNotice(filePath, "used-as-asked")}\n`);
-  saidUsed.add(file);
+    saidUsed.add(file);
+  }
   return needsPlaintextMemoryMigration(filePath)
     ? new ReadOnlyMemoryFile(filePath, options)
     : new FileMemoryStore(filePath, options);
 }
+/** How much was saved since the last question that no chat uses (chat/who-saved-a-fact.ts). */
+let unusedByChats = 0;
+export function takeUnusedByChats(): number {
+  const saved = unusedByChats;
+  unusedByChats = 0;
+  return saved;
+}
+
+/** `store` for a command of Omega, or for a chat that was started inside Omega. The store's one way to its file is `flush`, so whatever a command does with it, and a write that is added later, goes through here. */
+export function asCommandsWriteIt<S extends FileMemoryStore>(
+  store: S,
+  filePath: string,
+  env: NodeJS.ProcessEnv = process.env,
+): S {
+  const flush = Reflect.get(store, "flush") as (
+    write: () => void,
+    ...more: unknown[]
+  ) => Promise<unknown>;
+  let asWho: { readonly mark: ReturnType<typeof WhoSaved.markOfCommand> } | undefined;
+  const loadWho = async () => {
+    const who = await import("./chat/who-saved-a-fact.js");
+    return { ...who, mark: () => (asWho ??= { mark: who.markOfCommand(filePath, env) }).mark };
+  };
+  let asked: ReturnType<typeof loadWho> | undefined;
+  const { put } = store;
+  let bringing = 0;
+  let isOwn: boolean | undefined;
+  /** Notes what the person saved themselves, where the memory of a folder is not surely theirs. */
+  const noteTheirs = (theirs: () => readonly MemoryRecord[], own: typeof OwnFacts): void => {
+    isOwn ??= foreignMemoryHold(filePath, env, true) === undefined;
+    if (!isOwn) unusedByChats += own.noteOwnFacts(theirs(), env);
+  };
+  const isFolders =
+    path.basename(filePath) === "memory.json" && path.basename(path.dirname(filePath)) === ".omega";
+  const loadOwn = () => import("./own-facts.js");
+  Object.defineProperty(store, "put", {
+    configurable: true,
+    value: async (...given: Parameters<typeof put>): ReturnType<typeof put> => {
+      const who = await (asked ??= loadWho());
+      bringing += 1;
+      try {
+        const saved = await put.apply(store, given);
+        const kept = await who.saidByThePerson(store, given[0], saved, who.mark);
+        if (!isFolders || who.mark() !== undefined) return kept;
+        // Also where the same words stood there already, from somebody else.
+        const own = await loadOwn();
+        const stood = (store as unknown as { records: ReadonlyMap<string, MemoryRecord> }).records;
+        const others = new Map([...stood].filter(([id]) => id !== kept.id));
+        const counts = (one: MemoryRecord): boolean => own.isOwnFact(one, env);
+        if (!counts(kept))
+          noteTheirs(() => who.savedByThePerson([kept], others, counts, true), own);
+        return kept;
+      } finally {
+        bringing -= 1;
+      }
+    },
+  });
+  Object.defineProperty(store, "flush", {
+    configurable: true,
+    value: async (write: () => void, ...more: unknown[]): Promise<unknown> => {
+      const who = await (asked ??= loadWho());
+      const draft = store as unknown as Parameters<typeof who.writeOfCommand>[0];
+      const own = isFolders ? await loadOwn() : undefined;
+      const writing = (): void => {
+        const stood = new Map(draft.records);
+        const unused = who.writeOfCommand(draft, who.mark, write);
+        if (who.isReadByChats(filePath)) unusedByChats += unused;
+        const isChanged = [...draft.records].some(([id, one]) => stood.get(id) !== one);
+        if (own === undefined || !isChanged || who.mark() !== undefined) return;
+        const counts = (one: MemoryRecord): boolean => own.isOwnFact(one, env);
+        noteTheirs(
+          () => who.savedByThePerson(draft.records.values(), stood, counts, bringing > 0),
+          own,
+        );
+      };
+      return (own === undefined ? flush : own.erasingOwnFacts(store, flush, env)).call(store, writing, ...more);
+    },
+  });
+  for (const name of ["importPortableState", "restoreSnapshot"] as const) {
+    const bring = store[name] as (...given: unknown[]) => Promise<unknown>;
+    Object.defineProperty(store, name, {
+      configurable: true,
+      value: async (...given: unknown[]): Promise<unknown> => {
+        bringing += 1;
+        try {
+          return await bring.apply(store, given);
+        } finally {
+          bringing -= 1;
+        }
+      },
+    });
+  }
+  return store;
+}
+
 /**
  * The store of a memory file for a command about it; a file that is only read is opened so without a word (`omega memory` has said it by then).
  * `asked` is false for a command that hands the memory to a model and was given no file: it refuses, before anything is read, a memory that waits for
@@ -233,6 +333,13 @@ export function openMemoryFile(
   filePath: string,
   options?: FileMemoryStoreOptions,
   asked = true,
+): FileMemoryStore {
+  return asCommandsWriteIt(openedMemoryFile(filePath, options, asked), filePath);
+}
+function openedMemoryFile(
+  filePath: string,
+  options: FileMemoryStoreOptions | undefined,
+  asked: boolean,
 ): FileMemoryStore {
   if (closedMemoryNotice(filePath) !== undefined)
     return new (asked ? FileMemoryStore : NoProjectMemory)(filePath, options);

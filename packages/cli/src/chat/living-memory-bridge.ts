@@ -23,7 +23,8 @@ import {
 } from "@omega/core";
 import { ownField } from "../own-fields.js";
 import { redactSensitiveText } from "./local-diagnostics.js";
-import { isQuestionOnlyUserInput } from "./question-only.js";
+import { cleanRecalledEpisodeText, filterUserFacingLessons, sanitizeRecallText } from "./memory-recall-clean.js";
+import { isQuestionOnlyUserInput } from "./question-only.js"; import { KEPT_IN_NOTE } from "./request-lines.js";
 import type { TrajectDbBridge } from "./trajectdb-bridge.js";
 import { unfilteredChatMemory } from "./chat-user-memory.js";
 
@@ -132,7 +133,7 @@ function isSubstantiveTaskTurn(input: CaptureTaskEpisodeInput): boolean {
   if ((input.toolsUsed ?? []).includes("forget")) return false;
   const hasWorkTools = (input.toolsUsed ?? []).some((name) => !MEMORY_LOOKUP_ONLY_TOOLS.has(name));
   const hasFiles = (input.filesChanged?.length ?? 0) > 0;
-  const hasLessons = (input.lessons?.length ?? 0) > 0;
+  const hasLessons = filterUserFacingLessons(input.lessons ?? []).length > 0;
   const hasVerifiedOutcome = input.verifyVerdict === "pass"
     || input.verifyVerdict === "warn"
     || input.verifyVerdict === "fail";
@@ -144,7 +145,7 @@ function isSubstantiveTaskTurn(input: CaptureTaskEpisodeInput): boolean {
 }
 
 function formatEpisodeContent(input: CaptureTaskEpisodeInput): string {
-  const cleanGoal = redactSensitiveText(input.goal).replace(/\s+/gu, " ").trim().slice(0, 160);
+  const cleanGoal = redactSensitiveText(input.goal).replace(/\s+/gu, " ").trim().slice(0, KEPT_IN_NOTE);
   const verdict = input.verifyVerdict ?? "unverified";
   const parts: string[] = [`Task [${input.status}|verify:${verdict}]: ${cleanGoal}`];
   const files = (input.filesChanged ?? []).slice(0, 5).map((f) => redactSensitiveText(f));
@@ -155,7 +156,7 @@ function formatEpisodeContent(input: CaptureTaskEpisodeInput): string {
   if (tools.length > 0) {
     parts.push(`tools=${tools.join(",")}`);
   }
-  const lessons = (input.lessons ?? []).slice(0, 2).map((l) => redactSensitiveText(l).replace(/\s+/gu, " ").trim());
+  const lessons = filterUserFacingLessons(input.lessons ?? []).slice(0, 2).map((l) => redactSensitiveText(l).replace(/\s+/gu, " ").trim());
   if (lessons.length > 0) {
     parts.push(`lesson: ${lessons.join("; ")}`);
   }
@@ -355,7 +356,9 @@ export function createLivingMemoryCoordinator(
         const header = "Relevant verified task episodes from project memory:\n";
         const budget = maxChars - header.length;
         for (const rec of matched) {
-          const line = `- ${redactSensitiveText(rec.content).replace(/\s+/gu, " ").trim().slice(0, 240)}`;
+          const safe = sanitizeRecallText(cleanRecalledEpisodeText(redactSensitiveText(rec.content))).slice(0, 380);
+          if (safe.length === 0) continue;
+          const line = `- ${safe}`;
           const sep = lines.length > 0 ? 1 : 0;
           if (used + sep + line.length > budget) break;
           lines.push(line);

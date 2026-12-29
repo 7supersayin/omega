@@ -16,6 +16,7 @@ import {
   type FirstRow,
   type RunningNow,
 } from "./bottom-rows.js";
+import { madeUpJobs, type MadeUpScene, sumOf, sumWords } from "./agent-groups.js";
 import type { TrayEntry } from "./background-tray.js";
 import type { TuiStatus } from "./types.js";
 
@@ -148,12 +149,16 @@ describe("the permission level at the bottom", () => {
   });
 });
 
+/** What the bottom row is told while these jobs are there. */
+function during(scene: MadeUpScene, more: Partial<RunningNow> = {}): RunningNow {
+  const { sum } = madeUpJobs(scene);
+  const { needsYou, working, stopping, waiting } = sum.numbers;
+  return { ...NOTHING_RUNS, helpers: needsYou + working + stopping + waiting, sum: sumWords(sum), ...more };
+}
+const command = (label: string): RunningNow["works"][number] => ({ label, since: NOW - 63_000, isCommand: true });
+
 describe("what runs, at the bottom", () => {
-  const many: RunningNow = {
-    ...NOTHING_RUNS,
-    works: works("npm run dev", "npm run watch"),
-    helpers: 5,
-  };
+  const many = during("two swarms", { works: [command("npm run dev"), command("npm run watch")] });
 
   it("is one thing by its name, or how many, each counted once", () => {
     expect(row(80, { running: { ...NOTHING_RUNS, works: works("npm run dev") } })).toBe(
@@ -162,13 +167,26 @@ describe("what runs, at the bottom", () => {
     expect(row(40, { running: { ...NOTHING_RUNS, works: works("npm run dev") } })).toBe(
       "asks first · 1 running · 62% left",
     );
-    expect(row(80, { running: many })).toBe("asks first · 5 working · npm run dev and 1 more · 62% of context left");
-    expect(row(100, { running: many })).toBe("asks first · 5 working · npm run dev, 1m · npm run watch, 2m · 62% of context left");
-    expect(row(56, { running: many })).toBe("asks first · 5 working · 2 running · 62% of context left");
     expect(row(80, { running: { ...NOTHING_RUNS, works: works("a", "b", "c") } })).toContain("· a and 2 more ·");
-    expect(row(80, { running: { ...NOTHING_RUNS, helpers: 1, helper: "Researcher" } })).toContain(
-      "· 1 working ·",
+  });
+
+  it("is the sum of all jobs while agents work: first the commands give way, then the word, then the kinds, never how many", () => {
+    expect(row(103, { running: many })).toBe("asks first · 2 swarms, 1 workflow, 13 agents working · 2 commands · 62% of context left");
+    expect(row(76, { running: many })).toBe("asks first · 2 swarms, 1 workflow, 13 agents working · 62% of context left");
+    expect(row(72, { running: many })).toBe("asks first · 2 swarms, 1 workflow, 13 agents working · 62% left");
+    expect(row(62, { running: many })).toBe("asks first · 2 swarms, 1 workflow, 13 working · 62% left");
+    expect(row(48, { running: many })).toBe("asks first · 13 agents working · 62% left");
+    expect(row(38, { running: many })).toBe("asks first · 13 working · 62% left");
+    expect(row(120, { running: during("plan") })).toContain("· 1 plan, 1 agent working ·");
+  });
+
+  it("says who needs you before how many work, and says after the end how it ended", () => {
+    const hundreds = during("300", { needsYou: 1 });
+    expect(row(103, { running: hundreds })).toBe("asks first · 1 needs you · 1 swarm, 31 agents working · 62% of context left");
+    expect(row(103, { running: { ...hundreds, needsYou: 0, isAsked: true } })).toBe(
+      "asks first · waiting for your answer · 1 swarm, 31 agents working · 62% of context left",
     );
+    expect(row(103, { running: during("all done") })).toBe("asks first · 2 swarms, 1 workflow ended · 1 failed · 62% of context left");
   });
 
   it.each([
@@ -184,10 +202,8 @@ describe("what runs, at the bottom", () => {
   it("asks for the person in one sentence, the most pressing one", () => {
     const words = (more: Partial<RunningNow>, credit?: string): string | undefined =>
       needsSentence({ ...NOTHING_RUNS, ...more }, credit)?.forms[0]?.[0];
-    expect(words({ needsYou: 1, broken: ["github"] }, "gateway credit $0.40")).toBe(
-      "1 question waits for your answer",
-    );
-    expect(words({ needsYou: 2 })).toBe("2 questions wait for your answer");
+    // Who needs the person stands in the row above, once.
+    expect(words({ needsYou: 2 })).toBeUndefined();
     expect(words({ broken: ["github"] }, "gateway credit $0.40")).toBe("github does not answer");
     expect(words({ broken: ["github", "linear"] })).toBe("2 connected tools do not answer");
     expect(words({}, "gateway credit $0.40")).toBe("gateway credit $0.40");
@@ -209,7 +225,7 @@ describe("what runs, at the bottom", () => {
         });
         expect(cellWidth(words), words).toBeLessThanOrEqual(40);
         expect(words).toMatch(
-          /^(?:asks first|edits freely|only plans|read only|rarely asks|untrusted).* · 7 running · 62% (?:of context )?left$/u,
+          /^(?:asks first|edits freely|only plans|read only|rarely asks|untrusted).* · 13 (?:agents )?working · 62% (?:of context )?left$/u,
         );
       }
   });
@@ -334,6 +350,10 @@ describe("how much context is left", () => {
 });
 
 describe("runningNow", () => {
+  const jobsOf = (jobs: Parameters<typeof sumOf>[0]) => {
+    const sum = sumOf(jobs);
+    return { numbers: sum.numbers, sum: sumWords(sum) };
+  };
   const entry = (id: string, more: Partial<TrayEntry> = {}): TrayEntry => ({
     id,
     kind: "task",
@@ -344,7 +364,7 @@ describe("runningNow", () => {
   });
   const sources = {
     onBoard: (task: string) => task === "of-a-team",
-    helpers: 0,
+    ...jobsOf([]),
     teams: [],
     cardsHidden: 0,
     cardShown: false,
@@ -355,10 +375,12 @@ describe("runningNow", () => {
   it("leaves out a task whose helpers stand on a board", () => {
     const now = runningNow({
       ...sources,
-      helpers: 4,
+      ...jobsOf(madeUpJobs("two swarms").jobs),
       tray: { entries: [entry("task:of-a-team"), entry("shell:9", { kind: "shell" })] },
     });
-    expect([now.helpers, now.works.map(({ label }) => label)]).toEqual([4, ["shell:9"]]);
+    // Thirteen work and three wait for their turn.
+    expect([now.helpers, now.works]).toEqual([16, [{ label: "shell:9", since: 0, isCommand: true }]]);
+    expect(now.sum?.forms[0]).toBe("2 swarms, 1 workflow, 13 agents working");
   });
 
   it("does not call a command done that is only gone: Esc may have stopped it", () => {
@@ -397,5 +419,22 @@ describe("runningNow", () => {
       runningNow({ ...sources, cardsHidden: 1, tray: { entries: [], attention } }).needsYou,
     ).toBe(1);
     expect(runningNow({ ...sources, cardsHidden: 2, tray: { entries: [] } }).needsYou).toBe(2);
+  });
+});
+
+describe("right-aligned row when no left part is present", () => {
+  it("keeps all-right parts aligned to the right edge instead of pulling them left", () => {
+    const fitted = fitBottomRow(
+      [
+        { id: "model", tone: "strong", right: true, forms: [["Model A", STAYS]] },
+        { id: "effort", tone: "quiet", right: true, forms: [["effort max", 30]] },
+        { id: "money", tone: "quiet", right: true, forms: [["$0.12", 40]] },
+      ],
+      100,
+    );
+    const rendered = fitted.map(({ before, text }) => `${before}${text}`).join("");
+    expect(cellWidth(rendered)).toBe(100);
+    expect(rendered.endsWith("Model A · effort max · $0.12")).toBe(true);
+    expect(fitted[0]!.before.length).toBe(100 - cellWidth("Model A · effort max · $0.12"));
   });
 });

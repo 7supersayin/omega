@@ -90,7 +90,7 @@ export function parseTaskTreeDriveInput(
       } : {}),
       ...(nodeId !== undefined ? { nodeId } : {}),
       maxMembers: boundedNumber(input.maxMembers, 6, Number.POSITIVE_INFINITY), // any count: the run-wide member limit and budgets bound it
-      maxConcurrent: modelElasticConcurrency(input.maxConcurrent), // at most the host's width: a model never sets its own
+      ...namedWidth(input.maxConcurrent), // at most the host's width: a model never sets its own
       ...(depth !== undefined ? { depth } : {}),
       ...(roles !== undefined ? { roles } : {}),
       ...(parallelTeams !== undefined ? { parallelTeams } : {}),
@@ -99,4 +99,4 @@ export function parseTaskTreeDriveInput(
 }
 
 // The host's width for a model's elastic request, imported here so the lines above do not move.
-import { modelElasticConcurrency } from "../task-tree-elastic/input.js";
+import { namedWidth } from "../task-tree-elastic/input.js";

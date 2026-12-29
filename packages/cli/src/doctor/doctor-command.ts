@@ -84,6 +84,9 @@ export interface CollectedDoctorChecks {
   readonly results: readonly DoctorCheckResult[];
   /** The project chat config file `--fix` writes to. */
   readonly chatConfigPath: string;
+  /** The model servers that the person added, and the backend of new chats. */
+  readonly servers: readonly AddedServer[];
+  readonly chosen?: string | undefined;
 }
 
 /**
@@ -163,7 +166,8 @@ export function collectDoctorChecks(env: NodeJS.ProcessEnv, workspaceRoot: strin
       } : {})
     };
   }), userMcpEntries, env);
-  return { results: withSharedKeyNote(withInitFindings(results, workspaceRoot), env), chatConfigPath };
+  const servers = addedServers(env, workspaceRoot, savedAccounts(providerStore.parsed));
+  return { results: withAddedServers(withSharedKeyNote(withInitFindings(results, workspaceRoot), env), servers, chatConfig), chatConfigPath, servers, chosen: chatConfig?.backend };
 }
 
 /** The machine-readable report (`--json`, support bundles, and the chat `/doctor --json` receipt). */
@@ -230,7 +234,7 @@ export async function runDoctorCommand(
   noteSavedProfileHome(env, io.stderr ?? process.stderr);
   const isForPerson = !json && isChatOutputTty(io) && !hasFlag(args, "--verbose");
   if (!json) writeOut(io, isForPerson ? "Looking at your setup ...\n\n" : "omega doctor — checking your setup\n\n"); // before the checks: they can take some seconds
-  let { results, chatConfigPath } = collectMachineDoctorChecks(env, workspaceRoot, io, await doctorBrowserProbe(env));
+  let { results, chatConfigPath, servers, chosen } = collectMachineDoctorChecks(env, workspaceRoot, io, await doctorBrowserProbe(env));
   const fixable = results.filter((r): r is DoctorCheckResult & { fix: NonNullable<DoctorCheckResult["fix"]> } => r.fix !== undefined);
 
   const fixLines: string[] = [], repaired: { ok: boolean; said: string }[] = [];
@@ -247,7 +251,7 @@ export async function runDoctorCommand(
     results = collectMachineDoctorChecks(env, workspaceRoot, io, await doctorBrowserProbe(env)).results;
   } const langGraph = await checkLangGraphPackages(workspaceRoot, env); if (langGraph !== undefined) results = [...results, langGraph];
   results = withProviderAddressRow(results, env, workspaceRoot); if (online) {
-    results = await applyDoctorOnlineMcpChecks(await applyDoctorOnlineCredentialChecks(results, env, io.fetch), rawMcpServers(readJsonFile(userChatConfigPath(env)).parsed), env, io.mcpClientFactory);
+    results = await applyDoctorOnlineMcpChecks(await askedServers(await applyDoctorOnlineCredentialChecks(results, env, io.fetch), servers, { env, workspaceRoot, chosen, fetch: io.fetch }), rawMcpServers(readJsonFile(userChatConfigPath(env)).parsed), env, io.mcpClientFactory);
   }
 
   results = [...results, ...(await runNameRows(workspaceRoot, readJsonFile(path.join(workspaceRoot, "omega.studio.json")).parsed, store))];
@@ -439,7 +443,7 @@ async function applyDoctorOnlineCredentialChecks(
   const seen = new Set<string>();
   for (const vendor of CONNECT_VENDORS) {
     const stored = loaded?.credentials[vendor];
-    if (stored !== undefined && stored.authMode === "apiKey") {
+    if (stored !== undefined && stored.authMode === "apiKey" && !usesOwnAddress(vendor, env)) { // a saved key is for the company, not for the server that a variable names
       const revealed = stored.secret.reveal().trim();
       if (revealed.length > 0) {
         candidates.push({ vendor, key: revealed });
@@ -453,9 +457,9 @@ async function applyDoctorOnlineCredentialChecks(
       seen.add(vendor);
     }
   }
-  if (candidates.length === 0) return results;
+  const forbidden: string[] = [...keysThatStayHere(loaded?.credentials ?? {}, env)]; if (candidates.length === 0 && forbidden.length === 0) return results;
 
-  const verified: string[] = [], forbidden: string[] = [];
+  const verified: string[] = []; let misplaced: { readonly variable: string; readonly address: string } | undefined;
   const rejected: Array<{ readonly vendor: ConnectVendor; readonly detail: string; readonly file: boolean }> = [];
   const offline: Array<{ readonly vendor: ConnectVendor; readonly reason: string }> = [];
   for (const { vendor, key, file = false } of candidates) {
@@ -464,7 +468,8 @@ async function applyDoctorOnlineCredentialChecks(
       forbidden.push(`the ${vendor} key was not sent: ${maskEchoedSpan(refusal)}`);
       continue;
     }
-    const verdict = await verifyVendorApiKey(vendor, key, { env, ...(customFetch !== undefined ? { fetch: customFetch } : {}) });
+    const verdict = (await verifyAtOwnAddress(vendor, key, env, customFetch)) ?? await verifyVendorApiKey(vendor, key, { env, ...(customFetch !== undefined ? { fetch: customFetch } : {}) });
+    if (verdict.status === "misplaced") { misplaced = { variable: verdict.variable, address: verdict.address }; continue; }
     if (verdict.status === "verified") {
       verified.push(vendor);
     } else if (verdict.status === "rejected") {
@@ -483,6 +488,8 @@ async function applyDoctorOnlineCredentialChecks(
       measured: `key rejected: ${rejected.map((r) => r.detail).join(", ")}`,
       fixCommand: `omega login ${rejected[0]!.vendor} --api-key`
     };
+  } else if (misplaced !== undefined) {
+    updated = { ...current, status: "fail", measured: `${misplaced.variable} lacks the end of the address`, fixHint: `set it to ${misplaced.address}` };
   } else if (offline.length > 0) {
     updated = {
       ...current,
@@ -681,4 +688,15 @@ import { doctorForPerson } from "./doctor-for-person.js";
 function saidRepair(fix: NonNullable<DoctorCheckResult["fix"]>, outcome: ReturnType<typeof applyChatBackendFix>): { readonly ok: boolean; readonly said: string } {
   if (!outcome.ok) return { ok: false, said: `${fix.description} (${outcome.error ?? "unknown error"})` };
   return { ok: true, said: `new chats start with ${fix.vendor}/${outcome.model}${outcome.backupPath === undefined ? "" : `. Your settings of before: ${outcome.backupPath}`}` };
+}
+import { usesOwnAddress } from "../connect/own-address.js"; import { addedServers, askedServers, keysThatStayHere, savedAccounts, verifyAtOwnAddress, withAddedServers, type AddedServer } from "./added-servers.js";
+
+/** `/doctor` in a chat asks the added server that the chat runs on: it can have stopped since the last answer, and its key can have been changed. */
+export async function askChatServer(
+  { results, servers }: CollectedDoctorChecks,
+  env: NodeJS.ProcessEnv,
+  workspaceRoot: string,
+  vendor: string | undefined,
+): Promise<readonly DoctorCheckResult[]> {
+  return vendor === undefined ? results : await askedServers(results, servers, { env, workspaceRoot, only: vendor });
 }

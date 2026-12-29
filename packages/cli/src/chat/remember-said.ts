@@ -11,6 +11,7 @@ import {
 } from "./rules.js";
 import { RULES_HINT, savedRuleLine } from "./rules-said.js";
 import type { Said, SortSaid } from "./sort-said.js";
+import { isChatInsideOmega } from "./tool-call-ancestry.js";
 
 /** What was done, in the form that the save of a fact answers in. */
 export interface KeptAsRule {
@@ -22,6 +23,8 @@ export interface KeptAsRule {
 
 const REASONS = {
   empty: "there was nothing to remember.",
+  "inside-omega":
+    "this chat was started from inside Omega. Say it in a chat that you opened yourself.",
   "too-long": `one rule has at most ${LONGEST_RULE} characters.`,
   unseen: "it holds signs that nobody can see.",
   "holds-key": "it looks like a key or a password, and Omega keeps none in its memory.",
@@ -84,7 +87,7 @@ export async function keepIfRule(
 
 /** The line about a saved fact: it says where the fact is used, so nobody takes it for a rule of every chat. */
 export const savedFactLine = (fact: string, wasSaved = false): string =>
-  `✓ ${wasSaved ? "Already saved" : "Saved"} for this project: ${fact}${/[.!?…。]$/u.test(fact) ? "" : "."} The chats of this project use it; /forget removes it.`;
+  `✓ ${wasSaved ? "Already saved" : "Saved"} for this project: ${fact}${/[.!?…。]$/u.test(fact) ? "" : "."} ${isChatInsideOmega() ? "No chat uses it, because this one was started from inside Omega" : "The chats of this project use it"}; /forget removes it.`;
 
 /** Said when facts became rules, in `/memory` or by the question about old ones. */
 export function followedLine({

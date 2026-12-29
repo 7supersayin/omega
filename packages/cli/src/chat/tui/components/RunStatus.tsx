@@ -5,6 +5,7 @@ import { insideMargins, namesHang } from "../page.js";
 import type { BlockRow } from "../run-block.js";
 import type { DownOffers } from "../run-state.js";
 import type { RunTally } from "../run-status.js";
+import { PLACED } from "../steps-place.js";
 import { rolesOf, TUI_SPINNER_FRAMES } from "../theme.js";
 import type { WithTheme } from "../types.js";
 import { LiveRow } from "./surface/LiveRow.js";
@@ -59,8 +60,11 @@ export const RunStatus = memo(function RunStatus({
   if (view.rows.length === 0) return null;
   const { hasSurfaces } = rolesOf(theme);
   const drawn: ReactNode[] = [];
+  /** So many of them are steps: all that stands above the live row. */
+  let steps = 0;
   for (let at = 0; at < view.rows.length; at += 1) {
     const row = view.rows[at]!;
+    if (row.first) steps = drawn.length;
     // The question that waits stands below and says it itself: no second row does.
     if (row.first && row.rests === true && row.warn) continue;
     if (row.first) {
@@ -81,7 +85,8 @@ export const RunStatus = memo(function RunStatus({
       continue;
     }
     if (row.onCard !== true) {
-      drawn.push(<BlockLine key={at} theme={theme} columns={columns} row={row} />);
+      const line = <BlockLine key={at} theme={theme} columns={columns} row={row} />;
+      drawn.push(row.isWritten === true ? <Box key={at} {...PLACED} flexDirection="column">{line}</Box> : line);
       continue;
     }
     const card = [row];
@@ -98,11 +103,15 @@ export const RunStatus = memo(function RunStatus({
   // While it works the star is beside the live row, and beside the name there is none. A row that only waits has no name.
   const [first] = view.rows;
   const isNamed = beginsOmega && hangs && first?.first === false && first.look !== "hint";
+  const inMargin = (rowsOfIt: readonly ReactNode[]): ReactNode => (
+    <InMargin theme={theme} columns={columns} words={isNamed ? "Omega" : ""} tone="accent" wordsAt={first?.look === "air" ? 1 : 0}>
+      {rowsOfIt}
+    </InMargin>
+  );
   return (
     <Box marginTop={1} flexDirection="column">
-      <InMargin theme={theme} columns={columns} words={isNamed ? "Omega" : ""} tone="accent" wordsAt={first?.look === "air" ? 1 : 0}>
-        {drawn}
-      </InMargin>
+      {steps === 0 ? inMargin(drawn) : <Box {...PLACED} flexDirection="column" flexShrink={0}>{inMargin(drawn.slice(0, steps))}</Box>}
+      {steps === 0 ? null : drawn.slice(steps)}
     </Box>
   );
 });

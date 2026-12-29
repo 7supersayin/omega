@@ -26,7 +26,7 @@ import {
   type TeamKey,
 } from "./team-keys.js";
 import { FOLD_LEVELS, teamItems } from "./team-list.js";
-import { helperName, nameKey } from "./team-names.js";
+import { helperName, subjectOf, nameKey } from "./team-names.js";
 import { doingOf, endsIn, stateOf, type TeamBoardModel, timeOfHelper } from "./team-rows.js";
 import { cleaned, recordedTeam, type RecordedTeam, workOf } from "./team-recorded.test-helper.js";
 import {
@@ -192,7 +192,9 @@ const linesOf = (screen: TeamScreen): string[] => {
   const { rows, looks } = drawTeam(screen);
   return rows.map((row, index) => {
     const words = row.map((piece) => piece.text).join("");
-    return looks === undefined ? words : `${looks[index]?.kind === "marked" ? " ❯ " : "   "}${words}`;
+    return looks === undefined
+      ? words
+      : `${looks[index]?.kind === "marked" ? " ❯ " : "   "}${words}`;
   });
 };
 const NAMED: Readonly<Record<string, TeamKey>> = {
@@ -974,7 +976,9 @@ describe("tokens, models and questions of each helper", () => {
     // Its limit stands still as well: nothing is counted down, also when it has waited longer than its limit.
     for (const waited of [90_000, 900_000]) {
       const lines = linesOf(screenOf(board(), now + waited)).join("\n");
-      expect(lines).toMatch(/waits 1m 30s · a yes for “npm test|waits 15m \S* ?· a yes for “npm test/u);
+      expect(lines).toMatch(
+        /waits 1m 30s · a yes for “npm test|waits 15m \S* ?· a yes for “npm test/u,
+      );
       expect(lines).toMatch(/[├└] Mail reader/u);
       expect(lines).not.toMatch(/[├└] Mail reader[^\n]*\n[^\n]*ends in/u);
     }
@@ -1501,12 +1505,20 @@ describe("words and foreign text", () => {
         const heads = new Map<number, number>();
         for (const [row, no] of right) if (!heads.has(no)) heads.set(no, row);
         const messages = [...heads.values()].map(
-          (row) => rows[row]!.map(({ text }) => text).join("").split("│").at(-1)!,
+          (row) =>
+            rows[row]!.map(({ text }) => text)
+              .join("")
+              .split("│")
+              .at(-1)!,
         );
         expect(messages.length, name).toBeGreaterThan(2);
         for (const line of messages) expect(line).toMatch(/^ ?[ ❯•] \S/u);
         // Nobody needs to know at which minute it was said.
-        expect(linesOf(screenOf(board(), now, {}, { columns })).slice(1).join("\n")).not.toMatch(/\d\d:\d\d/u);
+        expect(
+          linesOf(screenOf(board(), now, {}, { columns }))
+            .slice(1)
+            .join("\n"),
+        ).not.toMatch(/\d\d:\d\d/u);
       }
     },
   );
@@ -1608,7 +1620,9 @@ describe("the board as a person sees it: one list and four keys", () => {
     expect(lines[1]).toBe("   1 failed · 2 working · 2 done");
     expect(lines[2]).toMatch(/^ {3}Who +State +What +Time$/u);
     // Who failed stands on top, the others in the order in which they began.
-    expect(lines[3]).toMatch(/^ {3}Orders reader +failed +The provider refused its request .* 3s$/u);
+    expect(lines[3]).toMatch(
+      /^ {3}Orders reader +failed +The provider refused its request .* 3s$/u,
+    );
     expect(lines[4]).toMatch(/^ {3}Login reader +done +src\/login\.ts: 1\. .* +12s$/u);
     expect(lines[6]).toMatch(/^ ❯ Search reader +working +Begins: /u);
     expect(lines[9]).toMatch(/^ {3}Read what they say to each other +\d+ messages$/u);
@@ -1616,7 +1630,7 @@ describe("the board as a person sees it: one list and four keys", () => {
     // Right below the list, and nothing after it.
     expect(lines.slice(11, 13)).toEqual([
       "",
-      "   Up and Down choose · Enter opens Search reader · Esc back",
+      "   Up and Down move · Enter opens Search reader · Esc back",
     ]);
     expect(lines.slice(13).join("").trim()).toBe("");
     // No frames, no arrows, no letters to learn, nothing said twice.
@@ -1656,7 +1670,10 @@ describe("the board as a person sees it: one list and four keys", () => {
             where,
           ).toHaveLength(1);
           // Below the hint there is only the work of the marked one, where a high window has room for it.
-          expect(lines.filter((line) => line.includes("Esc back")), where).toHaveLength(1);
+          expect(
+            lines.filter((line) => line.includes("Esc back")),
+            where,
+          ).toHaveLength(1);
           if (step === steps - 1 && steps === items.length)
             expect(lines.find((line) => line.startsWith(" ❯ "))).toContain("Stop Omega and");
           screen = press(screen, "Down").screen;
@@ -1687,39 +1704,54 @@ describe("the board as a person sees it: one list and four keys", () => {
     expect(text(plain(board(), now, { columns: 120, rows: 24 }))).not.toContain("Its job");
   });
 
-  it.each([1, 2, 8, 50, 1_000])("names %i in the chat in at most five rows, and counts the others", (count) => {
-    const { board, now } = many(count, Math.floor(count / 3));
-    for (const [columns, rows] of [
-      [200, 50],
-      [80, 24],
-      [60, 26],
-    ] as const) {
-      const block = teamBlock(board(), now, { columns, rows }, "Ctrl+O");
-      const lines = block.map(({ row }) => row.map((piece) => piece.text).join(""));
-      // In a high window a small team has two rows each: what it does, and what it said last or its job.
-      const named = [...new Set(block.flatMap(({ key }) => (key === undefined ? [] : [key])))];
-      const isRoomy = count <= 6 && rows >= 40;
-      expect(block.filter(({ key }) => key !== undefined)).toHaveLength(named.length * (isRoomy ? 2 : 1));
-      expect(named).toHaveLength(Math.min(5, count));
-      for (const line of lines) expect(cells(line)).toBeLessThanOrEqual(insideMargins(columns));
-      if (count > named.length)
-        expect(lines.some((line) => line.startsWith(`and ${(count - named.length).toLocaleString("en-US")} more`))).toBe(true);
-      expect(lines.join("\n")).toMatch(count === 1 ? /Ctrl\+O: open \S/u : /Ctrl\+O: open one of them/u);
-    }
-    // A low or a narrow window keeps to one row.
-    expect(memberRoom({ columns: 80, rows: 18 })).toBe(0);
-    expect(teamBlock(board(), now, { columns: 50, rows: 40 }, "Ctrl+O")).toEqual([]);
-  });
+  it.each([1, 2, 8, 50, 1_000])(
+    "names %i in the chat in at most five rows, and counts the others",
+    (count) => {
+      const { board, now } = many(count, Math.floor(count / 3));
+      for (const [columns, rows] of [
+        [200, 50],
+        [80, 24],
+        [60, 26],
+      ] as const) {
+        const block = teamBlock(board(), now, { columns, rows }, "Ctrl+O");
+        const lines = block.map(({ row }) => row.map((piece) => piece.text).join(""));
+        // In a high window a small team has two rows each: what it does, and what it said last or its job.
+        const named = [...new Set(block.flatMap(({ key }) => (key === undefined ? [] : [key])))];
+        const isRoomy = count <= 6 && rows >= 40;
+        expect(block.filter(({ key }) => key !== undefined)).toHaveLength(
+          named.length * (isRoomy ? 2 : 1),
+        );
+        expect(named).toHaveLength(Math.min(5, count));
+        for (const line of lines) expect(cells(line)).toBeLessThanOrEqual(insideMargins(columns));
+        if (count > named.length)
+          expect(
+            lines.some((line) =>
+              line.startsWith(`and ${(count - named.length).toLocaleString("en-US")} more`),
+            ),
+          ).toBe(true);
+        expect(lines.join("\n")).toMatch(
+          count === 1 ? /Ctrl\+O: open \S/u : /Ctrl\+O: open one of them/u,
+        );
+      }
+      // A low or a narrow window keeps to one row.
+      expect(memberRoom({ columns: 80, rows: 18 })).toBe(0);
+      expect(teamBlock(board(), now, { columns: 50, rows: 40 }, "Ctrl+O")).toEqual([]);
+    },
+  );
 
   it("keeps every name where it is while they work: the second row is there from the beginning", () => {
     const { board, to } = played("team5", 100);
     const at = (until: number): readonly (readonly [string, number])[] =>
-      teamBlock(board(), START + until, { columns: 120, rows: 50 }, "Ctrl+O").flatMap(({ key, row }, index) =>
-        key === undefined || !row.some(({ bold }) => bold === true) ? [] : [[board().helper(key)!.name, index] as const],
+      teamBlock(board(), START + until, { columns: 120, rows: 50 }, "Ctrl+O").flatMap(
+        ({ key, row }, index) =>
+          key === undefined || !row.some(({ bold }) => bold === true)
+            ? []
+            : [[board().helper(key)!.name, index] as const],
       );
     const before = at(200);
     expect(before.length).toBeGreaterThan(1);
-    for (const step of recordedTeam("team5").steps) if (step.ms > 100 && step.ms < 2_500) step.play(to);
+    for (const step of recordedTeam("team5").steps)
+      if (step.ms > 100 && step.ms < 2_500) step.play(to);
     const after = new Map(at(2_600));
     for (const [name, index] of before) expect(after.get(name), name).toBe(index);
   });
@@ -1738,10 +1770,15 @@ describe("the board as a person sees it: one list and four keys", () => {
         metadata,
       });
     to.onTeamWatch({ kind: "tasks", runId: "r", tasks: 3 } as TeamWatchEvent);
-    const height = (rows: number): number => teamBlock(board(), START + 9_000, { columns: 120, rows }, "Ctrl+O").length;
+    const height = (rows: number): number =>
+      teamBlock(board(), START + 9_000, { columns: 120, rows }, "Ctrl+O").length;
     const heights: number[] = [];
     for (const [index, name] of ["a", "b", "c"].entries()) {
-      say(index + 1, "agent.task.delegated", { memberId: `unit-${name}`, subtaskId: `s-${name}`, objective: `Look at src/${name}.ts` });
+      say(index + 1, "agent.task.delegated", {
+        memberId: `unit-${name}`,
+        subtaskId: `s-${name}`,
+        objective: `Look at src/${name}.ts`,
+      });
       heights.push(height(50) + (board().toBegin === 2 - index ? 0 : 1_000));
     }
     expect(new Set(heights).size).toBe(1);
@@ -1754,7 +1791,9 @@ describe("the board as a person sees it: one list and four keys", () => {
         key === undefined ? [] : [board().helper(key)!.name],
       );
     expect(names()[0]).toBe("Orders reader");
-    const order = [...board().current()].map(({ name }) => name).filter((name) => name !== "Orders reader");
+    const order = [...board().current()]
+      .map(({ name }) => name)
+      .filter((name) => name !== "Orders reader");
     expect(names().slice(1)).toEqual(order);
   });
 
@@ -1770,7 +1809,7 @@ describe("the board as a person sees it: one list and four keys", () => {
     const page = press(list, "Enter").screen;
     expect(wordsOf(page)).toMatch(
       new RegExp(
-        `${working.name.replace(".", "\\.")} waiting .*Its job .*❯ Write to it Stop it asks you first Back Up and Down choose · Enter chooses · Esc back`,
+        `${working.name.replace(".", "\\.")} waiting .*Its job .*❯ Write to it Stop it asks you first Back Up and Down move · Enter chooses · Esc back`,
         "u",
       ),
     );
@@ -2006,7 +2045,9 @@ describe("the board as a person sees it: one list and four keys", () => {
         subtaskId: "b",
         objective: "Read src/b.ts",
       });
-      return linesOf(plain(made.board(), START + 9_000)).find((line) => line.trim() !== "")!.trimEnd();
+      return linesOf(plain(made.board(), START + 9_000))
+        .find((line) => line.trim() !== "")!
+        .trimEnd();
     };
     expect(named("Comparing five laptops")).toMatch(/^ {3}Team: Comparing five laptops +9s$/u);
     for (const theirs of [JOB, JOB.toUpperCase(), `Do this: ${JOB}.`, JOB.slice(0, 30), ""])
@@ -2115,7 +2156,9 @@ describe("a team that is larger than the window", () => {
     const { board, now } = given(files(200), { done: 100, failed: 4 });
     const screen = screenOf(board(), now, { shows: "team", chosen: "omega" });
     const row = linesOf(screen).find((line) => line.includes("src/pages"));
-    expect(row).toMatch(/^ [ ❯] src\/pages +25 of 50 done · 1 failed · 24 working · \$0\.50 +26k *$/u);
+    expect(row).toMatch(
+      /^ [ ❯] src\/pages +25 of 50 done · 1 failed · 24 working · \$0\.50 +26k *$/u,
+    );
     // A cost is never cut: where it has no room it is left out.
     for (let columns = 70; columns < 100; columns += 1)
       expect(linesOf({ ...screen, columns }).join("\n")).not.toMatch(/\$[\d.]*…/u);
@@ -2317,7 +2360,9 @@ describe("the files that helpers work on", () => {
     return made;
   };
   const rowOf = (screen: TeamScreen, name: string): string =>
-    linesOf(screen).find((line) => line.startsWith(`   ${name} `) || line.startsWith(` ❯ ${name} `)) ?? "";
+    linesOf(screen).find(
+      (line) => line.startsWith(`   ${name} `) || line.startsWith(` ❯ ${name} `),
+    ) ?? "";
 
   it("stand beside each helper over the whole width: what it changes, else what it has read", () => {
     const { board, now } = shop(
@@ -2332,14 +2377,20 @@ describe("the files that helpers work on", () => {
     expect(rowOf(screen, "prices.js")).toMatch(/ Changed src\/prices\.js, no word for \d+s /u);
     expect(rowOf(screen, "orders.js")).toMatch(/ Read src\/orders\.js, no word for \d+s /u);
     // The end of a long path stays, and a change that did not work is told as that.
-    expect(rowOf({ ...screen, columns: 80 }, "cart.js")).toMatch(/Writing …\S*tests\/test\/cart\.test\.js /u);
+    expect(rowOf({ ...screen, columns: 80 }, "cart.js")).toMatch(
+      /Writing …\S*tests\/test\/cart\.test\.js /u,
+    );
     expect(rowOf(screen, "mail.js")).toContain(" Changing src/mail.js failed, ");
     for (const columns of [100, 110, 160, 200])
       for (const line of linesOf({ ...screen, columns }))
         expect(cells(line)).toBeLessThanOrEqual(columns);
     // Without a place of its own the file stands behind what the helper does.
-    const small = linesOf(screenOf(board(), now, { chosen: "omega" }, { columns: 80, rows: 24 })).join("\n");
-    expect(small).toMatch(/─ orders\.js .* · (?:read )?(?:src|…)\S*orders\.js |[├└] orders\.js .* · (?:read )?(?:src|…)\S*orders\.js /u);
+    const small = linesOf(
+      screenOf(board(), now, { chosen: "omega" }, { columns: 80, rows: 24 }),
+    ).join("\n");
+    expect(small).toMatch(
+      /─ orders\.js .* · (?:read )?(?:src|…)\S*orders\.js |[├└] orders\.js .* · (?:read )?(?:src|…)\S*orders\.js /u,
+    );
     expect(small).toMatch(/[├└] prices\.js .* · (?:src|…)\S*prices\.js \+1 /u);
     // Its page has all of them, and so has the old view below the list.
     const [first] = [...board().current()];
@@ -2700,9 +2751,12 @@ describe("keys", () => {
     expect(drawTeam(press(found, "Esc").screen).items.length).toBeGreaterThan(5);
     const done = press(screen, "f", "f", "f", "f").screen;
     expect(drawTeam(done).items.filter((item) => item.kind === "helper")).toHaveLength(10);
-    expect(
-      drawTeam(press(screen, "s", "s").screen).items.filter((item) => item.kind === "helper"),
-    ).toHaveLength(30);
+    const sorted = press(screen, "s", "s").screen;
+    expect(drawTeam(sorted).items.filter((item) => item.kind === "helper")).toHaveLength(30);
+    expect(sorted.view.sort).not.toBe("who works for whom");
+    const resetSort = press(sorted, "Esc");
+    expect(resetSort.effect).toBeUndefined();
+    expect(resetSort.screen.view.sort).toBe("who works for whom");
   });
 
   it("stops all only after a question, and only a helper that can be stopped alone", () => {
@@ -2894,9 +2948,7 @@ describe("the row in the chat", () => {
       "4 work, 1 failed · 7s · Orders reader: the provider refused its request",
     );
     const asked = teamInRun(board(), () => news, true).asked;
-    expect(asked?.(108)).toMatch(
-      /^Stop all \d agents\? They cannot go on afterwards\. Esc again/u,
-    );
+    expect(asked?.(108)).toMatch(/^Stop all \d agents\? They cannot go on afterwards\. Esc again/u);
     expect(cells(asked?.(60) ?? "")).toBeLessThanOrEqual(60);
     // While they work the second row is theirs; after them it is Omega's own, and the third one says how they ended.
     const partly = teamInRun(played("team5", 30_000).board(), () => ({}), false);
@@ -2980,6 +3032,16 @@ describe("the row in the chat", () => {
     );
     expect(row(165_000)).not.toContain("the model");
     expect(row(180_000)).toContain("2 work · 3m 00s · all wait for the model, 40s");
+    // The provider refused calls, and the first one is held back: it does not work, until its request goes out.
+    const asks = (ms: number, is: "in line" | "sent"): void =>
+      to.onTeamWatch({ kind: "asks", at: START + ms, of: helpers[0]!, is });
+    asks(181_000, "in line");
+    expect(board().counts()).toMatchObject({ working: 1, waiting: 1 });
+    expect(row(182_000)).toContain("1 works, 1 waits");
+    expect(linesOf(screenOf(board(), START + 182_000)).join("\n")).toContain("until the provider takes more requests");
+    asks(183_000, "sent");
+    expect(board().counts()).toMatchObject({ working: 2, waiting: 0 });
+    asks(130_000, "sent");
     // One of them is done. Of the other one nobody says that all wait.
     const { memberId, partId } = helpers[0]!;
     to.onSocietyBoardEvent({
@@ -2992,6 +3054,126 @@ describe("the row in the chat", () => {
       metadata: { memberId, subtaskId: partId, ok: true, summary: "Read login.ts." },
     });
     expect(row(192_000)).toMatch(/1 done.* · waits for the model, 5\ds/u);
+  });
+
+  it("derives human role labels from part files while skipping generic filenames", () => {
+    expect(subjectOf("neon-district/physics.js")).toBe("Physics");
+    expect(subjectOf("neon-district/lights.js")).toBe("Lights");
+    expect(subjectOf("src/vehiclePhysics.ts")).toBe("Vehicle physics");
+    expect(subjectOf("neon-district/index.html")).toBeUndefined();
+    expect(subjectOf("src/utils.ts")).toBeUndefined();
+    expect(helperName({ task: "Implement HTTP/1.1 network fetcher", taken: new Set() })).not.toBe(
+      "1.1",
+    );
+    expect(
+      helperName({ task: "Implement HTTP/1.1 fetcher in src/net/http.ts", taken: new Set() }),
+    ).toBe("http.ts");
+  });
+
+  it("keeps sanitized live progress activity and clears it when a step starts or the agent finishes", () => {
+    const made = team(START);
+    made.to.onSocietyBoardEvent({
+      protocol: "omega-society-tree-event/v0",
+      runId: "prog-1",
+      sequence: 1,
+      timestamp: new Date(START + 1_000).toISOString(),
+      kind: "agent.task.delegated",
+      nodeId: "root",
+      metadata: { memberId: "m1", subtaskId: "p1", objective: "Build physics module" },
+    });
+    made.to.onSocietyBoardEvent({
+      protocol: "omega-society-tree-event/v0",
+      runId: "prog-1",
+      sequence: 2,
+      timestamp: new Date(START + 2_000).toISOString(),
+      kind: "agent.task.progress",
+      nodeId: "root",
+      metadata: { memberId: "m1", subtaskId: "p1", text: "Checking collision bounds for vehicles" },
+    });
+    const [helper] = [...made.board().current()];
+    expect(helper!.activity).toEqual({
+      text: "Checking collision bounds for vehicles",
+      at: START + 2_000,
+    });
+    // Raw JSON or bare tool ids never overwrite clean activity.
+    made.to.onSocietyBoardEvent({
+      protocol: "omega-society-tree-event/v0",
+      runId: "prog-1",
+      sequence: 3,
+      timestamp: new Date(START + 2_500).toISOString(),
+      kind: "agent.task.progress",
+      nodeId: "root",
+      metadata: { memberId: "m1", subtaskId: "p1", text: '{"partial":true}' },
+    });
+    expect(helper!.activity?.text).toBe("Checking collision bounds for vehicles");
+    // Starting a real step clears live progress activity.
+    made.to.onTeamWatch({
+      kind: "step",
+      at: START + 3_000,
+      of: { runId: "prog-1", memberId: "m1", partId: "p1", task: "Build physics module" },
+      id: "s1",
+      words: { doing: "reading", did: "read", subject: "game.js" },
+    });
+    expect(helper!.activity).toBeUndefined();
+  });
+
+  it("keeps the step list row positions still when moving between steps with and without output", () => {
+    const made = team(START);
+    made.to.onSocietyBoardEvent({
+      protocol: "omega-society-tree-event/v0",
+      runId: "jump-1",
+      sequence: 1,
+      timestamp: new Date(START + 1_000).toISOString(),
+      kind: "agent.task.delegated",
+      nodeId: "root",
+      metadata: { memberId: "m1", subtaskId: "p1", objective: "Inspect module" },
+    });
+    const of = { runId: "jump-1", memberId: "m1", partId: "p1", task: "Inspect module" } as const;
+    made.to.onTeamWatch({
+      kind: "step",
+      at: START + 2_000,
+      of,
+      id: "s1",
+      words: { doing: "reading", did: "read", subject: "src/a.ts" },
+    });
+    made.to.onTeamWatch({
+      kind: "step-end",
+      at: START + 2_500,
+      of,
+      id: "s1",
+      words: { doing: "reading", did: "read", subject: "src/a.ts" },
+      ok: true,
+      output: "alpha\nbeta\ngamma\ndelta",
+    });
+    made.to.onTeamWatch({
+      kind: "step",
+      at: START + 3_000,
+      of,
+      id: "s2",
+      words: { doing: "writing", did: "wrote", subject: "src/b.ts" },
+    });
+    const [helper] = [...made.board().current()];
+    const onStep = (at: number) =>
+      linesOf({
+        board: made.board(),
+        now: START + 4_000,
+        columns: 120,
+        rows: 34,
+        controls: true,
+        others: 0,
+        view: { ...FIRST_VIEW, chosen: helper!.id, reader: { kind: "helper", id: helper!.id, at } },
+      });
+    const onWithOutput = onStep(0);
+    const onWithoutOutput = onStep(1);
+    expect(onWithOutput.findIndex((line) => line.includes("src/a.ts"))).toBe(
+      onWithoutOutput.findIndex((line) => line.includes("src/a.ts")),
+    );
+    expect(onWithOutput.findIndex((line) => line.includes("src/b.ts"))).toBe(
+      onWithoutOutput.findIndex((line) => line.includes("src/b.ts")),
+    );
+    expect(onWithOutput.findIndex((line) => line.includes("Write to it"))).toBe(
+      onWithoutOutput.findIndex((line) => line.includes("Write to it")),
+    );
   });
 
   it("names the one helper there is, says when the team is being put together, and has only numbers for many", () => {

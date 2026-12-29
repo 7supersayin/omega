@@ -165,7 +165,7 @@ async function runCd(input: CdSlashCommandInput, rawTarget: string, json: boolea
     const providers = projectProviderEntries(target, own); // read before the question: the answer covers what it shows
     const permission = projectPermissionSettings(target);
     const review = reviewFolder({ workspaceRoot: target, env: own });
-    const answer = await askTrust(input, target, json, permission, providers, provider.ask?.text, review);
+    const answer = await askTrust(input, target, json, permission, providers, provider.ask?.text, review, memoryAfterYes(target, own));
     if (answer !== "yes") {
       say(
         { moved: false, reason: answer === "no" ? "trust-declined" : "no-answer", target, current },
@@ -261,11 +261,11 @@ async function runCd(input: CdSlashCommandInput, rawTarget: string, json: boolea
   );
 }
 
-async function askTrust(input: CdSlashCommandInput, target: string, json: boolean, permission: ProjectPermissionSettings | undefined, providers: readonly ProjectProviderEntry[], runsOn: string | undefined, review: FolderReview): Promise<CdAnswer> {
+async function askTrust(input: CdSlashCommandInput, target: string, json: boolean, permission: ProjectPermissionSettings | undefined, providers: readonly ProjectProviderEntry[], runsOn: string | undefined, review: FolderReview, memory: string | undefined): Promise<CdAnswer> {
   const approvals = permission !== undefined ? ` Its files change what chat may do here: ${permission.items.join(", ")}.` : "";
   const listed = providers.length > 0 ? ` Its .omega/models.json connects to: ${providers.map((entry) => printableText(projectProviderLine(entry))).join("; ")}.` : "";
   const starts = review.things.length > 0 ? ` It starts by itself: ${review.things.map(folderThingInWords).join("; ")}.` : "";
-  const connects = `${approvals}${listed}${starts}${runsOn !== undefined ? ` ${printableText(runsOn)}` : ""}`;
+  const connects = `${approvals}${memory === undefined ? "" : ` ${memory}`}${listed}${starts}${runsOn !== undefined ? ` ${printableText(runsOn)}` : ""}`;
   return askYesNo(
     input,
     json,
@@ -337,7 +337,7 @@ import { checkManagedModePolicy, loadManagedSettings } from "./managed-settings.
 import { resolvePermissionProfile, type PermissionProfile } from "./permission-profiles.js";
 import { isDeepStrictEqual } from "node:util";
 import { outsideLines, printableName, terminalColumns, wrapOutside } from "../consent-text.js";
-import { allowFolder, folderThingInWords, reviewFolder } from "./folder-review.js";
+import { allowFolder, folderThingInWords, reviewFolder } from "./folder-review.js"; import { memoryAfterYes } from "./memory-after-yes.js";
 import type { FolderReview } from "./folder-things.js";
 import { openOwnOmegaDir } from "./omega-dir.js";
 import { permissionSettingsChanged, projectPermissionSettings, type ProjectPermissionSettings } from "./directory-trust-permissions.js";

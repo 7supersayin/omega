@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   chatEffortMenuChoices,
+  chatEffortProviderBindings,
   chatEffortRouteFor,
   chatEffortStartNotice,
   chatEffortSwitchNotice,
@@ -350,6 +351,14 @@ describe("Codex catalog rows win on the ChatGPT-account backend", () => {
 });
 
 describe("fitting, memory and fallback", () => {
+  it("uses provider/model memory for known vendors and reads legacy bare keys", () => {
+    const route = { model: "claude-opus-4-8", vendor: "anthropic" };
+    const profile = chatModelEffortProfile(route);
+    expect(profile.memoryKey).toBe("anthropic/claude-opus-4-8");
+    expect(resolveChatEffort(settings({ effortByModel: { "anthropic/claude-opus-4-8": "max" } }), profile)).toMatchObject({ requested: "max", level: "max", remembered: true });
+    expect(resolveChatEffort(settings({ effortByModel: { "claude-opus-4-8": "max" } }), profile)).toMatchObject({ requested: "max", level: "max", remembered: true });
+  });
+
   it("a missing level falls back to the closest lower one, never upward", () => {
     const claude46 = chatModelEffortProfile({ model: "claude-opus-4-6" });
     expect(fitEffortToProfile("xhigh", claude46)).toEqual({ level: "high", exact: false });
@@ -682,4 +691,236 @@ describe("the wire value matches the previous resolver except where a vendor rej
       expect(resolveChatNativeReasoningEffort({ effort, model })).toBe(expected);
     },
   );
+});
+
+describe("model registry effort constraints", () => {
+  const proxy = chatModelEffortProfile({
+    model: "shared",
+    vendor: "proxy",
+    customProvider: true,
+    overlay: {
+      id: "shared", provider: "proxy", defaultEffort: "minimal",
+      capabilities: { reasoning: ["none", "minimal", "medium", "xhigh"] },
+    },
+  });
+
+  it("lists the provider's choices in order and restores a saved minimal default", () => {
+    expect(chatEffortMenuChoices(settings(), proxy).map(row => row.value)).toEqual(["none", "minimal", "medium", "xhigh"]);
+    expect(resolveChatEffort(settings(), proxy)).toMatchObject({ level: "minimal", modelDecides: false });
+  });
+
+  it("separates model memories across providers and gives explicit launch effort precedence", () => {
+    const effortByModel = { "other/shared": "xhigh", "proxy/shared": "off" } as const;
+    expect(resolveChatEffort(settings({effortByModel}), proxy)).toMatchObject({requested: "off", level: undefined, remembered: true});
+    expect(resolveChatEffort(settings({effortByModel: {"other/shared":"medium"}}), proxy).level).toBe("minimal");
+    expect(resolveChatEffort(settings({effortChosen:true, effort:"max"}), proxy)).toMatchObject({level:"xhigh", fellBack:true});
+  });
+
+  it.each([["minimal","minimal"],["low","minimal"],["medium","medium"],["high","medium"],["xhigh","xhigh"],["max","xhigh"]] as const)(
+    "fits %s to %s on a sparse proxy ladder", (requested, expected) => {
+      expect(fitEffortToProfile(requested, proxy)?.level).toBe(expected);
+    },
+  );
+
+  it("never expands a native provider's ladder or re-enables an explicitly disabled wire field", () => {
+    const overlay = {id:"claude-opus-4-6", provider:"anthropic", capabilities:{reasoning:["minimal","high","xhigh"] as const}};
+    expect(levels(overlay.id, { vendor:"anthropic", overlay })).toEqual(["high"]);
+    expect(levels(overlay.id, { customProvider:true, overlay:{...overlay, capabilities:{reasoningField:"none",reasoning:true}} })).toEqual([]);
+  });
+
+  it("offers opt-in effort levels for custom proxy models from providers.json without sending effort until chosen", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "omega-custom-effort-"));
+    try {
+      writeFileSync(
+        path.join(dir, "providers.json"),
+        JSON.stringify({
+          providers: [
+            {
+              id: "local-proxy",
+              label: "Local Proxy",
+              kind: "openai-compatible",
+              baseUrl: "http://127.0.0.1:8317/v1",
+              apiKeyEnv: "LOCAL_PROXY_KEY",
+              defaultModel: "local-coder-70b",
+              models: ["local-coder-70b", "custom-pro-1", "my-tuned-coder-v2", "gpt-4o"],
+            },
+            {
+              id: "anthropic-proxy",
+              label: "Anthropic Proxy",
+              kind: "anthropic",
+              baseUrl: "http://127.0.0.1:8318",
+              apiKeyEnv: "ANTHROPIC_PROXY_KEY",
+              defaultModel: "claude-proxy-opus",
+              models: ["claude-proxy-opus"],
+            },
+          ],
+        }),
+      );
+      const env = { OMEGA_HOME: dir };
+      for (const id of ["local-coder-70b", "custom-pro-1", "my-tuned-coder-v2"]) {
+        const route = chatEffortRouteFor({ model: id, vendor: "local-proxy", env });
+        expect(route.customProvider).toBe(true);
+        const profile = chatModelEffortProfile(route);
+        expect(profile.levels).toEqual(["low", "medium", "high"]);
+        expect(profile.sendsWhenUnset).toBe(false);
+        expect(resolveChatEffort(settings(), profile)).toMatchObject({ level: undefined, modelDecides: true });
+        expect(resolveChatEffort(settings({ effort: "high", effortChosen: true }), profile)).toMatchObject({
+          level: "high",
+          modelDecides: false,
+        });
+      }
+      // Known non-reasoning models still have no effort levels unless overridden in models.json.
+      expect(
+        chatModelEffortProfile(chatEffortRouteFor({ model: "gpt-4o", vendor: "local-proxy", env })).levels,
+      ).toEqual([]);
+      // Regression: custom proxy models matching built-in ladders (including claude-proxy-opus,
+      // claude-opus-4-6, gpt-5.2, gemini-2.5-pro) ALWAYS keep sendsWhenUnset: false so effort/adaptive
+      // thinking is never sent until the operator explicitly picks an effort.
+      const claudeProxyBeforeOverlay = chatEffortRouteFor({ model: "claude-proxy-opus", vendor: "anthropic-proxy", env });
+      expect(claudeProxyBeforeOverlay.customProvider).toBe(true);
+      const claudeProxyProfile = chatModelEffortProfile(claudeProxyBeforeOverlay);
+      expect(claudeProxyProfile.levels).toEqual(["low", "medium", "high", "xhigh"]);
+      expect(claudeProxyProfile.sendsWhenUnset).toBe(false);
+      expect(resolveChatEffort(settings(), claudeProxyProfile)).toMatchObject({ level: undefined, modelDecides: true });
+      expect(chatEffortProviderBindings(settings(), () => claudeProxyBeforeOverlay).getEffortChosen()).toBe(false);
+      expect(resolveChatEffort(settings({ effort: "high", effortChosen: true }), claudeProxyProfile)).toMatchObject({
+        level: "high",
+        modelDecides: false,
+      });
+
+      for (const builtInNamed of ["claude-opus-4-6", "gpt-5.2", "gemini-2.5-pro"]) {
+        const proxyProfile = chatModelEffortProfile(chatEffortRouteFor({ model: builtInNamed, vendor: "local-proxy", env }));
+        expect(proxyProfile.levels.length, builtInNamed).toBeGreaterThan(0);
+        expect(proxyProfile.sendsWhenUnset, builtInNamed).toBe(false);
+        expect(resolveChatEffort(settings(), proxyProfile), builtInNamed).toMatchObject({ level: undefined, modelDecides: true });
+      }
+
+      // Anthropic custom proxy model gets effort levels and respects models.json overlay overrides,
+      // still keeping sendsWhenUnset: false when no defaultEffort is configured.
+      writeFileSync(
+        path.join(dir, "models.json"),
+        JSON.stringify({
+          models: [
+            {
+              provider: "anthropic-proxy",
+              id: "claude-proxy-opus",
+              capabilities: { reasoning: ["low", "medium", "high", "max"] },
+            },
+          ],
+        }),
+      );
+      const anthropicRoute = chatEffortRouteFor({ model: "claude-proxy-opus", vendor: "anthropic-proxy", env });
+      expect(anthropicRoute.customProvider).toBe(true);
+      const anthropicProfile = chatModelEffortProfile(anthropicRoute);
+      expect(anthropicProfile.levels).toEqual(["low", "medium", "high", "max"]);
+      expect(anthropicProfile.sendsWhenUnset).toBe(false);
+      expect(resolveChatEffort(settings(), anthropicProfile)).toMatchObject({ level: undefined, modelDecides: true });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps sendsWhenUnset false on customBaseUrl routes (ANTHROPIC_BASE_URL / OPENAI_BASE_URL) until effort is chosen", () => {
+    const anthRoute = chatEffortRouteFor({
+      model: "claude-proxy-opus",
+      vendor: "anthropic",
+      env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:8318" },
+    });
+    expect(anthRoute.customBaseUrl).toBe(true);
+    const anthProfile = chatModelEffortProfile(anthRoute);
+    expect(anthProfile.levels).toEqual(["low", "medium", "high", "xhigh"]);
+    expect(anthProfile.sendsWhenUnset).toBe(false);
+    expect(resolveChatEffort(settings(), anthProfile)).toMatchObject({ level: undefined, modelDecides: true });
+    expect(chatEffortProviderBindings(settings(), () => anthRoute).getEffortChosen()).toBe(false);
+    expect(resolveChatEffort(settings({ effort: "high", effortChosen: true }), anthProfile)).toMatchObject({
+      level: "high",
+      modelDecides: false,
+    });
+
+    const openaiRoute = chatEffortRouteFor({
+      model: "gpt-5.2",
+      vendor: "openai",
+      env: { OPENAI_BASE_URL: "http://127.0.0.1:4000/v1" },
+    });
+    expect(openaiRoute.customBaseUrl).toBe(true);
+    const openaiProfile = chatModelEffortProfile(openaiRoute);
+    expect(openaiProfile.levels).toEqual(["low", "medium", "high", "xhigh"]);
+    expect(openaiProfile.sendsWhenUnset).toBe(false);
+    expect(resolveChatEffort(settings(), openaiProfile)).toMatchObject({ level: undefined, modelDecides: true });
+  });
+
+  it("prefers authoritative providers.json capabilities over shadowed models.json provider entries", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "omega-dup-cap-"));
+    try {
+      writeFileSync(
+        path.join(dir, "providers.json"),
+        JSON.stringify({
+          providers: [
+            {
+              id: "dup-proxy",
+              label: "Dup Proxy",
+              kind: "openai-compatible",
+              baseUrl: "http://127.0.0.1:8317/v1",
+              apiKeyEnv: "DUP_KEY",
+              defaultModel: "custom-model",
+              models: ["custom-model"],
+              capabilities: { reasoning: false },
+            },
+            {
+              id: "dup-plain",
+              label: "Dup Plain",
+              kind: "openai-compatible",
+              baseUrl: "http://127.0.0.1:8318/v1",
+              apiKeyEnv: "DUP_KEY",
+              defaultModel: "custom-model",
+              models: ["custom-model"],
+            },
+          ],
+        }),
+      );
+      writeFileSync(
+        path.join(dir, "models.json"),
+        JSON.stringify({
+          providers: {
+            "dup-proxy": {
+              baseUrl: "https://shadowed.example.test/v1",
+              capabilities: { reasoning: ["high"] },
+            },
+            "dup-plain": {
+              baseUrl: "https://shadowed.example.test/v1",
+              capabilities: { reasoning: ["high"] },
+            },
+          },
+        }),
+      );
+      const env = { OMEGA_HOME: dir };
+      const disabledProfile = chatModelEffortProfile(chatEffortRouteFor({ model: "custom-model", vendor: "dup-proxy", env }));
+      expect(disabledProfile.levels).toEqual([]);
+      expect(disabledProfile.sendsWhenUnset).toBe(false);
+      // Without capabilities on providers.json, shadowed models.json provider capabilities do not leak in.
+      const plainProfile = chatModelEffortProfile(chatEffortRouteFor({ model: "custom-model", vendor: "dup-plain", env }));
+      expect(plainProfile.levels).toEqual(["low", "medium", "high"]);
+      expect(plainProfile.sendsWhenUnset).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("never contaminates another provider via bare-key effort fallback", () => {
+    const bareOnly = settings({ effortByModel: { "claude-opus-4-8": "max" } });
+    // Native first-party vendor still honors legacy bare key when no other scoped entry exists.
+    const nativeAnthropic = chatModelEffortProfile({ model: "claude-opus-4-8", vendor: "anthropic" });
+    expect(resolveChatEffort(bareOnly, nativeAnthropic)).toMatchObject({ requested: "max", remembered: true });
+    // Custom proxy, custom base URL, and aggregator/other vendors must NOT inherit the bare key.
+    const customProxy = chatModelEffortProfile({ model: "claude-opus-4-8", vendor: "my-proxy", customProvider: true });
+    expect(resolveChatEffort(bareOnly, customProxy)).toMatchObject({ remembered: false, modelDecides: true, level: undefined });
+    const customUrl = chatModelEffortProfile({ model: "claude-opus-4-8", vendor: "anthropic", customBaseUrl: true });
+    expect(resolveChatEffort(bareOnly, customUrl)).toMatchObject({ remembered: false, modelDecides: true, level: undefined });
+    const openrouter = chatModelEffortProfile({ model: "claude-opus-4-8", vendor: "openrouter" });
+    expect(resolveChatEffort(bareOnly, openrouter)).toMatchObject({ remembered: false });
+    // Once a scoped key exists for another provider, bare-key fallback is disabled even on native routes.
+    const mixed = settings({ effortByModel: { "claude-opus-4-8": "max", "my-proxy/claude-opus-4-8": "low" } });
+    expect(resolveChatEffort(mixed, customProxy)).toMatchObject({ requested: "low", level: "low", remembered: true });
+    expect(resolveChatEffort(mixed, nativeAnthropic)).toMatchObject({ remembered: false });
+  });
 });

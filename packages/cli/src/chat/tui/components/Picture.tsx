@@ -1,16 +1,18 @@
 /**
  * A picture on the screen: its title and its file in one row, and below it the picture itself where the terminal draws pictures (pictures-here.ts).
- * Everywhere else, and for everything that cannot be shown, it is one honest row of words.
+ * Everywhere else, and for everything that cannot be shown, it is one honest row of words — clickable via OSC-8 with dimensions and file size.
  *
  * Its rows are free by the size that stands in the first bytes of the file, before anything else of it is read, so the text around it does not
  * move when it comes. Those bytes are asked for outside the drawing, because a disk can take its time: who knows the name early asks early.
  */
 import { Box, Text } from "ink";
-import { useEffect, useReducer, useRef } from "react";
+import { createContext, useContext, useEffect, useReducer, useRef } from "react";
 import { cellWidth, cutToCells } from "../../cell-width.js";
+import { fileOfAddress, fileOfOwnAddress, isGone, type FindFile } from "../answer-files.js";
 import { bidiLtrText, bidiVisualText } from "../bidi.js";
+import { osc8Link } from "../markdown-format.js";
 import { withoutMark } from "../page.js";
-import { pictureRow, pictureWords } from "../picture-row.js";
+import { pictureMeta, pictureRow, pictureWords } from "../picture-row.js";
 import {
   type Cells,
   cellsOf,
@@ -18,9 +20,14 @@ import {
   type PicturePlace,
   type Pictures,
   placeRow,
+  roomForPicture,
 } from "../pictures-here.js";
 import { type NotShown, type PictureHead, pictureHead } from "../small-picture.js";
+import { rolesOf } from "../theme.js";
 import type { WithTheme } from "../types.js";
+import { ANSWER_TONES } from "./surface/AnswerParts.js";
+import { type Fill } from "./surface/place.js";
+import { toneColour } from "./surface/Words.js";
 
 /** What the first bytes of a file say, or why it is not shown. Nothing while nobody knows: then it is one row of words. */
 export type PictureLook = PictureHead | NotShown | undefined;
@@ -33,6 +40,17 @@ export interface LookAtPicture {
    */
   again(): void;
 }
+
+/** Chat-wide picture lookup and graphics state provided by App.tsx. */
+export interface ChatPicturesValue {
+  readonly pictures: Pictures | undefined;
+  readonly looks: LookAtPicture;
+  readonly window: Cells;
+  readonly revision?: number;
+}
+
+export const ChatPictures = createContext<ChatPicturesValue | undefined>(undefined);
+export const useChatPictures = (): ChatPicturesValue | undefined => useContext(ChatPictures);
 
 /** So often a file that is written again and again is looked at anew. */
 const MOST_LOOKS = 4;
@@ -99,6 +117,8 @@ export interface PictureProps extends WithTheme {
   readonly name: string;
   /** The file itself, when somebody has looked it up and Omega may read it. */
   readonly file?: string | undefined;
+  /** Clickable OSC-8 hyperlink address (validated by answer-files.ts). */
+  readonly href?: string | undefined;
   readonly head: PictureLook;
   /** The turn of this answer is over. Before that a file that is not there can still be made, so nobody says that it is missing. */
   readonly isOver?: boolean | undefined;
@@ -106,6 +126,10 @@ export interface PictureProps extends WithTheme {
   readonly columns: number;
   /** The most cells for it, from `roomForPicture`. */
   readonly room?: Cells | undefined;
+  /** Optional tighter row ceiling (e.g. 6 rows for user-attached or tool-produced thumbnails). */
+  readonly maxRows?: number | undefined;
+  /** Include dimensions & file size (`1280×800 · 47 kB`) on the non-graphics fallback row. */
+  readonly showMeta?: boolean | undefined;
   /** Missing where this terminal draws none. */
   readonly pictures?: Pictures | undefined;
   /** It could not be shown after all, and is one row now: what counts the rows of the answer has to count again. */
@@ -113,30 +137,52 @@ export interface PictureProps extends WithTheme {
 }
 
 export function Picture(props: PictureProps) {
-  const { theme, title, name, file, head, columns, room, pictures, onNot } = props;
+  const { theme, title, name, file, href, head, columns, room, maxRows, showMeta, pictures, onNot } = props;
   const [, again] = useReducer((count: number) => count + 1, 0);
   const isRead = head !== undefined && typeof head !== "string" && file !== undefined;
   const isShown = isRead && pictures?.whyNot(file, head.stamp) === undefined;
-  const cells = isShown ? cellsOfPicture(head, room, pictures) : undefined;
+  const boundedRoom =
+    room === undefined || maxRows === undefined
+      ? room
+      : { columns: room.columns, rows: Math.min(room.rows, maxRows) };
+  const cells = isShown ? cellsOfPicture(head, boundedRoom, pictures) : undefined;
   if (cells === undefined || !isRead) {
-    const isGone = head === "gone" && file !== undefined && props.isOver === true;
+    const isGoneFile = head === "gone" && file !== undefined && props.isOver === true;
+    const meta = showMeta === true && isRead && !isGoneFile ? pictureMeta(head) : undefined;
+    const row = bidiLtrText(withoutMark(pictureRow(title, name, columns, isGoneFile ? "gone" : undefined, meta)));
+    if (href !== undefined && !isGoneFile) {
+      return (
+        <Text
+          color={toneColour(theme, ANSWER_TONES.opens, undefined)}
+          underline={!rolesOf(theme).hasColour}
+          wrap="truncate-end"
+        >
+          {osc8Link(row, href)}
+        </Text>
+      );
+    }
     return (
-      <Text color={theme.accentBright} wrap="truncate-end">
-        {bidiLtrText(withoutMark(pictureRow(title, name, columns, isGone ? "gone" : undefined)))}
+      <Text color={isGoneFile ? theme.muted : theme.accentBright} wrap="truncate-end">
+        {row}
       </Text>
     );
   }
   const where = pictureWords(name).trim();
   const words = pictureWords(title).replace(/\s+/gu, " ").trim();
   const left = cutToCells(words, Math.max(0, columns - cellWidth(where) - 2));
+  const whereText = bidiLtrText(withoutMark(where));
   return (
     <Box flexDirection="column" flexShrink={0} width={columns}>
       <Box justifyContent="space-between">
         <Text color={theme.text} wrap="truncate-end">
           {bidiVisualText(withoutMark(left))}
         </Text>
-        <Text color={theme.accent} wrap="truncate-middle">
-          {bidiLtrText(withoutMark(where))}
+        <Text
+          color={theme.accent}
+          underline={href !== undefined && !rolesOf(theme).hasColour}
+          wrap="truncate-middle"
+        >
+          {href !== undefined ? osc8Link(whereText, href) : whereText}
         </Text>
       </Box>
       <PictureCells
@@ -150,7 +196,7 @@ export function Picture(props: PictureProps) {
   );
 }
 
-/** The picture itself: empty rows until the terminal has it, then its signs. */
+/** The picture itself: empty rows until the terminal has it, then Kitty place signs or iTerm2 OSC 1337. */
 export function PictureCells({
   file,
   head,
@@ -198,6 +244,150 @@ export function PictureCells({
           </Text>
         ),
       )}
+    </Box>
+  );
+}
+
+/** Resolve a validated real local path and clickable link via answer-files.ts (never bypasses fileFinder containment). */
+function resolveSafeImage(
+  source: string,
+  files: FindFile | undefined,
+): { readonly file: string; readonly href?: string } | undefined {
+  const name = fileOfAddress(source);
+  if (name === undefined || files === undefined) return undefined;
+  const found = files(name);
+  if (found === undefined) return undefined;
+  const own = found.href !== undefined ? fileOfOwnAddress(found.href)?.path : undefined;
+  const real = own ?? found.full.replace(/:\d+(?::\d+)?$/u, "");
+  return { file: real, ...(found.href !== undefined ? { href: found.href } : {}) };
+}
+
+/** Renders a Markdown `![title](source)` inline when graphics are available, else a crisp clickable fallback row. */
+export function InlineMarkdownPicture({
+  theme,
+  on,
+  files,
+  title,
+  source,
+  fallbackText,
+  width,
+}: WithTheme & {
+  readonly on: Fill | undefined;
+  readonly files: FindFile | undefined;
+  readonly title: string;
+  readonly source: string;
+  readonly fallbackText: string;
+  readonly width: number;
+}) {
+  const ctx = useChatPictures();
+  const resolved = resolveSafeImage(source, files);
+  if (ctx !== undefined && resolved !== undefined) {
+    return (
+      <Picture
+        theme={theme}
+        title={title}
+        name={source}
+        file={resolved.file}
+        href={resolved.href}
+        head={ctx.looks(resolved.file)}
+        isOver
+        showMeta
+        columns={width}
+        room={roomForPicture(ctx.window, width)}
+        pictures={ctx.pictures}
+      />
+    );
+  }
+  const gone = isGone(source, files);
+  const row = bidiLtrText(fallbackText);
+  return resolved?.href === undefined || gone ? (
+    <Text color={toneColour(theme, "muted", on)} wrap="truncate-end">
+      {row}
+    </Text>
+  ) : (
+    <Text
+      color={toneColour(theme, ANSWER_TONES.opens, on)}
+      underline={!rolesOf(theme).hasColour}
+      wrap="truncate-end"
+    >
+      {osc8Link(row, resolved.href)}
+    </Text>
+  );
+}
+
+/** Compact bounded media preview strip for user-attached or tool-produced local image files. */
+export function MessageMedia({
+  theme,
+  refs,
+  files,
+  columns,
+  maxRows = 6,
+  indent = 0,
+}: WithTheme & {
+  readonly refs: readonly { readonly display: string; readonly title: string }[];
+  readonly files: FindFile | undefined;
+  readonly columns: number;
+  readonly maxRows?: number;
+  readonly indent?: number;
+}) {
+  const ctx = useChatPictures();
+  if (refs.length === 0 || files === undefined) return null;
+  const resolved = refs
+    .map((ref) => {
+      const safe = resolveSafeImage(ref.display, files);
+      return safe === undefined ? undefined : { ...ref, ...safe };
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== undefined);
+  if (resolved.length === 0) return null;
+  const width = Math.max(16, columns - indent);
+  const pairRoom =
+    ctx?.pictures !== undefined && resolved.length === 2
+      ? roomForPicture(ctx.window, width, 2)
+      : undefined;
+  if (pairRoom !== undefined && ctx !== undefined) {
+    const eachWidth = Math.max(16, Math.floor((width - 2) / 2));
+    return (
+      <Box paddingLeft={indent} flexDirection="row" gap={2}>
+        {resolved.map((item) => (
+          <Picture
+            key={item.file}
+            theme={theme}
+            title={item.title}
+            name={item.display}
+            file={item.file}
+            href={item.href}
+            head={ctx.looks(item.file)}
+            isOver
+            showMeta
+            maxRows={maxRows}
+            columns={eachWidth}
+            room={pairRoom}
+            pictures={ctx.pictures}
+          />
+        ))}
+      </Box>
+    );
+  }
+  const singleRoom = ctx !== undefined ? roomForPicture(ctx.window, width, 1) : undefined;
+  return (
+    <Box paddingLeft={indent} flexDirection="column">
+      {resolved.map((item) => (
+        <Picture
+          key={item.file}
+          theme={theme}
+          title={item.title}
+          name={item.display}
+          file={item.file}
+          href={item.href}
+          head={ctx?.looks(item.file)}
+          isOver
+          showMeta
+          maxRows={maxRows}
+          columns={width}
+          room={singleRoom}
+          pictures={ctx?.pictures}
+        />
+      ))}
     </Box>
   );
 }

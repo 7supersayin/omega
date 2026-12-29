@@ -1,3 +1,4 @@
+import { cleanRecalledEpisodeText } from "./memory-recall-clean.js";
 /**
  * Chat MEMORY tools — `remember` / `recall`.
  *
@@ -27,7 +28,8 @@ import {
 import { MAX_EVENT_TIME_FACT_CHARS, proposeEventTimeEnvelope } from "@omega/memory";
 import { holdsField, ownCopy, ownField, setOwn } from "../own-fields.js";
 import { requiredStringArg } from "./utils.js"; import { memoryFileProblem } from "../memory-file-problem.js"; import { isTooBroadQuery, queryTooBroadRefusal } from "./query-terms.js";
-import type { SocietyBrain } from "../society/brain.js"; import { unfilteredChatMemory } from "./chat-user-memory.js";
+import { isChatInsideOmega } from "./tool-call-ancestry.js";
+import type { SocietyBrain } from "../society/brain.js"; import { everyRecord, unfilteredChatMemory } from "./chat-user-memory.js";
 import { ALREADY_GONE, createShownMemories, erasingForThePerson, FORGET_STILL_STORED_NOTE, forgetIdsOf, forgetLeftoversNote, forgetMoreStoredNote, notDeletedReason, planForgetByIds, planForgetByQuery, stillStoredCopies, type ForgetPlan, type ForgetToolContext } from "./forget-tool.js"; import { rememberToolMaskedFields } from "./memory-masked-notice.js"; import { rememberToolSecretsField } from "./tool-secret-notice.js";
 export interface ChatMemoryToolsDeps {
   readonly memory: MemoryStore;
@@ -171,7 +173,15 @@ function recallLaw(results: readonly MemorySearchResult[]): {
     : undefined;
 }
 
-function resultContent(r: unknown): string {
+function isEpisodeResult(r: unknown): boolean {
+  if (typeof r !== "object" || r === null) return false;
+  const nested = ownField(r as Record<string, unknown>, "record");
+  const target = typeof nested === "object" && nested !== null ? (nested as Record<string, unknown>) : (r as Record<string, unknown>);
+  const tags = ownField(target, "tags");
+  return Array.isArray(tags) && (tags.includes("episode") || tags.includes("task-outcome"));
+}
+
+function rawResultContent(r: unknown): string {
   if (typeof r === "object" && r !== null) {
     const rec = (r as { record?: { content?: unknown } }).record;
     if (rec !== undefined && typeof rec.content === "string") return rec.content;
@@ -179,6 +189,12 @@ function resultContent(r: unknown): string {
     if (typeof c === "string") return c;
   }
   return "";
+}
+
+function resultContent(r: unknown): string {
+  const raw = rawResultContent(r);
+  if (raw.length === 0) return "";
+  return isEpisodeResult(r) ? cleanRecalledEpisodeText(raw) : raw;
 }
 
 /** Extract a record id from a search hit (hit may be the record, or {record}, or a scored wrapper). */
@@ -312,6 +328,7 @@ export function createChatMemoryTools(deps: ChatMemoryToolsDeps): ToolDefinition
             durability.checkedAgainst === "disk"
               ? "stored and read back from disk — project memory; view with /memory"
               : "stored (this store cannot verify durability past its own cache) — project memory; view with /memory",
+          ...(isChatInsideOmega() ? { chats: "no chat uses it, because this one was started from inside Omega" } : {}),
           ...(deps.keptRules === undefined ? {} : { use: asFact ? FACT_NOT_RULE : FACT_USE })
         };
       }
@@ -354,13 +371,13 @@ export function createChatMemoryTools(deps: ChatMemoryToolsDeps): ToolDefinition
         const results = await deps.memory
           .search(scopedRecallQuery(deps, query, undefined))
           .catch((error: unknown) => memoryFileProblem(error) ?? ([] as MemorySearchResult[])); if ("text" in results) return { ok: false, found: 0, reason: results.reason, detail: results.text }; // the file could not be read: not "nothing found"
-        const kept = (results as unknown[]).filter((r) => resultContent(r).length > 0).slice(0, 5), memories = kept.map(resultContent), ids = kept.map((r) => (isReplaceable(deps, r) ? resultId(r) ?? "" : "")); // an id only for what `remember` accepts in `replaces`
+        const kept = (results as unknown[]).filter((r) => resultContent(r).length > 0).slice(0, 5), rawContents = kept.map(rawResultContent), memories = kept.map(resultContent), ids = kept.map((r) => (isReplaceable(deps, r) ? resultId(r) ?? "" : "")); // an id only for what `remember` accepts in `replaces`
         // NAME THE LAW IN THE RESULT. A ranking the user cannot interrogate is the thing a flat menu of
         // search types already gives them; the tool card and the model both read this, so "why did it
         // recall THAT?" has an answer at the surface rather than only in a core type. Absent when the
         // store reported none, so this can never invent an explanation for a ranking it did not see.
-        const law = recallLaw(results); ids.forEach((id, i) => shown.add(id, memories[i]!));
-        return { ok: true, found: memories.length, memories, ...(memories.length > 0 ? { ids, correction: RECALL_CORRECTION_NOTE } : {}), ...(law !== undefined ? { law } : {}) };
+        const law = recallLaw(results); ids.forEach((id, i) => shown.add(id, rawContents[i]!));
+        return { ok: true, found: memories.length, memories, ...(memories.length > 0 ? { ids, correction: RECALL_CORRECTION_NOTE } : { note: "No match in this folder's project memory; facts saved in another folder stay in that folder — check session_search for earlier conversations." }), ...(law !== undefined ? { law } : {}) };
       }
     }),
     defineTool({
@@ -404,7 +421,7 @@ export function createChatMemoryTools(deps: ChatMemoryToolsDeps): ToolDefinition
           plan = ids !== undefined
             ? await planForgetByIds(context, ids)
             : await planForgetByQuery(context, query, (await deps.memory.search(scopedRecallQuery(deps, query, "off"))).map((hit) => hit.record));
-          stored = await store.list();
+          stored = await everyRecord(deps.memory);
           readable = new Set((await deps.memory.list()).map(({ id }) => id));
         } catch (error) {
           return { ok: false, forgotten: 0, proof: [], note: memoryFileProblem(error)?.text ?? "could not read memory; nothing was forgotten" };

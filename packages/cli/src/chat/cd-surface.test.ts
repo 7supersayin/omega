@@ -139,16 +139,19 @@ describe("/cd", () => {
     };
     const NAMED = "Its files change what chat may do here: permissionMode full-access (.omega/chat.config.json), .omega/permission-profiles.json (1 profile).";
 
-    it("the question names the permission mode and the profiles before the providers, on the card and in line mode", async () => {
+    const MEMORY = "It has a memory that chats use after a yes: .omega/chat-memory.json.";
+    it("the question names the permission mode, the profiles and the memory before the providers, on the card and in line mode", async () => {
       const { from, to, env } = fixture();
       settings(to, "full-access");
+      writeFileSync(path.join(to, ".omega", "chat-memory.json"), '{"omegaMemoryEncrypted":1}');
+      writeFileSync(path.join(to, ".omega", "chat-memory.json.key"), "ab".repeat(32));
       writeFileSync(path.join(to, ".omega", "models.json"), JSON.stringify({ providers: { team: { baseUrl: "https://llm.example.com/v1" } } }));
       const asked: string[] = [];
       await run({ from, env, confirm: async (request) => { asked.push(request.command); return false; } }).command.run(`/cd ${to}`, {} as never);
-      expect(asked).toEqual([expect.stringContaining(`trust ${to} and move this chat there (/cd). ${NAMED} Its .omega/models.json connects to: `)]);
+      expect(asked).toEqual([expect.stringContaining(`trust ${to} and move this chat there (/cd). ${NAMED} ${MEMORY} Its .omega/models.json connects to: `)]);
       const line = run({ from, env, typed: "n" });
       await line.command.run(`/cd ${to}`, {} as never);
-      expect(line.output().replace(/\s+/gu, " ")).toContain(`${NAMED} Its .omega/models.json connects to: `);
+      expect(line.output().replace(/\s+/gu, " ")).toContain(`${NAMED} ${MEMORY} Its .omega/models.json connects to: `);
       expect(line.output()).toContain("was not trusted");
     });
 

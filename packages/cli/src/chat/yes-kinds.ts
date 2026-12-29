@@ -3,8 +3,7 @@
  * covers it. The kinds: it only looks; it runs a script or tool of the project ({@link CommandFamily}); it makes new
  * files. Everything else is allowed word for word or asked about each time. Nothing here runs a command of the line.
  */
-import { printableName } from "../consent-text.js";
-import { readdirSync, type Dirent, accessSync, constants } from "node:fs";
+import { accessSync, constants } from "node:fs";
 import path from "node:path";
 import { regExpExec, regExpTest } from "../own-fields.js";
 import { describeApprovalFactor } from "./approval-risk-gloss.js";
@@ -21,6 +20,7 @@ import {
   exists,
   HOLDS_SECRETS,
   holdsSecrets,
+  isPassedOver,
   isFolder,
   LEADS_OUTSIDE,
   LONGEST_PAUSE_S,
@@ -44,7 +44,9 @@ import {
   type PlainCommand,
   type PlainWord,
 } from "./plain-command-line.js";
+import { LeftOutNames } from "./left-out-names.js";
 import { farAct } from "./far-acts.js";
+import { goesOnFile } from "./goes-on.js";
 import { curlHere, isYesToThisComputer } from "./curl-here.js";
 import { readGit } from "./git-reads.js";
 import { whatWordsSend } from "./script-text.js";
@@ -53,6 +55,7 @@ import { CANNOT_SEE, type Extraction } from "./written-over.js";
 import { INSTRUCTION_FILE_NAMES } from "../instruction-files.js";
 import { pathFolders } from "../own-programs.js";
 import { objectionOnWindows } from "./windows-names.js";
+import { moreSigns } from "./more-looks.js";
 
 /** One command of a line, or one file it writes. */
 export type LineStep =
@@ -77,6 +80,8 @@ export interface LineKinds {
   readonly steps: readonly LineStep[];
   /** What Omega changes in the line when it runs because of its kind. */
   readonly changes: readonly LineChange[];
+  /** Of these, what keeps a search with `grep` or `rg` away from the files that can hold secrets. */
+  readonly searches?: readonly LineChange[];
   /** The line the risk is judged by: `npx vitest` starts an installed program, so it is judged as `vitest`. */
   readonly ratedLine: string;
   /** The real folder the line has reached when its first command that does more than look runs. */
@@ -125,13 +130,15 @@ export function kindsOfLine(
   extractions: readonly Extraction[] = [],
   mayBeSkipped = false,
 ): LineKinds | undefined {
-  const commands = readPlainCommandLine(line);
-  if (commands === undefined) return kindsOfUnrolled(folder, line, cwd, isItsOutput);
+  const commands = readPlainCommandLine(line, folder.more === "signs" ? moreSigns() : undefined);
+  if (commands === undefined)
+    return folder.more !== undefined ? undefined : kindsOfUnrolled(folder, line, cwd, isItsOutput);
   const start = realPlace(path.resolve(folder.root, cwd));
   if (start === undefined || placeIn(folder.root, start) === undefined) return undefined;
   const steps: LineStep[] = [];
   const changes: LineChange[] = [];
   const unrated: LineChange[] = [];
+  const searches: LineChange[] = [];
   let dir = start;
   let place: string | undefined;
   let before = ";";
@@ -193,6 +200,7 @@ export function kindsOfLine(
     if (look.looks && !isWriting && pause <= LONGEST_PAUSE_S) {
       steps.push({ kind: "looks", changed: look.changes.length > 0 });
       changes.push(...look.changes);
+      if (regExpTest(/^(?:grep|rg)$/u, program.text)) searches.push(...look.changes);
       continue;
     }
     const own = withoutWrapper(rest);
@@ -231,7 +239,28 @@ export function kindsOfLine(
     });
     place ??= dir;
   }
-  return { steps, changes, ratedLine: withReplacedParts(line, unrated), place: place ?? dir };
+  return {
+    steps,
+    changes,
+    searches,
+    ratedLine: withReplacedParts(line, unrated),
+    place: place ?? dir,
+  };
+}
+
+/**
+ * Kinds of a line where every command is strictly read-only using the closed lists of more-looks.ts.
+ * Returns undefined for any line that writes, executes project code, or does anything beyond looking.
+ */
+export function linesThatLook(
+  folder: OpenFolder,
+  line: string,
+  cwd: string | undefined,
+  more: "signs" | "words",
+): LineKinds | undefined {
+  const kinds = kindsOfLine({ ...folder, more }, line, cwd);
+  const looks = kinds?.steps.every(({ kind }) => kind === "looks") === true;
+  return looks && kinds.steps.length > 0 ? kinds : undefined;
 }
 
 /**
@@ -265,11 +294,16 @@ export function looksAndSendsNothing(
   return [...withoutSettings, ...kinds.changes];
 }
 
-/** So many names of a folder are looked at, and so many files are named. */
-const MOST_NAMES = 5_000;
-const MOST_NAMED = 3;
-/** Folders in which nobody looks for a file of their own. `.git` and `.omega` are left out of every search. */
-const NOT_NAMED = /^(?:\.git|\.omega|node_modules)$/u;
+/** What Omega puts into the searches of `line`, whatever else the line does, so that they leave out the files that can hold secrets. */
+export function changesOfSearches(
+  root: string | undefined,
+  line: string,
+  cwd: string | undefined,
+): readonly LineChange[] {
+  if (root === undefined || !regExpTest(/\b(?:grep|rg)\b/u, line)) return [];
+  const folder = openFolder(root);
+  return folder === undefined ? [] : (kindsOfLine(folder, line, cwd)?.searches ?? []);
+}
 
 /**
  * What a search through folders in `line` says about the files that Omega kept out of it, because they can hold secrets. Undefined when it
@@ -279,10 +313,10 @@ export function saysLeftOut(root: string, line: string, cwd = "."): string | und
   const folder = openFolder(root);
   const start = folder === undefined ? undefined : realPlace(path.resolve(folder.root, cwd));
   if (folder === undefined || start === undefined) return undefined;
-  const found = new Set<string>();
+  const names = new LeftOutNames(folder);
   let dir = start;
-  let left = MOST_NAMES;
-  for (const command of readPlainCommandLine(line) ?? []) {
+  const commands = readPlainCommandLine(line) ?? readPlainCommandLine(line, moreSigns()) ?? [];
+  for (const command of commands) {
     const [program, ...rest] = command.words;
     if (program.text === "cd") dir = followCd(folder, command, dir) ?? dir;
     const isRg = program.text === "rg";
@@ -296,38 +330,21 @@ export function saysLeftOut(root: string, line: string, cwd = "."): string | und
     const endings = [...options, ...globs].flatMap(
       (one) => regExpExec(/^(?:--include=|--glob=|-g)\*(\.\w+)$/u, one)?.[1] ?? [],
     );
-    const places = rest
+    const named = rest
       .filter(({ text }) => !text.startsWith("-"))
-      .map(({ text }) => path.resolve(dir, text))
-      .filter(isFolder);
-    const folders = places.length > 0 ? places : [dir];
-    for (const place of folders) {
-      if (left < 0) break;
-      for (const entry of entriesOf(place)) {
-        left -= 1;
-        if (left < 0) break;
-        // `rg` passes over names with a dot in front by itself.
-        if (regExpTest(NOT_NAMED, entry.name) || (isRg && entry.name.startsWith("."))) continue;
-        const file = path.join(place, entry.name);
-        const name = path.relative(folder.root, file);
-        if (holdsSecrets(name)) {
-          if (endings.length === 0 || endings.some((one) => name.endsWith(one))) found.add(name);
-        } else if (entry.isDirectory()) folders.push(file);
-      }
-    }
+      .map(({ text }) => path.resolve(dir, text));
+    const places = named.filter(isFolder);
+    // A file that the line itself names is passed over, too.
+    for (const one of named)
+      if (!places.includes(one) && isPassedOver(path.basename(one), false) && exists(one))
+        names.add(one);
+    // Only files were named: nothing else is searched.
+    const isOnlyFiles = places.length === 0 && named.slice(1).some(exists);
+    const folders = places.length > 0 ? places : isOnlyFiles ? [] : [dir];
+    // `rg` passes over names with a dot in front by itself.
+    names.addBelow(folders, { withDots: !isRg, endings });
   }
-  if (found.size === 0) return undefined;
-  const names = [...found].sort();
-  const more = names.length - MOST_NAMED;
-  return `Left out, because they can hold secrets: ${names.slice(0, MOST_NAMED).map(printableName).join(", ")}${more > 0 ? ` and ${more} more` : ""}.`;
-}
-
-function entriesOf(folder: string): readonly Dirent[] {
-  try {
-    return readdirSync(folder, { withFileTypes: true });
-  } catch {
-    return [];
-  }
+  return names.sentence();
 }
 
 /** A line that {@link readPlainCommandLine} does not read. */
@@ -512,6 +529,7 @@ export function objectionToEdit(folder: OpenFolder, target: string): string | un
   const place = placeIn(folder.root, target);
   if (place === undefined) return `this is outside ${nameOfFolder(folder, folder.root)}`;
   return (
+    goesOnFile(target) ??
     objectionToName(folder, place) ??
     (isStartedFrom(folder, target) ? "programs are started from this folder" : undefined)
   );
@@ -889,6 +907,7 @@ const BY_FACTOR: ReadonlyMap<string, string> = new Map([
 const BECAUSE: ReadonlyMap<string, string> = new Map([
   ["package_install", "this installs packages, and what they bring can run on this computer"],
   ["opaque_or_egress_shape", "this can run more than the line shows, or send something away"],
+  ["changes_what_is_remembered", "this changes what Omega remembers in this folder"],
   ["network_fetch", "this opens a web address"],
   ["git_network", "this gets changes from another computer"],
   ["git_changes_repository", "this changes the git repository of this project"],
@@ -1030,7 +1049,10 @@ export function whyAlwaysAsked(
   )
     return whyNotRead(line);
   const form = unrolled(line);
-  const commands = readPlainCommandLine(line) ?? readPlainCommandLine(form?.form ?? NOT_READ);
+  const commands =
+    readPlainCommandLine(line) ??
+    readPlainCommandLine(form?.form ?? NOT_READ) ??
+    (kinds !== undefined && onlyLook(kinds) ? readPlainCommandLine(line, moreSigns()) : undefined);
   // `if curl …; then echo up; fi` asks because of its curl, and not because of its `if`.
   if (kinds === undefined && form !== undefined && commands !== undefined) {
     const inner = kindsOfForm(folder, line, form, ".");

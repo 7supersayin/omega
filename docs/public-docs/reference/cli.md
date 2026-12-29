@@ -281,6 +281,8 @@ omega provider rotate <accountId> [--key-stdin]   check and replace an account's
 omega provider check <vendor>/<model> [--live]   the key a route binds; --live asks the vendor (active, refused or unreachable)
 omega provider add --openai-compatible <base-url> [--id <id>] [--auth-env NAME|--key-stdin|--keyless] [--header Name=Value|Name=env:VAR] [--discover]
     [--project] [--json]  a custom endpoint in ~/.omega/models.json
+omega provider add <address> [--key-stdin|--auth-env NAME|--keyless]   a proxy or server of your own; asks for its key and finds out the rest
+omega provider check <custom id> [--live]   whether that server answers and takes its key
 omega provider confirm <id> --base-url <address> [--json]   use a provider of this project's .omega/models.json; the address must be the file's
 omega provider discover <id> [--json]   list a custom provider's /models into ~/.omega/models.json
 omega provider remove <custom id> [--project] [--json]   remove a custom provider and its models, and without --project the key --key-stdin stored
@@ -1578,7 +1580,8 @@ omega model route-policy rollback <policyRecordId> --rehearsal rollback.rehearsa
 omega model route-policy compare-production <policyRecordId> --trace-file .omega/production-traces.json [--min-observed-calls 10] [--max-fallback-rate 0.2] [--out route-policy.compare.json] [--json]
 omega model route-policy drift-worker [policyRecordId] --trace-file .omega/production-traces.json [--worker-run-store .omega/model-route-drift-worker-runs.json] [--dispatch-alerts] [--json]
 omega model route-policy drift-worker-runs [--worker-run-store .omega/model-route-drift-worker-runs.json] [--json]
-omega models [list|catalog] [--provider <id>] [--grep <text>] [--json]   list the model catalog, by provider; omega models refresh [--json] re-fetches it now
+omega models [list|catalog] [--provider <id>] [--grep <text>] [--json]  list the model catalog, by provider; omega models refresh [provider] [--json]
+    re-fetches it now; pin, unpin, default, add, edit, remove <provider/model>
 ```
 
 Source: `omega help --all`.

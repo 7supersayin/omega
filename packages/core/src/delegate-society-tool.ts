@@ -519,7 +519,7 @@ export function createDelegateSocietyTool(
     beforeNode,
     afterNode,
     beforeMemberTask,
-    afterMemberTask,
+    afterMemberTask, control,
     maxConcurrentSubtasks,
     approval,
     memberApproval,
@@ -869,7 +869,7 @@ export function createDelegateSocietyTool(
         ...(beforeNode !== undefined ? { beforeNode } : {}),
         ...(afterNode !== undefined ? { afterNode } : {}),
         ...(beforeMemberTask !== undefined ? { beforeMemberTask } : {}),
-        ...(afterMemberTask !== undefined ? { afterMemberTask } : {}),
+        ...(afterMemberTask !== undefined ? { afterMemberTask } : {}), ...(control !== undefined ? { control } : {}),
         ...(signal !== undefined ? { signal } : {}),
         ...(clock !== undefined ? { clock } : {}),
         ...(runId !== undefined
@@ -2084,6 +2084,12 @@ export interface DelegateSocietyOptions {
    * bound it. Unset, a team seats at most 5 members (or as many as it has roles) and runs at most 5 child teams, as before.
    */
   readonly maxAgents?: number;
+  /**
+   * The host's controls of each delegated run, as `RunSocietyTreeOptions.control`: pause, resume, stop or write to one
+   * member, hold the run, stop all of it. A handle controls one run at a time; member events then carry the `taskId` that
+   * its verbs take. The model cannot reach it.
+   */
+  readonly control?: RunSocietyTreeOptions["control"];
   /** The most roles a society may be given, through `defaultRoles` or a call's `roles`: any whole number of at least 1, or Infinity (default `DELEGATE_SOCIETY_MAX_ROLES`, 8). */
   readonly maxRoles?: number;
 }

@@ -111,7 +111,7 @@ const defaultGitRunner: GitRunner = (args, cwd) =>
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 function uncommittedGitArgs(): readonly string[] {
-  return ["diff", "HEAD"];
+  return ["diff", "--relative", "HEAD"];
 }
 
 function untrackedDiffArgs(path: string): readonly string[] {
@@ -200,12 +200,12 @@ function gitArgsForScope(scope: ReviewScope): readonly string[] | undefined {
     case "uncommitted":
       return uncommittedGitArgs();
     case "staged":
-      return ["diff", "--cached"];
+      return ["diff", "--relative", "--cached"];
     case "base":
       // `<base>...HEAD` shows what HEAD adds relative to the merge-base — the standard PR diff.
-      return scope.ref !== undefined ? ["diff", `${scope.ref}...HEAD`] : undefined;
+      return scope.ref !== undefined ? ["diff", "--relative", `${scope.ref}...HEAD`] : undefined;
     case "commit":
-      return scope.ref !== undefined ? ["diff", `${scope.ref}~1`, scope.ref] : undefined;
+      return scope.ref !== undefined ? ["diff", "--relative", `${scope.ref}~1`, scope.ref] : undefined;
     case "freeform":
     default:
       return undefined;
@@ -261,10 +261,10 @@ export async function computeReviewDiff(
       if (!hasHead) {
         try {
           await run(["rev-parse", "--is-inside-work-tree"], workspaceRoot);
-          const tracked = await run(await withPathspecs(["diff", EMPTY_TREE]), workspaceRoot);
+          const tracked = await run(await withPathspecs(["diff", "--relative", EMPTY_TREE]), workspaceRoot);
           const { diff, ...rest } = await includeUntrackedDiffs(workspaceRoot, tracked, run, pathspecs);
           const stat = computeStat(diff);
-          return { ok: true, command: `git diff ${EMPTY_TREE}`, diff, stat, ...rest };
+          return { ok: true, command: `git diff --relative ${EMPTY_TREE}`, diff, stat, ...rest };
         } catch (second) {
           error = second; // The normal classification below says what is wrong.
         }

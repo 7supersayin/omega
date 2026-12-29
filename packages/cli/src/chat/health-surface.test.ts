@@ -4,7 +4,9 @@ import path from "node:path";
 import type { ToolDefinition } from "@omega/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { ChatSlashRegistry } from "../chat-slash-registry.js";
-import { createHealthSlashCommands } from "./health-surface.js";
+import type { TrajectDbBridgeStatus } from "./trajectdb-bridge.js";
+import { receiptCellWidth } from "./tui/receipt-layout.js";
+import { createHealthSlashCommands, type ChatHealthSlashCommandInput } from "./health-surface.js";
 import { recordDiagnosticEvent, setLocalDiagnosticsConsent } from "./local-diagnostics.js";
 import type { ChatRealtimeStatus } from "./realtime-status.js";
 import { buildChatHealthSnapshot, type ChatHealthSnapshot } from "./status-formatters.js";
@@ -98,13 +100,13 @@ function realtimeStatus(): ChatRealtimeStatus {
   };
 }
 
-function healthRegistry(json = false, env: NodeJS.ProcessEnv = {}) {
+function healthRegistry(json = false, env: NodeJS.ProcessEnv = {}, more: Partial<ChatHealthSlashCommandInput> = {}, columns?: number) {
   const out = capture();
   const workspaceRoot = mkdtempSync(path.join(tmpdir(), "omega-health-surface-"));
   tempRoots.push(workspaceRoot);
   const snapshot = healthSnapshot();
   const commands = createHealthSlashCommands<void>({
-    io: { stdout: out.stdout, env },
+    io: { stdout: columns === undefined ? out.stdout : { ...out.stdout, columns }, env },
     json,
     cfgArgs: ["--backend", "echo"],
     workspaceRoot,
@@ -162,7 +164,8 @@ function healthRegistry(json = false, env: NodeJS.ProcessEnv = {}) {
     realtimeHealthFromStatus: () => ({
       serverSource: "none",
       liveProbeCommand: "/realtime --live"
-    })
+    }),
+    ...more
   });
   const registry = new ChatSlashRegistry<void>()
     .registerAll(commands.usage)
@@ -250,6 +253,23 @@ describe("health chat surface", () => {
     expect(out.text()).toContain("doctor:");
     expect(out.text()).toContain("setup checks");
     expect(out.text()).toContain("omega doctor");
+  });
+
+  it("keeps every row of a person's /doctor inside the terminal, and leaves them whole for the full screen", async () => {
+    const warning = "Your TrajectDB server does not answer. Omega saves on this computer";
+    const person: Partial<ChatHealthSlashCommandInput> = {
+      person: () => true,
+      getTrajectDb: () => ({ connected: false, droppedRemoteRecords: 1 }) as TrajectDbBridgeStatus
+    };
+    for (const columns of [80, 40]) {
+      const { out, registry } = healthRegistry(false, {}, person, columns);
+      expect(await registry.dispatch("/doctor", undefined)).toBe(true);
+      expect(out.text().split("\n").filter((row) => receiptCellWidth(row) > columns)).toEqual([]);
+      expect(out.text().replace(/\s+/gu, " ")).toContain(warning);
+    }
+    const full = healthRegistry(false, {}, { ...person, columns: Infinity }, 40);
+    expect(await full.registry.dispatch("/doctor", undefined)).toBe(true);
+    expect(full.out.text()).toContain(warning);
   });
 
   it("exposes the opt-in local performance receipt through /doctor perf --json", async () => {

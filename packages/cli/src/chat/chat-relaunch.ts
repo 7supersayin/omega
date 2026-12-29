@@ -14,7 +14,7 @@ import { becomeCommand, commandProblem } from "./become-command.js";
 import { endChildren } from "./own-children.js";
 import { spawnSync } from "../own-programs.js";
 import { unmarkSession } from "../session-marker.js";
-import { withCarriedSettings, type CarriedSettings } from "./carried-settings.js"; import { withKeptBackend } from "./kept-backend.js";
+import { withCarriedSettings, type CarriedSettings } from "./carried-settings.js"; import { withKeptBackend } from "./kept-backend.js"; import { envForNextChat } from "./tool-call-ancestry.js";
 import { argumentToCopy } from "../copy-line.js";
 
 export interface ChatRelaunchRequest {
@@ -115,7 +115,7 @@ export function runChatRelaunchSync(
 }
 
 const environmentOf = (request: ChatRelaunchRequest, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv =>
-  withCarriedSettings(withKeptBackend(request.env ?? env, request.keptBackend), request.carried);
+  withCarriedSettings(withKeptBackend(envForNextChat(request.env ?? env), request.keptBackend), request.carried);
 
 function notStarted(request: ChatRelaunchRequest, error: unknown): number {
   process.stderr.write(`omega chat could not start in ${request.cwd}: ${error instanceof Error ? error.message : String(error)}\n`);

@@ -219,7 +219,7 @@ export function createChatAutonomyTools(options: CreateChatAutonomyToolsOptions)
     });
     const laneHooks = options.getSocietyTaskTreeHooks?.();
     const spend = options.getSessionSpend?.()?.society({ live: true, childPrefix: `task-tree:${input.node.id}` });
-    const teamOver = announceTeam(options.onTeamWatch, { ...teamForming(false, options.getSocietyMemberCopies?.()?.memberCopies === true), planned: true });
+    const teamOver = announceTeam(options.onTeamWatch, { ...teamForming(false, options.getSocietyMemberCopies?.()?.memberCopies === true), planned: true, node: input.node.id });
     const result = await runSocietyChatTurn({
       text: input.task,
       successCriteria: input.node.successCriteria,
@@ -282,6 +282,7 @@ export function createChatAutonomyTools(options: CreateChatAutonomyToolsOptions)
   };
   const runTaskTreeElastic = async (input: {
     readonly text: string;
+    readonly nodeId?: string;
     readonly maxMembers?: number;
     readonly maxConcurrent?: number;
   }) => {
@@ -291,6 +292,7 @@ export function createChatAutonomyTools(options: CreateChatAutonomyToolsOptions)
       deliverable: false,
       deferredReason: "tool_budget_exhausted" as const,
     };
+    const atOnce = modelElasticConcurrency(input.maxConcurrent, process.env, { hasMoneyLimit: options.hasMoneyLimit?.() === true, isOnThisComputer: options.isOnThisComputer?.() === true });
     const signal = options.getElasticRunSignal?.();
     const streamEvents = options.onSocietyStreamEvent !== undefined ? elasticStreamEvents(options.onSocietyStreamEvent) : undefined;
     const memberRunner = options.createElasticMemberRunner?.({
@@ -304,7 +306,7 @@ export function createChatAutonomyTools(options: CreateChatAutonomyToolsOptions)
       try { void Promise.resolve(options.onSocietyTree?.(tree)).catch(() => undefined); } catch { /* presentation only */ }
     };
     const spend = options.getSessionSpend?.()?.society({ live: true, childPrefix: "task-tree:elastic" });
-    const teamOver = announceTeam(options.onTeamWatch, { ...teamForming(true), planned: true, ...(streamEvents !== undefined ? { runId: streamEvents.runId } : {}) });
+    const teamOver = announceTeam(options.onTeamWatch, { ...teamForming(true), planned: true, ...(input.nodeId !== undefined ? { node: input.nodeId } : {}), atOnce: input.maxConcurrent ?? modelElasticConcurrency(undefined), ...(streamEvents !== undefined ? { runId: streamEvents.runId } : {}) });
     const result = await runElasticSocietyChatTurn({
       text: input.text,
       provider: budgetedProvider,
@@ -312,7 +314,7 @@ export function createChatAutonomyTools(options: CreateChatAutonomyToolsOptions)
       ...(signal !== undefined ? { signal } : {}),
       ...(toolCallBudget !== undefined ? { toolCallBudget } : {}),
       ...(input.maxMembers !== undefined ? { maxMembers: input.maxMembers } : {}),
-      ...(input.maxConcurrent !== undefined ? { maxConcurrent: input.maxConcurrent } : {}),
+      maxConcurrent: atOnce,
       ...(brain !== undefined ? { brain } : {}),
       ...(sessionId !== undefined ? { sessionId } : {}),
       ...(verifyNode !== undefined ? { verifyNode } : {}),
@@ -350,11 +352,11 @@ export function createChatAutonomyTools(options: CreateChatAutonomyToolsOptions)
   const runTaskTreeDirect = async (input: {
     readonly task: string;
     readonly node: ChatTaskPlanNode;
-  }) => await runTaskTreeDirectWithProvider({
+  }) => (tellPlanStep(options.onTeamWatch, input.node, "working"), await runTaskTreeDirectWithProvider({
     provider: directLaneProvider(input.node),
     task: input.task,
     node: input.node,
-  });
+  }));
 
   let tools: readonly ToolDefinition[] = [];
   tools = [
@@ -372,6 +374,7 @@ export function createChatAutonomyTools(options: CreateChatAutonomyToolsOptions)
       ...(claims !== undefined ? { claims } : {}),
     }),
     createTaskTreeRunTool({
+      manyAgentsElsewhere: () => options.isTeamClosed?.() !== true, // every chat has `delegate_to_society` beside these tools (agent-runtime.ts)
       provider: laneProvider,
       getTasks: () => backgroundRuntime?.getBackgroundTasks(),
       getTools: () => tools,
@@ -486,7 +489,7 @@ export function createChatAutonomyTools(options: CreateChatAutonomyToolsOptions)
     }),
   ];
   const orchestration = options.orchestrationScripts;
-  const orchestrationRuns = orchestration?.enabled === true ? createOrchestrationRunRegistry() : undefined;
+  const orchestrationRuns = orchestration?.enabled === true ? createOrchestrationRunRegistry() : undefined; if (orchestrationRuns !== undefined) tellScripts(options.onTeamWatch, orchestrationRuns);
   if (orchestration?.enabled === true) {
     tools = [...tools, createOrchestrationScriptTool({
       getLauncher: (lanes) => backgroundRuntime === undefined ? undefined : createBackgroundLaneLauncher(backgroundRuntime, lanes),
@@ -539,7 +542,19 @@ export interface CreateChatAutonomyToolsOptions {
 }
 import { announceTeam, type TeamWatch } from "../society/member-watch.js";
 import { teamForming } from "../society/run-society.js";
+import { modelElasticConcurrency } from "./task-tree-elastic/input.js";
+import { tellPlanStep, tellScripts } from "./workflow-job.js";
 import { isWithoutWords, TREE_STAYS_THERE } from "./words-of-chats.js"; import type { TaskTreeStatusDispatchResolver } from "./task-tree-status/types.js"; import type { TaskTreeReceiptSelector } from "./task-tree-receipts/types.js";
 
 // Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.
 import { cutBeforeKey } from "./shown-secrets.js";
+
+/** The limit of money, merged into the `CreateChatAutonomyToolsOptions` declared above. */
+export interface CreateChatAutonomyToolsOptions {
+  /** Whether this chat has a limit of money, read for each team: then few of its agents work at the same time. */
+  readonly hasMoneyLimit?: () => boolean;
+  /** Whether the model runs on this computer, which answers a few at a time. */
+  readonly isOnThisComputer?: () => boolean;
+  /** Whether a rule of the company or the profile closes `delegate_to_society`: then a plan is the only way to several agents. */
+  readonly isTeamClosed?: () => boolean;
+}

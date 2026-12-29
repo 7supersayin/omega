@@ -388,7 +388,7 @@ export const tableOf = (theme: TuiTheme): TuiTheme => tables.get(theme) ?? theme
  */
 export function onOwnGround(theme: TuiTheme): TuiTheme {
   const [table, half] = [tableOf(theme), terminalGround.background];
-  if (half === undefined || terminalDepth === "ansi16" || table.panel !== TOKENS.surface[half]) return theme;
+  if (half === undefined || terminalDepth === "ansi16" || table.panel !== TOKENS.surface[half] || Object.hasOwn(table, "id")) return theme;
   return drawnOn(table, { background: half, isLooks: true });
 }
 
@@ -520,17 +520,17 @@ function makeRoles(theme: TuiTheme): Roles {
     muted: theme.muted,
     dim: theme.dim,
     ice: theme.accentBright,
-    accent: theme.accent,
+    accent: theme.signature ?? theme.accent,
     omega: theme.accent,
     violet: theme.highlight,
     good: theme.success,
     bad: theme.danger,
     waits: theme.warn,
-    keyword: theme.highlight,
-    call: theme.accent,
-    quoted: theme.success,
-    number: theme.warn,
-    punctuation: theme.muted,
+    keyword: theme.codeKeyword ?? theme.highlight,
+    call: theme.codeCall ?? theme.accent,
+    quoted: theme.codeString ?? theme.success,
+    number: theme.codeNumber ?? theme.warn,
+    punctuation: theme.codePunctuation ?? theme.muted,
     star: theme.accentBright
   };
   if (surface === undefined || shown === undefined) {
@@ -557,6 +557,7 @@ function makeRoles(theme: TuiTheme): Roles {
     if (hex === undefined || grounds.every((ground) => contrastRatio(hex, ground) >= 4.5)) return colour;
     return isFixed ? nearestFixedColour(hex, grounds, 4.5) : readableColour(hex, grounds, 4.5);
   };
+  const pageGround = theme.ground ?? page ?? lookGround(half, depth);
   const steps = [surface, raised, on.message, on.landing, on.box, on.mark];
   const codeOn = [surface, on.added, on.removed, on.addedWords, on.removedWords];
   /** A colour that only some palettes have, else the one it is a kind of. */
@@ -584,10 +585,10 @@ function makeRoles(theme: TuiTheme): Roles {
     brightOnPage: theme.ground !== undefined ? of("bright") : theme.text,
     muted: word(theme.muted, ...steps),
     dim: word(theme.dim, surface, raised, on.message, on.landing, on.box),
-    ice: word(theme.accentBright, surface),
-    accent: own(theme.signature, theme.accent, ...steps),
-    omega: word(theme.accent, ...steps),
-    violet: word(theme.highlight, surface, raised),
+    ice: word(theme.accentBright, pageGround, surface),
+    accent: own(theme.signature, theme.accent, pageGround, ...steps),
+    omega: word(theme.accent, pageGround, ...steps),
+    violet: word(theme.highlight, pageGround, surface, raised),
     good: word(theme.success, ...steps, on.added),
     bad: word(theme.danger, ...steps, on.removed),
     waits,
@@ -603,7 +604,7 @@ function makeRoles(theme: TuiTheme): Roles {
     quoted: own(theme.codeString, theme.success, ...codeOn),
     number: own(theme.codeNumber, theme.warn, ...codeOn),
     punctuation: own(theme.codePunctuation, theme.muted, ...codeOn),
-    star: own(theme.signature === undefined ? undefined : TOKENS.star[half], theme.accentBright, surface)
+    star: own(theme.signature === undefined ? undefined : TOKENS.star[half], theme.accentBright, pageGround, surface)
   };
 }
 
@@ -712,5 +713,5 @@ export function resolveSpinnerFrames(name: string): readonly string[] {
 }
 
 // Imported last (hoisted) so the lines above keep their numbers.
-import { contrastRatio, nearestFixedColour, readableColour, readablePalette, relativeLuminance, shownHex, surfacesOn, type ColourDepth, type TerminalGround } from "./readable-palette.js";
+import { contrastRatio, lookGround, nearestFixedColour, readableColour, readablePalette, relativeLuminance, shownHex, surfacesOn, type ColourDepth, type TerminalGround } from "./readable-palette.js";
 import { canHaveGround, groundWorn } from "./own-ground.js";

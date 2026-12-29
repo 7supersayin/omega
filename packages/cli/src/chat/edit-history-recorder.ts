@@ -587,10 +587,12 @@ export function forgetOldContent(undoStack: ChatEditDelta[], max = KEPT_MAX_BYTE
     const size = sizeOf(edit);
     if (size === 0) continue;
     total -= size;
-    undoStack[at] = {
+    const trimmed: ChatEditDelta = {
       ...editWith(sidesOf(edit), edit.reply, { cannotUndo: NO_LONGER_KEPT }),
       ...(edit.written === true ? { written: true } : {}),
     };
+    copyEditBatch(edit, trimmed);
+    undoStack[at] = trimmed;
   }
 }
 
@@ -633,5 +635,54 @@ function asLeft(workspaceRoot: string, edit: ChatEditSide): ChatEditSide {
     after,
     ...(afterBytes !== undefined ? { afterBytes } : {}),
     ...(afterMode !== undefined ? { afterMode } : {}),
+  };
+}
+
+/** Edits that arrived together (e.g. from a writing team) share one batch object so /undo and /redo act on all of them atomically. */
+const atomicBatches = new WeakMap<ChatEditDelta, object>();
+
+export function editBatchOf(edit: ChatEditDelta): object | undefined {
+  return atomicBatches.get(edit);
+}
+
+/** Preserves an atomic batch link when an edit delta is cloned (e.g. content trim or /rewind --files). */
+export function copyEditBatch(from: ChatEditDelta, to: ChatEditDelta): void {
+  const batch = atomicBatches.get(from);
+  if (batch !== undefined) atomicBatches.set(to, batch);
+}
+
+/**
+ * For files that come into the folder all at once and by no tool of the chat, such as those that agents wrote into a copy of
+ * it. Called before they come; what it gives back is called afterwards and notes each file that is another one then.
+ */
+export function noteFilesThatCome(
+  history: Pick<ChatEditHistory, "undoStack" | "redoStack" | "reply">,
+  workspaceRoot: string,
+  names: readonly string[],
+): () => void {
+  const reply = history.reply();
+  const batch = {};
+  const files = [...new Set(names)].map((name) => {
+    const file = path.resolve(workspaceRoot, name);
+    return { name, file, before: readNow(file, true) };
+  });
+  return () => {
+    for (const { name, file, before } of files) {
+      const after = readNow(file, true);
+      if (isSame(before, after)) continue;
+      if (
+        (before.kind === "none" && after.kind === "other" && after.why === "it is a folder") ||
+        (before.kind === "other" && before.why === "it is a folder" && after.kind === "none")
+      )
+        continue;
+      const its = side({ path: name, real: realFile(file, true) ?? file }, before, after);
+      const odd = [before, after].find((now) => now.kind === "other");
+      const delta: ChatEditDelta = {
+        ...editWith([its], reply, odd?.kind === "other" ? { cannotUndo: odd.why } : {}),
+        written: true,
+      };
+      atomicBatches.set(delta, batch);
+      recordEdit(history, delta);
+    }
   };
 }

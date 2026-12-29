@@ -1009,6 +1009,7 @@ export function createCorePersonalTools(options: CorePersonalToolOptions = {}): 
         title: "View image",
         readOnly: true,
         resultMedia: ["image"],
+        resultMediaRetention: "recent",
         approval: { mode: "never", reason: "Image reads are scoped to the active sandbox root." }
       }),
       async execute(input, context) {
@@ -1462,6 +1463,7 @@ function annotationsForTool(
     readonly idempotent?: boolean;
     readonly openWorld?: boolean;
     readonly resultMedia?: ToolAnnotations["resultMedia"];
+    readonly resultMediaRetention?: ToolAnnotations["resultMediaRetention"];
     readonly approval: ToolApprovalPolicy;
   }
 ): ToolAnnotations {
@@ -1476,6 +1478,7 @@ function annotationsForTool(
     idempotent: override.idempotent ?? false,
     openWorld: override.openWorld ?? false,
     ...(override.resultMedia !== undefined ? { resultMedia: override.resultMedia } : {}),
+    ...(override.resultMediaRetention !== undefined ? { resultMediaRetention: override.resultMediaRetention } : {}),
     risk: builtIn.risk,
     dataClasses: [...builtIn.dataClasses],
     approval: override.approval,

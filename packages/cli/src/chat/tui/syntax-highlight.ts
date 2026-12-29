@@ -199,13 +199,13 @@ export function guessLanguage(tag: string): LanguageId {
   const first = tag.trim().toLowerCase().split(/[\s,]+/)[0] ?? "";
   const key = first.replace(/^\./, "");
   if (key.length === 0) return "generic";
-  return ALIASES[key] ?? "generic";
+  return Object.hasOwn(ALIASES, key) ? ALIASES[key]! : "generic";
 }
 
 /** The language of a file by the end of its name; undefined where it is none that is known, and its words are only words. */
 export function languageOfFile(name: string): LanguageId | undefined {
   const end = /\.([\w+]+)$/u.exec(name.trim())?.[1]?.toLowerCase();
-  return end === undefined ? undefined : ALIASES[end];
+  return end !== undefined && Object.hasOwn(ALIASES, end) ? ALIASES[end] : undefined;
 }
 
 // ── Scanner ───────────────────────────────────────────────────────────────

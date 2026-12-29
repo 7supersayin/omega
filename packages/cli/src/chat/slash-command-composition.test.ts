@@ -247,6 +247,15 @@ describe("fullscreen /help and the command registry agree", () => {
     const runtime = createChatSlashComposition(fixtureInput({ out }));
     expect(await helpText(runtime, out, "/help /skin")).toContain("no commands matched");
   });
+
+  it("/doctor leaves its rows whole, because the card breaks them in its own, narrower room", async () => {
+    const out = capture();
+    const input = fixtureInput({ out });
+    const trajectDb = { getStatus: () => ({ connected: false, droppedRemoteRecords: 1 }) } as unknown as NonNullable<ChatSlashCompositionInput["trajectDb"]>;
+    const runtime = createChatSlashComposition({ ...input, io: { ...input.io, stdout: { ...out.stdout, columns: 40 } }, inputLayer: "ink", trajectDb });
+    expect(await runtime.registry.dispatch("/doctor", runtime.context)).toBe(true);
+    expect(out.text()).toContain("Your TrajectDB server does not answer. Omega saves on this computer\n");
+  });
 });
 
 describe("catalog and registry agree (GATE-TUI-001..004)", () => {

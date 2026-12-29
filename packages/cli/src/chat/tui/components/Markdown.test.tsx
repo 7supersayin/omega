@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { Box } from "ink";
+import { Box, type DOMElement } from "ink";
+import { drawnRows } from "../drawn-text.js";
 import { render } from "ink-testing-library";
 import { Markdown } from "./Markdown.js";
 import { insideMargins, marginOf } from "../page.js";
@@ -383,11 +384,62 @@ describe("Markdown: a block of code", () => {
   it("goes on in the next row, set in by two, with nothing cut", () => {
     const line = `  if (${"value && ".repeat(9)}done) return;`;
     const { lastFrame, unmount } = render(<Markdown theme={defaultTuiTheme} text={`\`\`\`js\n${line}\n\`\`\``} columns={50} />);
-    const rows = cells(lastFrame() ?? "").split("\n").map((row) => row.trimEnd()).filter((row) => !/^(?:▄*|▀*)$/u.test(row));
-    expect(rows.length).toBeGreaterThan(1);
-    expect(rows[0]).toMatch(/^ {2}if \(value/u);
-    for (const row of rows.slice(1)) expect(row).toMatch(/^ {4}\S/u);
-    expect(rows.map((row) => row.trim()).join(" ")).toBe(line.trim());
+    const rows = cells(lastFrame() ?? "").split("\n").map((row) => row.trimEnd()).filter((row) => !/^(?:▄+|▀+)$/u.test(row));
+    expect(rows.slice(0, 2)).toEqual(["JavaScript", ""]);
+    const codeRows = rows.slice(2);
+    expect(codeRows.length).toBeGreaterThan(1);
+    expect(codeRows[0]).toMatch(/^ {2}if \(value/u);
+    for (const row of codeRows.slice(1)) expect(row).toMatch(/^ {4}\S/u);
+    expect(codeRows.map((row) => row.trim()).join(" ")).toBe(line.trim());
+    unmount();
+  });
+
+  it("shows a soft language label on surfaced code fences without a file name, and omits it on diff fences", () => {
+    const cmd = render(<Markdown theme={defaultTuiTheme} text={"```bash\npnpm test\n```"} columns={60} />);
+    const cmdRows = cells(cmd.lastFrame() ?? "").split("\n").map((r) => r.trimEnd()).filter((r) => !/^(?:▄+|▀+)$/u.test(r));
+    expect(cmdRows).toEqual(["Command", "", "pnpm test"]);
+    cmd.unmount();
+
+    let boxNode: DOMElement | undefined;
+    const copyCheck = render(
+      <Box ref={(node) => { boxNode = node ?? undefined; }} flexDirection="column">
+        <Markdown theme={defaultTuiTheme} text={"Run:\n\n```bash\npnpm test\n```"} columns={60} />
+      </Box>,
+    );
+    const copied = drawnRows(boxNode!).flatMap((row) => row.map((piece) => piece.text)).join("\n");
+    expect(copied).toContain("pnpm test");
+    expect(copied).not.toContain("Command");
+    copyCheck.unmount();
+
+    const diff = render(<Markdown theme={defaultTuiTheme} text={"```diff\n--- a/app.ts\n+++ b/app.ts\n@@ -1,1 +1,1 @@\n-const port = 3000;\n+const port = 8080;\n```"} columns={60} />);
+    const diffPlain = cells(diff.lastFrame() ?? "");
+    expect(diffPlain).not.toContain("Diff");
+    expect(diffPlain).toContain("-const port = 3000;");
+    expect(diffPlain).toContain("+const port = 8080;");
+    diff.unmount();
+
+    for (const tag of ["__proto__", "constructor", "toString"]) {
+      const protoFence = render(<Markdown theme={defaultTuiTheme} text={`\`\`\`${tag}\nconst x = 1;\n\`\`\``} columns={60} />);
+      const protoRows = cells(protoFence.lastFrame() ?? "").split("\n").map((r) => r.trimEnd()).filter((r) => !/^(?:▄+|▀+)$/u.test(r));
+      expect(protoRows).toEqual(["const x = 1;"]);
+      protoFence.unmount();
+    }
+  });
+
+  it("renders <br> inside markdown table cells as stacked lines rather than raw HTML tags", () => {
+    const table = [
+      "| Log | Event |",
+      "|---|---|",
+      "| msg-broker.log:12096<br>05:40:33 | **start<br/>done** |",
+    ].join("\n");
+    const { lastFrame, unmount } = render(<Markdown theme={plainTuiTheme} text={table} columns={80} />);
+    const plain = cells(lastFrame() ?? "");
+    expect(plain).not.toContain("<br");
+    expect(plain.split("\n").map((r) => r.trimEnd())).toEqual([
+      "Log                    Event",
+      "msg-broker.log:12096   start",
+      "05:40:33               done",
+    ]);
     unmount();
   });
 

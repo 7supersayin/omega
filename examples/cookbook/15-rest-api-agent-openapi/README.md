@@ -57,7 +57,7 @@ The live run gives the model up to three tool turns (`maxTurns: 3`) and stops at
 
 <details><summary>Source</summary>
 
-Three calls cover a tool turn, the answer turn with tools off, and the one extra no-tool turn the runtime allows when a model still asks for a tool on the answer turn (`packages/core/src/runtime.ts:5744-5756`).
+Three calls cover a tool turn, the answer turn with tools off, and the one extra no-tool turn the runtime allows when a model still asks for a tool on the answer turn (`packages/core/src/runtime.ts:5746-5758`).
 
 </details>
 
@@ -290,7 +290,7 @@ The result object and header redaction: `packages/core/src/openapi.ts:590-617`. 
 
 <details><summary>Source</summary>
 
-The timeout default: `packages/core/src/openapi.ts:319-321`. Retry defaults, one attempt and the retried methods: `packages/core/src/openapi.ts:2004`. Reserved header names: `packages/core/src/openapi.ts:1890`. A per-run key can also come from run metadata (`packages/core/src/openapi.ts:989-997`), and the model request's metadata drops it (`packages/core/src/runtime.ts:448-466`).
+The timeout default: `packages/core/src/openapi.ts:319-321`. Retry defaults, one attempt and the retried methods: `packages/core/src/openapi.ts:2004`. Reserved header names: `packages/core/src/openapi.ts:1890`. A per-run key can also come from run metadata (`packages/core/src/openapi.ts:989-997`), and the model request's metadata drops it (`packages/core/src/runtime.ts:445-463`).
 
 </details>
 

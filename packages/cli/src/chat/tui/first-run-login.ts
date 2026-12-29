@@ -9,6 +9,7 @@ import path from "node:path";
 import { parseEnvFile } from "../../cli-env.js";
 import { vendorEnvApiKey, vendorsByEnvKey } from "../../connect/backend.js";
 import { directoryTrustAllowsRelaxations } from "../directory-trust.js";
+import { makerName } from "../ended-access.js";
 
 /** Whether the ways to connect open by themselves. `onboarding`: the first questions open at this start (`shouldOnboard`). */
 export function shouldAutoOpenLoginMenu({ onboarding, args }: { readonly onboarding: boolean; readonly args: readonly string[] }): boolean {
@@ -17,7 +18,7 @@ export function shouldAutoOpenLoginMenu({ onboarding, args }: { readonly onboard
 
 /**
  * The line shown above the menu when the folder's `.env` holds a provider key: omega does not read that file on its own,
- * and a person who put the key there was only told that no model is connected. Names the variable, never its value.
+ * and a person who put the key there was only told that no model is connected. Names whose key it is, never the key.
  */
 export function dotenvKeyLine(workspaceRoot: string | undefined, env: NodeJS.ProcessEnv): string | undefined {
   // The command loads every variable of the file (NODE_OPTIONS too), so it is offered in a trusted folder only.
@@ -27,9 +28,9 @@ export function dotenvKeyLine(workspaceRoot: string | undefined, env: NodeJS.Pro
     const stat = statSync(file);
     if (!stat.isFile() || stat.size > 256_000) return undefined;
     const values = parseEnvFile(readFileSync(file, "utf8"));
-    const name = vendorsByEnvKey(values).map((vendor) => vendorEnvApiKey(vendor, values)?.envVar).find((found) => found !== undefined);
-    if (name === undefined) return undefined;
-    return `${name} is in this folder's .env, which omega does not read by itself. To use it, close this chat (ctrl-c twice) and run: omega --env-file .env chat`;
+    const vendor = vendorsByEnvKey(values).find((one) => vendorEnvApiKey(one, values) !== undefined);
+    if (vendor === undefined) return undefined;
+    return `The .env file of this folder has a key for ${makerName(vendor)}. Omega does not use it by itself. To use it, type /exit, then: omega --env-file .env chat`;
   } catch {
     return undefined; // no .env, or not readable: nothing to say
   }

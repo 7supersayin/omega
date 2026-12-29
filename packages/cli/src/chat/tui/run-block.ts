@@ -27,6 +27,7 @@ import {
   wholeMinutes,
   type DoneStep,
   type ModelActivity,
+  type PlannedStep,
   type Run,
   type RunState,
   type RunningStep,
@@ -35,7 +36,7 @@ import {
 } from "./run-state.js";
 import { freeSearchWaitsSince, WHY_SEARCH_WAITS } from "../free-search-notice.js";
 import { isLowWindow, pageColumns, withoutMark } from "./page.js";
-import { memberRoom } from "./team-draw.js";
+import { memberRoom } from "./team-now.js";
 import { quoted } from "../plain-tool-card.js";
 import { listOf, nameNow, noteThought, triesBefore, tryWords, type Done } from "./run-reached.js";
 import { commandAtStart, whyFailed } from "./run-tested.js";
@@ -43,6 +44,7 @@ import { LONGEST_PAUSE_MS, type ModelSigns } from "../held-request.js";
 import { ownStepWords, PLANNING } from "./own-step-words.js";
 import { stepName, stepPhrase } from "./step-names.js";
 import { hasOwnTime } from "./elapsed-words.js";
+import { namingWords, ONE_FOR_EACH } from "./parts-named.js";
 import {
   capital,
   cells,
@@ -98,6 +100,8 @@ export interface BlockRow {
   readonly words?: Wording;
   /** Omega needs the person, or it seems to be stuck. */
   readonly warn: boolean;
+  /** The words that are being written: nobody knows yet whether they are the answer. */
+  readonly isWritten?: true;
   /** It says how many helpers are at work. */
   readonly team?: boolean;
   /** What a command printed. */
@@ -130,8 +134,8 @@ const SILENT_COMMAND_MS = 20_000;
 /** The columns of `  12m 05s` in the line of `/verbose`. */
 const TIME_BESIDE = 9;
 const CHECKING = "Checking the answer";
-/** Without a sign for this long the row says that this is usual, and from a minute on only the fact. */
-const LONG_SILENCE_MS = 30_000;
+/** Nothing below the live row for three minutes; then one quiet sentence. */
+const LONG_THOUGHT_ADVICE_MS = 180_000;
 /** A step of Omega's own that runs this long is named. */
 const OWN_STEP_COUNTS_MS = 1_000;
 /** A command that failed this often without a success in between. */
@@ -147,6 +151,54 @@ const TALL_ROWS = 40;
 const WIDE_COLUMNS = 100;
 /** Several commands at once: so many are named. */
 const NAMED_COMMANDS = 5;
+/** The tasks of a plan that have a row each, in a high window. */
+const PLAN_ROWS = 8;
+const PLAN_SIGNS: Readonly<Record<PlannedStep["state"], string>> = {
+  done: "✓",
+  running: "●",
+  failed: "✗",
+  stale: "✗",
+  cancelled: "✗",
+  pending: "○",
+};
+
+/** The tasks of a plan by name, at most so many pieces: what is done is counted first, then what comes last. */
+function planNames(steps: readonly PlannedStep[], most: number): readonly Word[] {
+  const named = ({ title, state }: PlannedStep): Word => ({
+    text: `${PLAN_SIGNS[state]} ${oneLine(title)}`,
+    ...(state === "running" ? { bold: true } : state === "done" ? { tone: "muted" as const } : {}),
+  });
+  if (steps.length <= most) return steps.map(named);
+  const done = steps.filter(({ state }) => state === "done").length;
+  const open = steps.filter(({ state }) => state !== "done");
+  const inOrder = [...open.filter(({ state }) => state !== "pending"), ...open.filter(({ state }) => state === "pending")];
+  const shown = inOrder.slice(0, Math.max(1, most - (done > 0 ? 1 : 0) - 1));
+  const more = open.length - shown.length;
+  return [
+    ...(done > 0 ? [{ text: `✓ ${count(done)} done`, tone: "muted" as const }] : []),
+    ...shown.map(named),
+    ...(more > 0 ? [{ text: `and ${count(more)} more` }] : []),
+  ];
+}
+
+/** `pieces` in as many rows of `room` cells as they need, two spaces between them. */
+function sideBySide(pieces: readonly Word[], room: number): readonly (readonly Word[])[] {
+  const rows: Word[][] = [];
+  let left = 0;
+  for (const piece of pieces) {
+    const words = { ...piece, text: fit(piece.text, room) };
+    const needs = cells(words.text);
+    const row = rows.at(-1);
+    if (row === undefined || needs + 2 > left) {
+      rows.push([words]);
+      left = room - needs;
+    } else {
+      row.push({ text: "  " }, words);
+      left -= needs + 2;
+    }
+  }
+  return rows;
+}
 
 export interface RunBlock {
   readonly rows: () => readonly BlockRow[];
@@ -248,11 +300,14 @@ export function createRunBlock(
     noteThinking();
     const { asksFirst, asked } = s.facts.team ?? {};
     const stop = asksFirst === true && stops() !== "" ? " · Esc asks, then stops" : stops();
-    const words = liveWords(run, (isTight(spent, stop) ? "" : spent) + stop, stop);
+    const need = asked?.(width()) ?? needWords(run);
+    const below = hasRowBelow() && need === undefined ? belowWords(run) : "";
+    // Never duplicate "Esc stops" on adjacent rows when the 3-minute quiet sentence already names it below.
+    const liveStop = below === "A long thought can take minutes. Esc stops." ? "" : stop;
+    const words = liveWords(run, (isTight(spent, liveStop) ? "" : spent) + liveStop, liveStop);
     // Words with a time of their own need no second one.
     const total = hasOwnTime(words) ? "" : spent;
     const quiet = isQuiet() ? { isQuiet: true as const } : {};
-    const need = asked?.(width()) ?? needWords(run);
     if (!hasRowBelow()) {
       // The question of the first Esc stands whole: behind it is what the keys do.
       const first = asked !== undefined ? liveRow(need!, "", "", true) : liveRow(need ?? words, need === undefined ? total : spent, stop, need !== undefined);
@@ -260,8 +315,8 @@ export function createRunBlock(
     }
     return withSteps(run, [
       // It speaks of the team, so nothing else on the screen has to (App.tsx, TeamChatLine).
-      { ...liveRow(words, total, stop), ...quiet, ...(agentsWork() ? { team: true } : {}) },
-      plain("below", need ?? belowWords(run), { warn: need !== undefined }),
+      { ...liveRow(words, total, liveStop), ...quiet, ...(agentsWork() ? { team: true } : {}) },
+      plain("below", need ?? below, { warn: need !== undefined }),
     ]);
   };
 
@@ -339,7 +394,7 @@ export function createRunBlock(
     }
     if (written !== "") {
       if (isTall() && out.length > 0) out.push(ROOM);
-      out.push(plain("said", written));
+      out.push(plain("said", written, { isWritten: true }));
     }
     return out;
   };
@@ -371,16 +426,46 @@ export function createRunBlock(
     step,
   });
 
-  /** `Part 2 of 5: the checkout`, only when Omega has a list of its own. */
+  /**
+   * The plan as a list: `Plan, 2 of 5 tasks done`, then each task by its name, only when Omega has a list of its own. A bare
+   * "Part 3 of 5" left everybody asking which parts. A high window has a row for each; elsewhere they stand side by side.
+   */
   const planRows = (): readonly BlockRow[] => {
     const { plan } = s.facts;
     if (plan === undefined || plan.total < 2) return [];
-    const part = `Part ${count(Math.min(plan.total, plan.done + 1))} of ${count(plan.total)}`;
-    const words: readonly Word[] =
-      plan.done >= plan.total
-        ? [{ text: `All ${count(plan.total)} parts done`, bold: true }]
-        : [{ text: part, bold: true }, ...(plan.now === undefined ? [] : [{ text: `: ${fit(oneLine(plan.now), width() - cells(part) - 2)}` }])];
-    return [plain("plan", textOf(words), { words }), ...(isTall() ? [ROOM] : [])];
+    // A list that nobody works on, beside a team that does something else: Omega has laid it aside.
+    if (s.facts.team?.hasPlan === false && (plan.steps ?? []).every(({ state }) => state !== "running")) return [];
+    // The list hears of a team's task only when it is over; the team says which one it works on.
+    const inHand = new Set(s.facts.team?.inHand);
+    const steps = (plan.steps ?? []).map((step) =>
+      step.state === "pending" && step.id !== undefined && inHand.has(step.id) ? { ...step, state: "running" as const } : step);
+    const doneTasks = Math.min(plan.total, Math.max(plan.done, steps.filter(({ state }) => state === "done").length));
+    const head =
+      doneTasks >= plan.total
+        ? `Plan, all ${count(plan.total)} tasks done`
+        : `Plan, ${count(doneTasks)} of ${count(plan.total)} tasks done`;
+    if (steps.length === 0 || s.window.calm) {
+      const words: readonly Word[] = [
+        { text: head, bold: true },
+        ...(plan.now === undefined ? [] : [{ text: `: ${fit(oneLine(plan.now), width() - cells(head) - 2)}` }]),
+      ];
+      return [plain("plan", textOf(words), { words }), ...(isTall() ? [ROOM] : [])];
+    }
+    if (isTall()) {
+      const most = Math.max(3, Math.min(PLAN_ROWS, Math.floor(mostRows() / 2)));
+      const words = planNames(steps, most).map((name): Wording => [{ ...name, text: fit(name.text, width()) }]);
+      return [
+        plain("plan", head, { words: [{ text: head, bold: true }] }),
+        ...words.map((one) => plain("plan", textOf(one), { words: one })),
+        ROOM,
+      ];
+    }
+    const most = mostRows() < 8 ? 2 : 3;
+    for (let named = steps.length; ; named -= 1) {
+      const rows = sideBySide([{ text: head, bold: true }, ...planNames(steps, named)], width());
+      if (rows.length <= most || named <= 2)
+        return rows.slice(0, most).map((words) => plain("plan", textOf(words), { words }));
+    }
   };
 
   /** The helpers work, or the call that waits for them runs. */
@@ -392,15 +477,17 @@ export function createRunBlock(
   const teamRows = (): readonly BlockRow[] => {
     const { team } = s.facts;
     if (team === undefined) return [];
+    // Fewer than the person asked for: it is said while they work, and not only at the end.
+    const fewer = team.fewer === undefined ? [] : [plain("team", team.fewer)];
     // The table in the chat has a row for each of them: here stands only what none of those rows can say.
     if (hasTable()) {
       const trouble = hasRowBelow() ? undefined : teamTrouble();
-      return trouble === undefined ? [] : [plain("team", trouble)];
+      return trouble === undefined ? fewer : [...fewer, plain("team", trouble)];
     }
-    if (agentsWork()) return [teamRow(team)];
-    if (team.ended === undefined) return [];
+    if (agentsWork()) return [...fewer, teamRow(team)];
+    if (team.ended === undefined) return fewer;
     const isGood = !/failed|stopped|not begun/u.test(team.ended);
-    return [stepAs("step", { kind: isGood ? "Team" : "Failed", thing: team.ended })];
+    return [...fewer, stepAs("step", { kind: isGood ? "Team" : "Failed", thing: team.ended })];
   };
   /** Where that table stands the live row is about all of them. */
   const hasTable = (): boolean =>
@@ -579,29 +666,33 @@ export function createRunBlock(
     return run.accountExtra;
   };
 
-  /** The row below the live one: why nothing comes and what helps, else the newest sentence of its thoughts. */
+  const silenceElapsedMs = (run: Run): number => {
+    const sign = signs();
+    return now() - Math.max(s.heardAt, s.quietSince, s.repliedAt, sign?.askedAt ?? run.startedAt, sign?.lastAt ?? 0);
+  };
+  const longThoughtAdvice = (): string =>
+    s.window.escIsTaken === true
+      ? "A long thought can take minutes."
+      : "A long thought can take minutes. Esc stops.";
+
+  /** The row below the live one: nothing for 3 minutes while waiting/thinking, then one quiet sentence. */
   const belowWords = (run: Run): string => {
     const trouble = teamTrouble();
     if (trouble !== undefined) return trouble;
     const silent = silentFor();
-    if (silent !== undefined && run.phase === "working" && !awaitsFirstWord()) return silenceWords(run, silent);
+    if (silent !== undefined && run.phase === "working") {
+      if (s.window.down?.askAgain === true || s.written.chars > 0 || activeCall() !== undefined) {
+        return silenceWords(run, silent);
+      }
+    }
     if (ownStepNow() === PLANNING) return "Omega splits it into parts first";
-    if (s.running.size > 0 || s.written.chars > 0 || s.call !== undefined) return "";
-    const sign = signs();
-    const ago = now() - (sign?.lastAt ?? now());
-    const isLong = hasBegun() && ago >= LONGEST_PAUSE_MS && !s.window.calm;
-    if (model()?.thinks === true && (thought?.text ?? "") !== "") return isLong ? `No sign for ${longTime(ago)}` : thought!.text;
-    // Slow and dead must not look the same: when the last sign came is a fact, what it means is not.
-    if (sign?.lastAt === undefined || s.window.calm || now() - sign.askedAt < SIGNS_AFTER_MS) return "";
-    const last = `Last sign ${ago < 1_500 ? "just now" : `${longTime(ago)} ago`}`;
-    const what = sign.thinks ? "Its thoughts are not shown" : "No words yet";
-    if (isLong) return oneOf([`${what}. No sign for ${longTime(ago)}`, `No sign for ${longTime(ago)}`]);
-    if (hasBegun() && ago >= LONG_SILENCE_MS)
-      return sign.thinks
-        ? oneOf([`${what}, and long ones can take minutes. ${last}`, `Long thoughts can take minutes. ${last}`, last])
-        : oneOf([`${what}, that can take minutes. ${last}`, `That can take minutes. ${last}`, last]);
-    // Else the live row itself says that nothing comes.
-    return !hasBegun() && ago >= QUIET_MS ? "" : oneOf([`${what}. ${last}`, last]);
+    if (s.call?.parts !== undefined && s.running.size === 0) return ONE_FOR_EACH;
+    if (s.running.size > 0 || s.written.chars > 0 || activeCall() !== undefined) return "";
+    const waitedMs = silenceElapsedMs(run);
+    if (model()?.thinks === true && (thought?.text ?? "") !== "" && waitedMs < LONG_THOUGHT_ADVICE_MS) {
+      return thought!.text;
+    }
+    return waitedMs >= LONG_THOUGHT_ADVICE_MS ? longThoughtAdvice() : "";
   };
 
   /** Nobody answers, or the answer has stopped: what is safe, and which key helps. A key that has another job now is not named. */
@@ -621,7 +712,7 @@ export function createRunBlock(
           : `Nothing since ${resultName(last)}`;
     if (!hasEsc) return what;
     return last === undefined
-      ? oneOf([`${what}. Esc stops, then Up and Enter ask again`, `${what}. Esc stops`])
+      ? `${what}. Esc stops`
       : oneOf([`${what}. Esc stops, /continue goes on`, "The steps so far stay. Esc stops, /continue goes on", "Esc stops, /continue goes on"]);
   };
 
@@ -657,13 +748,25 @@ export function createRunBlock(
     thought = undefined;
   };
 
+  /** True only while s.call still belongs to the active request and has not gone stale behind a newer request or long silence. */
+  const activeCall = (): WrittenCall | undefined => {
+    const call = s.call;
+    if (call === undefined) return undefined;
+    const sign = signs();
+    if (sign !== undefined && sign.askedAt > call.since) return undefined;
+    if (call.what === NEXT_STEP && call.parts === undefined && now() - s.heardAt >= NEXT_STEP_STALE_MS) return undefined;
+    return call;
+  };
   /** The call that is written, once that takes longer than a moment. */
-  const callBeingWritten = (): WrittenCall | undefined =>
-    s.call !== undefined && s.call.what !== NEXT_STEP && now() - s.call.since >= LIVE_MS
-      ? s.call
+  const callBeingWritten = (): WrittenCall | undefined => {
+    const call = activeCall();
+    return call !== undefined && (call.what !== NEXT_STEP || call.parts !== undefined) && now() - call.since >= LIVE_MS
+      ? call
       : undefined;
+  };
   /** `Writing index.html, 12,000 characters`: a long path gives way, the number does not. A command is short. */
-  const callWords = ({ what, chars }: WrittenCall, end: string): string => {
+  const callWords = ({ what, chars, parts }: WrittenCall, end: string): string => {
+    if (parts !== undefined) return namingWords({ parts, wished: s.facts.wished }, width() - cells(end));
     const much = chars === 0 || what === A_COMMAND ? "" : `, ${plural(chars, "character")}`;
     const room = width() - cells(`Writing ${much}${end}`);
     return `Writing ${fit(what, Math.max(4, room))}${much}`;
@@ -732,7 +835,7 @@ export function createRunBlock(
   /** The service has taken up the request, or says that its model thinks. Then many send nothing for a long time, and nothing is wrong. */
   const hasBegun = (): boolean => signs()?.begun === true || signs()?.thinks === true;
   /** It has begun, and nothing of the answer has come. Once a text or a call is written, a silence is a silence. */
-  const awaitsFirstWord = (): boolean => hasBegun() && s.written.chars === 0 && s.call === undefined;
+  const awaitsFirstWord = (): boolean => hasBegun() && s.written.chars === 0 && activeCall() === undefined;
   /** What the model does while no step runs. "Thinking" is said only when thoughts come: else nobody has answered yet, and who that is. A short form takes the place of words that would be cut; words with a time of their own have `whole`, for the other time goes. */
   const modelWords = (run: Run, room: number, whole: number): string => {
     const activity = model();
@@ -768,35 +871,19 @@ export function createRunBlock(
       const words = s.written.words ?? 0;
       return words < WORDS_FROM ? "Writing" : `Writing, ${count(words - (words % 10))} words`;
     }
-    // It writes the next call: something has come.
-    if (s.call !== undefined) return "Preparing the next step";
-    const quiet = quietMs();
+    // It writes the next call: something has come (never hold stale NEXT_STEP over a newer request or active thinking).
+    if (activeCall() !== undefined) return "Preparing the next step";
     // Omega has asked again by itself: a time that begins anew must have a reason.
     const again = sign?.tries === undefined ? "" : `, try ${sign.tries}`;
-    // That it thinks comes before that it is quiet: a service says the first, and nobody knows what the second means.
+    // "is thinking" only when genuinely thinking (thoughts streaming or model reported thinking).
     if (activity?.thinks === true || sign?.thinks === true) return oneOf([`${capital(named())} is thinking${again}`, `Thinking${again}`], room);
-    if (sign !== undefined && quiet >= QUIET_MS && !hasBegun() && !s.window.calm) {
-      const no = `No ${sign.lastAt === undefined ? "answer" : "sign"}`;
-      const long = `for ${longTime(quiet)}${again}`;
-      return oneOf([`${no} from ${named()} ${long}, still waiting`, `${no} ${long}, still waiting`, `${no} ${long}`], whole);
-    }
-    // What Omega does itself before it asks, or that the model has begun to think and sends nothing more. That nobody has answered yet says the row below.
+    // What Omega does itself before it asks (e.g. starting an MCP server).
     if (activity?.answerWait !== undefined && !activity.answerWait.text.endsWith(NOT_ANSWERED)) return capital(activity.answerWait.text);
     // What the person allowed is about to begin.
     if (s.repliedAt > 0 && now() - s.repliedAt < GOES_ON_MS) return "Going on";
-    // Only signs of life: it has arrived, and nobody knows more.
-    if (sign?.lastAt !== undefined && !hasBegun()) {
-      const who = capital(sign.from ?? "the service");
-      const last = run.steps === 0 ? undefined : run.lastStep;
-      return last === undefined
-        ? oneOf([`${who} has your message${again}`, `The service has your message${again}`], room)
-        : oneOf([...(last.kind === "run" ? [`${who} has the result of ${nameOf(last)}${again}`] : []), `${who} has the last result${again}`, `The service has the last result${again}`], room);
-    }
-    // The service has begun to answer, and the first word has not come.
-    if (sign?.lastAt !== undefined)
-      return oneOf([capital(named()), "The model", "It"].map((who) => `${who} works on ${run.steps === 0 ? "your message" : "the next step"}${again}`), room);
-    if (again !== "") return oneOf([`Asking ${named()} again${again}`, `Asking again${again}`], room);
-    return oneOf([...(run.steps === 0 ? [] : [`Asking ${named()} what comes next`]), `Asking ${named()}`, "Asking the model"], room);
+    // Clean single waiting line: the elapsed clock stands beside it on the live row.
+    if (again !== "") return oneOf([`Waiting for ${named()}${again}`, `Waiting${again}`], room);
+    return oneOf([`Waiting for ${named()}`, "Waiting for the model", "Waiting"], room);
   };
 
   let hadSigns = false;
@@ -811,11 +898,7 @@ export function createRunBlock(
     noteThinking();
     const call = callBeingWritten();
     if (call !== undefined) return callWords(call, "");
-    const words = modelWords(run, room - TIME_BESIDE, room);
-    // This line has no row below it that could say so.
-    return isQuiet() && awaitsFirstWord() && !s.window.calm
-      ? oneOf([`${words}, no sign for ${longTime(quietMs())}`, `Thinking, no sign for ${longTime(quietMs())}`], room - TIME_BESIDE)
-      : words;
+    return modelWords(run, room - TIME_BESIDE, room);
   };
 
   return {
@@ -915,8 +998,10 @@ function leftWords(run: Run, room: number): readonly string[] {
 const LIVE_FROM_MS = 3_000;
 /** So long without any sign of the service the row says so. */
 const QUIET_MS = 10_000;
-/** Between two words of an answer that is long. */
-const PAUSE_MS = 4_000;
+/** Between two words of an answer before naming a pause (stay calm across normal 10–30s Opus thinking/tool gaps). */
+const PAUSE_MS = 60_000;
+/** A generic "Preparing the next step" call delta that stops updating yields back to waiting/thinking. */
+const NEXT_STEP_STALE_MS = 15_000;
 /** From then on it helps to know that the service is there. */
 const SIGNS_AFTER_MS = 8_000;
 const WORDS_FROM = 10;

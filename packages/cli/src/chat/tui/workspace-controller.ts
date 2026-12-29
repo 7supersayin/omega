@@ -208,6 +208,9 @@ export function emitWorkspaceTuiEventToHandlers(event: TuiEvent, handlers: TuiEv
     case "localEcho":
       handlers.onMessage({ id: nextSyntheticId("u"), role: "user", text: safeEvent.text });
       return;
+    case "updateLocalEcho":
+      handlers.onLocalEchoUpdate?.(safeEvent.echoId, safeEvent.delivery, safeEvent.text);
+      return;
     case "exit":
       handlers.onExit();
       return;
@@ -228,6 +231,8 @@ function sanitizeWorkspaceTuiEvent(event: TuiEvent): TuiEvent {
     case "system":
     case "localEcho":
       return { ...event, text: sanitizeDaemonTerminalText(event.text) };
+    case "updateLocalEcho":
+      return event.text === undefined ? event : { ...event, text: sanitizeDaemonTerminalText(event.text) };
     case "tool":
       return { ...event, tool: sanitizeWorkspaceTool(event.tool) };
     case "thinking":

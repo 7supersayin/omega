@@ -122,6 +122,8 @@ export class ReportPieces {
   /** What was really sent: the read itself, a report and what came behind it, or nothing yet. */
   take(read: string): readonly string[] {
     const at = this.now();
+    // Esc was pressed while the wheel runs, and both came in one read: Ink gives them as one key that nobody knows.
+    if (read.startsWith("\x1b\x1b[<") || (read === "\x1b\x1b[" && at - this.lastReportAt < MOUSE_IS_AT_WORK_MS)) return ["\x1b", ...this.take(read.slice(1))];
     const waiting = this.begun?.reads ?? [];
     const isInTime = this.begun !== undefined && at - this.begun.at < REPORT_IS_LOST_MS;
     this.begun = undefined;

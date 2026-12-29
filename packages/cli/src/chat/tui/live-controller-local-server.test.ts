@@ -19,7 +19,7 @@ import type { TuiEventHandlers, TuiMessage, TuiModelOption } from "./types.js";
  * The Ollama stand-in is an HTTP server on 127.0.0.1 this file starts. Every request the controller makes goes
  * through `guardedFetch`, which refuses any other address (LM Studio's localhost:1234 included).
  */
-// The chat ends a call to a provider on the internet after 5 minutes. Here after 200 ms, so that a test can outlast it.
+// The chat ends a call to a provider on the internet after 20 minutes of silence. Here after 200 ms, so that a test can outlast it.
 vi.mock("@omega/core", async (load) => {
   const actual = await load<typeof import("@omega/core")>();
   return { ...actual, withModelProviderOperationDeadline: (provider: ModelProvider) => actual.withModelProviderOperationDeadline(provider, 200) };

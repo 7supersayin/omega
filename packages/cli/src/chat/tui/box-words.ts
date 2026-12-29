@@ -74,3 +74,19 @@ export function boxNote({
     ...(isBusy ? { written: ["Enter: after this", ...now].join(" · ") } : {}),
   };
 }
+
+/** What the box says of the rows below it (agent-rows.ts): who needs you before everything else, and how one gets there. */
+export function noteWithRows(
+  rows: {
+    readonly says: string | undefined;
+    /** A row is marked: what Enter does there. The empty box says it in its own words. */
+    readonly saysOfMarked: string | undefined;
+  },
+  note: BoxNote,
+): BoxNote {
+  const { says, saysOfMarked } = rows;
+  if (saysOfMarked !== undefined) return { written: saysOfMarked };
+  if (says === undefined) return note;
+  if (says.includes("needs you")) return { empty: says, written: says };
+  return { ...note, empty: note.empty ?? says };
+}

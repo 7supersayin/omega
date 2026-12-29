@@ -353,7 +353,7 @@ Every field, with its default and a tested example, is in [SocietyRuntimeOptions
 
 <details><summary>Source</summary>
 
-`runSociety` (`packages/core/src/society-runtime.ts:2985`), the blocked formation (`packages/core/src/society-runtime.ts:3300-3304`), and its options with their defaults (`packages/core/src/society-runtime.ts:1643-2106`, `:1986-2001`). The peer review rounds (`packages/core/src/society-peer-review.ts:62-119`), `ask_member` (`packages/core/src/society-member-ask.ts:159-259`) and the debate (`packages/core/src/society-runtime.ts:4473-4494`). Termination defaults (`packages/core/src/society-runtime.ts:490-539`), and the per-subtask deadline capped by the remaining wall clock (`packages/core/src/society-runtime.ts:6466-6467`). `createMockDecompositionProvider` (`packages/core/src/society-runtime.ts:2627`).
+`runSociety` (`packages/core/src/society-runtime.ts:2986`), the blocked formation (`packages/core/src/society-runtime.ts:3305-3309`), and its options with their defaults (`packages/core/src/society-runtime.ts:1644-2107`, `:1986-2001`). The peer review rounds (`packages/core/src/society-peer-review.ts:62-119`), `ask_member` (`packages/core/src/society-member-ask.ts:159-259`) and the debate (`packages/core/src/society-runtime.ts:4520-4541`). Termination defaults (`packages/core/src/society-runtime.ts:490-539`), and the per-subtask deadline capped by the remaining wall clock (`packages/core/src/society-runtime.ts:6466-6467`). `createMockDecompositionProvider` (`packages/core/src/society-runtime.ts:2628`).
 
 </details>
 
@@ -576,7 +576,7 @@ An elastic crew runs at most `maxMembers` units at once, 8 unless set, and runs 
 
 <details><summary>Source</summary>
 
-`runSocietyTree` and its defaults (`packages/core/src/society-tree.ts:2442-2509`, `:1137`, `:1689`), the seed rule (`packages/core/src/society-tree.ts:2637-2654`) and `verifyNode` (`packages/core/src/society-tree.ts:909-926`); a helper's charter has one level of depth less, and none is made at 0 (`packages/core/src/society-tree.ts:2156`, `packages/core/src/society-tree.ts:1039-1040`). `runElasticSociety`, its limits and its deadline (`packages/core/src/elastic-society.ts:241-495`).
+`runSocietyTree` and its defaults (`packages/core/src/society-tree.ts:2445-2512`, `:1137`, `:1689`), the seed rule (`packages/core/src/society-tree.ts:2640-2657`) and `verifyNode` (`packages/core/src/society-tree.ts:909-926`); a helper's charter has one level of depth less, and none is made at 0 (`packages/core/src/society-tree.ts:2159`, `packages/core/src/society-tree.ts:1039-1040`). `runElasticSociety`, its limits and its deadline (`packages/core/src/elastic-society.ts:241-551`).
 
 </details>
 
@@ -828,7 +828,7 @@ With `mesh: { enabled: true }`, `runSocietyTree` builds one bus for the whole tr
 
 <details><summary>Source</summary>
 
-`createSocietyMeshBus` and `renderMeshInbox` (`packages/core/src/society-mesh-bus.ts:154-249`). The tree builds and injects the bus (`packages/core/src/society-tree.ts:2556-2587`).
+`createSocietyMeshBus` and `renderMeshInbox` (`packages/core/src/society-mesh-bus.ts:154-249`). The tree builds and injects the bus (`packages/core/src/society-tree.ts:2559-2590`).
 
 </details>
 
@@ -913,7 +913,7 @@ Every move is an `omega-society-event/v0` ledger event with a sequence number. F
 The handle (`packages/core/src/harness-os/sdk/define-society.ts:78-196`), the scheduler's moves and refusals (`packages/core/src/harness-os/society/scheduler.ts:409-439`, `:531-811`), the assignment states (`packages/core/src/harness-os/society/assignments.ts:42-49`), and the ledger paths (`packages/core/src/harness-os/runtime/society-file-paths.ts:20-59`) and ledger reads and summaries (`packages/core/src/harness-os/runtime/create-harness-os.ts:651-662`).
 
 
-`packages/core/src/society-runtime.ts:7313-7369`, `packages/core/src/society-runtime.ts:7407-7458`, `packages/core/src/society-run-outcome-events.ts:77-174`, `packages/core/src/agent-society-session.ts:419-454`.
+`packages/core/src/society-runtime.ts:7396-7452`, `packages/core/src/society-runtime.ts:7490-7541`, `packages/core/src/society-run-outcome-events.ts:77-174`, `packages/core/src/agent-society-session.ts:419-454`.
 
 </details>
 

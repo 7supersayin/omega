@@ -31,6 +31,8 @@ export interface TuiTurnQueueDrainedItem {
   readonly display: string;
   /** False when the user input was already echoed when it first arrived (for example, a late steer). */
   readonly echoOnDrain?: false;
+  /** Correlates an immediately echoed user row in the transcript. */
+  readonly echoId?: string;
   /** Set for a command that waited for the session to start; absent for a message to the model. */
   readonly run?: TuiTurnQueueCommand;
 }
@@ -40,6 +42,7 @@ export type TuiTurnQueueCommand = "slash" | "shell";
 
 export interface TuiTurnQueueAddOptions {
   readonly echoOnDrain?: boolean;
+  readonly echoId?: string;
   /** Queue a command, not a message. The text keeps its leading `/` or `!`. */
   readonly run?: TuiTurnQueueCommand;
   /**
@@ -79,6 +82,7 @@ export interface TuiTurnQueuePersistedItem {
   readonly input: string;
   readonly display?: string;
   readonly echoOnDrain?: false;
+  readonly echoId?: string;
 }
 
 export interface TuiTurnQueuePersistedState {
@@ -112,6 +116,14 @@ export interface TuiTurnQueue {
    * `messagesOnly`, queued commands are passed over: a command cannot steer a running turn.
    */
   readonly popLast: (options?: { readonly messagesOnly?: boolean }) => string | undefined;
+  /** Remove + return the NEWEST item with its queue id, display, and `echoId` (for Ctrl+S promote / pop-to-edit). */
+  readonly popLastRecord?: (options?: { readonly messagesOnly?: boolean }) => { readonly id: number; readonly input: string; readonly display: string; readonly echoId?: string } | undefined;
+  /** Correlated transcript echo id for a queued item, if it was echoed immediately on submit. */
+  readonly echoIdOf?: (id: number) => string | undefined;
+  /** True when `id` left the queue via `shiftNext()` (drained to run) rather than remove/pop/clear. */
+  readonly isDrained?: (id: number) => boolean;
+  /** True when `id` was discarded via `remove()` or `clear()` (not popped back into the composer). */
+  readonly isRemoved?: (id: number) => boolean;
   /**
    * Remove + return everything that waits to run, oldest first. Items held from an earlier session
    * stay: they were not sent in this one. `keepFirst` leaves the items added with `first` or `choice`
@@ -162,6 +174,7 @@ export interface TuiTurnQueue {
 /** Text taken out of the queue before it ran. */
 export interface TuiTurnQueueWaitingItem {
   readonly input: string;
+  readonly echoId?: string;
   readonly run?: TuiTurnQueueCommand;
 }
 
@@ -171,6 +184,16 @@ export function createTuiTurnQueue(): TuiTurnQueue {
   // the items so the /queue snapshot shape stays byte-identical to the line-mode contract.
   const displays = new Map<number, string>();
   const suppressDrainEcho = new Set<number>();
+  const echoIds = new Map<number, string>();
+  const drainedIds = new Set<number>();
+  const removedIds = new Set<number>();
+  const rememberExit = (set: Set<number>, id: number): void => {
+    set.add(id);
+    if (set.size > 128) {
+      const oldest = set.values().next().value;
+      if (oldest !== undefined) set.delete(oldest);
+    }
+  };
   // Restored prompts from an earlier session wait for the operator instead of draining on the
   // next settle; an explicit /queue edit or /queue move releases one.
   const held = new Set<number>();
@@ -189,6 +212,7 @@ export function createTuiTurnQueue(): TuiTurnQueue {
   const forget = (id: number): void => {
     displays.delete(id);
     suppressDrainEcho.delete(id);
+    echoIds.delete(id);
     held.delete(id);
     commands.delete(id);
     firsts.delete(id);
@@ -202,7 +226,8 @@ export function createTuiTurnQueue(): TuiTurnQueue {
     }
     const out = taken.map((item): TuiTurnQueueWaitingItem => {
       const run = commands.get(item.id);
-      return { input: item.input, ...(run === undefined ? {} : { run }) };
+      const echoId = echoIds.get(item.id);
+      return { input: item.input, ...(echoId === undefined ? {} : { echoId }), ...(run === undefined ? {} : { run }) };
     });
     items.splice(0, items.length, ...items.filter((item) => !taken.includes(item)));
     for (const item of taken) {
@@ -287,6 +312,9 @@ export function createTuiTurnQueue(): TuiTurnQueue {
       if (options?.echoOnDrain === false) {
         suppressDrainEcho.add(item.id);
       }
+      if (options?.echoId !== undefined && options.echoId.length > 0) {
+        echoIds.set(item.id, options.echoId);
+      }
       if (options?.run !== undefined) {
         commands.set(item.id, options.run);
       }
@@ -305,14 +333,17 @@ export function createTuiTurnQueue(): TuiTurnQueue {
       queuedPayloadBytes -= utf8ByteLength(item.input);
       const display = displays.get(item.id) ?? item.input;
       const echoed = suppressDrainEcho.has(item.id);
+      const echoId = echoIds.get(item.id);
       const run = commands.get(item.id);
       drained = run === "slash" ? item.input : undefined;
+      rememberExit(drainedIds, item.id);
       forget(item.id);
       notify();
       return {
         payload: item.input,
         display,
         ...(echoed ? { echoOnDrain: false as const } : {}),
+        ...(echoId === undefined ? {} : { echoId }),
         ...(run === undefined ? {} : { run })
       };
     },
@@ -326,6 +357,28 @@ export function createTuiTurnQueue(): TuiTurnQueue {
       forget(item.id);
       notify();
       return item.input;
+    },
+    popLastRecord(options) {
+      const newest = options?.messagesOnly === true ? items.filter((item) => !commands.has(item.id)).at(-1) : items.at(-1);
+      if (newest === undefined) {
+        return undefined;
+      }
+      const [item] = items.splice(items.indexOf(newest), 1) as [ChatActiveTurnQueueItem];
+      const display = displays.get(item.id) ?? item.input;
+      const echoId = echoIds.get(item.id);
+      queuedPayloadBytes -= utf8ByteLength(item.input);
+      forget(item.id);
+      notify();
+      return { id: item.id, input: item.input, display, ...(echoId === undefined ? {} : { echoId }) };
+    },
+    echoIdOf(id) {
+      return echoIds.get(id);
+    },
+    isDrained(id) {
+      return drainedIds.has(id);
+    },
+    isRemoved(id) {
+      return removedIds.has(id);
     },
     takeWaiting(options) {
       const end = items.findIndex((item) => item.id === options?.before);
@@ -366,6 +419,7 @@ export function createTuiTurnQueue(): TuiTurnQueue {
       }
       const removed = items.splice(index, 1);
       queuedPayloadBytes -= utf8ByteLength(removed[0]?.input ?? "");
+      rememberExit(removedIds, id);
       forget(id);
       const out = receipt({ action: "remove", status: "removed", requestedId: id, removed, before });
       notify();
@@ -395,7 +449,15 @@ export function createTuiTurnQueue(): TuiTurnQueue {
       queuedPayloadBytes += nextBytes - currentBytes;
       // A command stays a command only while it still reads as one.
       const command = nextText.startsWith(commands.get(id) === "shell" ? "!" : "/") ? commands.get(id) : undefined;
+      const preservedEchoId = echoIds.get(id);
+      const preservedNoEcho = suppressDrainEcho.has(id);
       forget(id);
+      if (preservedEchoId !== undefined) {
+        echoIds.set(id, preservedEchoId);
+      }
+      if (preservedNoEcho) {
+        suppressDrainEcho.add(id);
+      }
       if (command !== undefined) {
         commands.set(id, command);
       }
@@ -428,9 +490,11 @@ export function createTuiTurnQueue(): TuiTurnQueue {
     clear() {
       const before = snapshot().totals;
       const removed = items.splice(0, items.length);
+      for (const item of removed) rememberExit(removedIds, item.id);
       queuedPayloadBytes = 0;
       displays.clear();
       suppressDrainEcho.clear();
+      echoIds.clear();
       held.clear();
       commands.clear();
       firsts.clear();
@@ -517,6 +581,8 @@ export interface TuiTurnQueueRunner {
   /** True once something runs: the item after it waits for that work to settle. */
   readonly isBusy: () => boolean;
   readonly echo: (display: string) => void;
+  /** Called right as a queued item is shifted to run (for transitioning an immediate `waiting` echo to `delivered`). */
+  readonly onDrain?: (item: TuiTurnQueueDrainedItem) => void;
   readonly submit: (text: string) => void;
   readonly slash: (line: string) => void;
   readonly shell: (command: string) => void;
@@ -529,6 +595,7 @@ export interface TuiTurnQueueRunner {
  */
 export function runNextTuiQueueItem(queue: TuiTurnQueue, runner: TuiTurnQueueRunner): void {
   for (let next = queue.shiftNext(); next !== undefined; next = queue.shiftNext()) {
+    runner.onDrain?.(next);
     if (next.echoOnDrain !== false) {
       runner.echo(next.display);
     }

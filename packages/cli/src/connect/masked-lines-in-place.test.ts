@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTrajectDbBridge } from "../chat/trajectdb-bridge.js";
 import { fileTuiInputHistoryStore } from "../chat/tui/input-history-store.js";
-import { maskLinesInPlace } from "./masked-lines-in-place.js";
+import { changeLinesInPlace, maskLinesInPlace } from "./masked-lines-in-place.js";
 
 const PASSWORDS = {
   PLAIN: "ordinaryPassw0rdOne",
@@ -195,11 +195,14 @@ const NO_NEED: Record<string, string> = {
   "own-memory-keys.ts": "the keys of the memory files themselves",
   "chat/chat-forge-receipts.ts": "names of tools and numbers",
   "chat/deleted-chat-turns.ts": "the names of a chat as its past turns have them, masked there",
+  "chat/files-for-later.ts":
+    "relative workspace paths written by an agent, which have to stay exact",
   "chat/kept-files.ts": "the path of a kept file, which has to stay exact",
   "chat/running-steps.ts": "masks each text of a row before it becomes JSON",
   "chat/tui/kept-steps.ts":
     "each line and each output goes through the mask of the teams (team-log.ts)",
   "chat/tui/tool-output-artifacts.ts": "the printed text, masked as text; no JSON",
+  "connect/replaced-file.ts": "lines that whoever gives them has masked",
   "delegated-work-mailbox-control.ts": "an answer that a worker has to get word for word",
 };
 
@@ -216,4 +219,25 @@ it("every place that appends to a file is known", () => {
   );
   for (const name of MASKED)
     expect(readFileSync(path.join(src, name), "utf8"), name).toMatch(/(?:masked|typed)JsonLine\(/u);
+});
+
+describe("single lines that are changed where they stand", () => {
+  const hide = (line: string): string | undefined => (line.startsWith("old") ? "x" : undefined);
+
+  it("fills up with blanks, and leaves every other byte", () => {
+    const file = path.join(home, "lines");
+    writeFileSync(file, "one\nold à\ntwo\r\nold");
+    changeLinesInPlace(file, hide);
+    expect(readFileSync(file, "utf8")).toBe("one\nx     \ntwo\r\nx  ");
+  });
+
+  it("writes nothing when the file was shortened meanwhile", () => {
+    const file = path.join(home, "lines");
+    writeFileSync(file, `${"one\n".repeat(20)}old line\nold line\n`);
+    changeLinesInPlace(file, (line) => {
+      if (line === "old line") writeFileSync(file, "one\n");
+      return hide(line);
+    });
+    expect(readFileSync(file, "utf8")).toBe("one\n");
+  });
 });

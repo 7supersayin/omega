@@ -62,6 +62,7 @@ export function shouldShowStartupProgress(input: {
 }): boolean {
   if (!input.stdoutIsTty || !input.stderrIsTty) return false;
   if (input.env.OMEGA_STARTUP_PROGRESS === "0") return false;
+  if (input.env.TERM?.trim().toLowerCase() === "dumb") return false;
   const typed = input.argv.slice(2);
   const args = asChat(typed) ?? typed;
   if (args[0] !== "chat") return false;

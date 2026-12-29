@@ -65,10 +65,31 @@ export function isNotThere(error: unknown): boolean {
  * Follows `absolute` one name at a time: the real folder that keeps it from being looked up, or the first link that `asked` wants;
  * neither when nothing stops it at this moment.
  */
+/** Per-plan synchronous lstat memo shared only across one command's store walk (never cached across commands). */
+export type LinuxLstatMemo = Map<string, { readonly stats: Stats } | { readonly error: unknown }>;
+
+function lstatMemoized(target: string, memo?: LinuxLstatMemo): Stats {
+  if (memo === undefined) return lstatSync(target);
+  const cached = memo.get(target);
+  if (cached !== undefined) {
+    if ("stats" in cached) return cached.stats;
+    throw cached.error;
+  }
+  try {
+    const stats = lstatSync(target);
+    memo.set(target, { stats });
+    return stats;
+  } catch (error) {
+    memo.set(target, { error });
+    throw error;
+  }
+}
+
 function follow(
   absolute: string,
   asked: (link: Stats, folder: string) => boolean = () => false,
-): { readonly closed?: string; readonly link?: string } {
+  memo?: LinuxLstatMemo,
+): { readonly closed?: string; readonly link?: string; readonly real?: string; readonly missing?: boolean } {
   let current = path.parse(absolute).root;
   const pending = absolute.split(path.sep).filter(Boolean);
   for (let links = 0; pending.length > 0; ) {
@@ -80,8 +101,9 @@ function follow(
     }
     const next = path.join(current, name);
     try {
-      const entry = lstatSync(next);
+      const entry = lstatMemoized(next, memo);
       if (!entry.isSymbolicLink()) {
+        if (pending.length > 0 && !entry.isDirectory()) return { missing: true };
         current = next;
         continue;
       }
@@ -92,23 +114,29 @@ function follow(
       if (path.isAbsolute(target)) current = path.parse(target).root;
       pending.unshift(...target.split(path.sep).filter(Boolean));
     } catch (error) {
-      return isPermissionError(error) ? { closed: current } : {};
+      if (isPermissionError(error)) return { closed: current };
+      if (isNotThere(error)) return { missing: true };
+      return {};
     }
   }
-  return {};
+  return { real: current };
 }
 
 /**
  * Whether another user has this link in a folder like `/tmp`, by the kernel's own rule for such folders (`fs.protected_symlinks`).
  * What it leads to is that user's choice.
  */
-function isOthersLink(link: Stats, folder: string): boolean {
-  const { mode, uid } = lstatSync(folder);
+function isOthersLink(link: Stats, folder: string, memo?: LinuxLstatMemo): boolean {
+  const { mode, uid } = lstatMemoized(folder, memo);
   return (mode & 0o1002) === 0o1002 && link.uid !== uid && link.uid !== process.getuid?.();
 }
 
 /** The links of other users that this process has met, by the path that led through them. */
 const othersLinks = new Map<string, string>();
+
+function formatOthersLinkRefusal(absolute: string, link: string, what: string, wayOut: string): string {
+  return `Sandbox command is refused: ${what} is reached through a link that another user has in a shared folder. What is behind it is that user's choice, so it cannot be hidden from the command. ${wayOut} Cause: ${quoted(link)} on the way to ${quoted(absolute)}.`;
+}
 
 /**
  * The refusal when a path of the caller's own leads through {@link isOthersLink}. Once met, the path is refused until Omega starts again,
@@ -118,11 +146,12 @@ export function linuxOthersLinkRefusal(
   absolute: string,
   what: string,
   wayOut: string,
+  memo?: LinuxLstatMemo,
 ): string | undefined {
-  const link = othersLinks.get(absolute) ?? follow(absolute, isOthersLink).link;
+  const link = othersLinks.get(absolute) ?? follow(absolute, (entry, folder) => isOthersLink(entry, folder, memo), memo).link;
   if (link === undefined) return undefined;
   othersLinks.set(absolute, link);
-  return `Sandbox command is refused: ${what} is reached through a link that another user has in a shared folder. What is behind it is that user's choice, so it cannot be hidden from the command. ${wayOut} Cause: ${quoted(link)} on the way to ${quoted(absolute)}.`;
+  return formatOthersLinkRefusal(absolute, link, what, wayOut);
 }
 
 /**
@@ -228,17 +257,25 @@ export function linuxStorePlaces(store: string): Iterable<string> {
  * still there. None when it is not there, or a folder of another user keeps it from this one. `refusal` when it is nowhere and the folder an earlier command found it in is gone or is another one now;
  * a store that only went from its folder (a logout) is no reason. Also when the way to it is another user's choice ({@link linuxOthersLinkRefusal}).
  */
-export function linuxStorePaths(store: string): {
+export function linuxStorePaths(store: string, lstatMemo?: LinuxLstatMemo): {
   readonly paths: readonly string[];
   readonly refusal?: string;
 } {
-  const turned = linuxOthersLinkRefusal(
-    store,
-    "a credential store of yours",
-    "Lead there by its real path (HOME, OMEGA_HOME or your own link), then start Omega again.",
-  );
-  if (turned !== undefined) return { paths: [], refusal: turned };
-  const now = lookUpLinuxPath(store),
+  const what = "a credential store of yours";
+  const wayOut = "Lead there by its real path (HOME, OMEGA_HOME or your own link), then start Omega again.";
+  const knownLink = othersLinks.get(store);
+  if (knownLink !== undefined) return { paths: [], refusal: formatOthersLinkRefusal(store, knownLink, what, wayOut) };
+  const followed = follow(store, (entry, folder) => isOthersLink(entry, folder, lstatMemo), lstatMemo);
+  if (followed.link !== undefined) {
+    othersLinks.set(store, followed.link);
+    return { paths: [], refusal: formatOthersLinkRefusal(store, followed.link, what, wayOut) };
+  }
+  const now: LinuxPathLookup =
+    followed.missing === true
+      ? {}
+      : followed.real !== undefined && (!store.endsWith(path.sep) || store === path.parse(store).root)
+        ? { real: followed.real }
+        : lookUpLinuxPath(store),
     places = seenStores.get(store) ?? new Map<string, string | undefined>();
   const paths = new Set(now.real !== undefined || now.closed?.own === true ? [store] : []);
   if (now.real !== undefined)

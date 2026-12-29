@@ -102,9 +102,9 @@ describe("/diff that fails with the real git", () => {
     execFileSync("git", ["-C", folder, "init", "-q"]);
     const result = await diff("--commit nosuch");
     expect(result).toMatchObject({ ok: false, cause: "git-failed", ref: "nosuch" });
-    expect(result.reason).toBe("git diff nosuch~1 nosuch failed");
+    expect(result.reason).toBe("git diff --relative nosuch~1 nosuch failed");
     expect(formatReviewDiffFailure(result, folder)).toMatch(
-      /^\/diff could not run `git diff nosuch~1 nosuch`\.\n {2}git said: .*nosuch.*\n {2}Check that nosuch exists, then try again\.$/u,
+      /^\/diff could not run `git diff --relative nosuch~1 nosuch`\.\n {2}git said: .*nosuch.*\n {2}Check that nosuch exists, then try again\.$/u,
     );
   });
 

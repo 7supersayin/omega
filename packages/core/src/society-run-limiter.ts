@@ -64,22 +64,39 @@ export function createSocietyRunLimiter(size: number): SocietyRunLimiter {
     );
   }
   let active = 0;
-  const queue: Array<() => void> = [];
+  // Both hand-off and cancellation must be O(1), including a whole wave aborted together.
+  interface Waiter {
+    grant: () => void;
+    previous: Waiter | undefined;
+    next: Waiter | undefined;
+  }
+  let head: Waiter | undefined;
+  let tail: Waiter | undefined;
+  let waiting = 0;
+  const unlink = (node: Waiter): void => {
+    if (node.previous === undefined) head = node.next;
+    else node.previous.next = node.next;
+    if (node.next === undefined) tail = node.previous;
+    else node.next.previous = node.previous;
+    waiting -= 1;
+  };
   const give = (): void => {
     active -= 1;
-    const next = queue.shift();
-    if (next !== undefined) next();
+    const next = head;
+    if (next !== undefined) {
+      unlink(next);
+      next.grant();
+    }
   };
   const take = (signal?: AbortSignal): Promise<void> => {
     if (signal?.aborted === true) return Promise.reject(abortReason(signal));
-    if (active < size && queue.length === 0) {
+    if (active < size && waiting === 0) {
       active += 1;
       return Promise.resolve();
     }
     return new Promise<void>((resolve, reject) => {
       const onAbort = (): void => {
-        const at = queue.indexOf(grant);
-        if (at >= 0) queue.splice(at, 1);
+        unlink(node);
         reject(abortReason(signal!));
       };
       const grant = (): void => {
@@ -87,14 +104,18 @@ export function createSocietyRunLimiter(size: number): SocietyRunLimiter {
         active += 1;
         resolve();
       };
-      queue.push(grant);
+      const node: Waiter = { grant, previous: tail, next: undefined };
+      if (tail === undefined) head = node;
+      else tail.next = node;
+      tail = node;
+      waiting += 1;
       signal?.addEventListener("abort", onAbort, { once: true });
     });
   };
   const limiter: SocietyRunLimiter = {
     size,
     active: () => active,
-    waiting: () => queue.length,
+    waiting: () => waiting,
     run: <T>(
       work: () => Promise<T>,
       signal?: AbortSignal,
@@ -128,7 +149,7 @@ export function createSocietyRunLimiter(size: number): SocietyRunLimiter {
         return working;
       };
       // A free turn starts the work with no await in front of it, as a dispatch without the limiter would.
-      if (signal?.aborted !== true && active < size && queue.length === 0) {
+      if (signal?.aborted !== true && active < size && waiting === 0) {
         active += 1;
         return start();
       }

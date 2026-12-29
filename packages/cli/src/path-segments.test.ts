@@ -879,6 +879,8 @@ describe("request paths in the source", () => {
       '/channels/telegram/${shown(field(entry, "entryId"))}',
     ],
     "chat/forged-tools.ts": ["encodeURIComponent(FORGE_TEST_NETWORK_DENY)"],
+    // A file in the person's home folder, for a path written with `~` or `$HOME`.
+    "chat/home-signs.ts": ["${base}/${match[2]}", "${base}/${written.slice(prefix.length)}"],
     // The name and secret of a client in a Basic header (RFC 6749, 2.3.1).
     "chat/mcp-oauth.ts": ["encodeURIComponent(body.get", "encodeURIComponent(secret)"],
     // The page that Omega looks at, on a server of its own on this computer: the path names a file of the open folder.

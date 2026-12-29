@@ -83,15 +83,52 @@ describe.each(Object.entries(SCREENS))(
   },
 );
 
+/** Long keys that hold what looks like a key of somebody else. At random that is one in some hundred thousand. */
+const HOLDS_ANOTHER: Readonly<Record<string, string>> = Object.fromEntries(
+  Object.entries({
+    "Hugging Face": `h${"f"}_${some(letters, 34)}`,
+    OpenAI: `s${"k"}-${some(letters, 34)}`,
+    GitHub: `gh${"p"}_${some(letters, 36)}`,
+    Fireworks: `f${"w"}_A1${some(letters, 24)}`,
+    Tavily: `tv${"ly"}-A1${some(letters, 24)}`,
+  }).flatMap(([other, inner]) => {
+    const within = (length: number): string =>
+      `${some(letters, 20)}-${inner}-${some(letters, length - 22 - inner.length)}`;
+    return [
+      [`Vault, a service, with ${other}`, `hv${"s"}.${within(95)}`],
+      [`Google, a person's sign-in, with ${other}`, `ya${"29"}.a0${within(160)}`],
+      [`Anthropic, with ${other}`, `sk-${"ant"}-api03-${within(93)}AA`],
+      [`OpenAI, a project's, with ${other}`, `sk-${"proj"}-${within(74)}T3${"Blbk"}FJ${some(web, 74)}`],
+    ];
+  }),
+);
+
+it.each(Object.entries(SCREENS))(
+  "a key that holds what looks like another one goes whole, in %s",
+  (_screen, screen) => {
+    const open = Object.entries(HOLDS_ANOTHER).flatMap(([name, key]) =>
+      Object.entries(PLACES)
+        .filter(([, put]) => shown(key, screen(put(key))))
+        .map(([place]) => `${name}, ${place}`),
+    );
+    expect(open).toEqual([]);
+  },
+);
+
 it("the Python bridge hides them in the same places", () => {
-  const cases = Object.entries(PLACES).flatMap(([place, put]) =>
-    Object.entries(KEYS).flatMap(([service, make]) =>
+  const cases = Object.entries(PLACES).flatMap(([place, put]) => [
+    ...Object.entries(KEYS).flatMap(([service, make]) =>
       Array.from({ length: 10 }, () => {
         const key = make();
         return { name: `${service}, ${place}`, key, text: put(key) };
       }),
     ),
-  );
+    ...Object.entries(HOLDS_ANOTHER).map(([name, key]) => ({
+      name: `${name}, ${place}`,
+      key,
+      text: put(key),
+    })),
+  ]);
   const sdk = fileURLToPath(new URL("../../../sdks/python", import.meta.url));
   const code = `import json, sys
 sys.path.insert(0, sys.argv[1])

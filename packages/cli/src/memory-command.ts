@@ -167,7 +167,7 @@ type Mutable<T> = {
   -readonly [Key in keyof T]: T[Key];
 };
 
-export async function memoryCommand(args: string[], io: MemoryCommandIo = { stdout: process.stdout, stdin: process.stdin }): Promise<number> {
+export async function memoryCommand(args: string[], io: MemoryCommandIo = { stdout: process.stdout, stdin: process.stdin }): Promise<number> { takeUnusedByChats(); const code = await runMemoryCommand(args, io); if (takeUnusedByChats() > 0 && !args.includes("--json") && !["mcp", "proxy", ...(args.includes("--store") ? [] : ["put"])].includes(args[0]!)) io.stdout.write(`${(await import("./chat/who-saved-a-fact.js")).notForChats()}\n`); return code; } async function runMemoryCommand(args: string[], io: MemoryCommandIo): Promise<number> { // what it saved is said to be of no use for chats where that is so
   const command = args[0];
   const commandArgs = args.slice(1);
   if (!command || command === "help" || command === "--help" || command === "-h") {
@@ -512,7 +512,7 @@ async function memoryPut(args: string[], io: MemoryCommandIo): Promise<void> {
       : undefined);
   const agentId = valueAfter(args, "--agent-id");
   const sessionId = valueAfter(args, "--session-id");
-  const metadata = metadataFromArgs(args);
+  const { chatsKnow, PUT_BY_A_TOOL, saidOfChats } = await import("./chat/put-fact.js"), { markOfCommand } = await import("./chat/who-saved-a-fact.js"), given = metadataFromArgs(args); const mark = markOfCommand(storePathFromArgs(args)), metadata = mark === undefined ? given : { ...given, [PUT_BY_A_TOOL]: mark.is };
   const input: Mutable<Omit<MemoryRecord, "id" | "createdAt" | "updatedAt">> = {
     content,
     scope,
@@ -543,9 +543,9 @@ async function memoryPut(args: string[], io: MemoryCommandIo): Promise<void> {
   const { record, deduplicated } = await putMemoryRecordForCli(store, stamped, !args.includes("--allow-duplicate"));
   // Masking is never silent: say which fields and kinds were masked (never the values) and how to keep them.
   const masked = maskedMemoryWrite(record, CLI_KEEP_PERSONAL_DATA);
-  const ungatedWarning = ungated ? CLI_UNGATED_WARNING : undefined;
+  const ungatedWarning = ungated ? CLI_UNGATED_WARNING : undefined; const inChats = valueAfter(args, "--store") === undefined && !(mark?.isTyped === true && ownField(record.metadata ?? {}, PUT_BY_A_TOOL) === mark.is) ? await chatsKnow(record, process.cwd(), process.env) : "not-for-chats";
   output(io, args, {
-    store: storePathFromArgs(args), record,
+    store: storePathFromArgs(args), record, ...(inChats === "known" ? { knownInChats: true } : {}),
     ...(deduplicated ? { deduplicated: true } : {}),
     ...(masked !== undefined ? { masked } : {}),
     ...(ungatedWarning !== undefined ? { warning: ungatedWarning } : {})
@@ -555,7 +555,7 @@ async function memoryPut(args: string[], io: MemoryCommandIo): Promise<void> {
     // The workspace a put took from the folder's name is named, with the flag that reads it back from anywhere else.
     ...(explicitWorkspaceId === undefined && workspaceId !== undefined
       ? [`workspace ${maskEchoedValue(workspaceId)} (this folder's name); read it back elsewhere with --workspace-id ${maskEchoedValue(workspaceId)}`]
-      : []),
+      : []), ...[saidOfChats(inChats)].filter((said) => said !== undefined),
     ...(masked !== undefined
       ? [`masked personal data in ${masked.fields.join(", ")} (${masked.kinds.join(", ")}). ${masked.optIn}`]
       : [])
@@ -3942,7 +3942,7 @@ function ownDataFields(value: object): Readonly<Record<string, unknown>> {
 }
 
 // (Console memory step 10): `omega memory list` marks a corrected fact with the record that replaces it. Appended so no line above moves.
-import { memorySupersessionMarks, type MemorySupersessionMark } from "@omega/memory/machinery"; import { memoryFileHold, openMemoryFile, refuseMemoryBehindProjectLink } from "./project-memory-store.js";
+import { memorySupersessionMarks, type MemorySupersessionMark } from "@omega/memory/machinery"; import { memoryFileHold, openMemoryFile, takeUnusedByChats, refuseMemoryBehindProjectLink } from "./project-memory-store.js";
 /** ` (replaced by <id>)` after a record a later record of its tenant corrects (memorySupersessionMarks); empty otherwise. */
 function replacedByText(mark: MemorySupersessionMark | undefined): string {
   return mark?.supersededBy === undefined ? "" : ` (replaced by ${maskEchoedValue(mark.supersededBy)})`;

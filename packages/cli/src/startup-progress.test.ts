@@ -61,6 +61,8 @@ describe("when the indicator is shown at all", () => {
     expect(shouldShowStartupProgress({ ...base, argv: ["node", "/x/omega", "memory", "list"] })).toBe(false);
     expect(shouldShowStartupProgress({ ...base, argv: ["node", "/x/omega"] })).toBe(false);
     expect(shouldShowStartupProgress({ ...base, env: { OMEGA_STARTUP_PROGRESS: "0" } })).toBe(false);
+    expect(shouldShowStartupProgress({ ...base, env: { TERM: "dumb" } })).toBe(false);
+    expect(shouldShowStartupProgress({ ...base, env: { TERM: "DUMB" } })).toBe(false);
   });
 });
 

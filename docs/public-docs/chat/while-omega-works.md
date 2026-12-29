@@ -5,7 +5,7 @@ What the full-screen terminal shows while Omega works on a message and afterward
 
 ## The rows above the input
 
-The rows above the input say what Omega is doing, for how long, what it has reached, and what runs now: four rows at most, two in a window below 60 columns or 16 rows. They are rewritten in place: the chat does not grow with the number of steps, whether a task takes 5 steps or 100,000.
+The rows above the input say what Omega is doing, for how long, what it has reached, and what runs now: four rows at most, two in a window below 60 columns or 16 rows. With the message box at the bottom, what is done stands right below your message while the chat is lower than the window, and what runs now right above the box. They are rewritten in place: the chat does not grow with the number of steps, whether a task takes 5 steps or 100,000.
 
 ```text
 ● Looking at how the age is counted · 1m 12s · Esc stops
@@ -42,6 +42,8 @@ Of a question, a letter, a picture or a web page it says nothing about tests. Om
 
 A step that failed and was done right later is not in the row. What still fails at the end is named, with `✗` in front: `✗ npm test failed · 2 of 14 tests`, or `✗ 40s · changed login.ts · npm run build failed: Cannot find module './cart'`, with the reason when the output names one and there is room for it; so is a command that was cut off and did not run again. A look that finds nothing, such as a search without a hit, is no failure, and neither is what Omega tried by itself, such as opening a new page where there is no browser. The output and every other step stand in the list of steps.
 
+When a step did not run, the row says how many did not, and how many failed: `✓ Took 3s · tests pass · 3 steps not run, 1 failed · Ctrl+O shows them`. A step counts each time it was left out. What was done later in the same message does not count, and neither does what Omega held back by itself, such as a change of a file that had changed meanwhile and that it then made on the new text. `you said no` stands only at a step that Omega asked you about. After a change of a file that did not happen, Omega can leave out other commands too, until your next message and without a question, when it cannot be sure that they leave the file alone; [for some it asks you](what-a-yes-covers.md). Such a step says `because of your no to cart.js`, or `because changing cart.js was not allowed` when it was no answer of yours, for example a rule. If you want it after all, say so in your next message.
+
 Work that you stopped, or that a failure ended, says when it stopped and what was done until then, in a second row when one is too short: `■ Stopped at 14:19 after 21m 05s · 148 steps, ran 40 commands`, and below it `changed package.json, deleted old.ts`. In a narrow window the names of files become numbers, and the time goes. Up to three long texts between the steps stay in the chat; the list has every text.
 
 Three things stand in the chat by themselves:
@@ -49,6 +51,33 @@ Three things stand in the chat by themselves:
 - `■ Omega stopped by itself after 17 steps in 5s: the same step again and again, no progress`. Omega gives up when fresh starts did not help. Write what it should do instead; `/checkpoint-fresh` goes on from a short summary, `/new` starts over. When the model's last reply had no text, the chat says `Message failed` in place of this row.
 - `src/mod003.ts had changed since this chat last read it`, when Omega wrote over a version it had not read, for example one with your own changes. The step in the list has the lines that are gone. After three files the others are counted in the row that stays.
 - A question or a refusal of the chat itself, such as `9% of context left — compact now? run /compact`.
+
+## The rows of the agents
+
+When a swarm, a workflow or an agent works, the full-screen chat has rows directly below the message box: one for each of them, and one for each command that runs beside them.
+
+```text
+  checkout             swarm of 5      4 working    make the checkout fast and safe           1 of 5 done
+    security                           working      Reading src/checkout.js                        1m 08s
+  languages            swarm of 12     8 working    german: Reading src/text/de.json         1 of 12 done
+  npm start            command         running      localhost:3000                                    35m
+```
+
+- A row says the name, what it is, how it stands, what is done now, and how far it is. A swarm is several agents on one job. Rows that are left show agents below their swarm: first whoever needs you, then one that failed, then who works.
+- There are always the same number of rows, however many agents work: 6 in a window of 40 rows and more, 5 from 30, 3 from 24, 1 from 16. When there are more jobs than rows the last one says `and 2 more`, and Enter there shows all of them. In a window below 100 columns the rows do not say what it is.
+- They come once the first agent has worked for a second. While words stand in the message box, and right after a key, they wait, so that the box does not move under your hand; the row at the bottom counts meanwhile. They go when you send a message that you began after everything had ended.
+- Whoever needs you says so in the second column, and its job goes to the top. The box says it too: `security needs you · Down`.
+- The numbers change together, once a second. That somebody needs you, that one failed and that a job ended stand there at once.
+
+| Key | What it does |
+| --- | --- |
+| Down, from the last line of your message | marks whoever needs you, else the first row |
+| Up, Down | move. Up from the first row leads back to the message, Down after the last one opens the list behind the rows at the bottom |
+| Enter, or a click on a row | opens it in the place of the chat: the message box and the rows stay where they are. For a command it shows what it printed last |
+| Esc | back to writing; it stops nothing. On an open one it goes a step back |
+| any letter | goes into your message |
+
+A question of Omega takes the place of the message box and of these rows; the row at the bottom goes on counting. A chat without the full screen has one such row.
 
 ## The rows at the bottom
 
@@ -71,13 +100,13 @@ The first row begins with what Omega may do:
 
 `Shift+Tab` goes from `asks first` to `edits without asking` and `only plans`; `/mode` sets any of them. `folder not trusted` stands there until you trust the folder with `/trust`.
 
-Then comes what runs beside the answer: how many helpers work, and a command or background task by its name and with its time, several as a number, each counted once. A sign-in that waits, schedules, and what ended a moment ago stand there too.
+Then comes what runs beside the answer: who needs you, then all agents in one sentence, such as `2 swarms, 1 workflow, 13 agents working`, with the same numbers as the rows of the agents. A command or background task stands there by its name and with its time, several as a number, each counted once; while agents work commands are only counted. A sign-in that waits, schedules, and what ended a moment ago stand there too.
 
 The row ends with how much context is left. `~` marks an estimate. When nothing says how large the model's window is, the row says how much is used, such as `12k of context used`; `omega models edit <id> --context 200k` sets it. `/compact` makes room. While your message is empty, `Down: more` stands behind it, until you have opened the list of the Down key three times. After an answer that made a page, or a picture, table or document that it names, `Down: open index.html` stands there.
 
-The second row has the folder and the branch, the model with its effort when it is not the ordinary one, and what the chat has cost with its helpers; where the price is not known, the tokens. It begins with a warning when a question waits for you that you do not see, when a connected tool does not answer, or when less than $1 of credit is left.
+The second row has the folder and the branch, the model with its effort when it is not the ordinary one, and what the chat has cost with its helpers; where the price is not known, the tokens. It begins with a warning when a connected tool does not answer, or when less than $1 of credit is left.
 
-Down below the last line of your message opens the list behind these rows; the message stays as it is. Up and Down move, Enter opens the marked line, Esc goes back. The list names everything that runs, each with a line that stops it, the steps of the chat, its files, the model, what Omega may do, the context (what fills it, and `Shorten the chat`), and your cost limit. In it a model counts as $0 when Omega finds its file on this disk, also when the address is a tunnel to another computer with the same file. What the last answer has made stands first, below what runs: Enter opens it with your computer's own program. Under `Files of this chat` Enter on a text file shows the file itself, with colours and line numbers, at the first line that Omega changed: Up and Down read, letters look for words, a number goes to that line, and Enter shows what you can do with the file, such as opening it in your own program or asking about the lines on the screen. The mouse marks and copies there as your terminal does it. The last row says what Omega does meanwhile. A log opens at its end and shows new lines as they come, the End key goes back there, and `Only the errors` puts equal ones together. Nothing that you look at goes to the model, keys are hidden as everywhere, a protected file such as `.env` stays closed, and after a question of Omega you are back on the same line. A file on a disk that does not answer holds nothing up: Esc leads back. A page, a picture or a document has `Open it` as its first line instead, and its changed lines behind that. Over SSH, in Linux inside Windows and on a computer without a screen nothing can open: the page of the file then says what to do and gives the path to copy. A file that can run something is looked at or shown in its folder, and never started. Enter on the model opens the list of `/model`, and Esc comes back. A message that only asks for it, such as `I want to use another model`, opens the same list; Esc brings your words back, and Enter then sends them.
+Down below the last line of your message opens the list behind these rows, or leads first to the rows of the agents while they stand there; the message stays as it is. Up and Down move, Enter opens the marked line, Esc goes back. The list names everything that runs, each with a line that stops it, the steps of the chat, its files, the model, what Omega may do, the context (what fills it, and `Shorten the chat`), and your cost limit. In it a model counts as $0 when Omega finds its file on this disk, also when the address is a tunnel to another computer with the same file. What the last answer has made stands first, below what runs: Enter opens it with your computer's own program. Under `Files of this chat` Enter on a text file shows the file itself, with colours and line numbers, at the first line that Omega changed: Up and Down read, letters look for words, a number goes to that line, and Enter shows what you can do with the file, such as opening it in your own program or asking about the lines on the screen. The mouse marks and copies there as your terminal does it. The last row says what Omega does meanwhile. A log opens at its end and shows new lines as they come, the End key goes back there, and `Only the errors` puts equal ones together. Nothing that you look at goes to the model, keys are hidden as everywhere, a protected file such as `.env` stays closed, and after a question of Omega you are back on the same line. A file on a disk that does not answer holds nothing up: Esc leads back. A page, a picture or a document has `Open it` as its first line instead, and its changed lines behind that. Over SSH, in Linux inside Windows and on a computer without a screen nothing can open: the page of the file then says what to do and gives the path to copy. A file that can run something is looked at or shown in its folder, and never started. Enter on the model opens the list of `/model`, and Esc comes back. A message that only asks for it, such as `I want to use another model`, opens the same list; Esc brings your words back, and Enter then sends them.
 
 In a narrow window a name becomes a number, and branch, effort, money and folder go; the level, the number, the context and the model stay. A window below 22 rows has one row. `/statusline off` hides them, but never `rarely asks`.
 
@@ -126,7 +155,7 @@ As long as words of an answer come, or pieces of a tool call, no limit of time e
 
 <details><summary>Source</summary>
 
-The rows at the bottom are `packages/cli/src/chat/tui/bottom-rows.ts` and `packages/cli/src/chat/tui/components/StatusBar.tsx`. The running rows and the rows that stay are `packages/cli/src/chat/tui/run-status.ts`, `packages/cli/src/chat/tui/run-block.ts`, `packages/cli/src/chat/tui/run-reached.ts` and `packages/cli/src/chat/tui/run-closing.ts`; what the steps show of the tests is `packages/cli/src/chat/tui/run-tested.ts`; which rows of the engine reach the chat is `packages/cli/src/chat/tui/run-rows.ts`; the list is `packages/cli/src/chat/tui/components/StepsView.tsx` on `packages/cli/src/chat/tui/step-source.ts`. Which pages are opened is `packages/cli/src/chat/made-pages.ts`, and what is looked at is `packages/cli/src/chat/page-look.ts`.
+The rows of the agents are `packages/cli/src/chat/tui/agent-rows.ts`, `packages/cli/src/chat/tui/rows-below.ts` and `packages/cli/src/chat/tui/use-agent-rows.ts`. The rows at the bottom are `packages/cli/src/chat/tui/bottom-rows.ts` and `packages/cli/src/chat/tui/components/StatusBar.tsx`. The running rows and the rows that stay are `packages/cli/src/chat/tui/run-status.ts`, `packages/cli/src/chat/tui/run-block.ts`, `packages/cli/src/chat/tui/run-reached.ts` and `packages/cli/src/chat/tui/run-closing.ts`; what the steps show of the tests is `packages/cli/src/chat/tui/run-tested.ts`; which rows of the engine reach the chat is `packages/cli/src/chat/tui/run-rows.ts`; the list is `packages/cli/src/chat/tui/components/StepsView.tsx` on `packages/cli/src/chat/tui/step-source.ts`. Which pages are opened is `packages/cli/src/chat/made-pages.ts`, and what is looked at is `packages/cli/src/chat/page-look.ts`.
 
 </details>
 

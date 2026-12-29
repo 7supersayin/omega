@@ -179,6 +179,12 @@ describe("sanitizeTitleText and terminalTitleSequence", () => {
     expect(sanitizeTitleText("\u0000a\u0007b\u007f")).toBe("ab");
   });
 
+  it("strips zero-width format characters (ZWSP/ZWNJ/ZWJ/BOM) from OSC-0 title payloads", () => {
+    const zw = "omega · physics\u200b\u200c\u200d\ufeff";
+    expect(sanitizeTitleText(zw)).toBe("omega · physics");
+    expect(terminalTitleSequence(zw)).toBe(`${ESC}]0;omega · physics${BEL}`);
+  });
+
   it("never lets a hostile string end the OSC early or start another sequence", () => {
     for (const hostile of HOSTILE) {
       for (const text of [hostile, `omega · ${hostile} task`, `${hostile}${hostile}`]) {

@@ -1,4 +1,4 @@
-import { carryModelProviderDefaults, createRetryingModelProvider, isRetryingModelProvider, modelRetryEnabled, namedModelRetries, withRefusedRetry, type ModelProvider, type ModelRetryOptions } from "@omega/core"; import { hearInnerWaits, ownCopyOf, sayProviderPause, tellChatOfWaits } from "./chat/inner-waits.js";
+import { namedModelRetries, type ModelProvider } from "@omega/core"; import { sayProviderPause, tellChatOfWaits } from "./chat/inner-waits.js";
 import { resolveChatBackend } from "./chat/backend-resolution.js"; import { wrapEachDefault } from "./chat/previous-default-model.js";
 import { chatProviderVendor } from "./chat/provider-catalog.js";
 import { coreRouteProvider } from "./run-spec-file.js";
@@ -6,7 +6,7 @@ import { valueAfter } from "./chat/utils.js"; import { saySignInElsewhere } from
 import { parseMaxOutputTokens, withMaxOutputTokens } from "./cli-model-providers.js";
 import { overlayBackendUnavailable } from "./connect/model-registry-providers.js"; import { NATIVE_VENDOR_MODEL_HINT, UNKNOWN_PROVIDER_EXIT_CODE, isChatBackendName, isCoreModelVendor, unknownBackendMessage } from "./backend-name-refusal.js";
 import { UnknownProviderNameError } from "./provider-name-refusal.js";
-import { exceptUsedUpPlan, RATE_LIMIT_BACKOFF, resolveExplicitMaxRetries } from "./chat/retry-policy.js";
+import { resolveExplicitMaxRetries } from "./chat/retry-policy.js"; import { wrapCliModelRetry } from "./cli-model-retry.js"; export { wrapCliModelRetry };
 /**
  * The provider a `--backend <vendor> [--model <id>]` pair names, or the reason there is none. `exitCode` is set (2, a usage
  * error) when the name is one no command knows, none follows `--backend` or the managed policy refuses the model; else unset.
@@ -82,18 +82,6 @@ export function unknownBackendError(message: string): UnknownProviderNameError {
 /** The exit code of a command whose `--backend` provider could not be built: 2 for a refused name or model, else 1. */
 export function backendRefusalExitCode(error: unknown): 1 | 2 {
   return error instanceof UnknownProviderNameError || isOmegaCliUsageError(error) ? UNKNOWN_PROVIDER_EXIT_CODE : 1;
-}
-
-/** Wraps a CLI-resolved provider in a single jittered retrying layer (honoring Retry-After on 429) while preserving provider defaults. Without `maxRetries` a rate limit is waited out (RATE_LIMIT_BACKOFF) and anything else is sent again 6 times; with 0 the layer sends nothing again and keeps the runtime's own retry from doing it. `onRetry` also hears the waits of a retry that `provider` keeps inside. */
-export function wrapCliModelRetry(provider: ModelProvider, env: NodeJS.ProcessEnv, maxRetries?: number | ReturnType<typeof namedModelRetries>, onRetry?: ModelRetryOptions["onRetry"]): ModelProvider {
-  if (provider.id === "echo") return provider;
-  if (isRetryingModelProvider(provider)) return onRetry === undefined ? provider : wrapEachDefault(provider, (each) => hearInnerWaits(ownCopyOf(each), { onRetry }));
-  if (!modelRetryEnabled(env.OMEGA_MODEL_RETRY, true)) return provider;
-  return wrapEachDefault(provider, (each) => {
-    const wrapped = createRetryingModelProvider(each, exceptUsedUpPlan(withRefusedRetry({ ...(typeof maxRetries === "object" ? maxRetries : { maxRetries: maxRetries ?? 6 }), jitter: "full", rateLimitBackoff: maxRetries === undefined ? RATE_LIMIT_BACKOFF : { totalMs: 0 }, ...(onRetry === undefined ? {} : { onRetry }) })));
-    carryModelProviderDefaults(each, wrapped);
-    return onRetry === undefined ? wrapped : hearInnerWaits(wrapped, { onRetry });
-  });
 }
 
 /** The number given with `--max-retries`, marked as a person's: it then also counts the resend of a silent request. */

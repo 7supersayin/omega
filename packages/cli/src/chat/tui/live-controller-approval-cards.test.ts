@@ -184,9 +184,9 @@ describe("live controller — edit approval card (F4)", () => {
   // Honest decline copy, end to end: what the card's answer was is what the model and the tool card
   // are told — the operator's deny, or no answer at all (here: the unattended auto-deny timer).
   it.each([
-    [undefined, "you chose deny on its approval card", "operator"],
+    [undefined, "Not run: you said no.", "operator"],
     ["timed_out", "its approval card got no answer", "no_answer"],
-    ["words", "you chose deny on its approval card", "operator"]
+    ["words", "Not run: you said no.", "operator"]
   ] as const)("a deny with cause %s reads as %s", async (cause: TuiApprovalDenyCause | "words" | undefined, cardCopy, refusedBy) => {
     ws = await mkdtemp(path.join(tmpdir(), "omega-approval-card-"));
     execFileSync("git", ["-C", ws, "init", "--quiet"], { stdio: "ignore" });

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -41,7 +41,7 @@ function collector(): { handlers: TuiEventHandlers; messages: TuiMessage[]; stat
   return { handlers, messages, status, merged: () => Object.assign({}, ...status) as Partial<TuiStatus> };
 }
 
-async function startController(args: readonly string[]) {
+async function startController(args: readonly string[], thinking?: string) {
   const urls: string[] = [];
   vi.stubGlobal("fetch", async (input: string | URL | Request) => {
     urls.push(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
@@ -50,13 +50,14 @@ async function startController(args: readonly string[]) {
   const home = mkdtempSync(path.join(os.tmpdir(), "omega-tui-label-home-"));
   const workspaceRoot = mkdtempSync(path.join(os.tmpdir(), "omega-tui-label-ws-"));
   dirs.push(home, workspaceRoot);
+  if (thinking !== undefined) writeFileSync(path.join(home, "config.json"), JSON.stringify({ thinking }), "utf8");
   const c = collector();
   const controller = createLiveTuiController({
     io: {
       memory: new InMemoryMemoryStore(),
       sessionStore: new InMemoryDurableRunStore(),
       workspace: workspaceRoot,
-      env: { OMEGA_HOME: home, HOME: home, ANTHROPIC_API_KEY: FIXTURE_KEY, OMEGA_MODELS_DEV_REFRESH: "0", OMEGA_NO_UPDATE_CHECK: "1" } as NodeJS.ProcessEnv
+      env: { OMEGA_HOME: home, HOME: home, ANTHROPIC_API_KEY: FIXTURE_KEY, GOOGLE_API_KEY: FIXTURE_KEY, OPENAI_API_KEY: FIXTURE_KEY, OMEGA_MODELS_DEV_REFRESH: "0", OMEGA_NO_UPDATE_CHECK: "1" } as NodeJS.ProcessEnv
     },
     args: [...args, "--brain-dir", path.join(home, "brain")],
     workspaceRoot
@@ -83,7 +84,7 @@ describe("the full-screen controller names the resolved model with the name type
       const ready = c.merged();
       expect(ready.model).toBe("claude-fable-5-1");
       expect(ready.requestedModel).toEqual({ name: "fable", model: "claude-fable-5-1" });
-      await slash(c, controller, "/status", "model: claude-fable-5-1 (from fable)");
+      await slash(c, controller, "/status", "Model           claude-fable-5-1 (from fable), medium effort\n  Account         Anthropic");
       await slash(c, controller, "/model", "current   : claude-fable-5-1 (from fable)");
       expect(c.messages.map((message) => message.text).join("\n")).not.toContain(FIXTURE_KEY);
       expect(urls).toEqual([]);
@@ -99,12 +100,12 @@ describe("the full-screen controller names the resolved model with the name type
       // The App's `/model fable` (model-query.ts resolves the shorthand, then passes the name typed).
       await expect(controller.switchModel?.("anthropic", "claude-fable-5-1", "fable")).resolves.toMatchObject({ ok: true, model: "claude-fable-5-1" });
       expect(c.merged()).toMatchObject({ model: "claude-fable-5-1", requestedModel: { name: "fable", model: "claude-fable-5-1" } });
-      await slash(c, controller, "/status", "model: claude-fable-5-1 (from fable)");
+      await slash(c, controller, "/status", "Model           claude-fable-5-1 (from fable), medium effort\n  Account         Anthropic");
       // The picker (or a full id typed) passes the id alone.
       await expect(controller.switchModel?.("anthropic", "claude-opus-4-8")).resolves.toMatchObject({ ok: true, model: "claude-opus-4-8" });
       expect(c.merged().model).toBe("claude-opus-4-8");
       expect(c.merged().requestedModel).toBeUndefined();
-      const status = await slash(c, controller, "/status", "model: claude-opus-4-8 from anthropic");
+      const status = await slash(c, controller, "/status", "Model           Opus 4.8, medium effort\n  Account         Anthropic");
       expect(status).not.toContain("(from ");
       // `/model anthropic fable` passes the shorthand as the id: the id given is also the name typed.
       await expect(controller.switchModel?.("anthropic", "fable")).resolves.toMatchObject({ ok: true, model: "claude-fable-5-1" });
@@ -120,8 +121,17 @@ describe("the full-screen controller names the resolved model with the name type
     try {
       expect(c.merged().model).toBe("claude-fable-5-1");
       expect(c.merged().requestedModel).toBeUndefined();
-      const status = await slash(c, controller, "/status", "model: claude-fable-5-1 from anthropic");
+      const status = await slash(c, controller, "/status", "Model           Fable 5.1, medium effort\n  Account         Anthropic");
       expect(status).not.toContain("(from ");
+    } finally {
+      controller.stop();
+    }
+  }, 60_000);
+
+  it("config thinking does not force a model default before an explicit effort choice", async () => {
+    const { c, controller } = await startController(["--backend", "google", "--model", "gemini-3-pro-preview"], "medium");
+    try {
+      expect(c.merged()).toMatchObject({ effortLevels: ["low", "high"], effortModelDecides: true });
     } finally {
       controller.stop();
     }

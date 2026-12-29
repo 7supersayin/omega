@@ -17,7 +17,8 @@ import { TOKENS } from "./theme-tokens.js";
  *        never in near-white and never on a near-black slab.
  *   X12  theme `auto`, a link that answers 0.7 s late: the answer must not be typed into the prompt.
  *   X13  NO_COLOR=1: not one colour SGR in the whole byte stream.
- *   TERM=dumb: the terminal is never asked, so the launch never waits for an answer.
+ *   TERM=dumb: the terminal is never asked, so the launch never waits for an answer. Such a terminal gets the line chat;
+ *        `--tui` opens the full chat there all the same.
  *   ruling 272: an explicitly chosen (saved) theme is drawn when nothing
  *        says which background the terminal has (no answer, or TERM=dumb with colour forced; a plain
  *        TERM=dumb launch writes no colour at all); with nothing chosen, `auto` keeps its fallback.
@@ -58,6 +59,8 @@ function drive(input: {
   readonly takes?: boolean;
   /** The start of the built program without any flag that makes it wait, as most people type it. */
   readonly ordinary?: boolean;
+  /** `--tui`: the full chat also where a start without it takes the line chat. */
+  readonly tui?: boolean;
   /** false: the terminal answers DA1 neither (it answers nothing at all, so the launch waits out its bound). */
   readonly da1?: boolean;
   readonly delay?: number;
@@ -75,7 +78,7 @@ function drive(input: {
   const scenario = {
     // A Node flag such as --import, and a flag that has to be asked about, take the longer start.
     argv: input.ordinary === true ? [process.execPath, BUILT_CLI, "chat", "--backend", "gateway", "--model", "stub-model", "--no-onboarding"] : [process.execPath, "--import", TSX_LOADER, ENTRY, "chat", "--backend", "echo", "--model", "echo",
-      "--no-onboarding", "--trust-directory", "trusted"],
+      "--no-onboarding", "--trust-directory", "trusted", ...(input.tui === true ? ["--tui"] : [])],
     cwd: ws,
     env: {
       PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`,
@@ -310,11 +313,12 @@ describe("readable on any terminal, through a real PTY (X02, X12, X13)", () => {
     expect(sgrRuns(run.raw).flat()).toContain(1); // bold says what matters
   }, 300_000);
 
-  it("TERM=dumb — a fresh install is never asked, though this terminal would answer both queries", async () => {
+  it.each([["the line chat, as such a terminal starts", false, "Write what you want done"], ["the full chat, asked for with --tui", true, "What should we do?"]])("TERM=dumb — a fresh install is never asked, though this terminal would answer both queries: %s", async (_which, tui, ready) => {
     const run = await drive({
+      tui,
       env: { TERM: "dumb" },
       osc11: WHITE,
-      steps: [["wait", "What should we do?", 150], ["sleep", 1], ["send", "hello dumb"], ["sleep", 0.3], ["send", "\r"],
+      steps: [["wait", ready, 150], ["sleep", 1], ["send", "hello dumb"], ["sleep", 0.3], ["send", "\r"],
         ["wait", "Echo: hello dumb", 60]],
     });
     expect(run.failedWait).toBeNull();
@@ -322,6 +326,7 @@ describe("readable on any terminal, through a real PTY (X02, X12, X13)", () => {
     expect(run.da1Queries).toBe(0); // was 1
     expect(run.raw).not.toContain(`${ESC}]11;?`);
     expect(run.transcript).toContain("Echo: hello dumb");
+    if (!tui) expect(run.raw).not.toContain(ESC); // lines and nothing else
   }, 300_000);
 
   it("ruling 272 — a saved `/theme dark` on a terminal that answers nothing: asked once, and the screen is drawn in the dark theme", async () => {
@@ -333,7 +338,7 @@ describe("readable on any terminal, through a real PTY (X02, X12, X13)", () => {
   }, 300_000);
 
   it("ruling 272 — a saved `/theme dark` under TERM=dumb (never asked), colour forced: the screen is drawn in the dark theme", async () => {
-    const run = await drive({ files: SAVED("dark"), env: { TERM: "dumb", FORCE_COLOR: "3" }, osc11: WHITE, steps: FIRST_SCREEN });
+    const run = await drive({ tui: true, files: SAVED("dark"), env: { TERM: "dumb", FORCE_COLOR: "3" }, osc11: WHITE, steps: FIRST_SCREEN });
     expect(run.failedWait).toBeNull();
     expect(run.osc11Queries).toBe(0); // never asked, though this terminal would answer
     expect(run.da1Queries).toBe(0);
@@ -341,7 +346,7 @@ describe("readable on any terminal, through a real PTY (X02, X12, X13)", () => {
   }, 300_000);
 
   it("ruling 272 — a saved `/theme dark` under TERM=dumb without FORCE_COLOR: never asked, and no colour at all, as before", async () => {
-    const run = await drive({ files: SAVED("dark"), env: { TERM: "dumb" }, osc11: WHITE, steps: FIRST_SCREEN });
+    const run = await drive({ tui: true, files: SAVED("dark"), env: { TERM: "dumb" }, osc11: WHITE, steps: FIRST_SCREEN });
     expect(run.failedWait).toBeNull();
     expect(run.osc11Queries).toBe(0);
     expect(run.da1Queries).toBe(0);

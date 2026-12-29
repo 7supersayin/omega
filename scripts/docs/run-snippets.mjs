@@ -11,6 +11,7 @@
  *     node scripts/docs/run-snippets.mjs --only get-started
  *     node scripts/docs/run-snippets.mjs --jobs 2 --verbose
  *     node scripts/docs/run-snippets.mjs --shard 2/5     # one CI job's part of the test files; the parts together run them all
+ *     node scripts/docs/run-snippets.mjs --needs --shard 2/5   # prints browser=true|false: whether that part starts Chromium
  *     node scripts/docs/run-snippets.mjs --results snippets.json   # also write one result per test file
  *     node scripts/docs/run-snippets.mjs --list           # the snippet -> test map as JSON (for the include-tested gate)
  *     node scripts/docs/run-snippets.mjs --typecheck      # tsc --noEmit over examples/docs (blocking), and the
@@ -50,6 +51,13 @@ const TIMEOUT_MS = 120_000;
 const INFRA_DIRS = new Set(["_shared", "_fixtures"]);
 /** A test file that calls a real model or service (`*.live.test.ts`, `_shared/live-model.ts`) or a real Docker daemon (`*.docker.test.ts`), opt-in through its environment. */
 const LIVE_TEST = /\.(?:live|docker)\.test\.ts$/;
+/**
+ * The directories whose tests start Playwright's Chromium, which CI installs only for the parts that run one of them.
+ * check-ci-workflows.test.mjs fails when a snippet that imports the browser package is outside them.
+ */
+export const BROWSER_DIRS = [
+  "gaps/gap-work/browser/", "integrations/tools/it2/browser/", "options-rem/ot1/browser/", "tutorials/browse-the-web/", "tutorials/web-chat-app/"
+];
 const COMPARISON_ONLY = [/^migrate\/[^/]+\/before\//, /^_templates\/migration\/before\//];
 const SECRET_ENV = /(_API_KEY|_API_TOKEN|_ACCESS_TOKEN)$/;
 const EXTRA_SECRET_ENV = [
@@ -346,7 +354,7 @@ function option(args, name) {
 }
 
 async function main(args) {
-  const known = new Set(["--only", "--jobs", "--verbose", "--list", "--typecheck", "--report", "--dir", "--results", "--shard"]);
+  const known = new Set(["--only", "--jobs", "--verbose", "--list", "--typecheck", "--report", "--dir", "--results", "--shard", "--needs"]);
   const unknown = args.filter((arg, i) => arg.startsWith("--") && !known.has(arg) && !["--only", "--jobs", "--report", "--dir", "--results", "--shard"].includes(args[i - 1]));
   if (unknown.length > 0) {
     process.stderr.write(`Unknown option ${unknown[0]}. Options: ${[...known].join(", ")}\n`);
@@ -377,6 +385,11 @@ async function main(args) {
   } catch (error) {
     process.stderr.write(`${error.message}\n`);
     return 2;
+  }
+  if (args.includes("--needs")) {
+    const browser = shardOf(discover(dir).tests, shard).some((file) => !LIVE_TEST.test(file) && BROWSER_DIRS.some((folder) => file.startsWith(folder)));
+    process.stdout.write(`browser=${browser}\n`);
+    return 0;
   }
   return runTests({ dir, only: option(args, "--only"), shard, jobs, verbose: args.includes("--verbose"), resultsFile: results });
 }

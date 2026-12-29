@@ -124,7 +124,7 @@ export const PLAN_METHODS: readonly AuthMethodEntry[] = [
 
 /** Behind "Something else": a server of one's own, and the accounts that do not stand on the card. */
 export const OTHER_METHODS: readonly AuthMethodEntry[] = [
-  { method: "own-address", label: OWN_ADDRESS, hint: "your own server too" },
+  { method: "own-address", label: OWN_ADDRESS, hint: "a proxy, or your own server" },
   ...PLAN_METHODS.filter(({ method }) => !FIRST_ACCOUNTS.some((first) => first.method === method)),
 ];
 
@@ -144,7 +144,7 @@ const ALSO_CALLED: Partial<Record<AuthMethod, string>> = {
   gateway: "gateway",
   apikey: "paste",
   free: "free no key",
-  "own-address": "ollama lm studio vllm openai-compatible",
+  "own-address": "ollama lm studio vllm openai-compatible anthropic-compatible proxy cliproxyapi litellm base url endpoint",
 };
 export const foundBy = ({ method, label, hint }: AuthMethodEntry): string =>
   [label, hint, ALSO_CALLED[method]].filter((part) => part !== undefined).join(" ");

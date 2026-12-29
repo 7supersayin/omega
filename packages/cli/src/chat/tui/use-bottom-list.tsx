@@ -11,11 +11,12 @@ import {
 } from "./components/BottomList.js";
 import { insideFrame } from "./components/ListFrame.js";
 import { changedFiles, diffRows, plainRows, type DiffRow } from "./diff-rows.js";
-import { contextOnScreen, levelNow, workWords, type RunningNow } from "./bottom-rows.js";
+import { contextOnScreen, levelNow, workWords } from "./bottom-rows.js";
+import { type Job, jobFar, jobKindWords, type JobPage, type JobsNow, jobStateWords, sumWords } from "./agent-groups.js";
 import type { FileChoice, NoScreen } from "./open-file.js";
 import { type FileLines, type FileOfChat, type FilesOfChat, isPage } from "./answer-files.js";
 import type { TrayEntry, TrayState } from "./background-tray.js";
-import { openHelpers } from "./team-draw.js";
+import { openHelpers } from "./team-now.js";
 import { wrapWords } from "./components/approval-card-text.js";
 import { count } from "./step-words.js";
 import type { ChatTuiController, TuiAccessQuestion, TuiStatus, WithTheme } from "./types.js";
@@ -25,7 +26,10 @@ import { subscribeMotion, type MotionLevel } from "./motion.js";
 type Page =
   /** `at`: the line that the person comes back to. */
   | { readonly kind: "all"; readonly at?: string }
-  | { readonly kind: "work"; readonly id: string }
+  /** `isFromRows`: it was opened from the rows below the message box, and Esc leads back there. */
+  | { readonly kind: "work"; readonly id: string; readonly isFromRows?: true }
+  /** Every swarm, workflow, plan, agent and command, where not all of them have a row below the message box. */
+  | { readonly kind: "jobs" }
   | { readonly kind: "files"; readonly list: FilesOfChat; readonly at?: string }
   /** `lines`: what Omega changed in it, put together when the page opens. */
   | {
@@ -47,7 +51,10 @@ export interface BottomListSeams extends WithTheme {
   readonly status: TuiStatus;
   readonly tally?: RunTally;
   readonly tray: TrayState;
-  readonly running: RunningNow;
+  /** The one picture of all jobs, as the rows below the message box show it. */
+  readonly jobs: JobsNow;
+  /** Opens one of them in the place of the chat. */
+  readonly openJob: (page: JobPage) => void;
   readonly team: TeamBoardHandle;
   readonly columns: number;
   readonly rows: number;
@@ -93,6 +100,10 @@ export interface BottomListSeams extends WithTheme {
   readonly toOpen?: FileOfChat | undefined;
   /** All changed lines of a file, over the chat. `back`: the page that comes back after them. */
   readonly showLines: (file: FileOfChat, lines: FileLines, back: Page) => void;
+  /** Per-file undo/redo availability & actions for files Omega changed. */
+  readonly canUndoFile?: ((filePath: string) => "undo" | "redo" | undefined) | undefined;
+  readonly undoFile?: ((filePath: string) => void) | undefined;
+  readonly redoFile?: ((filePath: string) => void) | undefined;
 }
 
 export interface BottomListHandle {
@@ -135,6 +146,13 @@ function wholeLine(line: string | undefined, title: string, width: number): read
 function fileInWords({ name, word }: FileOfChat, cells: number): string {
   const end = word === undefined ? "" : ` · ${word}`;
   return `${endOf(nameOnScreen(name), Math.max(8, cells - cellWidth(end)))}${end}`;
+}
+
+/** `checkout · swarm of 5 · 4 working · 1 of 5 done`. */
+function jobInWords(job: Job, now: number): string {
+  const { done, rest, failed } = jobFar(job, now);
+  const far = `${done === undefined ? "" : `${done} `}${rest}${failed === undefined ? "" : `, ${failed}`}`;
+  return [nameOnScreen(job.name), jobKindWords(job), jobStateWords(job).words, far].join(" · ");
 }
 
 /** The changed lines of a file that are looked at for its page. */
@@ -207,7 +225,7 @@ export function BottomLists({
     rows,
     paste,
   };
-  const back = (at: string) => (): void => turnTo({ kind: "all", at });
+  const back = (at: string) => (): void => (page.kind === "work" && page.isFromRows === true ? turnTo(undefined) : turnTo({ kind: "all", at }));
   const work = page.kind === "work" ? works.find((entry) => entry.id === page.id) : undefined;
   if (page.kind === "work" && work !== undefined)
     return (
@@ -250,6 +268,19 @@ export function BottomLists({
         onBack={back(work.id)}
       />
     );
+  if (page.kind === "jobs") {
+    const { jobs, sum } = seams.jobs;
+    const said = sumWords(sum);
+    return (
+      <BottomList
+        key="jobs"
+        {...common}
+        title={[said.needsYou, said.forms[0], said.failed, said.stopped, said.commands].filter((part) => part !== undefined).join(" · ")}
+        choices={jobs.map((job) => ({ id: job.id, text: jobInWords(job, now), onChoose: () => seams.openJob(job.open) }))}
+        onBack={close()}
+      />
+    );
+  }
   if (page.kind === "files") {
     const { files, isCut } = page.list;
     return (
@@ -326,6 +357,11 @@ export function BottomLists({
         lines={shown}
         choices={[
           ...does.filter(({ isFirst }) => isFirst),
+          ...(seams.canUndoFile?.(file.path) === "undo" && seams.undoFile !== undefined
+            ? [{ id: "undo-file", text: "Undo changes in this file", onChoose: close(() => seams.undoFile!(file.path)) }]
+            : seams.canUndoFile?.(file.path) === "redo" && seams.redoFile !== undefined
+              ? [{ id: "redo-file", text: "Bring this file back", onChoose: close(() => seams.redoFile!(file.path)) }]
+              : []),
           ...(lines === undefined || isWhole
             ? []
             : [

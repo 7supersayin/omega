@@ -21,6 +21,8 @@ import { chatFailedTurnOf } from "../session-controls.js"; import { withoutTeamR
 import { plainNumber } from "./team-words.js";
 import type { TuiMessage } from "./types.js";
 import { filesOnScreen } from "../image-input.js";
+const GOAL_START_SCAFFOLD = /^Standing objective: ([\s\S]+)\n\nThis is autonomous iteration \d+(?: of at most \d+)?\. /u;
+const GOAL_ROUND_SCAFFOLD = /^Continue the standing objective: [\s\S]+\n\nThis is autonomous iteration \d+(?: of at most \d+)?\. /u;
 
 const STEERING_HEADER_EXACT = new Set([
   "[tool convergence guard]",
@@ -72,7 +74,7 @@ export function compactionSummaryLabel(span: ResumedSummarySpan | undefined): st
 /** Whether a stored row stands in the chat as a message of the person. */
 export const isPaintedMessage = (message: Message): boolean =>
   message.role === "user" && typeof message.content === "string" && message.content.trim().length > 0 &&
-  !isChatPlanContextMessage(message) && !isCompactionSummary(message.content) && !isRuntimeSteeringText(message.content);
+  !isChatPlanContextMessage(message) && !isCompactionSummary(message.content) && !isRuntimeSteeringText(message.content) && !GOAL_ROUND_SCAFFOLD.test(message.content);
 
 /**
  * The operator-facing repaint of a persisted conversation: the user/assistant exchange, without the
@@ -96,7 +98,7 @@ export function resumedConversationMessages(messages: readonly Message[], rowTur
       out.push({ id, role: "system", text: readable === undefined ? `${label}\n${message.content}` : readableSummaryRowText(label, readable), compactionSummary: summary });
       return;
     }
-    if (message.role === "user" && isRuntimeSteeringText(message.content)) return;
+    if (message.role === "user" && (isRuntimeSteeringText(message.content) || GOAL_ROUND_SCAFFOLD.test(message.content))) return;
     const failedTurn = chatFailedTurnOf(message);
     const end = message.role === "assistant" && failedTurn === undefined ? endOfTurn(withoutTeamResults(message.content), index === goesOnAt, turnWorkOf(message)?.steps, isAtWork && index === goesOnAt) : undefined;
     if (end !== undefined) {
@@ -106,7 +108,8 @@ export function resumedConversationMessages(messages: readonly Message[], rowTur
       return;
     }
     const words = failedTurn === undefined ? undefined : providerFailureWords(failedTurn);
-    const row = message.role === "assistant" ? withoutWorkList(withoutTeamResults(message.content), index === goesOnAt) : typedWords(message.content);
+    const userGoal = message.role === "user" ? GOAL_START_SCAFFOLD.exec(message.content)?.[1] : undefined;
+    const row = message.role === "assistant" ? withoutWorkList(withoutTeamResults(message.content), index === goesOnAt) : userGoal ?? typedWords(message.content);
     const steered = message.role === "user" && row !== message.content;
     const text = message.role === "user" ? filesOnScreen(row) /* the names of its files, not the mark for the model */ : words === undefined ? row : row.replace(failedTurn!.error, () => words);
     const at = message.role === "user" && message.createdAt !== undefined ? Date.parse(message.createdAt) : Number.NaN;

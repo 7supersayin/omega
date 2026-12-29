@@ -27,8 +27,9 @@ import { SHORT_TEXT, linkCheck, replaceEach } from "../../forward-match.js";
 import { cellWidth, followWideSigns, headOf, laidOut, widthMayVary } from "../cell-width.js";
 import { fileOfAddress } from "./answer-files.js";
 import { CODE_NAME_ROWS } from "./components/surface/AnswerParts.js";
+import { answerColumns } from "./page.js";
 import { receiptCellWidth } from "./receipt-layout.js";
-import { BOX_DRAWING_RE, codeBlockGaps, codeFile, codeHang, codeLinesWrap, codeWithoutTabs, fenceBareJson, isDiffFence, isMatchingFenceClose, isThematicBreak, layTable, numberedDiff, parseFenceOpen, parseListItem, parseTableAt, SET_IN, splitPictures, unwrapMarkdownFence, withEvenGaps, withoutCodeMarks, type LaidTable } from "./markdown-format.js"; import { pictureRow } from "./picture-row.js";
+import { BOX_DRAWING_RE, codeBlockGaps, codeFile, codeHang, codeLanguageLabel, codeLinesWrap, codeWithoutTabs, fenceBareJson, isDiffFence, isMatchingFenceClose, isThematicBreak, layTable, numberedDiff, parseFenceOpen, parseListItem, parseTableAt, SET_IN, splitPictures, unwrapMarkdownFence, withEvenGaps, withoutCodeMarks, type LaidTable } from "./markdown-format.js"; import { pictureRow } from "./picture-row.js";
 import { INLINE_MARKS_AND_LINKS, MARK_BEGINS } from "./inline-marks.js";
 import { hasInlineMath, parseBlockMathAt, splitInlineMath } from "./math-format.js";
 
@@ -309,8 +310,8 @@ const tableRows = (table: LaidTable): number => table.rows.length;
  * Split markdown source lines into the blocks `Markdown` renders, each with its painted row count. `air`: the empty rows above and below the
  * lines of a block of code, where it stands on a surface.
  */
-export function markdownBlocks(lines: readonly string[], width: number, columns: number, air = 0): MarkdownBlock[] {
-  const cols = Math.max(1, Math.floor(columns));
+export function markdownBlocks(lines: readonly string[], given: number, columns: number, air = 0): MarkdownBlock[] {
+  const [width, cols] = [answerColumns(given), answerColumns(columns)];
   const innerCodeWidth = codeTextWidth(cols);
   const blocks: MarkdownBlock[] = [];
   let i = 0;
@@ -331,7 +332,8 @@ export function markdownBlocks(lines: readonly string[], width: number, columns:
         continue;
       }
       const gaps = codeBlockGaps(lines, start, i);
-      const gapRows = gaps.before + gaps.after + (codeFile(lang) === undefined ? 0 : CODE_NAME_ROWS) + 2 * air;
+      const hasHeader = codeFile(lang) !== undefined || (air > 0 && codeLanguageLabel(lang) !== undefined);
+      const gapRows = gaps.before + gaps.after + (hasHeader ? CODE_NAME_ROWS : 0) + 2 * air;
       blocks.push({ start, end: i, rows: (most = Infinity) => gapRows + Math.max(1, codeBodyRows(lang, lines.slice(bodyStart, bodyEnd), innerCodeWidth, most)), fence: { bodyStart, bodyEnd, closed, lang, gapRows } });
       continue;
     }
@@ -490,7 +492,8 @@ function lastOfTable(lines: readonly string[], columns: number, room: number): s
  * "N earlier lines" note, and the rest is filled from the end, a whole block at a time — a code block cut in the
  * middle is re-opened with its own fence line so its tail still renders as code, not as prose, and a table with its names.
  */
-export function fitLiveBody(input: LiveBodyInput): LiveBodyFit {
+export function fitLiveBody(given: LiveBodyInput): LiveBodyFit {
+  const input = { ...given, width: answerColumns(given.width), columns: answerColumns(given.columns) };
   const budget = Math.max(1, Math.floor(input.maxRows));
   const air = input.air ?? 0;
   const lines = renderedSourceLines(input.stable);
