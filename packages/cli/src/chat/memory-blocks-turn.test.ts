@@ -66,6 +66,9 @@ function machineNeutral(text: string, workspace: string): string {
   const neutral = pairs.reduce((out, [candidate, token]) => out.split(candidate).join(token), text);
   return neutral.split(`- Platform: ${process.platform}-${process.arch}`).join("- Platform: <platform>")
     .split("load on demand: browser automation (`browser_open` and page actions); ").join("load on demand: ")
+    // Only a chat that can open a browser is told to look at a page before it calls it done.
+    .split("What has a screen (a page, an app, a game) you run and look at yourself before it is done: open it in the browser, " +
+      "read its console errors, take a screenshot, repair, look again. ").join("")
     .replace(/browser=(?:unavailable|mounted|on-demand)\([^)]*\)/gu, "browser=<browser>")
     .replace(/\\n- Temporary files of commands: in \\"\$TMPDIR\\", not in (?:<tmp>|\/tmp)/gu, "");
 }
@@ -193,7 +196,10 @@ describe("omega chat sends the project's memory blocks each turn", () => {
 // same text as before and hash to 17602384; no memory block.
 // Re-recorded (was 418fadd7) once the list of tools behind `tool_search` says of `wide_research` that it answers from memory and looks nothing up,
 // in place of "fan-out research and batch fetch". With the earlier words put back the requests hash to 418fadd7; no memory block.
-const BASE_NO_BLOCK_REQUEST_SHA256 = "a74431e4a15e0d8a9da478638a3bda4e0e696f378d3ef544b4f2099b3a3f0d9d";
+// Re-recorded (was a74431e4) once the chat's instructions on who Omega is, how it works and how it reports got shorter and firmer, and a chat that can
+// open a browser is told to look at a page before it calls it done (the canonical form drops that sentence). The tools and every message that is not
+// a system message are the same. With the earlier files of capability-operating-instructions/ the requests hash to a74431e4; no memory block.
+const BASE_NO_BLOCK_REQUEST_SHA256 = "6a3dc7b755e57e099f211be44c0971bcf526e9fa31194b7beff965ea9909f5bf";
 
 // L4k brief, LEAD DECISION: "memory blocks are a chat feature; code-worker does NOT read `--no-memory-blocks`.
 // ... keep it chat-only, so omega chat still reads it ... Do not add it to code-worker-declared-flags.ts." omega chat's
