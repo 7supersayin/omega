@@ -11,6 +11,8 @@ import {
   type ModelProvider,
 } from "@omega/core";
 import { OmegaProviderStore } from "../providers/provider-store.js";
+import { selectPooledAccounts } from "../providers/account-pool.js";
+import { withQuotaAccountFallback } from "../providers/quota-failover.js";
 import { resolveModelSelection } from "../providers/resolve-selection.js";
 import { catalogBackedRegistry } from "../providers/catalog-registry.js";
 import { CONNECT_VENDORS, VENDOR_PROFILES, defaultModelForVendor, defaultModelLimits, isCodexBackend, vendorEnvApiKey, vendorsByEnvKey } from "../connect/backend.js";
@@ -524,10 +526,47 @@ export async function resolveChatBackend(
       : { ok: false, message: resolution.reason };
   }
   if (backendId === CLAUDE_CODE_BACKEND) {
+    const env = io.env ?? process.env;
+    const poolStore = new OmegaProviderStore({ env });
+    // Claude Code profiles contain no Omega secret; each profile is an isolated local subscription.
+    // If the pool is unavailable or empty, preserve the ambient single-profile behavior.
+    try {
+      const view = await poolStore.list();
+      const profiles = view.accounts.filter((account) =>
+        account.providerId === CLAUDE_CODE_BACKEND &&
+        typeof account.meta?.claudeConfigDir === "string" &&
+        account.meta.claudeConfigDir.length > 0
+      );
+      if (profiles.length > 0) {
+        const ordered = selectPooledAccounts(profiles, view.strategies[CLAUDE_CODE_BACKEND] ?? "fill_first");
+        const candidates: Array<{ readonly account: (typeof ordered)[number]; readonly provider: ModelProvider }> = [];
+        for (const account of ordered) {
+          const profile = account.meta?.claudeConfigDir;
+          if (profile === undefined) continue;
+          const resolved = await resolveClaudeCodeChatBackend({
+            env,
+            configDir: profile,
+            cwd: io.workspace ?? process.cwd(),
+            totalTimeoutMs: clientModelTotalTimeoutMs(undefined, env),
+            ...(requestedModel !== undefined ? { model: requestedModel, savedModel: options?.config?.model === requestedModel } : {})
+          });
+          if (resolved.ok) candidates.push({ account, provider: resolved.provider });
+        }
+        if (candidates.length > 0) {
+          const provider = withQuotaAccountFallback({
+            candidates,
+            markExhausted: (accountId, until) => poolStore.markQuotaExhausted(accountId, until),
+          });
+          return { ok: true, provider, model: requestedModel ?? CLAUDE_CODE_DEFAULT_MODEL };
+        }
+      }
+    } catch {
+      // A malformed/unreadable pool must not make the ambient Claude Code route unusable.
+    }
     const resolution = await resolveClaudeCodeChatBackend({
-      env: io.env ?? process.env,
+      env,
       cwd: io.workspace ?? process.cwd(),
-      totalTimeoutMs: clientModelTotalTimeoutMs(undefined, io.env ?? process.env),
+      totalTimeoutMs: clientModelTotalTimeoutMs(undefined, env),
       // The settings' model comes as `--model` too. Nobody typed that one, so model rules can replace it.
       ...(requestedModel !== undefined ? { model: requestedModel, savedModel: options?.config?.model === requestedModel } : {})
     });
