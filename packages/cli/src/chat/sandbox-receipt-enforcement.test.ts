@@ -91,7 +91,7 @@ describe("chat's sandbox receipt is the plan its sandbox enforces", () => {
     expect(enforcement.shell.writableRoots).toEqual(enforced.shell.writableRoots.filter((entry) => entry !== ownCanonical));
     expect(enforcement.shell.kernelRules).toEqual(enforced.shell.kernelRules);
     expect(enforcement.shell.writeConfinement).toBe(enforced.shell.writeConfinement);
-  });
+  }, 30_000); // the file's first command in a sandbox: a busy CI runner has taken over 7 s to start it
 
   it.runIf(SEATBELT)("names the session's temp directory instead of the shared ones a confined command cannot write (macOS)", async () => {
     const root = await workspace();

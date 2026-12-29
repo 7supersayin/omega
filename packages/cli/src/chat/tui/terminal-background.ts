@@ -54,6 +54,8 @@ export const DA1_QUERY = "\x1b[c";
  * this); a reply that arrives later is dropped by the chat's input guard.
  */
 export const OSC11_DEFAULT_TIMEOUT_MS = 300;
+/** Later than this past its time, the bound's timer ran behind a busy moment: an idle Node runs one a millisecond or two late. */
+const LATE_TIMER_MS = 20;
 
 /** Luma above this reads as a light background (≤ stays dark — the safe floor on the midpoint). */
 export const LIGHT_LUMA_THRESHOLD = 0.5;
@@ -208,13 +210,12 @@ export function queryTerminalBackground(
     let settled = false;
     let measured: MeasuredBackground | undefined;
     let detach: (() => void) | undefined;
-    // A timer that runs late ran behind a start that kept the process busy, and before the input that came meanwhile is
-    // read: the terminal's answer may be in it, so the bound settles after that input.
+    // A timer well past its time ran behind a start that kept the process busy, before the input that came meanwhile
+    // is read: the answer may be in it, so the bound settles one turn later (a referenced immediate: the loop runs it).
     const askedAt = performance.now();
     const timer = setTimeout(() => {
-      if (performance.now() - askedAt <= timeoutMs) return finish(measured);
-      // Kept referenced: an unreferenced immediate lets the loop wait for the next event before it runs.
-      setImmediate(() => finish(measured));
+      if (performance.now() - askedAt <= timeoutMs + LATE_TIMER_MS) finish(measured);
+      else setImmediate(() => finish(measured));
     }, timeoutMs);
     if (typeof timer.unref === "function") timer.unref(); // a silent terminal must not keep the CLI alive
     function finish(result: MeasuredBackground | undefined): void {
