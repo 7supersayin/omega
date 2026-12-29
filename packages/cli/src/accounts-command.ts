@@ -77,7 +77,7 @@ export async function accountsCommand(args: readonly string[], io: AccountsComma
         for (const [index, row] of rows.entries()) {
           const account = row;
           const resetText = row.resetInMs === undefined ? "" : ` reset in ${Math.ceil(row.resetInMs / 1000)}s`;
-          write(io, `${index + 1}. ${account.id}  ${account.label}  ${account.providerId}  ${account.authMethod}  ${row.status}${row.active ? " default" : ""}${resetText}  requests=${account.requestCount}${account.hint === undefined ? "" : `  …${account.hint}`}\n`);
+          write(io, `${index + 1}. ${account.id}  ${account.label}  ${account.providerId}  ${account.authMode}  ${row.status}${row.active ? " default" : ""}${resetText}  requests=${account.requestCount}${account.hint === undefined ? "" : `  …${account.hint}`}\n`);
         }
       }
       return 0;
