@@ -66,6 +66,10 @@ export type ChatBackendResolution =
  * the default until `--backend` is passed, and "no model is connected" would contradict what login just said.
  * A vendor's API key in the environment is named the same way ({@link envKeyFallbackNotice}, audit FR-05).
  */
+export function noteCanonicalSignInRoute(providerId: string, vendor: string, env: NodeJS.ProcessEnv, oauth: boolean): void {
+  noteSignInRoute(providerId, oauth ? () => proxyInsteadOf(vendor as ConnectVendor, env) : undefined);
+}
+
 export const KEYLESS_FALLBACK_NOTICE =
   "Offline echo only — no AI model is connected yet. Type /login to connect one (about a minute).";
 
@@ -683,6 +687,8 @@ export async function resolveCanonicalModelSelection(
     }
     return { ok: false, message: `${resolution.code}: ${resolution.message}` };
   }
+  // Canonical model resolution builds the provider directly, so register the same proxy way-out as the normal backend path.
+  noteCanonicalSignInRoute(resolution.provider.id, parsed.ref.providerId, env, resolution.account?.authMethod === "oauth");
   return {
     ok: true,
     provider: resolution.provider,
@@ -772,6 +778,7 @@ import { bedrockModelNamed, builtInBedrock } from "./bedrock-backend.js";
 import { dropRefusedEnvKeys, personAtTerminal, personAutoChoice, personChatChoice, storedChatVendors, type PersonAutoChoice } from "./unnamed-model.js"; import { declinedEnvKeys } from "./chat-model-memory.js";
 import { keyHomeOf, keyHomes } from "./key-homes.js";
 import { gatewayCredential } from "./gateway-billed-cost.js";
+import { noteSignInRoute } from "../connect/proxy-discover.js"; import { proxyInsteadOf } from "../connect/reuse-sync.js";
 import { providerCredential, withProviderCredential } from "../connect/provider-credential.js";
 import { loadManagedSettings, type ManagedLoginMethod } from "./managed-settings.js";
 import { gatewayLoginForbidden, passedOverLoginLine, providerListed, signInAllowedCandidates, signInRuleRefusal, vertexPermitted, withPermittedOrg } from "../sign-in-policy.js";
