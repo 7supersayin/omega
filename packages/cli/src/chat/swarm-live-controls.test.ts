@@ -9,12 +9,14 @@ import { describe, expect, it } from "vitest";
 import { SwarmLiveBus, type SwarmAgent } from "./swarm-live-bus.js";
 import {
   asStartingAgents,
+  callForNewSwarm,
   createSwarmLines,
   createSwarmLiveTools,
   parseSwarmCommand,
   partsToAdd,
   wantsMoreAgents,
 } from "./swarm-live-controls.js";
+import { whyNobodyStarts } from "./why-nobody-starts.js";
 
 describe("/swarm as it is typed", () => {
   it.each([
@@ -68,6 +70,14 @@ describe("/swarm as it is typed", () => {
     ])
       expect(wantsMoreAgents(text)).toBeUndefined();
   });
+});
+
+it("a swarm that the person starts with a command is never taken for small talk", () => {
+  for (const task of ["hello", "look for typos", "what is new in tax law"]) {
+    expect(whyNobodyStarts({ task })).toBeDefined();
+    expect(whyNobodyStarts(callForNewSwarm(task))).toBeUndefined();
+    expect(callForNewSwarm(task)["name"]).toBe(task);
+  }
 });
 
 describe("the agents that a call adds", () => {

@@ -504,9 +504,12 @@ export class SwarmInHand {
 
   /** `answer` with what those found that joined. */
   withJoined(answer: JsonValue): JsonValue {
-    if (this.results.length === 0 && this.brought.length === 0) return answer;
-    const whole =
+    const said = this.swarm.saidByPerson;
+    if (this.results.length === 0 && this.brought.length === 0 && said.length === 0) return answer;
+    const answered =
       typeof answer === "object" && answer !== null && !Array.isArray(answer) ? answer : { answer };
+    const whole = said.length === 0 ? answered : { ...answered, thePersonSaidMeanwhile: [...said] };
+    if (this.results.length === 0 && this.brought.length === 0) return whole;
     const undone = this.results.filter(({ answer: one }) => one === undefined || one.trim() === "");
     const found = this.results
       .filter((one) => !undone.includes(one))

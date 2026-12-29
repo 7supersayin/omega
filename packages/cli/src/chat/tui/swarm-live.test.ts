@@ -121,6 +121,50 @@ describe("a swarm that works", () => {
     chat!.release(...CHECKOUT);
   }, 60_000);
 
+  it("tells Omega what the person said to it, and the next question knows each swarm by its id", async () => {
+    await openWith([{ text: "Yes." }, { text: "Both are done." }], { member: () => undefined });
+    await chat!.until(() => work(...CHECKOUT) && chat!.status.busy === false);
+    expect(type("/swarm steer use the new prices")).toEqual({});
+    expect(type("/swarm new find missing texts")!.send).toContain("beside those that work now");
+    chat!.send("is it going well");
+    await chat!.until(() => chat!.answers().includes("Yes."));
+    const asked = textOf(chat!.model.chat.at(-1)!);
+    expect(asked).toMatch(/- swarm-1 .*running: 0\/2 done/u);
+    expect(asked).toContain("A running swarm with an id can be changed at any time");
+    chat!.release(...CHECKOUT);
+    await chat!.until(() => chat!.answers().includes("Both are done."));
+    expect(textOf(chat!.model.chat.at(-1)!)).toContain(
+      '"thePersonSaidMeanwhile":["use the new prices"]',
+    );
+  }, 60_000);
+
+  it("starts a second one while the answer is written, and the chat keeps no line that nobody typed", async () => {
+    await openWith([], { member: () => undefined, onCard: () => "once" }, [
+      {
+        id: "call-1",
+        name: "delegate_to_society",
+        arguments: {
+          task: "make the checkout fast",
+          children: CHECKOUT.map((goal) => ({ goal, role: "implement" })),
+        },
+      },
+    ]);
+    await chat!.until(() => work(...CHECKOUT));
+    expect(chat!.status.busy).toBe(true);
+    chat!.model.add({ text: "Two run." });
+    type("/swarm new look for missing texts in german and in french");
+    await chat!.until(() => chat!.jobs().length === 2 || said().includes("No swarm was started"));
+    expect(said()).not.toContain("No swarm was started");
+    type("/swarm list");
+    expect(said()).toMatch(/swarm-2 +look for missing texts/u);
+    chat!.release(...CHECKOUT);
+    await chat!.until(() => chat!.status.busy === false);
+    const rows = chat!.model.chat.at(-1)!.messages.filter(({ role }) => role === "user");
+    expect(rows.some(({ content }) => String(content).startsWith("Start another swarm"))).toBe(
+      false,
+    );
+  }, 60_000);
+
   it("goes on once more with an agent that ended before it read what was said", async () => {
     await openWith([{ text: "Both are done." }], { member: () => undefined });
     await chat!.until(() => work(...CHECKOUT));

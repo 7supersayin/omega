@@ -121,6 +121,8 @@ export class LiveSwarm {
   private readonly unread = new Map<string, Waiting[]>();
   /** What was said to all of them: whoever begins later reads it first. */
   private readonly toAll: SwarmNote[] = [];
+  /** What the person said to it, to all or to one: Omega hears of it with what the swarm found. */
+  readonly saidByPerson: string[] = [];
   private run: SwarmRun | undefined;
   private isClosed = false;
   /** The person holds it: who works goes on, nobody begins. */
@@ -252,6 +254,12 @@ export class LiveSwarm {
     if (note.secrets !== undefined) this.run?.secretRead(note.secrets);
     const whom = (to ?? [...this.agents.values()]).filter(isOpen);
     if (to === undefined) this.toAll.push(note);
+    if (note.from === "person" && whom.length > 0)
+      this.saidByPerson.push(
+        to === undefined
+          ? note.text
+          : `(only to: ${whom.map(({ goal }) => goal.split("\n", 1)[0]!).join("; ")}) ${note.text}`,
+      );
     const now = whom.filter(({ state }) => state === "working");
     const later = whom.filter(({ state }) => state === "waiting");
     let [read, missed] = [0, 0];

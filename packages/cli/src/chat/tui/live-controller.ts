@@ -15860,7 +15860,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
     // OMEGA-QA-003 — the same predicate `registerSteer` refuses on, exposed BEFORE the text is
     // consumed so the footer and the Ctrl-S handler can agree about what the key will do.
     canSteerNow: () => modelTurnActive,
-  }; const swarmLive = createSwarmLines({  bus: swarmLiveBus, chat: () => currentSessionId(), say: (id, text, echoId) => handlers?.onMessage({ id, role: "system", text, updatesRow: true, ...(echoId === undefined ? {} : { steerEchoId: echoId }) }), start: async (task) => { const delegate = liveTools.find(({ name }) => name === "delegate_to_society"); if (delegate === undefined || isTeamClosedFn()) return "Agents cannot be started in this chat."; if (modelTurnActive) appendHistory(withChatTurnAuthor({ role: "user", content: `Start another swarm beside this one: ${task}` }, userId)); return startedOrWhyNot(async () => swarmByCommand.run(true, async () => delegate.execute({ task }, { messages: [...history] } as unknown as ToolExecutionContext))); } });
+  }; const swarmLive = createSwarmLines({  bus: swarmLiveBus, chat: () => currentSessionId(), say: (id, text, echoId) => handlers?.onMessage({ id, role: "system", text, updatesRow: true, ...(echoId === undefined ? {} : { steerEchoId: echoId }) }), start: async (task) => { const delegate = liveTools.find(({ name }) => name === "delegate_to_society"); if (delegate === undefined || isTeamClosedFn()) return "Agents cannot be started in this chat."; return startedOrWhyNot(async () => swarmByCommand.run(true, async () => delegate.execute(callForNewSwarm(task), { messages: [...history] } as unknown as ToolExecutionContext))); } });
 
   // W1-03 — expose the turn queue on the controller instance so the App renders/drains the SAME
   // queue `/queue` manages (`tuiTurnQueueOf` narrows it back out; the interface stays unchanged).
@@ -16043,4 +16043,4 @@ import { readsOfTurnOf } from "../outside-text-of-chat.js";
 import { callsOfChat } from "../forget-calls.js"; import { besideTheTurns } from "../deleted-chat-memory.js";
 import type { ToolExecutionContext } from "@omega/core"; import { SwarmLiveBus } from "../swarm-live-bus.js";
 import { withSwarmsThatGrow } from "../swarm-live-hands.js"; import { displayAgentName } from "./job-page-parts.js";
-import { asStartingAgents, createSwarmLines, createSwarmLiveTools, noteSecretRead, placeOfSwarm, startedOrWhyNot, SWARM_LIVE_TOOL_NAMES } from "../swarm-live-controls.js";
+import { asStartingAgents, callForNewSwarm, createSwarmLines, createSwarmLiveTools, noteSecretRead, placeOfSwarm, startedOrWhyNot, SWARM_LIVE_TOOL_NAMES } from "../swarm-live-controls.js";

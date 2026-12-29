@@ -516,6 +516,15 @@ export interface SwarmLinesOptions {
   readonly start: (task: string) => Promise<string | undefined>;
 }
 
+/**
+ * The call for a swarm that the person starts with a command while an answer is written. The tool takes a short task for small talk
+ * and starts nobody (engagement-gate.ts); behind `/swarm new` it never is, so the call says that the work is to be planned.
+ */
+export const callForNewSwarm = (task: string): JsonObject => ({
+  task: `Plan the parts of this work and do them at the same time: ${task}`,
+  name: task.split("\n", 1)[0]!.slice(0, 60),
+});
+
 /** Another swarm, asked for with a command while no answer is written. */
 export const newSwarmRequest = (task: string, isBeside: boolean): string =>
   isBeside
