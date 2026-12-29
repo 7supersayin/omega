@@ -17,7 +17,7 @@ export function webResearchCapabilityInstructions(
 
   const lines: string[] = [
     "Before retrieval, reduce the request to a compact answer contract: entity, measure, time/edition, unit, inclusion rule, and output count/order. For time-sensitive claims, accept only evidence explicitly tied to the requested cutoff or edition.",
-    "For totals or multi-item results, establish the expected denominator and keep one compact covered/unresolved ledger. Batch independent reads, preserve full precision, and apply rounding only at the requested final step. Check count, order, units, and coverage from existing evidence; it is not a reason for open-ended browsing.",
+    "For totals or multi-item results, establish the expected denominator and keep one compact covered/unresolved ledger. Preserve full precision, and apply rounding only at the requested final step. Check count, order, units, and coverage from existing evidence; it is not a reason for open-ended browsing.",
     "If a named source is blocked, try at most one equivalent authoritative export/API, official mirror, or dated archive for that record/version. A mismatched substitute or access failure is not evidence for an answer; preserve the gap instead of guessing.",
   ];
   if (hasSearch) {
@@ -52,12 +52,8 @@ export function webResearchCapabilityInstructions(
   }
   if (hasSearch && fetchTool !== undefined) {
     lines.push(
-      "When several independent searches are already known before any result is needed, request them together " +
-      "in one tool-call plan so the read-only searches can run concurrently. Once candidate URLs are known, " +
-      "request independent page reads in one plan to avoid extra model round trips; " +
-      (hasBrowser ? "browser/session and artifact reads" : "artifact-producing reads") +
-      " may still execute serially. Keep dependent steps sequential: never invent a page URL before its " +
-      "search result supplies it.",
+      "When several independent searches are known, request them together in one tool-call plan; once the URLs are known, " +
+      "the page reads too. Keep dependent steps sequential: never invent a page URL before its search result supplies it.",
     );
   }
   return lines;
