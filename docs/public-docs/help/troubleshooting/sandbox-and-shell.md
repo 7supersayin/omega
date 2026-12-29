@@ -238,7 +238,7 @@ For a line a person should decide, pass a `commandApprover` next to `commandAppr
 
 <details><summary>Source</summary>
 
-`createOmegaWorkerCommandApproval` (`packages/core/src/worker-command-approval.ts:903-948`) and the refusal (`packages/core/src/sandbox.ts:1998-2017`).
+`createOmegaWorkerCommandApproval` (`packages/core/src/worker-command-approval.ts:917-962`) and the refusal (`packages/core/src/sandbox.ts:1998-2017`).
 
 </details>
 
@@ -407,7 +407,7 @@ export async function main(root: string) {
 
 <details><summary>Source</summary>
 
-`packages/core/src/sandbox-shell-confinement.ts:358-370`, `packages/core/src/sandbox-shell-confinement.ts:487-499`, and the check before spawning (`packages/core/src/sandbox.ts:1153-1156`).
+`packages/core/src/sandbox-shell-confinement.ts:362-374`, `packages/core/src/sandbox-shell-confinement.ts:491-503`, and the check before spawning (`packages/core/src/sandbox.ts:1153-1156`).
 
 </details>
 
@@ -681,7 +681,7 @@ export async function main(stateDir: string) {
 
 <details><summary>Source</summary>
 
-`resolveLocalWorkspaceBase` (`packages/core/src/harness-os/sandbox/local-workspace-ownership.ts:48-66`) and the default base (`packages/core/src/harness-os/sandbox/local-provider.ts:140`).
+`resolveLocalWorkspaceBase` (`packages/core/src/harness-os/sandbox/local-workspace-ownership.ts:48-66`) and the default base (`packages/core/src/harness-os/sandbox/local-provider.ts:142`).
 
 </details>
 

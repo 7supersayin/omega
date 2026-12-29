@@ -180,7 +180,7 @@ Run it: the [Delegate to a society from an agent](../../../examples/cookbook/48-
 
 <details><summary>Source</summary>
 
-The delegate tool's name and behaviour: `packages/core/src/delegate-society-tool.ts:114`, `packages/core/src/delegate-society-tool.ts:446-490`.
+The delegate tool's name and behaviour: `packages/core/src/delegate-society-tool.ts:116`, `packages/core/src/delegate-society-tool.ts:450-494`.
 
 </details>
 

@@ -176,7 +176,7 @@ The audit ledger has two modes. Unkeyed (`sha256`), anyone who can write the fil
 
 <details><summary>Source</summary>
 
-`packages/memory/src/event-log/types.ts:18-25`, `packages/memory/src/event-log/event-log.ts:376-436`, `packages/memory/src/event-log/hash-chain.ts:1-7`, `packages/core/src/harness-os/runtime/promotion-ledger.ts:11-28`, `packages/core/src/harness-os/runtime/promotion-ledger.ts:180-191`, `packages/core/src/audit-log-store.ts:39-51`, `packages/core/src/audit-log-store.ts:244`, `packages/core/src/audit-log-store.ts:275-307`, `packages/core/src/audit-chain-verify.ts:95-103`, `packages/core/src/audit-chain-anchor.ts:66-68`. [Cookbook 19](../../../examples/cookbook/19-least-privilege-audit-trail/README.md) re-chains an edited unkeyed ledger that still verifies, and shows the keyed cases failing.
+`packages/memory/src/event-log/types.ts:18-25`, `packages/memory/src/event-log/event-log.ts:376-436`, `packages/memory/src/event-log/hash-chain.ts:1-7`, `packages/core/src/harness-os/runtime/promotion-ledger.ts:11-28`, `packages/core/src/harness-os/runtime/promotion-ledger.ts:184-195`, `packages/core/src/audit-log-store.ts:40-52`, `packages/core/src/audit-log-store.ts:287`, `packages/core/src/audit-log-store.ts:321-353`, `packages/core/src/audit-chain-verify.ts:95-103`, `packages/core/src/audit-chain-anchor.ts:66-68`. [Cookbook 19](../../../examples/cookbook/19-least-privilege-audit-trail/README.md) re-chains an edited unkeyed ledger that still verifies, and shows the keyed cases failing.
 
 </details>
 

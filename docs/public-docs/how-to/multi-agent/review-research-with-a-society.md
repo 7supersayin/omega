@@ -115,7 +115,7 @@ export async function main(goal = "Research how SQLite handles concurrent writer
 
 <details><summary>Source</summary>
 
-The default bids (`packages/core/src/society-default-bidder.ts:68-81`, `:140-227`). Subtask roles and their aliases (`packages/core/src/tb-task-decomposition.ts:59-91`), matched to the formed roles (`packages/core/src/society-runtime.ts:3622-3686`). `createMockDecompositionProvider` (`packages/core/src/society-runtime.ts:2616-2648`). A member's prompt, its input and the handed artifacts (`packages/core/src/society-runtime.ts:4294-4455`). The peer review round (`packages/core/src/society-runtime.ts:3036-3041`, `packages/core/src/society-runtime.ts:4542-4568`, `packages/core/src/society-runtime.ts:4888-4952`, `packages/core/src/society-peer-review.ts:62-119`) and the termination defaults (`packages/core/src/society-runtime.ts:490-539`). The overall status (`packages/core/src/society-runtime.ts:7363-7377`).
+The default bids (`packages/core/src/society-default-bidder.ts:68-81`, `:140-227`). Subtask roles and their aliases (`packages/core/src/tb-task-decomposition.ts:59-91`), matched to the formed roles (`packages/core/src/society-runtime.ts:3638-3702`). `createMockDecompositionProvider` (`packages/core/src/society-runtime.ts:2632-2664`). A member's prompt, its input and the handed artifacts (`packages/core/src/society-runtime.ts:4310-4471`). The peer review round (`packages/core/src/society-runtime.ts:3052-3057`, `packages/core/src/society-runtime.ts:4558-4584`, `packages/core/src/society-runtime.ts:4909-4973`, `packages/core/src/society-peer-review.ts:62-119`) and the termination defaults (`packages/core/src/society-runtime.ts:490-539`). The overall status (`packages/core/src/society-runtime.ts:7385-7399`).
 
 </details>
 
@@ -167,7 +167,7 @@ node --import tsx examples/docs/how-to/multi-agent/hma1/review-research-with-a-s
 
 <details><summary>Source</summary>
 
-The plan is asked of `decompositionProvider`, else `workerProvider` (`packages/core/src/society-runtime.ts:3140-3144`, `packages/core/src/society-runtime.ts:3361-3389`); without a usable plan, the fallback subtasks and their diagnostic (`packages/core/src/society-runtime.ts:3439-3501`). The bidding options (`packages/core/src/society-runtime.ts:1688-1723`), and `workerExecutor` and `workerCriterionVerifier` (`packages/core/src/society-runtime.ts:2025-2054`).
+The plan is asked of `decompositionProvider`, else `workerProvider` (`packages/core/src/society-runtime.ts:3156-3160`, `packages/core/src/society-runtime.ts:3377-3405`); without a usable plan, the fallback subtasks and their diagnostic (`packages/core/src/society-runtime.ts:3455-3517`). The bidding options (`packages/core/src/society-runtime.ts:1697-1732`), and `workerExecutor` and `workerCriterionVerifier` (`packages/core/src/society-runtime.ts:2034-2069`).
 
 </details>
 

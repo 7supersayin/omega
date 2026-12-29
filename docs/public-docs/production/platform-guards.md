@@ -80,7 +80,7 @@ The refusal comes before your handler, so no rule saved with the approval card's
 
 <details><summary>Source</summary>
 
-`packages/core/src/declined-write-ledger.ts:12-35`, `packages/core/src/declined-write-ledger.ts:84-126`, `packages/core/src/declined-write-ledger.ts:277-353`, `packages/core/src/declined-write-ledger.ts:361-377`.
+`packages/core/src/declined-write-ledger.ts:12-35`, `packages/core/src/declined-write-ledger.ts:84-126`, `packages/core/src/declined-write-ledger.ts:277-351`, `packages/core/src/declined-write-ledger.ts:359-375`.
 
 </details>
 
@@ -324,7 +324,7 @@ OMEGA_LIVE_MODEL=anthropic:claude-sonnet-4-6 node --import tsx --experimental-lo
 
 <details><summary>Source</summary>
 
-`packages/core/src/declined-write-ledger.ts:36-65`, `packages/core/src/declined-write-ledger.ts:314-352`, `packages/core/src/declined-write-ledger.ts:361-390`, `packages/core/src/shell-file-writes.ts:45`, `packages/core/src/declined-write-ledger.ts:170-194`.
+`packages/core/src/declined-write-ledger.ts:36-65`, `packages/core/src/declined-write-ledger.ts:314-350`, `packages/core/src/declined-write-ledger.ts:359-403`, `packages/core/src/shell-file-writes.ts:45`, `packages/core/src/declined-write-ledger.ts:170-194`.
 
 </details>
 
@@ -578,7 +578,7 @@ anchor edited to match: anchor invalid
 
 <details><summary>Source</summary>
 
-`packages/core/src/audit-chain-anchor.ts:6-36`, `packages/core/src/audit-chain-verify.ts:139-186`, `packages/core/src/audit-chain-verify.ts:120-137`, `packages/core/src/audit-log-store.ts:347-365`, `packages/core/src/audit-chain-anchor-offsite-witness.ts:11-56`.
+`packages/core/src/audit-chain-anchor.ts:6-36`, `packages/core/src/audit-chain-verify.ts:139-186`, `packages/core/src/audit-chain-verify.ts:120-137`, `packages/core/src/audit-log-store.ts:416-434`, `packages/core/src/audit-chain-anchor-offsite-witness.ts:11-56`.
 
 </details>
 
@@ -597,7 +597,7 @@ anchor edited to match: anchor invalid
 
 <details><summary>Source</summary>
 
-`packages/core/src/declined-write-ledger.ts:319-337`, `packages/core/src/network-isolation.ts:64-73`, `packages/core/src/audit-chain-verify.ts:144-186`, `packages/core/src/audit-chain-anchor.ts:116-139`, `packages/core/src/audit-chain-anchor-offsite-witness.ts:93-118`.
+`packages/core/src/declined-write-ledger.ts:319-335`, `packages/core/src/network-isolation.ts:64-73`, `packages/core/src/audit-chain-verify.ts:144-186`, `packages/core/src/audit-chain-anchor.ts:116-139`, `packages/core/src/audit-chain-anchor-offsite-witness.ts:93-118`.
 
 </details>
 
@@ -615,7 +615,7 @@ anchor edited to match: anchor invalid
 
 <details><summary>Source</summary>
 
-`packages/core/src/declined-write-ledger.ts:294-302`, `packages/core/src/audit-log-store.ts:347-350`, `packages/core/src/audit-chain-anchor.ts:21-32`, `packages/core/src/audit-chain-anchor-offsite-witness.ts:51-56`, `packages/core/src/capability-pack-journal-anchor.ts:517-545`, `packages/cli/src/capability-packs-command.ts:57-60`.
+`packages/core/src/declined-write-ledger.ts:294-302`, `packages/core/src/audit-log-store.ts:416-419`, `packages/core/src/audit-chain-anchor.ts:21-32`, `packages/core/src/audit-chain-anchor-offsite-witness.ts:51-56`, `packages/core/src/capability-pack-journal-anchor.ts:517-545`, `packages/cli/src/capability-packs-command.ts:57-60`.
 
 </details>
 

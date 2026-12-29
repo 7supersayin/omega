@@ -114,7 +114,7 @@ Set `minimumFitScore` (0 to 100) to leave a role nobody fits unfilled instead: a
 
 Without `parallelSubtasks`, no role gets a second member. `maxSeats` stops the extra seats once that many members are seated. A count for a role you did not list, or below 1, throws `RangeError`. `runSociety` forms before it plans, so it seats no second member.
 
-`proposeSocietyRoles({ goal, provider })` asks a model, in one call, for 2 to 5 roles (`minRoles` and `maxRoles` from 1 to 5), each a name, a description and `required`. It resolves to `{ ok: true, roles, droppedRoleCount }` or `{ ok: false, reason }` and does not throw for a model failure. `resolveSocietyRoles` wraps it the way `runSociety` does: the caller's roles, else the proposal, else `FIXED_SOCIETY_ROLES` with the reason.
+`proposeSocietyRoles({ goal, provider })` asks a model, in one call, for the roles the goal needs, usually 2 to 5, each a name, a description and `required`. `minRoles` (2 unless set) is the fewest a reply must hold. With `maxRoles`, further roles are dropped and counted; unset, every proposed role is used. It resolves to `{ ok: true, roles, droppedRoleCount }` or `{ ok: false, reason }` and does not throw for a model failure. `resolveSocietyRoles` wraps it the way `runSociety` does: the caller's roles, else the proposal, else `FIXED_SOCIETY_ROLES` with the reason.
 
 `examples/docs/gaps/gap-talk/society/form.live.test.ts` runs this example that way on a real model. Run it with `OMEGA_DOCS_LIVE=1 OMEGA_VERTEX_CREDS=/abs/path/key.json node --import tsx --test examples/docs/gaps/gap-talk/society/form.live.test.ts`, or set `OMEGA_DOCS_LIVE_OLLAMA=<model>` to use a local Ollama model. On 6 October 2026 it passed on Gemini 3.5 Flash: all six bids parsed, Ana won `investigator` (95), Raj won `fixer` (100), and the plan was `formed`. Gemini wrapped every reply in a code fence; before the bidder stripped it, all six bids failed and the plan was blocked.
 
@@ -485,7 +485,7 @@ The notice is built from counts only, not from tool text, and the result's `meta
 
 <details><summary>Source</summary>
 
-`societyAnswerQualification` (`packages/core/src/society-answer-qualification.ts:531-588`); the two encodings of a failed delegation (`packages/core/src/society-answer-qualification.ts:273-277`); the runtime prepends the notice (`packages/core/src/runtime.ts:9922-9925`, `packages/core/src/society-answer-qualification.ts:614-625`); the carry (`packages/core/src/society-receipt-carry.ts:97-210`).
+`societyAnswerQualification` (`packages/core/src/society-answer-qualification.ts:617-676`); the two encodings of a failed delegation (`packages/core/src/society-answer-qualification.ts:296-300`); the runtime prepends the notice (`packages/core/src/runtime.ts:9922-9925`, `packages/core/src/society-answer-qualification.ts:703-714`); the carry (`packages/core/src/society-receipt-carry.ts:97-210`).
 
 </details>
 
@@ -699,7 +699,7 @@ Fitness rises from 0.33 to 0.67 to 1 because each move puts a task with a member
 
 <details><summary>Source</summary>
 
-Bid failures (`packages/core/src/society-emergence.ts:347-358`); `seedSociety` checks (`packages/core/src/society-evolution.ts:276-298`); admission refusals (`packages/core/src/specialist-admission.ts:202-249`); retirement refusals (`packages/core/src/specialist-admission.ts:294-300`); receipts that fail verification (`packages/core/src/society-answer-qualification.ts:208-214`).
+Bid failures (`packages/core/src/society-emergence.ts:347-358`); `seedSociety` checks (`packages/core/src/society-evolution.ts:276-298`); admission refusals (`packages/core/src/specialist-admission.ts:202-249`); retirement refusals (`packages/core/src/specialist-admission.ts:294-300`); receipts that fail verification (`packages/core/src/society-answer-qualification.ts:230-236`).
 
 </details>
 

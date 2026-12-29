@@ -278,7 +278,7 @@ export function registerWithCli({ notesFile, home = tempDir("omega-cookbook-16-h
 
 <details><summary>Source</summary>
 
-The command family: `packages/cli/src/mcp-command.ts:30`. The config file: `scopeFile`, `packages/cli/src/mcp-command.ts:783`, written with mode `0600` at `packages/cli/src/mcp-command.ts:919`. The masking: `packages/cli/src/mcp-command.ts:856`. The exit code of `test`: `packages/cli/src/mcp-command.ts:605`.
+The command family: `packages/cli/src/mcp-command.ts:31`. The config file: `scopeFile`, `packages/cli/src/mcp-command.ts:784`, written with mode `0600` at `packages/cli/src/mcp-command.ts:931`. The masking: `packages/cli/src/mcp-command.ts:868`. The exit code of `test`: `packages/cli/src/mcp-command.ts:606`.
 
 </details>
 

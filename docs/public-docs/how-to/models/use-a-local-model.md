@@ -165,7 +165,7 @@ To choose the server per deployment without a code change, build the provider wi
 
 <details><summary>Source</summary>
 
-The local servers in the CLI's catalog: `packages/core/src/model-registry/builtin-providers.ts:399-418`. The default idle limit: `packages/core/src/models.ts:295-303`.
+The local servers in the CLI's catalog: `packages/core/src/model-registry/builtin-providers.ts:400-419`. The default idle limit: `packages/core/src/models.ts:295-303`.
 
 </details>
 
