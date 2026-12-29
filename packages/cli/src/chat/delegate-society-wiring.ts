@@ -259,7 +259,7 @@ export interface CooperativeDelegateSocietyToolOptions {
  */
 interface SocietyEventBridge {
   readonly onTreeStreamEvent: (event: SocietyTreeStreamEvent) => void;
-  readonly onMemberToolResult: (event: SocietyMemberToolEvent) => void;
+  readonly onMemberToolResult: (event: SocietyMemberToolEvent) => void; readonly onWorktree: (news: SocietyWorktreeNews) => void; readonly onMessage: (message: SocietyBoardMessage) => void;
   readonly finish: (result: JsonValue) => void;
 }
 
@@ -363,7 +363,7 @@ function createSocietyEventBridge(
       const nodeId = nodeBySubtask.get(`${event.memberId}:${event.subtaskId}`) ?? rootId;
       if (nodeId === undefined) return;
       emit({ kind: "agent.tool", nodeId, agentId: event.memberId, toolName: event.result.name, ok: event.result.ok });
-    },
+    }, onWorktree: ({ memberId, partId, worktree }) => { const nodeId = nodeBySubtask.get(`${memberId}:${partId}`) ?? rootId; if (memberId !== undefined && nodeId !== undefined) emit({ kind: "agent.worktree", nodeId, agentId: memberId, worktree }); }, onMessage: ({ from, to, text, at }) => emit({ kind: "mesh", from, to, content: text, at }),
     finish(result) {
       if (typeof result !== "object" || result === null || Array.isArray(result)) return;
       const artifact = (result as Record<string, JsonValue>)["mergedArtifact"];
@@ -465,10 +465,10 @@ export function createCooperativeDelegateSocietyTool(
         parts,
         wiring?.hasMoneyLimit() === true || spendBudgetLedgerForProvider(options.provider) !== undefined, process.env, askedAtOnce(given), wiring?.isOnThisComputer?.() === true,
       ));
-      const writing = await startWritingTeam(input, (delegationLevel.getStore() ?? 0) > 0 ? undefined : wiring?.memberBinding()?.writing, given); if (writing !== undefined && "refused" in writing) return writing.refused; if (writing !== undefined) input = writing.input; const termination = timeForParts(options.termination, Math.max(Math.ceil(parts / width), longestWait(input)));
+      const writing = await startWritingTeam(input, (delegationLevel.getStore() ?? 0) > 0 ? undefined : wiring?.memberBinding()?.writing, given, { atOnce: width, ...(bridge !== undefined ? { onWorktree: bridge.onWorktree, onMessage: bridge.onMessage } : {}) }); if (writing !== undefined && "refused" in writing) return writing.refused; if (writing !== undefined) input = writing.input; const termination = timeForParts(options.termination, Math.max(Math.ceil(parts / width), longestWait(input)));
       const helperLimitMs = termination?.perSubtaskMs, teamLimitMs = termination?.maxWallClockMs;
       const tellParts = partsTeller(watch, input); const teamOver = announceTeam(watch, { kind: "forming", at: Date.now(), talk: true, atOnce: width, ...(helperLimitMs !== undefined ? { helperLimitMs } : {}), ...(teamLimitMs !== undefined ? { teamLimitMs } : {}) });
-      const starts = createTeamStarts(); const hands = wiring?.controls.begin();
+      const starts = createTeamStarts(); const hands = wiring?.controls.begin(); hands?.opens((children, options) => writing !== undefined ? writing.join(children, hands.control, options) : joinReaders(input, children, hands.control, options));
       const binding = wiring?.memberBinding(); const level = delegationLevel.getStore() ?? 0;
       const helpers: CreateToolCapableSocietyMemberRunnerOptions | undefined = binding === undefined
         ? undefined
@@ -502,7 +502,7 @@ export function createCooperativeDelegateSocietyTool(
       const engineTool = buildEngineTool(options, {
         maxConcurrentSubtasks: width, ...(parts > MOST_WHO_ASK_EACH_OTHER ? { askMember: false } : {}), ...(hands !== undefined ? { control: hands.control } : {}), ...(termination !== undefined ? { termination } : {}),
         // Parts take turns where one helper could be in the way of another. Nobody is while every helper only reads, or writes nothing but its own files.
-        ...(helpers === undefined || writing !== undefined || helpersOnlyRead(helpers) ? { [MEMBERS_ONLY_READ]: true } : {}), ...(writing !== undefined ? { askMember: false } : {}),
+        ...(helpers === undefined || writing !== undefined || helpersOnlyRead(helpers) ? { [MEMBERS_ONLY_READ]: true } : {}), ...(writing !== undefined ? { askMember: false } : {}), ...(writing?.isApart() === true ? { memberWorkspaceIsolation: "own-worktrees" as const } : {}),
         ...(runner !== undefined ? { workerExecutor: runner } : {}),
         ...(ledgerId !== undefined ? { workerExecutorSpendLedgerId: ledgerId } : {}),
         ...(bridge !== undefined || streamSink !== undefined || watch !== undefined
@@ -624,7 +624,7 @@ import { withSocietyModelRetry } from "../society/society-model-retry.js";
 import { STARTS_AGENTS } from "./tool-surface.js";
 import { createTeamStarts } from "../society/team-starts.js";
 import { announceTeam, tellTasks, type TeamWatch } from "../society/member-watch.js";
-import { BRING_IN, bringKeptFilesIn, PARTS_THAT_WRITE, startWritingTeam, type TeamWriting, withNamedFiles, withoutFiles } from "./writing-team.js";
+import { BRING_IN, bringKeptFilesIn, joinReaders, PARTS_THAT_WRITE, startWritingTeam, type TeamWriting, withNamedFiles, withoutFiles } from "./writing-team.js";
 
 /** The call can also name files that an earlier team made and nobody took: they are shown once more, and no agent starts. */
 function withKeptFiles(schema: ToolDefinition["inputSchema"]): ToolDefinition["inputSchema"] {
@@ -642,3 +642,5 @@ import { partsTold } from "./parts-told.js";
 import { SwarmControls } from "./swarm-controls.js";
 import { type BesideTheChat, SwarmsBeside, wiringBeside } from "./swarm-beside.js";
 import { roomBeside } from "./beside-scope.js";
+import type { SocietyBoardMessage } from "../society/society-board.js";
+import type { SocietyWorktreeNews } from "../society/society-worktrees.js";

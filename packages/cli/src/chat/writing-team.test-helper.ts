@@ -48,7 +48,10 @@ export const writer = (name: string, more: object = {}): object => ({
 
 export interface Chat {
   /** What the agent of a part does: one step for each request, then it says that it is done. */
-  readonly steps?: (part: string, request: ModelRequest) => readonly Step[];
+  readonly steps?: (
+    part: string,
+    request: ModelRequest,
+  ) => readonly Step[] | Promise<readonly Step[]>;
   readonly answers?: (request: ChatConfirmRequest) => boolean;
   /** The level of the chat, which can change while the agents work. */
   readonly level?: ChatPermissionMode | (() => ChatPermissionMode);
@@ -120,7 +123,7 @@ export function chatIn(
       if (part === LOOKS) return "I have looked.";
       const fault = fails(part);
       if (fault !== undefined) throw fault instanceof Error ? fault : new Error(fault);
-      const step = steps(part, request)[seen.length];
+      const step = (await steps(part, request))[seen.length];
       return step === undefined
         ? "It is written."
         : {
@@ -224,6 +227,8 @@ export function chatIn(
     (await tool.execute(args, {} as ToolExecutionContext)) as JsonObject;
   return {
     call,
+    /** Lets more agents join the team that works now. */
+    join: wiring.controls.join,
     callWith,
     tool,
     cards,
