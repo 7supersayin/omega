@@ -91,7 +91,7 @@ export async function accountsCommand(args: readonly string[], io: AccountsComma
       const { loginCommand } = await import("./auth-command.js");
       const label = valueAfter(args, "--label");
       const configDir = valueAfter(args, "--config-dir");
-      return await loginCommand(["login", vendor, "--add", ...(label === undefined ? [] : ["--label", label]), ...(configDir === undefined ? [] : ["--config-dir", configDir])], {
+      return await loginCommand([vendor, "--add", ...(label === undefined ? [] : ["--label", label]), ...(configDir === undefined ? [] : ["--config-dir", configDir])], {
         stdout: io.stdout ?? process.stdout,
         stderr: io.stderr ?? process.stderr,
         env,
