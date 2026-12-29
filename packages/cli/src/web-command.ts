@@ -1604,7 +1604,7 @@ ${WEB_PAGE_CONVERSATION.script}
         safety.appendChild(row);
       }
       card("Sandbox", ["root-confined: " + p.sandbox.rootConfined, "inherits host env: " + p.sandbox.inheritEnv, "anti-leak paths: " + p.sandbox.forbiddenPaths.join(", "), "denied commands: " + p.sandbox.deniedCommands.join(", ")]);
-      card("Approval (fail-closed)", ["auto-approve: " + (p.approval.autoApprove.join(", ") || "none"), "denied: " + p.approval.denied.join(", "), p.approval.note]);
+      card("Approval (fail-closed)", ["auto-approve: " + (p.approval.autoApprove.join(", ") || "none"), "only after your yes: " + p.approval.denied.join(", "), p.approval.note]);
       card("Memory", ["scope: " + p.memory.scope, "governed: " + p.memory.governed]);
     } catch (err) { safety.replaceChildren(textElement("div", "meta", "error: " + err)); }
   }

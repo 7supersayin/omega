@@ -53,13 +53,14 @@ function maxCommandRisk(a: OmegaCommandRiskLevel, b: OmegaCommandRiskLevel): Ome
   return RISK_RANK[a] >= RISK_RANK[b] ? a : b;
 }
 
-/** The command risk levels `omega web` runs without asking. It cannot ask, so it refuses every other level. */
+/** The command risk levels `omega web` runs without asking. Every other level needs a yes at the page, and is refused where nobody can give one. */
 const WEB_AUTO_APPROVED_RISKS: readonly OmegaCommandRiskLevel[] = ["low"];
 
 /** What the Safety tab and `GET /api/posture` say about approvals, read from the rules {@link createWebApprovalHandler} applies. */
 export function webApprovalPosture(isTrusted: boolean): {
   readonly policy: "fail-closed";
   readonly autoApprove: readonly OmegaCommandRiskLevel[];
+  /** The levels that do not run without a yes. */
   readonly denied: readonly OmegaCommandRiskLevel[];
   readonly note: string;
 } {
@@ -69,8 +70,8 @@ export function webApprovalPosture(isTrusted: boolean): {
     autoApprove,
     denied: (Object.keys(RISK_RANK) as OmegaCommandRiskLevel[]).filter((level) => !autoApprove.includes(level)),
     note: isTrusted
-      ? "Nobody can approve a command on this page, so every command above low risk is refused, and so is a low-risk one that omega chat would ask about."
-      : "This directory has reduced trust: only tools that read inside the workspace run, and commands, writes and network tools are refused."
+      ? "This page asks you before a command above low risk, and before a low-risk one that omega chat would ask about. A program that uses the API is refused these: nobody can answer there."
+      : "This directory has reduced trust: only tools that read inside the workspace run without a question. This page asks you before a command, a write or a network tool. A program that uses the API is refused these: nobody can answer there."
   };
 }
 

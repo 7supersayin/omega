@@ -72,7 +72,7 @@ A run that nobody can answer stops at its first command, network tool or forge t
 | `omega code-worker` | The run fails |
 | Any of them | The trace ends in `run.failed` with the class `ReducedDirectoryRunStopped` and the code `OMEGA_REDUCED_DIRECTORY_STOPPED`, not in `run.finished` |
 
-Full access approves instead of stopping. `omega web` refuses the call rather than stopping, because a person is at the page, and its conversation goes on.
+Full access approves instead of stopping. `omega web` asks the person at the page, and refuses the call for a program that uses its API. Neither stops the run.
 
 The stop is checked before plan mode's gate, so in `/mode plan` a command, network tool or forge tool still stops such a run, even one plan mode allows: `web_fetch`, `web_fetch_many` or any tool that declares `readOnly: true`.
 
