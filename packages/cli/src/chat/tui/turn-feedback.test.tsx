@@ -9,6 +9,7 @@ import { defaultTuiTheme } from "./theme.js";
 import { TrustPrompt } from "./components/TrustPrompt.js";
 import { answerLinks } from "./answer-links.js";
 import { answerEvidence } from "./answer-evidence.js";
+import { approvalDeclineReason } from "../approval-decline-copy.js";
 import { formatTuiTurnFailure } from "./turn-failure-disposition.js";
 import { formatCostStatus } from "../cost-surface.js";
 import { formatUsageStatus } from "../status-formatters.js";
@@ -64,6 +65,16 @@ describe("settled turn feedback", () => {
     expect(
       priceChatTurn({ providerId: "unknown:hosted", usage: { inputTokens: 12 } })?.unpricedReason,
     ).toContain("unknown");
+  });
+  it.each([
+    ["you said no", { approval: "rejected", refusedBy: "operator", promptShown: true }, approvalDeclineReason("the fetch", "denied", "")],
+    ["nobody answered", { approval: "rejected", refusedBy: "no_answer", promptShown: true }, approvalDeclineReason("the fetch", "timed_out", "")],
+  ])("says that a stopped tool did not run, in the words of its card: %s", (why, content, error) => {
+    const refused = { name: "web_fetch", ok: false, content, error };
+    expect(answerEvidence("use the web_fetch tool", "title", [refused], [])).toBe(`Tool not run · ${why}`);
+    // One attempt that did start and failed is still a failure.
+    const failed = { name: "web_fetch", ok: false, content: null, error: "fetch failed: connect ECONNREFUSED 127.0.0.1:9" };
+    expect(answerEvidence("use the web_fetch tool", "title", [refused, failed], [])).toBe("Tool ran but failed · no tool result");
   });
   it("does not take printed calls or unrelated results as evidence", () => {
     const request = "use the web_fetch tool";

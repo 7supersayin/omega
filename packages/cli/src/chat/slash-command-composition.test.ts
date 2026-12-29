@@ -37,7 +37,7 @@ import { allSlashCommandEntries, resolveTuiSlash, TUI_NATIVE_COMMANDS, tuiNative
 import { resolveSlashMenuEnter, SLASH_WAITS_FOR_WORDS } from "./tui/slash-menu-enter.js";
 import { computeSlashMenus } from "./tui/slash-menu-state.js";
 import { SLASH_NAMES_AFTER_1_9_0, SLASH_NAMES_THAT_RAN_ANOTHER } from "./tui/slash-newer-commands.js";
-import { restoreTranscript } from "./session-controls.js";
+import { persistTranscript, restoreTranscript } from "./session-controls.js";
 import { bindOutsideTextToApp } from "./outside-text-of-chat.js";
 import { liveChatSessionRef } from "./session-switch.js";
 import type { ChatWorkflowRouteOverride } from "./workflow-route-override.js";
@@ -3397,6 +3397,30 @@ describe("chat slash-command composition", () => {
         last: { available: true },
       },
     });
+  });
+
+  it.each(["/new", "/clear"])("%s on a full disk starts a chat of its own, and leaves the record before it as it was", async (command) => {
+    const workspaceRoot = tempWorkspace();
+    const saved = new InMemoryDurableRunStore();
+    const before = [{ role: "user", content: "before" }, { role: "assistant", content: "ok" }];
+    const first = await saved.create({ agent: { id: "fixture-agent", name: "Fixture Agent", instructions: "", model: "fixture-model" }, input: { input: "", sessionId: "chat-first", workspaceId: "project-fixture" }, metadata: { chatSessionId: "chat-first", projectId: "project-fixture", transcript: before } });
+    let isFull = true;
+    const store = Object.assign(Object.create(saved) as InMemoryDurableRunStore, {
+      create: async (...args: Parameters<InMemoryDurableRunStore["create"]>) => {
+        if (isFull) throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+        return saved.create(...args);
+      }
+    });
+    const out = capture();
+    const input = { ...fixtureInput({ out, workspaceRoot }), sessionStore: store, sessionId: "chat-first", sessionRecord: first };
+    const runtime = createChatSlashComposition(input);
+    await expect(runtime.registry.dispatch(command, runtime.context)).resolves.toBe(true);
+    expect(out.text()).toContain("chat-first");
+    expect(liveChatSessionRef(store)!.sessionId).not.toBe("chat-first");
+    isFull = false;
+    expect(await persistTranscript(store, first.id, [{ role: "user", content: "after" }, { role: "assistant", content: "ok" }])).toMatchObject({ saved: true });
+    expect(restoreTranscript((await store.get(first.id))!).map(({ content }) => content)).toEqual(["before", "ok"]);
+    expect(restoreTranscript((await store.get(liveChatSessionRef(store)!.recordId))!).map(({ content }) => content)).toEqual(["after", "ok"]);
   });
 
   it("threads latest workflow receipt into composed /archive and /delete without queuing a model turn", async () => {

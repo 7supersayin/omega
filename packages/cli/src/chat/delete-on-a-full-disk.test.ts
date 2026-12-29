@@ -16,7 +16,11 @@ import {
 import { resolveNewChatResetTarget } from "./new-chat-reset-target.js";
 import { createSessionLifecycleSlashCommands } from "./session-lifecycle-surface.js";
 import { ChatSessionStoreV2 } from "./session-store-v2.js";
-import { bindLiveChatSession, liveChatSessionRef, switchLiveChatSession } from "./session-switch.js";
+import {
+  bindLiveChatSession,
+  liveChatSessionRef,
+  switchLiveChatSession,
+} from "./session-switch.js";
 import { persistToolOutputArtifact, writeToolOutputFile } from "./tui/tool-output-artifacts.js";
 
 const disk = vi.hoisted(() => ({
@@ -272,8 +276,12 @@ describe("a chat begun with /new on a full disk", () => {
     return { ...chat, target, turn };
   }
 
-  it("/delete confirm takes only the new chat, and later turns are saved", async () => {
+  it.each([
+    ["while the disk is still full", true],
+    ["when there is room again", false],
+  ])("/delete confirm %s takes only the new chat, and later turns are saved", async (_, isFull) => {
     const { store, run, saved, target, turn } = await newChatOnFullDisk();
+    if (!isFull) disk.free = undefined;
     const said = await run();
     expect(said).toContain(`Deleted the stored transcript of session ${target.sessionId}`);
     disk.free = undefined;
@@ -285,13 +293,28 @@ describe("a chat begun with /new on a full disk", () => {
     expect(JSON.stringify(await store.list())).not.toContain("a secret of the new chat");
   });
 
+  it("/resume goes back to the chat before it, whose later turns are saved there", async () => {
+    const { store, record, run, saved, history, turn } = await newChatOnFullDisk();
+    expect(await run("/resume mine")).toContain("Your chat is open again: 1 message answered.");
+    expect(liveChatSessionRef(store)).toEqual({ sessionId: "mine", recordId: record.id });
+    expect(history.map(({ content }) => content)).toEqual([SAID, "Good name."]);
+    disk.free = undefined;
+    expect(await turn("and it has a mast")).toMatchObject({ saved: true });
+    expect(await saved()).toEqual([SAID, "Good name.", "and it has a mast", "ok"]);
+  });
+
   it("is saved whole in a record of its own when there is room, and the chat before it stays", async () => {
     const { store, saved, target, turn } = await newChatOnFullDisk();
     disk.free = undefined;
     expect(await turn("and one more")).toMatchObject({ saved: true });
     const live = liveChatSessionRef(store)!;
     expect(live.sessionId).toBe(target.sessionId);
-    expect(rows(await store.get(live.recordId))).toEqual(["a secret of the new chat", "ok", "and one more", "ok"]);
+    expect(rows(await store.get(live.recordId))).toEqual([
+      "a secret of the new chat",
+      "ok",
+      "and one more",
+      "ok",
+    ]);
     expect(await saved()).toEqual([SAID, "Good name."]);
   });
 });

@@ -39,7 +39,7 @@ import { isSteerIntoRunningTurn } from "./steer-delivery.js";
 import { mergeTranscript, withRowsWrittenOver, type TranscriptSync } from "./transcript-merge.js"; import { rowTexts } from "./kept-record.js";
 import { chatSessionFirstMessage, chatSessionLastMessage, chatSessionWasCutOff } from "./session-first-message.js";
 import { liveChatSessionRef, resolveLiveChatSessionRecordId } from "./session-switch.js";
-import { noteChatFields, noteChatNotMade, noteChatNotSaved, noteChatRead, noteChatSaved, refuseGonePlace, savedUnder, saveAsNewRecord } from "./session-saves.js";
+import { noteChatFields, noteChatNotMade, noteChatNotSaved, noteChatRead, noteChatSaved, projectWithoutRecord, refuseGonePlace, savedUnder, saveAsNewRecord } from "./session-saves.js";
 import {
   ChatSessionStoreV2,
   olderVersionRemovedTurns,
@@ -2165,7 +2165,7 @@ async function boundSessionProjectId(store: DurableRunStore): Promise<string | n
   }
   try {
     const record = await store.get(live.recordId);
-    return record === undefined ? null : sessionRecordProjectId(record) ?? null;
+    return (record === undefined ? projectWithoutRecord(live.recordId) : sessionRecordProjectId(record)) ?? null;
   } catch {
     return null;
   }

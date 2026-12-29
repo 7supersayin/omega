@@ -269,7 +269,12 @@ describe("withDeclinedWriteEnforcement", () => {
       const decision = await handler(request("shell", { command }), undefined);
       expect(decision.approved, command).toBe(false);
       expect(decision.reason).toContain("effects that cannot be resolved");
+      // It leads with what is not known, and does not say that the command writes the declined file.
+      expect(decision.reason, command).toMatch(/^Declined earlier in this turn: Omega can't prove that this command leaves hello\.txt alone\./u);
+      expect(decision.reason, command).not.toContain("will not write it either");
     }
+    const redirect = await handler(request("shell", { command: "echo hi > hello.txt" }), undefined);
+    expect(redirect.reason).toContain("the operator declined a write to hello.txt, so this call will not write it either");
     expect(seen).toHaveLength(4);
   });
 

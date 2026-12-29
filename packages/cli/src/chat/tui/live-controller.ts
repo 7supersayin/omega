@@ -250,7 +250,7 @@ import { ANTHROPIC_CONSOLE_API_KEYS_URL } from "../../auth-claude-routes.js";
 import { defaultOpenBrowser } from "../../open-browser.js";
 import { createOAuthLoginGate } from "./oauth-login-relay.js"; import { createBrowserSignIn } from "./browser-sign-in.js";
 import { listConnectors, connectorById, addConnectorWithPrompt } from "../connectors.js";
-import { addMcpServer, configuredServerNames, configuredServers, nameLoginClient, resolveOrDiscoverMcpOAuth, scopeFile, setMcpServerEnabled as writeMcpServerEnabled, type McpServerEntry } from "../../mcp-command.js";
+import { addMcpServer, configuredServerNames, configuredServers, mcpServerNamed, nameLoginClient, resolveOrDiscoverMcpOAuth, scopeFile, setMcpServerEnabled as writeMcpServerEnabled, type McpServerEntry } from "../../mcp-command.js";
 import { formatMcpDisabledNote, formatMcpEnabledNote, rebuildToolSearchIndex, unloadMcpServerTools } from "./mcp-toggle.js";
 import { clearMcpScopeChallenge, isToolOfMcpServer, loadChatMcpTools, mcpBridgeToolOutages, mcpSignInScopes, setMcpReauthListener, setMcpRuntimeFailureSink, setMcpServerStateReader, setMcpSurfaceChangeListener, setMcpWarningSink, type ChatMcpBridgeDiagnostic, type ChatMcpBridgeResult, type ChatMcpConnectingServer } from "../mcp-bridge.js";
 import { recordEarlierMcpServersAtStart } from "../mcp-earlier-servers.js";
@@ -6616,7 +6616,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         };
         applyMcpReauth = async (target) => {
           const cmdIo = { env: options.io.env ?? process.env, cwd: options.workspaceRoot };
-          const server = configuredServers("user", cmdIo).find((entry) => entry.name.toLowerCase() === target.trim().toLowerCase());
+          const server = mcpServerNamed(configuredServers("user", cmdIo), target.trim());
           if (server === undefined || ownField(server, "url") === undefined) return { ok: false, note: `no configured remote MCP server named "${target}"` };
           // A server that was never signed in to says itself where, and gives Omega a client to do it with.
           let problem: string | undefined;
@@ -6728,6 +6728,12 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         attachConnectingMcpServers = (): void => {
           for (const [key, entry] of connectingMcp) void joinLateMcpServer(key, entry);
         };
+        /** The loaded server, if any, whose name differs from `name` only in capital letters: its tools and state are not `name`'s to change. */
+        const loadedTwinOf = (name: string): string | undefined => {
+          const isLoaded = (one: string): boolean => mcpDiagnosticsByName.get(one)?.status === "imported";
+          return isLoaded(name) ? undefined : [...mcpDiagnosticsByName.keys()].find((one) => one !== name && one.toLowerCase() === name.toLowerCase() && isLoaded(one));
+        };
+        const besideTwin = (name: string, twin: string): string => `"${name}" and "${twin}" have the same name apart from capital letters, so "${name}" is not loaded beside it. "${twin}" stays loaded: rename one of them`;
         applyMcpReconnect = async (target) => {
           const cmdIo = { env: options.io.env ?? process.env, cwd: options.workspaceRoot };
           const wantName = target?.trim().toLowerCase();
@@ -6746,12 +6752,13 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           }
           // W1-08 — a disabled server never auto-loads: the bare sweep skips it, and a targeted
           // reconnect names the real re-enable command instead of silently bridging around the disable.
-          const disabledTarget = wantName !== undefined && wantName.length > 0
-            ? disk.find((sv) => sv.name.toLowerCase() === wantName && sv.enabled === false)
-            : undefined;
+          const named = wantName !== undefined && wantName.length > 0 ? mcpServerNamed(disk, target!.trim()) : undefined;
+          const disabledTarget = named?.enabled === false ? named : undefined;
           if (disabledTarget !== undefined) {
             return { ok: false, note: `"${disabledTarget.name}" is disabled (config kept) — /mcp enable ${disabledTarget.name} re-loads it` };
           }
+          const twin = named === undefined ? undefined : loadedTwinOf(named.name);
+          if (named !== undefined && twin !== undefined) return { ok: false, note: besideTwin(named.name, twin) };
           // REVIEW-19 (behavior, deferred at the wave-1 gate) — a targeted reconnect on a CONNECTED
           // server is a real teardown + re-bridge: unload its live tools first, then fall through to
           // the normal bridge below (fresh client from CURRENT disk config → tool_search rebuild →
@@ -6759,14 +6766,14 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           // advertises — no disable→enable dance. Bare `/mcp reconnect` keeps its sweep semantics
           // (bridge only what isn't loaded) — teardown is opt-in by naming the server.
           if (wantName !== undefined && wantName.length > 0 && loadedMcpServers.has(wantName)) {
-            const sv = disk.find((s) => s.name.toLowerCase() === wantName);
+            const sv = named;
             if (sv !== undefined && sv.enabled !== false) {
               unloadMcpServerTools(sv.name, tools, toolRuntime.mcpToolNames as Set<string>, disk.map((s) => s.name));
               loadedMcpServers.delete(wantName);
             }
           }
           const wanted = wantName !== undefined && wantName.length > 0
-            ? disk.filter((sv) => sv.name.toLowerCase() === wantName && !loadedMcpServers.has(sv.name.toLowerCase()))
+            ? (named === undefined || loadedMcpServers.has(wantName) ? [] : [named])
             : disk.filter((sv) => sv.enabled !== false && !loadedMcpServers.has(sv.name.toLowerCase()));
           if (wantName !== undefined && wantName.length > 0 && wanted.length === 0) {
             return loadedMcpServers.has(wantName)
@@ -6807,7 +6814,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           const cmdIo = { env: options.io.env ?? process.env, cwd: options.workspaceRoot };
           const wantedName = rawName.trim();
           const disk = configuredServers("user", cmdIo);
-          const server = disk.find((sv) => sv.name.toLowerCase() === wantedName.toLowerCase());
+          const server = mcpServerNamed(disk, wantedName);
           if (server === undefined) {
             const pluginServer = pluginMcpServersRef.find((sv) => sv.name.toLowerCase() === wantedName.toLowerCase() && sv.pluginId !== undefined);
             if (pluginServer !== undefined) {
@@ -6826,6 +6833,11 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
               : { ok: false, note: `"${server.name}" is already disabled (config kept) — /mcp enable ${server.name} re-loads it` };
           }
           writeMcpServerEnabled(server.name, enabled, "user", cmdIo);
+          const twin = loadedTwinOf(server.name);
+          if (twin !== undefined) {
+            mcpDiagnosticsByName.delete(server.name);
+            return enabled ? { ok: false, note: `enabled "${server.name}" in config. ${besideTwin(server.name, twin)}` } : { ok: true, note: formatMcpDisabledNote(server.name, 0) };
+          }
           if (enabled) turnedOffMcpServers.delete(server.name.toLowerCase()); else turnedOffMcpServers.add(server.name.toLowerCase());
           if (!enabled) {
             abandonConnectingMcp(server.name);
@@ -15460,7 +15472,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
     // Probe one configured server and return a risk-graded checklist for the TUI.
     async mcpToolSelection(target: string) {
       const cmdIo = { env: options.io.env ?? process.env, cwd: options.workspaceRoot };
-      const server = configuredServers("user", cmdIo).find((candidate) => candidate.name.toLowerCase() === target.trim().toLowerCase());
+      const server = mcpServerNamed(configuredServers("user", cmdIo), target.trim());
       if (server === undefined) return { ok: false, note: `no configured MCP server named "${target}" — /mcp list shows what's configured` };
       const probe = await probeMcpServer(server, {
         env: options.io.env ?? process.env,
