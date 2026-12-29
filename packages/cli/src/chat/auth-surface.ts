@@ -2,16 +2,23 @@ import type { ChatSlashCommand } from "../chat-slash-registry.js";
 import { CONNECT_OAUTH_VENDORS } from "../connect/providers.js";
 import {
   backendCredentialPosture,
-  type ChatBackendCredentialPosture
+  type ChatBackendCredentialPosture,
 } from "./backend-credentials.js";
 import type { ChatCommandIo } from "./types.js";
-import { checkManagedLoginPolicy, inferActiveManagedLoginMethod, inferManagedLoginMethodFromArgs, loadManagedSettings } from "./managed-settings.js";
+import {
+  checkManagedLoginPolicy,
+  inferActiveManagedLoginMethod,
+  inferManagedLoginMethodFromArgs,
+  loadManagedSettings,
+} from "./managed-settings.js";
 import { writeOut } from "./utils.js";
 import {
   buildWorkflowCockpitSummary,
-  type ChatWorkflowCockpitSummary
+  type ChatWorkflowCockpitSummary,
 } from "./workflow-cockpit-summary.js";
 import type { ChatWorkflowTurnReceipt } from "./workflow-turn-receipt.js";
+import { OmegaProviderStore } from "../providers/provider-store.js";
+import { listPooledAccountStatuses } from "../providers/account-pool.js";
 
 const AUTH_PROTOCOL = "omega-chat-auth/v0";
 
@@ -95,14 +102,17 @@ export interface AuthSlashCommandInput {
   readonly getLastWorkflowReceipt?: () => ChatWorkflowTurnReceipt | undefined;
 }
 
-export function createAuthSlashCommands<Ctx>(
-  input: AuthSlashCommandInput
-): { readonly login: ChatSlashCommand<Ctx>; readonly logout: ChatSlashCommand<Ctx> } {
+export function createAuthSlashCommands<Ctx>(input: AuthSlashCommandInput): {
+  readonly login: ChatSlashCommand<Ctx>;
+  readonly logout: ChatSlashCommand<Ctx>;
+  readonly accounts: ChatSlashCommand<Ctx>;
+} {
   return {
     login: {
       name: "/login",
       aliases: ["/signin", "/auth"],
-      summary: "how to connect a provider \u2014 prints the omega login commands (the full-screen terminal opens the sign-in menu)",
+      summary:
+        "how to connect a provider \u2014 prints the omega login commands (the full-screen terminal opens the sign-in menu)",
       acceptsArgs: true,
       source: "builtin",
       run: (line) => {
@@ -112,7 +122,10 @@ export function createAuthSlashCommands<Ctx>(
         if (managed.failClosed === true) {
           const reason = `Managed settings failed closed (${managed.errors.join("; ") || "malformed admin file"}).`;
           if (input.json || parsed.json) {
-            writeOut(input.io, `${JSON.stringify({ ok: false, blockedByManagedSettings: true, reason })}\n`);
+            writeOut(
+              input.io,
+              `${JSON.stringify({ ok: false, blockedByManagedSettings: true, reason })}\n`,
+            );
           } else {
             writeOut(input.io, `Login blocked by managed settings: ${reason}\n`);
           }
@@ -121,29 +134,109 @@ export function createAuthSlashCommands<Ctx>(
         const requestedProvider = parsed.args.find((arg) => !arg.startsWith("-"));
         const orgFlagIdx = parsed.args.findIndex((arg) => arg === "--org");
         const orgEq = parsed.args.find((arg) => arg.startsWith("--org="));
-        const orgId = (orgEq ? orgEq.slice("--org=".length).trim() : (orgFlagIdx >= 0 ? parsed.args[orgFlagIdx + 1]?.trim() : undefined)) || authEnv["OMEGA_ORG_ID"]?.trim();
-        const inferredMethod = inferManagedLoginMethodFromArgs(parsed.args) ?? inferActiveManagedLoginMethod({
-          ...(requestedProvider !== undefined ? { backend: requestedProvider } : input.getBackend() !== undefined ? { backend: input.getBackend()! } : {}),
-          env: authEnv
+        const orgId =
+          (orgEq
+            ? orgEq.slice("--org=".length).trim()
+            : orgFlagIdx >= 0
+              ? parsed.args[orgFlagIdx + 1]?.trim()
+              : undefined) || authEnv["OMEGA_ORG_ID"]?.trim();
+        const inferredMethod =
+          inferManagedLoginMethodFromArgs(parsed.args) ??
+          inferActiveManagedLoginMethod({
+            ...(requestedProvider !== undefined
+              ? { backend: requestedProvider }
+              : input.getBackend() !== undefined
+                ? { backend: input.getBackend()! }
+                : {}),
+            env: authEnv,
+          });
+        const check = checkManagedLoginPolicy(managed.settings, {
+          ...(inferredMethod !== undefined ? { method: inferredMethod } : {}),
+          ...(requestedProvider !== undefined ? { provider: requestedProvider } : {}),
+          ...(orgId !== undefined && orgId.length > 0 ? { orgId } : {}),
         });
-        const check = checkManagedLoginPolicy(
-          managed.settings,
-          {
-            ...(inferredMethod !== undefined ? { method: inferredMethod } : {}),
-            ...(requestedProvider !== undefined ? { provider: requestedProvider } : {}),
-            ...(orgId !== undefined && orgId.length > 0 ? { orgId } : {})
-          }
-        );
         if (!check.allowed) {
           if (input.json || parsed.json) {
-            writeOut(input.io, `${JSON.stringify({ ok: false, blockedByManagedSettings: true, reason: check.reason })}\n`);
+            writeOut(
+              input.io,
+              `${JSON.stringify({ ok: false, blockedByManagedSettings: true, reason: check.reason })}\n`,
+            );
           } else {
             writeOut(input.io, `Login blocked by managed settings: ${check.reason}\n`);
           }
           return;
         }
-        writeOut(input.io, formatAuthReceipt(buildAuthReceipt(input, "login", parsed.args), input.json || parsed.json));
-      }
+        writeOut(
+          input.io,
+          formatAuthReceipt(
+            buildAuthReceipt(input, "login", parsed.args),
+            input.json || parsed.json,
+          ),
+        );
+      },
+    },
+    accounts: {
+      name: "/accounts",
+      aliases: ["/pool"],
+      summary: "list or manage pooled provider accounts",
+      acceptsArgs: true,
+      source: "builtin",
+      run: async (line) => {
+        const args = line.trim().split(/\s+/u).slice(1);
+        const store = new OmegaProviderStore({ env: input.io.env ?? process.env });
+        try {
+          const action = args[0] ?? "list";
+          if (action === "list") {
+            const providerArg = args.indexOf("--provider");
+            const provider = providerArg >= 0 ? args[providerArg + 1] : undefined;
+            const statuses = await listPooledAccountStatuses(
+              store,
+              provider === undefined ? {} : { providerId: provider },
+            );
+            writeOut(
+              input.io,
+              `${input.json || args.includes("--json") ? JSON.stringify(statuses) : statuses.length === 0 ? "No pooled accounts configured. Run omega accounts add <vendor>." : statuses.map((row) => `${row.active ? "*" : " "} ${row.label} (${row.id}) ${row.providerId} ${row.status} requests=${row.requestCount}${row.resetInMs === undefined ? "" : ` reset=${Math.ceil(row.resetInMs / 1000)}s`}`).join("\n")}\n`,
+            );
+            return;
+          }
+          const view = await store.list();
+          const selector = args[1];
+          if (action === "use" && selector !== undefined) {
+            const account = view.accounts.find(
+              (candidate) => candidate.id === selector || candidate.label === selector,
+            );
+            if (account !== undefined && (await store.setDefault(account.providerId, account.id))) {
+              writeOut(input.io, `Default account: ${account.label} (${account.id})\n`);
+            } else writeOut(input.io, `No pooled account matches ${selector}.\n`);
+            return;
+          }
+          if (action === "strategy") {
+            const modes = ["fill_first", "round_robin", "least_used", "random"] as const;
+            const mode = args.find((value) => (modes as readonly string[]).includes(value));
+            if (mode !== undefined) {
+              const vendor = args.find(
+                (value) => !value.startsWith("-") && value !== mode && value !== "strategy",
+              );
+              await store.setStrategy(vendor, mode);
+              writeOut(
+                input.io,
+                `Account strategy${vendor === undefined ? "" : ` for ${vendor}`}: ${mode}\n`,
+              );
+            } else
+              writeOut(
+                input.io,
+                "Usage: /accounts strategy [vendor] <fill_first|round_robin|least_used|random>\n",
+              );
+            return;
+          }
+          writeOut(input.io, "Usage: /accounts [list|use <id|label>|strategy <mode>]\n");
+        } catch (error) {
+          writeOut(
+            input.io,
+            `${error instanceof Error ? error.message : "Could not read pooled accounts."}\n`,
+          );
+        }
+      },
     },
     logout: {
       name: "/logout",
@@ -153,16 +246,22 @@ export function createAuthSlashCommands<Ctx>(
       source: "builtin",
       run: (line) => {
         const parsed = parseAuthArgs(line);
-        writeOut(input.io, formatAuthReceipt(buildAuthReceipt(input, "logout", parsed.args), input.json || parsed.json));
-      }
-    }
+        writeOut(
+          input.io,
+          formatAuthReceipt(
+            buildAuthReceipt(input, "logout", parsed.args),
+            input.json || parsed.json,
+          ),
+        );
+      },
+    },
   };
 }
 
 export function buildAuthReceipt(
   input: AuthSlashCommandInput,
   action: ChatAuthReceipt["action"],
-  requestedArgs: readonly string[]
+  requestedArgs: readonly string[],
 ): ChatAuthReceipt {
   const backend = input.getBackend();
   const credentialPosture = backendCredentialPosture(input.getProviderId(), backend);
@@ -175,75 +274,70 @@ export function buildAuthReceipt(
       provider: input.getProviderId(),
       model: input.getModel(),
       ...(backend !== undefined ? { backend } : {}),
-      credentialPosture
+      credentialPosture,
     },
     boundary: {
       chatMutatesCredentials: false,
       readsSecrets: false,
       modelTurn: false,
-      restartRequired: true
+      restartRequired: true,
     },
     requestedArgs: [...requestedArgs],
     ...(workflow !== undefined ? { workflow } : {}),
     commands: {
       status: "omega auth status",
       login: requestedArgs.length > 0 ? `omega login ${formatArgs(requestedArgs)}` : "omega login",
-      apiKey: [
-        "omega auth login --anthropic --api-key",
-        "omega auth login --openai --api-key"
-      ],
+      apiKey: ["omega auth login --anthropic --api-key", "omega auth login --openai --api-key"],
       oauth: CONNECT_OAUTH_VENDORS.map((vendor) =>
         vendor === "vertex"
           ? "omega auth login --vertex --adc"
           : vendor === "snowflake-cortex"
             ? "omega auth login --snowflake-cortex --oauth --account <account>"
-            : `omega auth login --${vendor} --oauth`
+            : `omega auth login --${vendor} --oauth`,
       ),
       gateway: "omega login --api-key <key> --gateway-url <url>",
       reuse: [
         "omega auth login --openai --reuse",
         "omega auth login --opencode --reuse",
-        "omega auth login --anthropic --reuse"
+        "omega auth login --anthropic --reuse",
       ],
       anthropicConsoleKey: "omega login claude",
       claudeCodeRouteCheck: "omega auth login --anthropic --reuse",
       // OMEGA-QA-034 — the JSON half. The text surface already refuses to prescribe a credential
       // logout on a backend with no account; the catalogue beside it still named one, so the two
       // surfaces disagreed about the same session.
-      logout: credentialPosture === "credential-free"
-        ? null
-        : requestedArgs.length > 0 ? `omega auth logout ${formatArgs(requestedArgs)}` : "omega auth logout",
-      setup: [
-        "omega setup",
-        "/setup wizard",
-        "/setup plan"
-      ],
-      smoke: [
-        "/setup smoke --json",
-        "/setup smoke --live --json"
-      ],
-      restart: credentialPosture === "credential-free"
-        ? []
-        : [
-            `omega chat --backend anthropic --workspace ${shellArg(input.workspaceRoot)}`,
-            `omega chat --backend openai --workspace ${shellArg(input.workspaceRoot)}`
-          ]
+      logout:
+        credentialPosture === "credential-free"
+          ? null
+          : requestedArgs.length > 0
+            ? `omega auth logout ${formatArgs(requestedArgs)}`
+            : "omega auth logout",
+      setup: ["omega setup", "/setup wizard", "/setup plan"],
+      smoke: ["/setup smoke --json", "/setup smoke --live --json"],
+      restart:
+        credentialPosture === "credential-free"
+          ? []
+          : [
+              `omega chat --backend anthropic --workspace ${shellArg(input.workspaceRoot)}`,
+              `omega chat --backend openai --workspace ${shellArg(input.workspaceRoot)}`,
+            ],
     },
     ...(credentialPosture === "credential-free"
       ? {
           credentialActionsUnavailable:
             `${input.getProviderId()} answers locally and holds no account, so there is no sign-in to end ` +
-            "and no saved credential to restart into. Sign in first with the login commands above."
+            "and no saved credential to restart into. Sign in first with the login commands above.",
         }
       : {}),
-    next: action === "login"
-      ? ["omega login", "omega auth status", "/setup smoke --json", "restart chat with --backend"]
-      // OMEGA-QA-034 — drop ONLY the credential revoke when this backend holds no account; the
-      // other two steps stay true either way (status reports what is saved, and a restart is how a
-      // different backend is picked up).
-      : credentialPosture === "credential-free"
-        ? ["omega auth status", "start a new chat process"]
-        : ["omega auth logout", "omega auth status", "start a new chat process"]
+    next:
+      action === "login"
+        ? ["omega login", "omega auth status", "/setup smoke --json", "restart chat with --backend"]
+        : // OMEGA-QA-034 — drop ONLY the credential revoke when this backend holds no account; the
+          // other two steps stay true either way (status reports what is saved, and a restart is how a
+          // different backend is picked up).
+          credentialPosture === "credential-free"
+          ? ["omega auth status", "start a new chat process"]
+          : ["omega auth logout", "omega auth status", "start a new chat process"],
   };
 }
 
@@ -264,7 +358,7 @@ export function formatAuthReceipt(receipt: ChatAuthReceipt, json: boolean): stri
         "    That backend answers locally and holds no account, so there is no sign-in to end.",
         `    Check saved credentials: run \`${receipt.commands.status}\` in a terminal.`,
         "    Details: /logout --json",
-        ""
+        "",
       ].join("\n");
     }
     return [
@@ -274,7 +368,7 @@ export function formatAuthReceipt(receipt: ChatAuthReceipt, json: boolean): stri
       `    How: run \`${receipt.commands.logout ?? receipt.commands.status}\` in a terminal.`,
       "    Then start a new chat — this window keeps the old sign-in until it restarts.",
       "    Details: /logout --json",
-      ""
+      "",
     ].join("\n");
   }
   return [
@@ -285,7 +379,7 @@ export function formatAuthReceipt(receipt: ChatAuthReceipt, json: boolean): stri
     `      ${receipt.commands.apiKey.join("  ·  ")}`,
     "    Then restart chat — it picks up the new sign-in when it starts.",
     "    Details: /login --json",
-    ""
+    "",
   ].join("\n");
 }
 
