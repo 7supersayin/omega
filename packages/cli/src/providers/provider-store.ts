@@ -375,6 +375,22 @@ export class OmegaProviderStore {
     return this.updateAccountHealth(accountId, { cooldownUntil: until, lastErrorCode: "rate_limit", ...(reason !== undefined ? { lastErrorReason: reason } : {}) });
   }
 
+  /** Clear persisted cooldown and quota state for one account, or every native account. */
+  async resetCooldown(accountId?: string): Promise<number> {
+    return await this.withLock(async () => {
+      const current = await this.readNative();
+      let changed = 0;
+      const accounts = current.accounts.map((account) => {
+        if (accountId !== undefined && account.id !== accountId) return account;
+        if (account.cooldownUntil === undefined && account.quotaExhaustedUntil === undefined) return account;
+        changed += 1;
+        return withoutUndefined({ ...account, cooldownUntil: undefined, quotaExhaustedUntil: undefined, lastErrorCode: undefined, lastErrorReason: undefined });
+      });
+      if (changed > 0) await this.writeNative({ ...current, accounts });
+      return changed;
+    });
+  }
+
   async markRevoked(accountId: string, reason: string): Promise<ProviderAccount | undefined> {
     return this.updateAccountHealth(accountId, { status: "revoked", deadReason: reason, lastErrorCode: "revoked", lastErrorReason: reason });
   }
