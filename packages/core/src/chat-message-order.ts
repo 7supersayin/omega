@@ -115,7 +115,7 @@ export function inStrictOrder(messages: JsonValue[], reports = false): JsonValue
       if (text === "") continue;
       if (before === undefined) out.push({ ...message, role: "system", content: text });
       else if (before === "system")
-        out[0] = { ...out[0], content: `${textOf(out[0]!.content)}\n\n${text}` };
+        out[0] = { ...out[0], content: `${textOf(out[0]?.content)}\n\n${text}` };
       else notes.push(reminder(text));
     } else if (message.role === "tool") {
       out.push(message); // Notes wait: nothing may stand between the results of one step.
