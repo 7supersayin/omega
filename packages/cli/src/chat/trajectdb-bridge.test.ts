@@ -741,6 +741,42 @@ describe("TrajectDB bridge chat-turn delivery under load", () => {
     expect(calls).toEqual([record.id, record.id, record.id]);
   });
 
+  it("bounds a reconnect replay batch when many turns are pending", async () => {
+    const home = makeTempDir("omega-tdb-replay-cap-home-");
+    const ws = makeTempDir("omega-tdb-replay-cap-ws-");
+    const storePath = path.join(home, "trajectories.jsonl");
+    const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, OMEGA_HOME: path.join(home, ".omega") };
+    let healthy = false;
+    const calls: string[] = [];
+    const transport: TrajectDbRemoteTransport = {
+      health: async () => healthy,
+      ingest: async (_url, record) => { calls.push(record.id); throw new Error("offline"); },
+      searchHybrid: async () => []
+    };
+    const first = createTrajectDbBridge({ workspaceRoot: ws, env, storePath, url: "http://replay-cap.test", autoDetect: false, transport, now: () => 0 });
+    for (let at = 0; at < 70; at += 1) {
+      await first.recordTurn(turn(ws, `pending ${at}`));
+    }
+    expect(calls).toHaveLength(1);
+
+    healthy = true;
+    const secondCalls: string[] = [];
+    const second = createTrajectDbBridge({
+      workspaceRoot: ws,
+      env,
+      storePath,
+      url: "http://replay-cap.test",
+      autoDetect: false,
+      transport: {
+        health: transport.health,
+        ingest: async (_url, record) => { secondCalls.push(record.id); },
+        searchHybrid: transport.searchHybrid
+      }
+    });
+    expect(await second.warmupAutoDetect()).toBe(true);
+    expect(secondCalls).toHaveLength(64);
+  });
+
   it("does not replay a turn erased while the server was offline", async () => {
     const home = makeTempDir("omega-tdb-replay-erased-home-");
     const ws = makeTempDir("omega-tdb-replay-erased-ws-");

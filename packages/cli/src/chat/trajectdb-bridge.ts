@@ -47,6 +47,10 @@ export const TRAJECTDB_TURN_INGEST_MAX_RETRIES = 2;
 export const TRAJECTDB_TURN_INGEST_COOLDOWN_MS = 60_000;
 /** Once the cooldown ends, one fast attempt (no retries) checks the server before the full policy comes back. */
 export const TRAJECTDB_TURN_INGEST_RECHECK_TIMEOUT_MS = 2_500;
+/** A healthy reconnect may replay only this many queued records before yielding to the next probe. */
+export const TRAJECTDB_REPLAY_MAX_RECORDS = 64;
+/** A reconnect replay has a wall-clock budget even when the pending queue is very large. */
+export const TRAJECTDB_REPLAY_BUDGET_MS = 5_000;
 const MAX_LOCAL_JSONL_READ_BYTES = 8 * 1024 * 1024;
 const MAX_IN_MEMORY_TRAJECTORY_CACHE = 200;
 
@@ -855,6 +859,8 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
   const pendingPath = pendingRemotePath(storePath);
   const pendingRemote = readPendingRemote(pendingPath);
   const replayedTo = new Set<string>();
+  /** Prevent concurrent health probes from replaying the same server's queue twice. */
+  const replayInFlight = new Set<string>();
   const erasedForRemote = (id: string): boolean => {
     const files = [storePath, legacyDefaultStorePath];
     const erased = new Set(files.flatMap((file) => [...deletedTurnIds(file), ...erasedTurnIds(file)]));
@@ -893,35 +899,45 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
       connected = true;
       lastProbeError = undefined;
       remoteRetryAt = undefined;
-      if (!replayedTo.has(normalized)) {
-        // Marked before the first send, so that two probes at once send nothing twice; a failed send takes the mark back below.
-        replayedTo.add(normalized);
+      if (!replayedTo.has(normalized) && !replayInFlight.has(normalized)) {
+        replayInFlight.add(normalized);
         let replayFailed = false;
         const server = serverDigest(normalized);
-        const waiting = [...pendingRemote].flatMap(([id, to]) => (to === server ? [id] : [])); // of this server alone
-        const isHere = recordsOfFolder(options.workspaceRoot, env);
-        const held = waiting.length === 0 ? undefined : new Map(
-          [legacyDefaultStorePath, storePath]
-            .flatMap(readLocalTrajectories)
-            .filter((record) => ownField(record, "userId") === scopedUserId && isHere(record))
-            .map((record) => [record.id, record])
-        );
-        for (const id of waiting) {
-          const record = held?.get(id);
-          // An explicitly erased turn is complete. A missing or differently scoped record stays queued:
-          // the local reader is bounded, and another --user process may own this pending ID.
-          if (erasedForRemote(id)) { await finishPending(id); continue; }
-          if (record === undefined) continue;
-          try {
-            sentTo.add(normalized); await transport.ingest(normalized, record, apiKey, { timeoutMs: TRAJECTDB_TURN_INGEST_RECHECK_TIMEOUT_MS, maxRetries: 0 });
-            await finishPending(record.id);
-          } catch {
-            // Keep the ID queued: a healthy probe does not guarantee that this ingest succeeded.
-            // A later probe or process restart must be able to retry the turn.
-            replayFailed = true;
+        try {
+          // Never let a reconnect storm turn a health probe into an unbounded queue drain. The
+          // remainder stays durable in pendingRemote and is picked up by a later probe/restart.
+          const waiting = [...pendingRemote]
+            .flatMap(([id, to]) => (to === server ? [id] : []))
+            .slice(0, TRAJECTDB_REPLAY_MAX_RECORDS); // of this server alone
+          const deadline = Date.now() + TRAJECTDB_REPLAY_BUDGET_MS;
+          const isHere = recordsOfFolder(options.workspaceRoot, env);
+          const held = waiting.length === 0 ? undefined : new Map(
+            [legacyDefaultStorePath, storePath]
+              .flatMap(readLocalTrajectories)
+              .filter((record) => ownField(record, "userId") === scopedUserId && isHere(record))
+              .map((record) => [record.id, record])
+          );
+          for (const id of waiting) {
+            if (Date.now() >= deadline) { replayFailed = true; break; }
+            const record = held?.get(id);
+            // An explicitly erased turn is complete. A missing or differently scoped record stays queued:
+            // the local reader is bounded, and another --user process may own this pending ID.
+            if (erasedForRemote(id)) { await finishPending(id); continue; }
+            if (record === undefined) continue;
+            try {
+              sentTo.add(normalized); await transport.ingest(normalized, record, apiKey, { timeoutMs: TRAJECTDB_TURN_INGEST_RECHECK_TIMEOUT_MS, maxRetries: 0 });
+              await finishPending(record.id);
+            } catch {
+              // Keep the ID queued: a healthy probe does not guarantee that this ingest succeeded.
+              // A later probe or process restart must be able to retry the turn.
+              replayFailed = true;
+            }
           }
+          const hasMore = [...pendingRemote.values()].some((to) => to === server);
+          if (!replayFailed && !hasMore) replayedTo.add(normalized);
+        } finally {
+          replayInFlight.delete(normalized);
         }
-        if (replayFailed) replayedTo.delete(normalized);
       }
       let persisted = false;
       if ((opts?.persist ?? options.persistConfig) === true && targetUrl !== undefined) {
