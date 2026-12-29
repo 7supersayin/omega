@@ -1411,7 +1411,8 @@ export async function resolveConnectBackend(
     // billing boundary even while cooling down, expired, or revoked.
     const defaultAccount = allConfiguredAccounts[0];
     const defaultMethod =
-      defaultAccount !== undefined && configuredAccounts.some((account) => account.id === defaultAccount.id)
+      defaultAccount !== undefined &&
+      configuredAccounts.some((account) => account.id === defaultAccount.id)
         ? defaultAccount.authMethod
         : configuredAccounts[0]?.authMethod;
     // Rotate only between accounts billed the same way as the configured default (its sign-in, or its key), even while the
