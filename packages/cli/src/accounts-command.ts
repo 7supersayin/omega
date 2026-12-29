@@ -158,7 +158,8 @@ export async function accountsCommand(args: readonly string[], io: AccountsComma
       }
       let accountId = selector;
       if (selector !== undefined) {
-          accountId = view.accounts.find((candidate) => candidate.id === selector || candidate.label === selector)?.id;
+        const view = await store.list();
+        accountId = view.accounts.find((candidate) => candidate.id === selector || candidate.label === selector)?.id;
         if (accountId === undefined) {
           writeErr(io, `No provider account matches "${selector}".\n`);
           return 1;
