@@ -10057,7 +10057,7 @@ Commands:
   omega login <vendor> --api-key [--key <value>]  store a model API key (vendors: ${vendorListText()}; ${localServerNote()})
   omega auth status                               show configured model credentials without printing secrets
   omega chat [--backend <vendor>] [--model <id>]  start the terminal chat experience
-  omega doctor [--fix] [--online] [--verbose] [--json]  diagnose your setup, verify keys online, and repair what is safely fixable\n  omega doctor sandbox [--json]                   this host's sandbox: the probe, what it affects, and each fix\n  omega doctor --server <url> [--token-file <path>] [--timeout <seconds>] [--json]  check a Studio server and list the route families it serves
+  omega doctor [--fix] [--online] [--proxy] [--verbose] [--json]  diagnose your setup, verify keys online, look at a proxy of Claude Code or Codex, and repair what is safely fixable\n  omega doctor sandbox [--json]                   this host's sandbox: the probe, what it affects, and each fix\n  omega doctor --server <url> [--token-file <path>] [--timeout <seconds>] [--json]  check a Studio server and list the route families it serves
   omega update [--check] [--yes]                  update this CLI in place (also: omega upgrade)
   omega update --daily-check on|off               look for a newer version once a day (install-remote.sh copies)
   omega update --plain on|off                     start the copy that npm installed, whatever an update put beside it (npm on Windows)

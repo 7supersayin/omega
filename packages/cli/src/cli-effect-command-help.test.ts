@@ -58,7 +58,7 @@ describe("effectful command help stops before diagnostics or updates", () => {
     expect(implementations.update).not.toHaveBeenCalled();
     expect(globalThis.fetch).not.toHaveBeenCalled();
     if (args[0] === "doctor") {
-      expect(output).toContain("omega doctor [--fix] [--online] [--verbose] [--json]");
+      expect(output).toContain("omega doctor [--fix] [--online] [--proxy] [--verbose] [--json]");
       expect(output).not.toContain("checking your setup");
     } else {
       expect(output).toContain("omega update [--check] [--yes]");

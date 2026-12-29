@@ -329,7 +329,8 @@ Source: `omega help --all`.
 ### `omega doctor`
 
 ```text
-omega doctor [--fix] [--online] [--verbose] [--json]  diagnose your setup, verify keys online, and repair what is safely fixable
+omega doctor [--fix] [--online] [--proxy] [--verbose] [--json]  diagnose your setup, verify keys online, look at a proxy of Claude Code or Codex, and repair
+    what is safely fixable
 omega doctor sandbox [--json]                   this host's sandbox: the probe, what it affects, and each fix
 omega doctor --server <url> [--token-file <path>] [--timeout <seconds>] [--json]  check a Studio server and list the route families it serves
 ```

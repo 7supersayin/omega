@@ -3,8 +3,8 @@
   "about": "Written by `node scripts/check-public-docs.mjs --update-lock`. Per page, per citation string, one entry per occurrence in page order: the trimmed first cited line and the first 12 hex of sha256(trimmed cited lines joined by \\n). The citation-lock check fails when the cited text changes. Re-record only after checking the citations point at what the page means.",
   "docs": {
     "docs/public-docs/integrations/models/anthropic.md": {
-      "packages/cli/src/auth-claude-routes.ts:171-196": [{ "text": "/** The `omega auth status` line for Claude Code. */", "sha": "5883a2c856e1" }],
-      "packages/cli/src/auth-claude-routes.ts:69-169": [{ "text": "export async function readAnthropicConsoleKey(context: ClaudeRouteContext): Promise<string | undefined> {", "sha": "79bad115382c" }],
+      "packages/cli/src/auth-claude-routes.ts:178-203": [{ "text": "/** The `omega auth status` line for Claude Code. */", "sha": "5883a2c856e1" }],
+      "packages/cli/src/auth-claude-routes.ts:75-176": [{ "text": "export async function readAnthropicConsoleKey(context: ClaudeRouteContext): Promise<string | undefined> {", "sha": "9c05ecaa325e" }],
       "packages/cli/src/auth-command.ts:1057-1106": [{ "text": "for (const vendor of VENDORS) {", "sha": "c9f99d59ccc2" }],
       "packages/cli/src/auth-command.ts:1969-1979": [{ "text": "// `--reuse` imports the selected vendor's existing CLI login read-only. Keep the historical", "sha": "11317c99fc87" }],
       "packages/cli/src/auth-command.ts:2030-2078": [{ "text": "// Accept a key via --key-stdin (piped or hidden TTY prompt), inline (--key <v>), or interactive hidden prompt.", "sha": "9b13ac3acd29" }],
@@ -13,7 +13,7 @@
       "packages/cli/src/auth-command.ts:866-940": [{ "text": "/** The seams the Claude routes need, from an auth io. A prompt is passed only when someone can answer. */", "sha": "b67b99ff516c" }],
       "packages/cli/src/auth-command.ts:978-1008": [{ "text": "function loginHelp(): string {", "sha": "25f7301798b7" }],
       "packages/cli/src/connect/backend.ts:1529-1552": [{ "text": "if (profile.kind === \"anthropic\") {", "sha": "6feff068abdd" }],
-      "packages/cli/src/connect/providers.ts:131-153": [{ "text": "anthropic: {", "sha": "845ed01df587" }],
+      "packages/cli/src/connect/providers.ts:131-157": [{ "text": "anthropic: {", "sha": "2d6e1fb0459a" }],
       "packages/cli/src/connect/store.ts:140-143": [{ "text": "const STORE_FILE = \"connect.json\";", "sha": "e861d0a6ff32" }],
       "packages/cli/src/connect/store.ts:206-212": [{ "text": "export function connectBaseHomeDir(env: NodeJS.ProcessEnv = process.env): string {", "sha": "07f87c183675" }],
       "packages/cli/src/connect/store.ts:626-629": [{ "text": "/** OAuth credentials for Anthropic are valid subscription credentials imported from Claude Code or OAuth login. */", "sha": "76f4059bc2c6" }],

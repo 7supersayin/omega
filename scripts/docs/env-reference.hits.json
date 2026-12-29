@@ -2,16 +2,16 @@
   "generator": "scripts/docs/generate-env-reference.mjs",
   "scope": "packages/*/src/**/*.ts, excluding *.test.ts, packages/cli/src/chat/tui/**, the internal packages (scripts/lib/internal-packages.mjs) and packages/core/src/model-registry/models-dev-providers.ts; OMEGA_HARBOR_* in integrations/harbor/omega-entry.mjs",
   "counts": {
-    "filesScanned": 6136,
-    "variables": 697,
-    "documented": 537,
+    "filesScanned": 6140,
+    "variables": 698,
+    "documented": 538,
     "undocumented": 160,
     "namedOnly": 300,
     "describedButNotFound": 3,
     "readOnlyByExamples": 6,
     "literalOnlyNotShown": 164,
-    "readSites": 831,
-    "namedSites": 929
+    "readSites": 832,
+    "namedSites": 930
   },
   "describedButNotFound": [
     "OMEGA_CODE_WORKER_OAUTH_CLIENT_ID",
@@ -165,8 +165,8 @@
     ],
     "OMEGA_CHAT_BUDGET_EXCEEDED": [
       "packages/cli/src/chat-command.ts:2663",
-      "packages/cli/src/chat/hard-budget.ts:35",
-      "packages/cli/src/chat/hard-budget.ts:106"
+      "packages/cli/src/chat/hard-budget.ts:36",
+      "packages/cli/src/chat/hard-budget.ts:107"
     ],
     "OMEGA_CHAT_BUDGET_UNPRICED_ROUTE": [
       "packages/cli/src/chat-command.ts:1031"
@@ -711,7 +711,7 @@
         "packages/studio/src/keys/routes.ts:134"
       ],
       "named": [
-        "packages/cli/src/chat/backend-resolution.ts:492",
+        "packages/cli/src/chat/backend-resolution.ts:496",
         "packages/cli/src/chat/managed-settings.ts:1023",
         "packages/cli/src/mcp-command.ts:308",
         "packages/cli/src/sign-in-policy.ts:111",
@@ -839,7 +839,7 @@
         "packages/agent-server/src/serve/auth/provider-settings.ts:44",
         "packages/bench/src/memory-eval-provider.ts:41",
         "packages/cli/src/cli-main.ts:1922",
-        "packages/cli/src/connect/proxy-discover.ts:18",
+        "packages/cli/src/connect/proxy-discover.ts:19",
         "packages/cli/src/dev/dev-models.ts:19",
         "packages/cli/src/dev/dev-models.ts:20",
         "packages/cli/src/export-command.ts:20",
@@ -2153,7 +2153,7 @@
         "packages/bench/src/cognee-h2h-score.ts:245",
         "packages/bench/src/memory-eval-embedder.ts:149",
         "packages/cli/src/auth-command.ts:2401",
-        "packages/cli/src/chat/backend-resolution.ts:179",
+        "packages/cli/src/chat/backend-resolution.ts:183",
         "packages/cli/src/chat/vertex-backend.ts:107",
         "packages/cli/src/cli-model-providers.ts:119",
         "packages/cli/src/connect/backend.ts:909",
@@ -2542,7 +2542,7 @@
       "literals": [
         "packages/agent-server/src/acp-server.ts:1100",
         "packages/agent-server/src/serve/auth/provider-settings.ts:177",
-        "packages/cli/src/connect/providers.ts:363",
+        "packages/cli/src/connect/providers.ts:367",
         "packages/cli/src/provider-settings.ts:177",
         "packages/cli/src/startup-fast-path.ts:73",
         "packages/studio/src/boundary/provider-settings.ts:177"
@@ -3645,7 +3645,7 @@
         "@omega/cli"
       ],
       "reads": [
-        "packages/cli/src/chat/backend-resolution.ts:699",
+        "packages/cli/src/chat/backend-resolution.ts:705",
         "packages/cli/src/chat/line-model-target.ts:379",
         "packages/cli/src/chat/unnamed-model.ts:100",
         "packages/cli/src/web-command.ts:197"
@@ -4111,7 +4111,7 @@
         "@omega/cli"
       ],
       "reads": [
-        "packages/cli/src/chat/backend-resolution.ts:235",
+        "packages/cli/src/chat/backend-resolution.ts:239",
         "packages/cli/src/chat/gateway-billed-cost.ts:603",
         "packages/cli/src/chat/gateway-billed-cost.ts:604"
       ],
@@ -4555,7 +4555,7 @@
         "@omega/cli"
       ],
       "reads": [
-        "packages/cli/src/doctor/doctor-command.ts:551"
+        "packages/cli/src/doctor/doctor-command.ts:556"
       ],
       "named": [],
       "literals": []
@@ -5009,7 +5009,7 @@
       "reads": [
         "packages/cli/src/auth-command.ts:1042",
         "packages/cli/src/auth-command.ts:1043",
-        "packages/cli/src/chat/backend-resolution.ts:220",
+        "packages/cli/src/chat/backend-resolution.ts:224",
         "packages/cli/src/chat/provider-catalog.ts:88",
         "packages/cli/src/chat/provider-catalog.ts:89",
         "packages/cli/src/gateway-cli-commands.ts:112",
@@ -5147,7 +5147,7 @@
         "packages/cli/src/compile-cache-folder.ts:95",
         "packages/cli/src/connect/store.ts:207",
         "packages/cli/src/connect/stored-secret-values.ts:72",
-        "packages/cli/src/doctor/doctor-command.ts:637",
+        "packages/cli/src/doctor/doctor-command.ts:643",
         "packages/cli/src/doctor/home-drive.ts:10",
         "packages/cli/src/gateway-auth-store.ts:65",
         "packages/cli/src/omega-home-permission.ts:18",
@@ -5790,7 +5790,7 @@
       ],
       "reads": [
         "packages/agent-server/src/acp-server.ts:1350",
-        "packages/cli/src/chat/backend-resolution.ts:318",
+        "packages/cli/src/chat/backend-resolution.ts:322",
         "packages/cli/src/chat/gateway-billed-cost.ts:481",
         "packages/cli/src/cli-main.ts:7940",
         "packages/cli/src/cli-main.ts:7968",
@@ -5841,7 +5841,7 @@
       ],
       "reads": [
         "packages/agent-server/src/acp-server.ts:1387",
-        "packages/cli/src/chat/backend-resolution.ts:233",
+        "packages/cli/src/chat/backend-resolution.ts:237",
         "packages/cli/src/chat/ended-access.ts:395",
         "packages/cli/src/chat/gateway-billed-cost.ts:586",
         "packages/core/src/clth-fusion.ts:164"
@@ -5884,8 +5884,8 @@
       "reads": [
         "packages/agent-server/src/acp-server.ts:1386",
         "packages/cli/src/chat/backend-credential-present.ts:26",
-        "packages/cli/src/chat/backend-resolution.ts:233",
-        "packages/cli/src/chat/backend-resolution.ts:329",
+        "packages/cli/src/chat/backend-resolution.ts:237",
+        "packages/cli/src/chat/backend-resolution.ts:333",
         "packages/cli/src/chat/gateway-billed-cost.ts:533",
         "packages/cli/src/chat/model-surface.ts:386",
         "packages/cli/src/chat/previous-default-model.ts:394",
@@ -6223,7 +6223,7 @@
       ],
       "reads": [],
       "named": [
-        "packages/cli/src/connect/providers.ts:436"
+        "packages/cli/src/connect/providers.ts:440"
       ],
       "literals": []
     },
@@ -6248,7 +6248,7 @@
       "reads": [],
       "named": [
         "packages/cli/src/auth/oauth.ts:103",
-        "packages/cli/src/connect/providers.ts:209"
+        "packages/cli/src/connect/providers.ts:213"
       ],
       "literals": []
     },
@@ -6261,7 +6261,7 @@
       "reads": [],
       "named": [
         "packages/cli/src/auth/oauth.ts:88",
-        "packages/cli/src/connect/providers.ts:394"
+        "packages/cli/src/connect/providers.ts:398"
       ],
       "literals": []
     },
@@ -6273,7 +6273,7 @@
       ],
       "reads": [],
       "named": [
-        "packages/cli/src/connect/providers.ts:395"
+        "packages/cli/src/connect/providers.ts:399"
       ],
       "literals": [
         "packages/cli/src/connect/project-provider-boundary.ts:134"
@@ -6287,7 +6287,7 @@
       ],
       "reads": [],
       "named": [
-        "packages/cli/src/connect/providers.ts:305"
+        "packages/cli/src/connect/providers.ts:309"
       ],
       "literals": []
     },
@@ -6299,7 +6299,7 @@
       ],
       "reads": [],
       "named": [
-        "packages/cli/src/connect/providers.ts:348"
+        "packages/cli/src/connect/providers.ts:352"
       ],
       "literals": []
     },
@@ -6312,7 +6312,7 @@
       "reads": [],
       "named": [
         "packages/cli/src/auth/oauth.ts:61",
-        "packages/cli/src/connect/providers.ts:158"
+        "packages/cli/src/connect/providers.ts:162"
       ],
       "literals": []
     },
@@ -6324,7 +6324,7 @@
       ],
       "reads": [],
       "named": [
-        "packages/cli/src/connect/providers.ts:259"
+        "packages/cli/src/connect/providers.ts:263"
       ],
       "literals": []
     },
@@ -6337,7 +6337,7 @@
       "reads": [],
       "named": [
         "packages/cli/src/auth/oauth.ts:117",
-        "packages/cli/src/connect/providers.ts:459"
+        "packages/cli/src/connect/providers.ts:463"
       ],
       "literals": []
     },
@@ -6349,7 +6349,7 @@
       ],
       "reads": [],
       "named": [
-        "packages/cli/src/connect/providers.ts:480"
+        "packages/cli/src/connect/providers.ts:484"
       ],
       "literals": []
     },
@@ -6361,7 +6361,7 @@
       ],
       "reads": [],
       "named": [
-        "packages/cli/src/connect/providers.ts:326"
+        "packages/cli/src/connect/providers.ts:330"
       ],
       "literals": []
     },
@@ -6373,7 +6373,7 @@
       ],
       "reads": [],
       "named": [
-        "packages/cli/src/connect/providers.ts:233"
+        "packages/cli/src/connect/providers.ts:237"
       ],
       "literals": []
     },
@@ -6481,7 +6481,7 @@
         "@omega/cli"
       ],
       "reads": [
-        "packages/cli/src/connect/providers.ts:1097"
+        "packages/cli/src/connect/providers.ts:1101"
       ],
       "named": [],
       "literals": []
@@ -6963,15 +6963,15 @@
       "reads": [
         "packages/cli/src/auth-command.ts:1243",
         "packages/cli/src/auth-command.ts:2984",
-        "packages/cli/src/chat/backend-resolution.ts:658",
-        "packages/cli/src/chat/backend-resolution.ts:659",
+        "packages/cli/src/chat/backend-resolution.ts:662",
+        "packages/cli/src/chat/backend-resolution.ts:663",
         "packages/cli/src/chat/custom-providers/path.ts:5",
         "packages/cli/src/chat/key-stores.ts:11",
         "packages/cli/src/chat/key-stores.ts:47",
         "packages/cli/src/chat/key-stores.ts:108",
         "packages/cli/src/connect/backend.ts:1135",
         "packages/cli/src/connect/known-secret-values.ts:482",
-        "packages/cli/src/connect/providers.ts:576",
+        "packages/cli/src/connect/providers.ts:580",
         "packages/cli/src/doctor/doctor-command.ts:106",
         "packages/cli/src/providers/keys-before-accounts.ts:49",
         "packages/cli/src/providers/provider-store.ts:69",
@@ -7274,7 +7274,7 @@
         "packages/cli/src/chat/orchestration-script-studio-recorder.ts:139"
       ],
       "named": [
-        "packages/cli/src/doctor/doctor-command.ts:342",
+        "packages/cli/src/doctor/doctor-command.ts:347",
         "packages/cli/src/prompt-remote.ts:350",
         "packages/cli/src/runs-compare.ts:240",
         "packages/cli/src/runs-cost.ts:297",
@@ -9875,7 +9875,7 @@
         "@omega/cli"
       ],
       "reads": [
-        "packages/cli/src/connect/providers.ts:1085"
+        "packages/cli/src/connect/providers.ts:1089"
       ],
       "named": [],
       "literals": []
