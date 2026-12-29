@@ -88,7 +88,8 @@ function showsSuggestedCode(
   results: readonly StructuredToolResultStatus[],
 ): boolean {
   if (!showsCode(answer)) return false;
-  const text = results.flatMap(({ content }) => toolText(content)).join("\n");
+  // A call that did not run (declined, refused) has no output, only Omega's words, which can repeat its command.
+  const text = results.filter(({ ok }) => ok).flatMap(({ content }) => toolText(content)).join("\n");
   return showsCode(answer.replace(FENCE, (fence: string, _marks: string, body: string) => (quotesToolOutput(body, text) ? "" : fence)));
 }
 
@@ -130,10 +131,14 @@ export function answerEvidence(
           tool.startsWith(alias + "_"),
       );
     // The word after "run"/"use" is a tool name only when it looks like one or a result carries it ("run pwd" is a command).
+    // A word in backticks stays specific: QUOTED_COMMAND_FOR_SHELL alone decides when such a command line asks for the shell.
+    const quoted =
+      request !== null &&
+      request[0].slice(0, request[0].length - request[1]!.length - (request[2]?.length ?? 0)).endsWith("`");
     const specific =
       named &&
       !/^(?:a|an|tools?|mcp|your)$/u.test(named) &&
-      (toolLike || results.some(({ name }) => matchesName(name.toLowerCase(), named)))
+      (toolLike || quoted || results.some(({ name }) => matchesName(name.toLowerCase(), named)))
         ? named
         : undefined;
     const asked = results.filter(({ name }) => {

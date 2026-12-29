@@ -113,13 +113,6 @@ export function summarizeToolResult(name: string, content: unknown, ok = true): 
     return `refused · ${content.reason.replace(/_/gu, " ")}`;
   }
 
-  // A result whose own content reports a failure (`{ ok: false, error }`) says so, with its reason.
-  if (isObj(content) && content.ok === false) {
-    const word = WRITE_TOOL_RE.test(n) ? "not written" : "failed";
-    const reason = [content.error, content.message, content.reason].find((v): v is string => typeof v === "string" && v.trim().length > 0);
-    return reason !== undefined ? `${word} · ${firstLine(reason, 60)}` : word;
-  }
-
   if (n === "browser_dom_query" && isObj(content)) {
     const returned = numField(content, ["returnedRows"]) ?? arrayLen(content, ["rows"]);
     const matched = numField(content, ["matchedRows"]);
@@ -192,6 +185,7 @@ export function summarizeToolResult(name: string, content: unknown, ok = true): 
   // Write / edit: the path written (a diff summary is handled separately by the card).
   if (WRITE_TOOL_RE.test(n)) {
     if (isObj(content)) {
+      if (content.ok === false) return "refused, nothing written";
       const path = typeof content.path === "string" ? content.path : typeof content.file === "string" ? content.file : undefined;
       if (path !== undefined) return `wrote ${firstLine(path, 48)}`;
       if (content.ok === true || content.written === true) return "written";
@@ -214,7 +208,7 @@ export function summarizeToolResult(name: string, content: unknown, ok = true): 
     if (msg !== undefined) return firstLine(msg, msg === told ? 200 : 60);
     const mcpText = mcpTextContent(content);
     if (mcpText !== undefined) return firstLine(mcpText, 60);
-    return "done"; // never the raw object (`ok: false` was said above, with its reason)
+    return content.ok === false ? "failed" : "done"; // never the raw object
   }
   if (typeof content === "string") {
     const s = content.trim();

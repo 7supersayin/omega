@@ -287,7 +287,7 @@ test("the front-door commands: no stray values, no parent usage on subcommands, 
     }
   }
   const status = cmd("auth").cli.subcommands.find((s) => s.path === "omega auth status");
-  assert.deepEqual(status.flags, []);
+  assert.deepEqual(status.flags.map((f) => f.name), ["--json"], "only the status row's own flag, none of login's");
   const chat = cmd("chat");
   assert.ok(chat.doc.markdown.startsWith("`omega chat` is an agent chat in the terminal."));
   assert.ok(!/Release v1|Operator reference|house model|OMEGA_CHAT_LIVE is set/.test(chat.doc.markdown));

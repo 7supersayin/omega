@@ -165,7 +165,7 @@ describe("/compact keeps a span too short to summarize, and counts turns (S5)", 
     const [bigA, bigB] = [LONG_TURNS[0]!.trimEnd(), LONG_TURNS[1]!.trimEnd()];
     const provider = new SummaryProvider(SHORT_SUMMARY);
     const out = await run(provider, ["hi there", bigA, bigB, "/compact --dry-run", "/compact", "cobalt after"]);
-    expect(out).toContain("/compact preview: would fold 2 earlier turns into a summary and keep the last turn as written.");
+    expect(out).toContain("/compact would sum up the first 2 messages of this chat and leave the last one as it is.");
     expect(out).not.toContain("too short to summarize");
     expect(provider.summaryRequests.length, out).toBe(1);
     const folded = provider.summaryRequests[0]!.messages.map(text).find((t) => t.startsWith(HEADER)) ?? "";

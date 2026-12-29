@@ -3730,7 +3730,8 @@ describe("which rows reach the chat", () => {
     sys-noboot- sys-noboot-err- sys-noboot-late- sys-noboot-refuse- sys-noboot-slow- sys-resume-empty-
     sys-resumed- sys-retry-fail- sys-retry-ok- sys-retry-start- sys-sanitize- sys-saved-session- sys-shared-session- sys-schedules-not-saved- sys-schedules-unreadable
     wrote-over- sys-shell-noboot- sys-start-drop- sys-start-err sys-start-fix- sys-stored-choice sys-unread- trust-applied- trust-outside- trust-withheld-
-    turn-progress- verified-answer-retry-unresolved- sleep-wake- goal-reopen- sys-goal-reopen- goal-continue-`.split(/\s+/u),
+    turn-progress- verified-answer-retry-unresolved- sleep-wake- goal-reopen- sys-goal-reopen- goal-continue-
+    memory-notice- sys-session-store- decline-`.split(/\s+/u),
   );
   /** Passes that run after an answer: their rows are `<id>-<turn>` and `<id>-failed-<turn>`. A running shell is no row, and `speech` is a line of /cost. */
   const passes = new Set(

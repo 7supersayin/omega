@@ -10,17 +10,16 @@ function cardRows(message: TuiMessage, columns: number): string[] {
     { columns },
   );
   expect(frame).not.toContain("\t");
-  return frame.split("\n").filter((line) => /[╭╰│]/u.test(line));
+  return frame.split("\n").filter((line) => line.trim() !== "");
 }
 
-function expectAlignedBorders(rows: readonly string[]): void {
+/** Ink counts a tab as no cell and the terminal draws up to 8: a row with one would run past the card's width. */
+function expectWithin(rows: readonly string[], columns: number): void {
   expect(rows.length).toBeGreaterThan(2);
-  const widths = new Set(rows.map((row) => row.trimEnd().length));
-  expect(widths.size).toBe(1);
-  expect(rows.every((row) => /[╮╯│]$/u.test(row.trimEnd()))).toBe(true);
+  for (const row of rows) expect(row.trimEnd().length, row).toBeLessThanOrEqual(columns);
 }
 
-describe("tool cards expand tabs so the card border stays aligned", () => {
+describe("tool cards expand tabs so every row keeps to the card's width", () => {
   it("tab-indented command output", () => {
     const message: TuiMessage = {
       id: "make",
@@ -35,7 +34,7 @@ describe("tool cards expand tabs so the card border stays aligned", () => {
       },
     };
     const rows = cardRows(message, 60);
-    expectAlignedBorders(rows);
+    expectWithin(rows, 60);
     expect(rows.join("\n")).toContain("    go build ./...");
     expect(rows.join("\n")).toContain("PID CMD");
   });
@@ -57,7 +56,7 @@ describe("tool cards expand tabs so the card border stays aligned", () => {
       tool: { name: "file_edit", state: "ok", detail: "main.go", output: diff, elapsedMs: 10 },
     };
     const rows = cardRows(message, 70);
-    expectAlignedBorders(rows);
+    expectWithin(rows, 70);
     expect(rows.join("\n")).toContain("return nil");
   });
 });

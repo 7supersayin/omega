@@ -444,8 +444,8 @@ export function extractChangedFilesFromToolResults(
     const content = result.content;
     if (content !== null && typeof content === "object" && !Array.isArray(content)) {
       const record = content as Record<string, unknown>;
-      // A refused write settles with `ok: false` in its content: nothing was written. `editApplied` says that it was.
-      const refused = ownField(record, "ok") === false && ownField(record, "editApplied") !== true;
+      // A refused write settles with `ok: false` in its content and no write marker: nothing was written.
+      const refused = contentReportsFailure(record);
       if (MUTATING_TOOL_NAMES.has(result.name) && !refused) {
         addPath(ownField(record, "path"));
         addPath(ownField(record, "filePath"));

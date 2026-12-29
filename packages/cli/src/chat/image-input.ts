@@ -489,7 +489,8 @@ function detectRefs(
     cleanedText = out;
   }
   if (given !== undefined) cleanedText = consumed.length > 0 ? cleanedText.trim() : text;
-  else cleanedText = cleanedText.replace(/[ \t]{2,}/g, " ").replace(/[ \t]+([.,;:!?])/g, "$1").trim();
+  // The `!` of a markdown image (`![alt](url)`) is no punctuation: the blank before it stays.
+  else cleanedText = cleanedText.replace(/[ \t]{2,}/g, " ").replace(/[ \t]+([.,;:!?])(?!\[)/g, "$1").trim();
   // Each file was found together with its place: the model is told that they stand in the order of the message.
   if (given !== undefined) refs.splice(0, refs.length, ...refs.map((ref, at) => ({ ref, start: consumed[at]!.start })).sort((one, other) => one.start - other.start).map(({ ref }) => ref));
   // One that was typed or dropped as well goes along, so nothing was left.

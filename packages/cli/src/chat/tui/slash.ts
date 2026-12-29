@@ -8,7 +8,7 @@
  */
 import { scrollSpeedIn } from "./wheel-step.js";
 import { ownField } from "../../own-fields.js";
-import type { ChatWorkflowRouteOverride } from "../workflow-route-override.js"; import { parseReviewScope } from "../git-diff.js"; import { isWorkflowGuideArgument } from "../workflow-guide-aliases.js"; import { SKILLS_LIFECYCLE_SUBCOMMANDS } from "../skills-surface.js";
+import type { ChatWorkflowRouteOverride } from "../workflow-route-override.js"; import { parseReviewScope } from "../git-diff.js"; import { isWorkflowGuideArgument } from "../workflow-guide-aliases.js"; import { SKILLS_LIFECYCLE_SUBCOMMANDS } from "../skills-lifecycle-subcommands.js";
 import { parseBrowserCommandIntent } from "./browser-command-intent.js";
 import {
   CHAT_COMMAND_CATEGORY_LABELS,

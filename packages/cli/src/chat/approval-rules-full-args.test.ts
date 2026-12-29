@@ -266,8 +266,9 @@ describe("non-shell tool durable approval rules bind full arguments", () => {
         // Turn 1: prompts and operator saves a durable rule.
         await runOneTurn("run call one");
         expect(approvals).toHaveLength(1);
-        // An untrusted server's tool is rated destructive: no session grant ever matches it, so only a saved rule is offered.
-        expect(approvalOptionsForRequest(approvals[0]!)).toEqual(["deny", "once", "always"]);
+        // An untrusted server's tool is rated destructive, yet a session grant holds for it (only Omega's own destructive
+        // tools ask each call), so the card offers both remembered scopes.
+        expect(approvalOptionsForRequest(approvals[0]!)).toEqual(["deny", "once", "session", "always"]);
         expect(executed).toHaveLength(1);
 
         // Turn 2: identical arguments auto-approve without prompting.

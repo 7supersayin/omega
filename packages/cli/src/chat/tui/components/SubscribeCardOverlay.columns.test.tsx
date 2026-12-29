@@ -6,7 +6,7 @@ import { FUTURE_AGI_PLANS } from "../../../auth/plans.js";
 
 describe("SubscribeCardOverlay plan table (lz-8)", () => {
   it.each([120, 90])(
-    "lines every row's column bars up under the header at %i columns",
+    "lines every plan's price up in one column at %i columns",
     (columns) => {
       const frame =
         render(
@@ -22,20 +22,14 @@ describe("SubscribeCardOverlay plan table (lz-8)", () => {
           />,
         ).lastFrame() ?? "";
       const lines = frame.split("\n");
-      const bars = (line: string): number[] =>
-        [...line].flatMap((ch, i) => (ch === "│" || ch === "┼" ? [i] : []));
-      const header = lines.find((l) => l.includes("PLAN") && l.includes("PRICE"));
-      expect(header).toBeDefined();
-      const want = bars(header!);
-      for (const plan of FUTURE_AGI_PLANS) {
-        const row = lines.find(
-          (l) => /[○●]/u.test(l) && l.includes(plan.name) && l.includes(plan.priceLabel),
-        );
+      const starts = FUTURE_AGI_PLANS.map((plan) => {
+        const row = lines.find((l) => l.includes(plan.name) && l.includes(plan.priceLabel));
         expect(row, plan.name).toBeDefined();
-        expect(bars(row!).slice(0, want.length), plan.name).toEqual(want);
-      }
-      const rule = lines.find((l) => l.includes("┼"));
-      expect(bars(rule!).slice(0, want.length)).toEqual(want);
+        expect(row!.indexOf(plan.priceLabel), plan.name).toBeGreaterThan(row!.indexOf(plan.name));
+        return row!.indexOf(plan.priceLabel);
+      });
+      expect(new Set(starts).size, starts.join(",")).toBe(1);
+      for (const line of lines) expect(line.trimEnd().length, line).toBeLessThanOrEqual(columns);
     },
   );
 });

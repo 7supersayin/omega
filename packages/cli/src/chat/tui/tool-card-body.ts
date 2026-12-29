@@ -25,6 +25,7 @@ import { releasedWorktreeContinuation } from "../background-continue-presentatio
 
 import type { JsonObject } from "@omega/core";
 import { statusToolCardDetail } from "../status-tool-card-summary.js";
+import { freeSearchGaveNoAnswer, NO_SEARCH_ANSWER } from "../free-search-notice.js";
 
 /** Object fields whose value, when a non-empty string, IS the thing the user asked to see. */
 const TEXT_FIELDS = ["stdout", "output", "text", "content", "body", "diff", "stderr"] as const;
@@ -268,6 +269,8 @@ export function toolCardBody(raw: string, summary?: string): ToolCardBody {
 export function toolResultBody(name: string, content: unknown, summary?: string): ToolCardBody {
   const continuationRefusal = releasedWorktreeContinuation(name, content);
   if (continuationRefusal !== undefined) return { text: continuationRefusal, condensed: true };
+  // The free search's site said no: a quiet row; what it answered is in the result, for /verbose.
+  if (freeSearchGaveNoAnswer(name, content)) return { text: NO_SEARCH_ANSWER, condensed: true };
   if (isObj(content)) {
     const detail = statusToolCardDetail(name, content as JsonObject);
     if (detail !== undefined && detail.length > 0) {

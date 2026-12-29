@@ -1,4 +1,4 @@
-import { isNonPublicHostname, type ToolCall, type ToolDefinition } from "@omega/core";
+import type { ToolCall, ToolDefinition } from "@omega/core";
 import { ownField, regExpTest, splitLiteral } from "../own-fields.js";
 import { carriesKey } from "./key-in-address.js";
 import type { ChatPermissionMode } from "./operator-state.js";
@@ -133,14 +133,13 @@ export function extractWebFetchTargets(toolName: string, args: unknown): readonl
 }
 
 /**
- * Why Omega's own fetcher refuses this target whatever the operator answers (a non-http(s) scheme, or a loopback,
- * private, link-local or metadata host), or `undefined` when it may fetch it. An injected `fetch` owns its own policy.
+ * Why Omega's own fetcher refuses this target whatever the operator answers (a non-http(s) scheme), or `undefined`.
+ * A host in the person's own network or on this computer is asked about (web-yes.ts); the fetcher decides it by its
+ * configured ranges. An injected `fetch` owns its own policy.
  */
 export function webFetchTargetRefusal(target: WebFetchEgressTarget): string | undefined {
   if (target.unparseable === true || target.protocol === undefined) return undefined;
-  if (target.protocol !== "http:" && target.protocol !== "https:") return "web_fetch requires an absolute http(s) URL.";
-  if (isNonPublicHostname(ownField(target, "host") ?? "")) return "Refusing a non-public web destination.";
-  return undefined;
+  return target.protocol !== "http:" && target.protocol !== "https:" ? "web_fetch requires an absolute http(s) URL." : undefined;
 }
 
 /** So long an address is asked about before each of its parts is looked at. */

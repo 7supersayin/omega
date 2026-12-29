@@ -1830,7 +1830,7 @@ async function approveNonShellTool(
   if (fetchRefusals.length > 0 && fetchRefusals.every((target) => target.refusal !== undefined)) {
     return {
       approved: false,
-      reason: `${toolName} not run. ${fetchRefusals.map((target) => `${target.url}: ${target.refusal}`).join(" ")} Only public http(s) URLs can be fetched.`,
+      reason: `${toolName} not run. ${fetchRefusals.map((target) => `${target.url}: ${target.refusal}`).join(" ")} Only http(s) URLs can be fetched.`,
       reviewerId: CHAT_CONFIRM_REVIEWER
     };
   }

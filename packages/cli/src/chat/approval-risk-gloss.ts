@@ -68,8 +68,6 @@ export function describeApprovalFactor(factor: string): string | undefined {
       return "deletes it from the disk";
     case "file_delete_recursive":
       return "deletes this directory and every file under it; irreversible";
-    case "web_fetch_artifact_write":
-      return "saves the fetched page into the workspace; deny still gives the page to the model, unsaved";
     case "file_move_overwrite":
       return "replaces an existing file; its current content is lost unless /undo can restore it";
     case "orchestration":

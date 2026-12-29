@@ -575,7 +575,7 @@ describe("a team whose members failed", () => {
   });
 
   it("reports a partial failure the same way", () => {
-    expect(workflowReceiptSettledLine(team(1))?.label).toBe("done · 1 of 2 agents failed · /verbose for the full report");
+    expect(workflowReceiptSettledLine(team(1))).toEqual({ label: "done · 1 of 2 agents failed", tone: "warn" });
   });
 
   it("control: a team with no failed member still reads as finished", () => {

@@ -1,7 +1,6 @@
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { bindEditorKeystroke, createChatBufferedLineQueueController, editLineInEditor, forwardReadlineInterrupt, lineSource, splitEditorCommand } from "./input-source.js";
-import { EventEmitter } from "node:events";
+import { bindEditorKeystroke, createChatBufferedLineQueueController, editLineInEditor, lineSource, splitEditorCommand } from "./input-source.js";
 import { createChatInputCoordinator } from "./terminal-io.js";
 
 afterEach(() => {
@@ -328,32 +327,3 @@ describe("bindEditorKeystroke (Ctrl-X Ctrl-E chord interception)", () => {
   });
 });
 
-describe("forwardReadlineInterrupt (line-mode Ctrl-C)", () => {
-  function fakeRl() {
-    const rl = new EventEmitter() as EventEmitter & { close: ReturnType<typeof vi.fn> };
-    rl.close = vi.fn();
-    return rl;
-  }
-
-  it("raises the process SIGINT instead of closing input when the chat listens for it", () => {
-    const rl = fakeRl();
-    const proc = new EventEmitter();
-    const onSigint = vi.fn();
-    proc.on("SIGINT", onSigint);
-    forwardReadlineInterrupt(rl, proc as never);
-
-    rl.emit("SIGINT");
-
-    expect(onSigint).toHaveBeenCalledWith("SIGINT");
-    expect(rl.close).not.toHaveBeenCalled();
-  });
-
-  it("keeps readline's own close when nothing listens for SIGINT", () => {
-    const rl = fakeRl();
-    forwardReadlineInterrupt(rl, new EventEmitter() as never);
-
-    rl.emit("SIGINT");
-
-    expect(rl.close).toHaveBeenCalledTimes(1);
-  });
-});

@@ -321,7 +321,6 @@ function interactiveLineSource(
       queue.enqueue(line, pasted);
     }
   };
-  forwardReadlineInterrupt(rl);
   options.watchTyping?.(() => ({ begun: parkedDraft?.line ?? editor.line, sentAt }));
   rl.on("line", (line) => {
     // Readline also emits a line for an unsubmitted draft when the stream ends.
@@ -455,27 +454,6 @@ function interactiveLineSource(
       };
     }
   };
-}
-
-/** The process surface a line-mode Ctrl-C is handed to. */
-export interface ReadlineInterruptTarget {
-  listenerCount(event: "SIGINT"): number;
-  emit(event: "SIGINT", signal: "SIGINT"): boolean;
-}
-
-/**
- * In raw mode readline reads Ctrl-C as a key and, with no `SIGINT` listener of its own, closes the
- * interface, so the chat's process SIGINT handlers never run. Raise the process SIGINT instead, the way
- * a cooked terminal would; with no process listener, keep readline's own close.
- */
-export function forwardReadlineInterrupt(
-  rl: { on(event: "SIGINT", listener: () => void): unknown; close(): void },
-  proc: ReadlineInterruptTarget = process
-): void {
-  rl.on("SIGINT", () => {
-    if (proc.listenerCount("SIGINT") > 0) proc.emit("SIGINT", "SIGINT");
-    else rl.close();
-  });
 }
 
 /**

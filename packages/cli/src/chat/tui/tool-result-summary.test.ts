@@ -34,22 +34,15 @@ describe("summarizeToolResult", () => {
     expect(summarizeToolResult("terminal_exec", { exitCode: 0 }, false)).toBe("failed");
   });
 
-  it("a write the tool refused says it wrote nothing, with the reason", () => {
-    expect(summarizeToolResult("file_write", { path: "notes.txt", ok: false, error: "Not applied: notes.txt changed since you approved this edit" }))
-      .toBe("not written · Not applied: notes.txt changed since you approved this edit");
-    expect(summarizeToolResult("file_write", { path: "cfg.txt", ok: false })).toBe("not written");
-  });
-
   it("write → wrote <path>", () => {
     expect(summarizeToolResult("file_write", { path: "src/api.ts" })).toBe("wrote src/api.ts");
     expect(summarizeToolResult("write_file", { ok: true })).toBe("written");
   });
 
   it("a file tool that reports ok: false → never wrote, written or done", () => {
-    // The content failure check runs before the write family, so the copy carries the tool's reason.
-    expect(summarizeToolResult("file_write", { ok: false, path: "big.txt", error: "Not written: too short" })).toBe("not written · Not written: too short");
+    expect(summarizeToolResult("file_write", { ok: false, path: "big.txt", error: "Not written: too short" })).toBe("refused, nothing written");
     for (const name of ["edit_file", "file_delete", "file_move"]) {
-      expect(summarizeToolResult(name, { ok: false, path: "big.txt", error: "refused" }), name).toBe("failed · refused");
+      expect(summarizeToolResult(name, { ok: false, path: "big.txt", error: "refused" }), name).toBe("failed");
     }
   });
 
@@ -111,19 +104,10 @@ describe("summarizeToolResult", () => {
 });
 
 describe("summarizeToolResult for content-level failures and MCP text", () => {
-  it("a content {ok:false, error} result says it failed and why, never 'done'", () => {
-    expect(summarizeToolResult("edit_file", { ok: false, path: "math.js", error: "edit 1: oldString not found" }))
-      .toBe("failed · edit 1: oldString not found");
-    expect(summarizeToolResult("file_delete", { ok: false, error: "sub is a non-empty directory." }))
-      .toBe("failed · sub is a non-empty directory.");
-    expect(summarizeToolResult("web_fetch", { ok: false, error: "Refusing a non-public web destination" }))
-      .toBe("failed · Refusing a non-public web destination");
+  it("a content {ok:false, error} result says it failed, never 'done' (the cause stands in the result)", () => {
+    expect(summarizeToolResult("edit_file", { ok: false, path: "math.js", error: "edit 1: oldString not found" })).toBe("failed");
+    expect(summarizeToolResult("web_fetch", { ok: false, error: "Refusing a non-public web destination" })).toBe("failed");
     expect(summarizeToolResult("mystery_tool", { ok: false })).toBe("failed");
-    expect(summarizeToolResult("mystery_tool", { ok: false, message: "quota exhausted" })).toBe("failed · quota exhausted");
-  });
-
-  it("keeps the write family's 'not written' copy", () => {
-    expect(summarizeToolResult("file_write", { ok: false, error: "changed since approval" })).toBe("not written · changed since approval");
   });
 
   it("an MCP content array summarizes as its first text line", () => {

@@ -3270,6 +3270,15 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   // True only while a MODEL turn is in flight (distinct from command-busy: a backend slash or !shell
   // running mid-turn must never emit the busy:false "ready" frame that drains the queue — finding 1/9).
   let modelTurnActive = false; let turnBegan = 0;
+  // A team's member calls and the lead's answer are one turn: /cost counts it unpriced at most once.
+  let unpricedCountedThisTurn = false;
+  /** Whether an unpriced call now is one more unpriced turn: outside a turn each is, inside one only the first. */
+  const countsUnpricedTurn = (): boolean => {
+    if (!modelTurnActive) return true;
+    if (unpricedCountedThisTurn) return false;
+    unpricedCountedThisTurn = true;
+    return true;
+  };
   // W4-09 — OS sleep inhibitor: hold the machine awake while a model turn OR a background lane is in
   // flight, release the instant nothing is. Pure policy + platform command table live in
   // sleep-inhibitor.ts; here we inject the real `spawn` (stdio ignored, watching our own pid so a
@@ -6114,6 +6123,8 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
               });
               if (signal.aborted || !pendingApprovals.has(id)) return;
               if (request.origin === undefined) markScheduledRun("asking");
+              // Before the card: an answer given at once (an editor, a test) must find the call awaiting, or it stays so.
+              markForegroundToolAwaitingApproval(awaitingToolCallId, true);
               h.onApproval({
                 id,
                 // Keep provenance visible even for legacy requests without a mapped display.
@@ -6150,7 +6161,6 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
                 ...(trustOk ? {} : { permanentNeedsTrust: true }),
                 requestedAt: new Date(approvalOpenedAt).toISOString()
               });
-              markForegroundToolAwaitingApproval(awaitingToolCallId, true);
               // An opted-in editor can answer the same approval card without taking the terminal's
               // slot away. Keep the TUI card visible and let whichever surface answers first win. Only
               // a plain in-workspace edit card is offered: never a refusal, a card with hidden text, or
@@ -7011,7 +7021,8 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           // the gateway reported), and an unpriced turn is counted with the reason it has none, so `/cost` prints
           // "(N turns unpriced)" beside the dollars and its record carries `unpricedTurns` and `reason`.
           const turnCost: ModelCallsCost | undefined = cost ?? priceChatTurn({ providerId: activeProviderId, usage, model, route: liveProvider?.route, endpoint: overlayVendor() });
-          if (turnCost !== undefined) addModelCallsCost(sessionCost, turnCost);
+          if (turnCost !== undefined)
+            addModelCallsCost(sessionCost, turnCost, { countUnpriced: turnCost.unpricedReason === undefined || countsUnpricedTurn() });
           recordChatCacheUsage(sessionCost, usage, {
             model,
             ...(turnCost?.cacheSavingsUsd !== undefined ? { estimatedSavingsUsd: turnCost.cacheSavingsUsd } : {})
@@ -7118,6 +7129,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             billed: () => sentinel.status, // S2-spend-b: a society checks the sentinel's own billed totals and price
             ...(sentinelTokenBudget !== undefined ? { tokenBudget: sentinelTokenBudget } : {}),
             ...(sentinelCostBudgetUsd !== undefined ? { costBudgetUsd: sentinelCostBudgetUsd } : {}),
+            countsUnpricedTurn,
             onAdd: () => {
               if (!isCurrent()) return;
               refreshSessionCost();
@@ -9541,7 +9553,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       }
       outcomes.submitted += 1;
       stallRetries = 0;
-      modelTurnActive = true; turnBegan = Date.now();
+      modelTurnActive = true; turnBegan = Date.now(); unpricedCountedThisTurn = false;
       liveTurnPriorTrajectoriesHint = undefined; liveTurnCostFacts = undefined;
       const turnStartedAtMs = Date.now();
       turnFirstStreamAtMs = undefined;
@@ -16147,8 +16159,9 @@ import { mcpNameTakenNote, unfinishedMcpServer, whatItIs } from "../mcp-add.js";
 import { GO_ON, isSameTrouble, type Trouble, troubleOf, troubleText } from "../trouble.js";
 import { withoutPasted as withoutPastedKeys } from "../hidden-keys.js";
 import { connectByName, connectorNameIn } from "../connect-by-name.js"; import { withoutPasswords } from "../address-password.js";
-import { gitCheckIgnoredPaths, launchOrgArgValue, managedCredentialRebindRefusal, environmentKeyName, withKeysOfSavedProfile, schedulesUnreadableText, giveChatSecret, teamUsage } from "./controller-parts.js";
-export { gitCheckIgnoredPaths } from "./controller-parts.js";
+import { launchOrgArgValue, managedCredentialRebindRefusal, environmentKeyName, withKeysOfSavedProfile, schedulesUnreadableText, giveChatSecret, teamUsage } from "./controller-parts.js";
+import { gitCheckIgnoredPaths } from "../git-check-ignore.js";
+export { gitCheckIgnoredPaths } from "../git-check-ignore.js";
 import { appendTaskTreeReceiptsByResultIdentity, type TuiProviderOperationDeadlinePolicy, resolveTuiProviderOperationDeadlinePolicy, type DefaultSocietyRouting, OMEGA_BENCH_SOCIETY_ENV, resolveDefaultSocietyRouting, shouldUseTuiRetryWindow, redactedOAuthAccountBinding, resolveBoundOpenAiAuthRoute, formatStartupFailureCard, formatTuiStartupTimeout, type StartupFailureCard, TUI_MCP_WAIT_NOTICE_AFTER_MS, sayWhenMcpWaitIsLong, modelUnavailable, argsAsked, withAsked, startAsked } from "./controller-parts-start.js";
 export { appendTaskTreeReceiptsByResultIdentity, type TuiProviderOperationDeadlinePolicy, resolveTuiProviderOperationDeadlinePolicy, OMEGA_BENCH_SOCIETY_ENV, shouldUseTuiRetryWindow } from "./controller-parts-start.js";
 import { SwarmsInLine } from "../swarms-in-line.js";

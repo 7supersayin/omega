@@ -83,7 +83,6 @@ const sharedFailureHeadlines = [
   { name: "network", headline: "Message failed: couldn't reach the AI provider." },
   { name: "interrupted", headline: "Message failed: the connection to the AI provider dropped before the answer finished." },
   { name: "server", headline: "Message failed: the AI provider had a server error." },
-  { name: "denied", headline: "Message failed: the AI provider refused access to this model." },
   { name: "unreadable", headline: "Message failed: the AI provider sent a response Omega could not read." },
   { name: "claude code", headline: "Message failed: Claude Code exited without an answer." },
   { name: "tool loop", headline: "Message stopped: the model kept calling tools and gave no answer." },

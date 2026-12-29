@@ -120,6 +120,8 @@ export interface ChatSessionRecordLookup {
  */
 export interface ChatSessionDeferredCreate {
   createDeferred(run: DurableRunCreate): Promise<DurableRunRecord>;
+  /** Whether `id` is a record from {@link createDeferred} that is not written yet. */
+  isUnwritten(id: string): boolean;
 }
 
 /** Capability probe for list/search surfaces: avoids loading every transcript file. */
@@ -371,6 +373,10 @@ export class ChatSessionStoreV2 implements DurableRunStore, ChatSessionRecordLoo
     const record = createDurableRunRecord(run);
     this.pending.set(record.id, record);
     return record;
+  }
+
+  isUnwritten(id: string): boolean {
+    return this.pending.has(id);
   }
 
   /** O(1): the file name is derived from the id — no index read, no other records touched. */

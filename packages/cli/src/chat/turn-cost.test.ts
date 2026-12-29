@@ -24,7 +24,7 @@ import {
 } from "@omega/core";
 import { chatCommand } from "../chat-command.js";
 import { DEFAULT_COST_MODEL_ID } from "./model-cost.js";
-import { addChatTurnCost, chatModelPrice, chatTurnPrice, estimateChatCacheSavingsUsd, estimateChatTurnCostUsd, priceChatTurn, type ChatSessionCost } from "./turn-cost.js";
+import { addChatTurnCost, addModelCallsCost, chatModelPrice, chatTurnPrice, estimateChatCacheSavingsUsd, estimateChatTurnCostUsd, priceChatTurn, type ChatSessionCost } from "./turn-cost.js";
 
 const USAGE = { inputTokens: 1000, outputTokens: 500, totalTokens: 1500 } as const;
 
@@ -188,15 +188,15 @@ describe("a turn priced in parts counts as one unpriced turn", () => {
 
   it("a later part of the same turn adds its reason but not a second unpriced turn", () => {
     const cost = fresh();
-    expect(addChatTurnCost(cost, { unpricedReason: "the gateway reported no cost" })).toBe(true);
-    expect(addChatTurnCost(cost, { unpricedReason: "no list price" }, { countUnpriced: false })).toBe(true);
+    addModelCallsCost(cost, { unpricedReason: "the gateway reported no cost" });
+    addModelCallsCost(cost, { unpricedReason: "no list price" }, { countUnpriced: false });
     expect(cost.unpricedTurns).toBe(1);
     expect(cost.unpricedReasons).toEqual(["the gateway reported no cost", "no list price"]);
   });
 
-  it("dollars of any part still count, and a priced part reports false", () => {
+  it("dollars of any part still count", () => {
     const cost = fresh();
-    expect(addChatTurnCost(cost, { usd: 0.5 }, { countUnpriced: false })).toBe(false);
+    addModelCallsCost(cost, { usd: 0.5 }, { countUnpriced: false });
     expect(cost).toMatchObject({ usd: 0.5, priced: true });
     expect(cost.unpricedTurns ?? 0).toBe(0);
   });

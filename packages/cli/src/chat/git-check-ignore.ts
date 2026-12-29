@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import { spawn } from "../own-programs.js";
+import { NO_GIT_FETCH, NO_GIT_PROGRAMS } from "./git-programs.js";
 
 /**
  * Best-effort check for git-ignored paths in `workspaceRoot` using `git check-ignore --stdin -z`.
@@ -18,8 +19,9 @@ export async function gitCheckIgnoredPaths(
       resolve(result);
     };
     try {
-      const child = spawn("git", ["check-ignore", "--stdin", "-z"], {
+      const child = spawn("git", [...NO_GIT_PROGRAMS, "check-ignore", "--stdin", "-z"], {
         cwd: workspaceRoot,
+        env: { ...process.env, ...NO_GIT_FETCH },
         stdio: ["pipe", "pipe", "ignore"],
       });
       const chunks: Buffer[] = [];

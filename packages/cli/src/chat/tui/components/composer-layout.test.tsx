@@ -2,12 +2,7 @@ import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "ink-testing-library";
 import stringWidth from "string-width";
-import {
-  Composer,
-  applyComposerKey,
-  composerVisualLines,
-  type ComposerKey,
-} from "./Composer.js";
+import { Composer, applyComposerKey, composerVisualLines, type ComposerKey } from "./Composer.js";
 import { defaultTuiTheme } from "../theme.js";
 import { collapsePaste, pastePlaceholderSpans } from "../paste-collapse.js";
 

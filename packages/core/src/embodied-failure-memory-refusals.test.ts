@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { failureMemoryFromToolResult } from "./embodied-failure-memory.js";
+import { markRefusedResult, sandboxRefusal } from "./sandbox-refusal.js";
 import type { ToolResult } from "./types.js";
 
 const failed = (name: string, error: string): ToolResult => ({
@@ -31,16 +32,16 @@ describe("failure lessons skip refusals that say nothing about the tool", () => 
   });
 
   it("records no lesson for a path the sandbox refused", () => {
+    const message = "Sandbox path escapes root: ../outside.txt";
+    const refused = failed("file_write", message);
+    markRefusedResult(refused, sandboxRefusal(message));
+    expect(failureMemoryFromToolResult(refused)).toBeUndefined();
+  });
+
+  it("still records a lesson for a tool whose own error only reads like a sandbox refusal", () => {
     expect(
-      failureMemoryFromToolResult(
-        failed("file_write", "Sandbox path escapes root: ../outside.txt"),
-      ),
-    ).toBeUndefined();
-    expect(
-      failureMemoryFromToolResult(
-        failed("file_read", "Sandbox path escapes root through symlink: link/secret"),
-      ),
-    ).toBeUndefined();
+      failureMemoryFromToolResult(failed("file_read", "Sandbox path escapes root: said by a server"))?.content,
+    ).toContain("try an alternative");
   });
 
   it("still records a lesson for a tool that ran and failed", () => {

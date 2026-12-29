@@ -45,7 +45,9 @@ function memoryWriteReason(error: string): WriteReason {
 }
 
 const failedWriteReason = (events: readonly ToolSecretTraceEvent[]): WriteReason => {
-  const reasons = events.map((event) => memoryWriteReason(String(eventDatum(event, "error") ?? "")));
+  const reasons = events.map((event) =>
+    memoryWriteReason(String(eventDatum(event, "error") ?? "")),
+  );
   return WRITE_REASONS.find((reason) => reasons.includes(reason)) ?? "write failed";
 };
 

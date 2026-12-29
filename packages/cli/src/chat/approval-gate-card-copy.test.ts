@@ -94,41 +94,39 @@ describe("file_delete card", () => {
 });
 
 describe("web_fetch targets the fetcher always refuses", () => {
-  it.each([
-    "http://127.0.0.1:18931/health",
-    "http://169.254.169.254/latest/meta-data/",
-    "file:///etc/hosts",
-    "http://localhost:3000/",
-    "http://[::1]/",
-  ])("%s is refused without a card", async (url) => {
-    const { asked, approve } = gate();
-    const decision = await approve(call("web_fetch", { url }, webFetchAnnotations));
-    expect(decision.approved).toBe(false);
-    expect(decision.reason).toContain(url);
-    expect(decision.reason).toMatch(
-      /Refusing a non-public web destination|requires an absolute http\(s\) URL/,
-    );
-    expect(asked).toHaveLength(0);
-  });
+  it.each(["file:///etc/hosts", "ftp://example.com/a"])(
+    "%s is refused without a card",
+    async (url) => {
+      const { asked, approve } = gate();
+      const decision = await approve(call("web_fetch", { url }, webFetchAnnotations));
+      expect(decision.approved).toBe(false);
+      expect(decision.reason).toContain(url);
+      expect(decision.reason).toMatch(/requires an absolute http\(s\) URL/);
+      expect(asked).toHaveLength(0);
+    },
+  );
 
-  it("still asks for a public host", async () => {
-    const { asked, approve } = gate();
-    await approve(call("web_fetch", { url: "https://example.com/" }, webFetchAnnotations));
-    expect(asked).toHaveLength(1);
-  });
+  it.each(["https://example.com/", "http://127.0.0.1:18931/health", "http://localhost:3000/"])(
+    "still asks for %s",
+    async (url) => {
+      const { asked, approve } = gate();
+      await approve(call("web_fetch", { url }, webFetchAnnotations));
+      expect(asked).toHaveLength(1);
+    },
+  );
 
   it("still asks when an injected fetch owns the destination policy", async () => {
     const { asked, approve } = gate({ fetch: (async () => new Response("")) as typeof fetch });
-    await approve(call("web_fetch", { url: "http://127.0.0.1:18931/health" }, webFetchAnnotations));
+    await approve(call("web_fetch", { url: "ftp://example.com/a" }, webFetchAnnotations));
     expect(asked).toHaveLength(1);
   });
 
-  it("still asks for a batch with at least one public target", async () => {
+  it("still asks for a batch with at least one http(s) target", async () => {
     const { asked, approve } = gate();
     await approve(
       call(
         "web_fetch_many",
-        { requests: [{ url: "http://127.0.0.1/" }, { url: "https://example.com/" }] },
+        { requests: [{ url: "file:///etc/hosts" }, { url: "https://example.com/" }] },
         webFetchAnnotations,
       ),
     );

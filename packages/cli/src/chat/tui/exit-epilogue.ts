@@ -94,10 +94,10 @@ export function createTuiExitText(
 
 /**
  * Whether this line asks for nothing but to leave: `/exit` by any of its names (slash.ts), and the two words alone. One that still waits when
- * the chat ends is not missed.
+ * the chat ends is not missed. Like slash.ts, `/exit` with an argument other than `--json` is a usage line, not a leave.
  */
 export const asksToLeave = (line: string): boolean =>
-  line === ":q" || /^(?:\/(?:exit|quit|q)(?:\s.*)?|exit|quit)$/isu.test(line);
+  line === ":q" || /^(?:\/(?:exit|quit|q)(?:\s+--json)*\s*|exit|quit)$/iu.test(line);
 
 /**
  * Commands that still wait when the chat ends. They are not saved with the session, because one can carry a key, so the

@@ -208,7 +208,7 @@ describe("settle lane — the 90% consent prompt only answers to /compact", () =
     await vi.waitFor(() => expect(settledCount(c.status)).toBeGreaterThan(before), { timeout: 20_000 });
     expect(provider.compactRequests, systemText(c.messages)).toBe(1);
     expect(systemText(c.messages)).not.toContain("too short to summarize");
-    expect(systemText(c.messages)).toMatch(/\/compact: folded 2 earlier turns into a summary/);
+    expect(systemText(c.messages)).toMatch(/The first 2 messages of this chat are summed up now/);
   }, 90_000);
 });
 

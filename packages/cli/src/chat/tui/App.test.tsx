@@ -1299,7 +1299,7 @@ describe("ChatApp — address control (Phase G: /talk, 1-in/1-out)", () => {
     await settleInkInput();
     const paste = Array.from({ length: 9 }, (_, i) => `log line ${i} PASTE_MARKER_${i}`).join("\n");
     stdin.write(paste);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("[9 pasted lines]"));
+    await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toContain("[9 pasted lines]"));
     await settleInkInput();
     await new Promise((resolve) => setTimeout(resolve, 60));
     if (/· esc(?: dismiss)?\s*$/mu.test(lastFrame() ?? "")) stdin.write(String.fromCharCode(27));
@@ -1310,7 +1310,7 @@ describe("ChatApp — address control (Phase G: /talk, 1-in/1-out)", () => {
     await vi.waitFor(() => expect(submitted).toEqual([paste]));
     expect(controller.addressee?.()).toBe("researcher");
     const frame = lastFrame() ?? "";
-    expect(frame).toContain("[9 pasted lines]");
+    expect(frame).toContain("9 pasted lines"); // the sent message shows the short token, not the paste
     expect(frame).not.toContain("PASTE_MARKER_7");
   });
 

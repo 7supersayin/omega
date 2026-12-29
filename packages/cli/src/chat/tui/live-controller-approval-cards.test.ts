@@ -521,11 +521,14 @@ describe("approval card grants follow directory trust through the real controlle
     expect(approvalOptionsForRequest(approvals[0]!)).toEqual(["deny", "once"]);
   }, 30_000);
 
-  it("a trusted folder's git_destructive_local card offers session but not always", async () => {
+  it("a trusted folder's git_destructive_local card offers once only, never session or always", async () => {
     recordDirectoryTrustDecision({ workspaceRoot: workspace, decision: "trusted", sessionId: "fixture-trust" });
+    // Where `git clean` would remove nothing, nobody is asked (git-work-card.ts): give it a file to lose.
+    await writeFile(path.join(workspace, "untracked.txt"), "not saved anywhere\n");
     const { approvals } = await cardsFor({ name: "terminal_exec", arguments: { command: "git", args: ["clean", "-fd"] } });
     expect(approvals).toHaveLength(1);
-    expect(approvalOptionsForRequest(approvals[0]!)).toEqual(["deny", "once", "session"]);
+    // What throws work away is allowed one time only, also in a trusted folder (yes-kinds.ts, isForOnce).
+    expect(approvalOptionsForRequest(approvals[0]!)).toEqual(["deny", "once"]);
   }, 30_000);
 
   it("a store saved under another Omega home is named as such when a save moves it aside, not as tampering", async () => {

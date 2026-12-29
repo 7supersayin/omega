@@ -99,10 +99,10 @@ import { createLaneEnvironment } from "./lane-environment.js"; import { createLa
 import {
   CHAT_SESSION_METADATA_KEY, persistBackgroundArtifacts,
   persistBackgroundTaskRecords,
-  recordHasBackgroundLists,
   restoreBackgroundArtifacts,
   restoreBackgroundTaskRecords
 } from "./session-controls.js";
+import type { ChatSessionDeferredCreate } from "./session-store-v2.js";
 import {
   buildChatSubAgent,
   CHAT_SUBAGENTS,
@@ -544,13 +544,10 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
     }
   };
 
-  // An empty list is written only over one restored or written before: a session that never had a
-  // background task must not write its record (a not-yet-saved one stays unsaved).
-  let backgroundListsRecorded = backgroundTasks.length > 0 || recordHasBackgroundLists(input.sessionRecord);
-  const shouldCheckpoint = (count: number): boolean => {
-    if (count > 0) backgroundListsRecorded = true;
-    return backgroundListsRecorded;
-  };
+  // A record not written yet (session-store-v2 `createDeferred`) stays unwritten for an empty list: a session that
+  // ends before its first turn leaves no record. A written one takes the list, which also leaves it newest on exit.
+  const shouldCheckpoint = (count: number): boolean =>
+    count > 0 || (input.sessionStore as Partial<ChatSessionDeferredCreate>).isUnwritten?.(input.sessionRecord.id) !== true;
 
   const settleAnsweredForExit = async (maxMs: number = ANSWERED_LANE_EXIT_MS): Promise<void> => {
     const settling = backgroundTasks.filter((task) => settlingForExit.has(task.id));

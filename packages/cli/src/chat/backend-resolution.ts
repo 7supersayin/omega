@@ -317,7 +317,9 @@ export function resolveGatewayLaunchModel(args: readonly string[], env: NodeJS.P
     }
     const oneKey = resolveOneKeyGateway(withOneKeyGatewayUrl(env));
     if (oneKey.configured && oneKey.baseUrl !== undefined) {
-      return resolveGatewayModelId({ OMEGA_MODEL: fromEnv || (normalizedRequestedModel ? undefined : "openai/gpt-5-mini") }, normalizedRequestedModel);
+      if (fromEnv || normalizedRequestedModel) return resolveGatewayModelId({ OMEGA_MODEL: fromEnv }, normalizedRequestedModel);
+      // Unnamed: the default resolveChatBackend starts on (gatewayDefault), as the chat that this header belongs to.
+      return resolveGatewayDefault({ ...env, OMEGA_MODEL_BASE_URL: oneKey.baseUrl }, () => undefined, (id) => ({ id }) as unknown as ModelProvider, true).model;
     }
   }
   return resolveGatewayModelId(env, normalizedRequestedModel);

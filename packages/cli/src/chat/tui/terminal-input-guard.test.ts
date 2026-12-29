@@ -849,26 +849,13 @@ describe("coalesced key bursts — one Ink event per key", () => {
     return { emitter, seen, ...parts };
   }
 
-  it("splits text and control bytes that arrived in one read", () => {
-    const { emitter, seen } = wired();
-    emitter.emit("input", "xyz\u007f");
-    emitter.emit("input", "\u0001Z");
-    expect(seen).toEqual(["xyz", "\u007f", "\u0001", "Z"]);
-  });
-
+  // A read is split only around Ctrl-C and Ctrl-D (guard.separate); a control key read with a Ctrl-C is dropped (tests above).
   it("two Ctrl-C bytes in one read exit", () => {
     const { emitter, seen, onExit, onArmed } = wired();
     emitter.emit("input", "\u0003\u0003");
     expect(onArmed).toHaveBeenCalledTimes(1);
     expect(onExit).toHaveBeenCalledTimes(1);
     expect(seen).toEqual(["\u0003"]);
-  });
-
-  it("Enter then Ctrl-C in one read is a submit, then a Ctrl-C", () => {
-    const { emitter, seen, onArmed } = wired();
-    emitter.emit("input", "\r\u0003");
-    expect(seen).toEqual(["\r", "\u0003"]);
-    expect(onArmed).toHaveBeenCalledTimes(1);
   });
 
   it("keeps line breaks and tabs inside the text run (an unbracketed paste stays one event)", () => {
@@ -884,13 +871,6 @@ describe("coalesced key bursts — one Ink event per key", () => {
     emitter.emit("input", `${ESC}[201~`);
     expect(seen).toEqual([`${ESC}[200~`, "a\u0003b\u007f", `${ESC}[201~`]);
     expect(onArmed).not.toHaveBeenCalled();
-  });
-
-  it("stops delivering the rest of a burst once it exits", () => {
-    const { emitter, seen, onExit } = wired();
-    emitter.emit("input", "\u0003\u0003typed");
-    expect(onExit).toHaveBeenCalledTimes(1);
-    expect(seen).toEqual(["\u0003"]);
   });
 
   it("still drops a late background answer whose BEL rode in the same event", () => {

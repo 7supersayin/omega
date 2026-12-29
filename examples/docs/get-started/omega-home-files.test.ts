@@ -100,8 +100,6 @@ export const WRITERS: Readonly<Record<string, Writer>> = {
   // Reads connect.json (connectStorePath in connect/store.ts) to mask saved keys, and writes nothing.
   // With a profile saved by `omega profiles use` it reads which one that is, too; chat/profiles.ts writes profiles.json.
   [cli("connect/stored-secret-values.ts")]: { writes: [], other: ["profiles.json"] },
-  // Reads Codex's and OpenCode's own sign-in files (auth.json under ~/.codex and ~/.local/share/opencode), read only.
-  [cli("connect/foreign-readers.ts")]: { writes: [], other: ["auth.json"] },
   [cli("chat/edit-undo-copy.ts")]: { writes: ["undo-copies"], derived: ["<time>-<file>"] },
   // LaunchServices is read only; studio-open.html is written in the project, not the home.
   [cli("dev/dev-open.ts")]: { writes: [], other: ["com.apple.launchservices.secure.plist"] },

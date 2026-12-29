@@ -164,7 +164,6 @@ describe("help chat surface", () => {
     expect(homeText).toContain("/new");
     expect(homeText).toContain("/resume");
     expect(homeText).toContain("/model");
-    expect(homeText).toContain("choose which AI model to use (also /backend)");
     expect(homeText).toContain("/login");
     expect(homeText).toContain("Work with agents");
     expect(homeText).toContain("/add <path>");

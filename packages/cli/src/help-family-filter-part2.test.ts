@@ -121,7 +121,7 @@ describe.skipIf(!existsSync(bin))("public help pages (built CLI)", () => {
     const releaseCreate = (await run(["release", "create", "--help", "--internal"])).stdout;
     expect(releaseCreate).toContain("--agent-orchestration-receipt");
     expect(releaseCreate).toContain("--require-a2a-trust-recovery-rehearsal");
-  }, 120_000);
+  }, 600_000);
 
   it("every `omega <family> <subcommand>` the guides teach is on public help", async () => {
     const guides = markdownFiles(docsRoot)

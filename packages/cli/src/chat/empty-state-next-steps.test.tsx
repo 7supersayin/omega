@@ -105,6 +105,9 @@ describe("GATE-RW-205 — empty-state control receipts give a next step", () => 
   // The undo stacks live in the process: after a resume, say the earlier edits are not tracked.
   it("/undo in a resumed session (startup or /resume) says edits from before the resume are not tracked", async () => {
     const workspaceRoot = mkdtempSync(path.join(tmpdir(), "omega-empty-state-"));
+    // A chat's start writes Omega's home: a temporary one, not the person's.
+    vi.stubEnv("OMEGA_HOME", path.join(workspaceRoot, ".omega-home"));
+    vi.stubEnv("OMEGA_BRAIN_DIR", path.join(workspaceRoot, ".omega-brain"));
     const sessionStore = new InMemoryDurableRunStore();
     const args = ["--backend", "echo", "--session", "undo-after-resume"];
     const first = messageCollector();
@@ -151,6 +154,7 @@ describe("GATE-RW-205 — empty-state control receipts give a next step", () => 
       }, { timeout: 20_000 });
     } finally {
       await resumedController.shutdown?.();
+      vi.unstubAllEnvs();
       rmSync(workspaceRoot, { recursive: true, force: true });
     }
   }, 90_000);

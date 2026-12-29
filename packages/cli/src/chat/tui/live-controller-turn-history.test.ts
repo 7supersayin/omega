@@ -33,6 +33,9 @@ const SKEPTIC_RESPONSE: ModelResponse = {
     'VERDICT: CORRECT\n{"deliverables":[],"statedCheck":null,"properties":[],"examples":[],"requiredMechanisms":[],"mechanismGroundings":[],"sizeLimits":[]}',
 };
 
+/** The head of the written record of a failed turn's steps in its saved row (turn-work-done.ts). */
+const STEPS_RECORD = "\n\nTools that ran in this turn before it ended";
+
 /** A finished paragraph, so the controller settles it on screen before the tool card. */
 const DRAFT = "DRAFT_CANARY the answer is 42.\n\n";
 
@@ -154,7 +157,12 @@ describe("model history after a turn with no accepted reply", () => {
         memory: new InMemoryMemoryStore(),
         sessionStore,
         workspace,
-        env: { ...process.env, HOME: home, OMEGA_HOME: path.join(home, ".omega"), OMEGA_BRAIN_DIR: path.join(home, "brain") },
+        env: {
+          ...process.env,
+          HOME: home,
+          OMEGA_HOME: path.join(home, ".omega"),
+          OMEGA_BRAIN_DIR: path.join(home, "brain"),
+        },
       },
       args: ["--model", "fixture", "--max-retries", "0", "--no-society-auto"],
       workspaceRoot: workspace,
@@ -285,7 +293,7 @@ describe("model history after a turn with no accepted reply", () => {
       await vi.waitFor(() => expect(settledCount(c.status)).toBeGreaterThanOrEqual(1), {
         timeout: 20_000,
       });
-      const saved = async (): Promise<string[]> => {
+      const savedRows = async (): Promise<string[]> => {
         const records = await sessionStore.list();
         // The saved steering rows (the tool guard's nudge) are left out of the next request by design.
         const history = withoutSettledSteeringRows(
@@ -296,6 +304,10 @@ describe("model history after a turn with no accepted reply", () => {
           request,
         );
       };
+      // A failed turn's steps go along in two forms (turn-checkpoint.ts withTurnSteps): the next request carries
+      // them as its tool calls, the saved row as a written record below the failure. Both are checked apart.
+      const saved = async (): Promise<string[]> =>
+        (await savedRows()).map((row) => row.split(STEPS_RECORD)[0]!);
       // The failure row is upgraded and saved after the settle frame.
       await vi.waitFor(
         async () => expect((await saved()).at(-1)).toMatch(/^assistant: Turn failed: /u),
@@ -305,12 +317,23 @@ describe("model history after a turn with no accepted reply", () => {
       await vi.waitFor(() => expect(settledCount(c.status)).toBeGreaterThanOrEqual(2), {
         timeout: 20_000,
       });
+      const last = provider.requests.at(-1)!;
       const sent = turnRows(
-        conversationRows(provider.requests.at(-1)!).filter(
+        conversationRows({ ...last, messages: last.messages.filter((message) => (message.toolCalls?.length ?? 0) === 0) }).filter(
           (row) => !row.startsWith("system: [MEMORY CONTEXT"),
         ),
         request,
       );
+      const sentCalls = last.messages.flatMap((message) => message.toolCalls ?? []).map((call) => call.name);
+      const record = (await savedRows()).at(-1)!;
+      if (disposition === "cut off") {
+        expect(sentCalls).toContain("file_read");
+        expect(record).toContain(STEPS_RECORD);
+        expect(record).toContain("file_read");
+      } else {
+        expect(sentCalls).toEqual([]);
+        expect(record).not.toContain(STEPS_RECORD);
+      }
       expect(sent).toEqual(await saved());
       expect(sent.filter((row) => row.startsWith("assistant: Turn failed: "))).toHaveLength(1);
       expect(sent.at(-1)).toMatch(/^assistant: Turn failed: /u);

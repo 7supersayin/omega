@@ -1,5 +1,5 @@
 import type { JsonObject, McpClient, ToolDefinition } from "@omega/core";
-import { parseSkillsCommand, SKILLS_LIFECYCLE_SUBCOMMANDS, renderSkillsList, runSkillsCommand } from "./skills-surface.js";
+import { parseSkillsCommand, renderSkillsList, runSkillsCommand } from "./skills-surface.js"; import { SKILLS_LIFECYCLE_SUBCOMMANDS } from "./skills-lifecycle-subcommands.js";
 import { loadSkillPacks } from "./skills-registry.js";
 import { slashToken, type ChatSlashCommand } from "../chat-slash-registry.js";
 import type { SentinelStatus } from "../chat-sentinel.js";

@@ -11,10 +11,8 @@ import {
   type ModelStreamEvent,
 } from "@omega/core";
 import { createLiveTuiController } from "./live-controller.js";
-import {
-  HOST_REJECTED_ANSWER_HEADLINE,
-  TOOL_LOOP_NO_ANSWER_HEADLINE,
-} from "./turn-failure-disposition.js";
+import { HOST_REJECTED_ANSWER_HEADLINE } from "./turn-failure-disposition.js";
+import { NOT_FINISHED } from "../last-answer.js";
 import type { ChatTuiController, TuiEventHandlers, TuiMessage, TuiStatus } from "./types.js";
 
 /**
@@ -108,7 +106,8 @@ describe("live controller — a model that keeps repeating one tool call and nev
       .filter((message) => message.role === "system" && !message.verboseOnly)
       .map((message) => message.text);
     const shown = cards.join("\n---\n");
-    expect(shown).toContain(TOOL_LOOP_NO_ANSWER_HEADLINE);
+    // The runtime's loop recovery ended it: the one row that says so (last-answer.ts), not the withheld-draft card.
+    expect(shown).toContain(`${NOT_FINISHED}the same step came`);
     expect(shown).not.toContain(HOST_REJECTED_ANSWER_HEADLINE);
   }, 60_000);
 });

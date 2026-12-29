@@ -1,7 +1,7 @@
 /**
- * The launch trust card inside the app: it fits the terminal at small sizes (the title, folder, highlighted choice
- * and keys on screen), names the trust log under the Omega home in use, and the footer row stops offering Enter and
- * remember once typing has taken them off the card.
+ * The launch trust card inside the app: it fits the terminal at small sizes and for a deep folder in a git repository
+ * rooted above it (the title, folder and choices on screen), and a folder name with control characters draws no rows
+ * of its own. The card at nine to twelve rows and typing on it: App.trust-card-window.test.tsx.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { cloneElement } from "react";
@@ -23,11 +23,16 @@ afterEach(() => {
 });
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+/** The card's words in one line: frame edges, the marks of a wrapped path and the line breaks go. */
 const flat = (frame: string | undefined): string =>
   (frame ?? "")
-    .replace(/[│╭╮╰╯─]/gu, " ")
+    .replace(/[│╭╮╰╯─▄▀]/gu, " ")
+    .replace(/\s*\n\s*↳\s*/gu, "")
     .replace(/\s+/gu, " ")
     .trim();
+/** The card is drawn once its last choice is. */
+const CARD = /Not now/u;
+const TITLE = /trust the folder/iu;
 const STATUS: TuiStatus = {
   model: "echo",
   branch: "main",
@@ -46,8 +51,6 @@ function launch(options: { columns: number; rows?: number; fullscreen?: boolean 
   const root = mkdtempSync(path.join(tmpdir(), "omega-trust-layout-"));
   scratch.push(root);
   const ws = path.join(root, "deep", "workspace-folder");
-  const home = path.join(root, "alt-omega-home");
-  const env = { OMEGA_HOME: home } as NodeJS.ProcessEnv;
   const controller = {
     ...createMockTuiController({ schedule: () => {} }),
     applyDirectoryTrust: () => [] as readonly string[],
@@ -61,10 +64,10 @@ function launch(options: { columns: number; rows?: number; fullscreen?: boolean 
       {...(options.fullscreen === true ? { fullscreen: true } : {})}
       trustCeremony={buildTrustCeremony({ workspaceRoot: ws, homeDir: "/home/dev" })}
       workspaceRoot={ws}
-      env={env}
+      env={{ OMEGA_HOME: path.join(root, "alt-omega-home") } as NodeJS.ProcessEnv}
     />,
   );
-  return { ...ui, ws, home };
+  return { ...ui, ws };
 }
 
 describe("the launch trust card at small sizes (full screen)", () => {
@@ -73,31 +76,19 @@ describe("the launch trust card at small sizes (full screen)", () => {
     [40, 15],
     [50, 15],
   ] as const) {
-    it(`${columns}x${rows}: the title, folder, highlighted choice and keys are on screen`, async () => {
+    it(`${columns}x${rows}: the title, folder and highlighted choice are on screen`, async () => {
       const { lastFrame } = launch({ columns, rows, fullscreen: true });
-      await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/run reduced/u));
+      // The choice is marked once the card could be read.
+      await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/^ *❯ /mu));
       const lines = (lastFrame() ?? "").split("\n").filter((line) => line.trim().length > 0);
       expect(lines.length, lines.join("\n")).toBeLessThanOrEqual(rows);
       for (const line of lines) expect(stringWidth(line)).toBeLessThanOrEqual(columns);
       const text = lines.join("\n");
-      expect(text).toMatch(/Directory trust/u);
+      expect(text).toMatch(TITLE);
       expect(text).toContain("workspace-folder");
-      expect(text).toMatch(/Enter/u);
+      expect(text).toMatch(/^ *❯ /mu);
     });
   }
-
-  it("20x10 after typing and a refused Enter: still on screen, with the draft line", async () => {
-    const { lastFrame, stdin } = launch({ columns: 20, rows: 10, fullscreen: true });
-    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/run reduced/u));
-    await sleep(50);
-    stdin.write("x");
-    await sleep(50);
-    stdin.write("\r");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("you were typing"));
-    const lines = (lastFrame() ?? "").split("\n").filter((line) => line.trim().length > 0);
-    expect(lines.length, lines.join("\n")).toBeLessThanOrEqual(10);
-    expect(lines.join("\n")).toMatch(/Directory trust/u);
-  });
 });
 
 describe("the launch trust card at small sizes (scrollback, the default)", () => {
@@ -130,9 +121,9 @@ describe("the launch trust card at small sizes (scrollback, the default)", () =>
         rows: { value: rows, configurable: true },
       });
       view.rerender(cloneElement(tree));
-      await vi.waitFor(() => expect(view.lastFrame() ?? "").toMatch(/run reduced/u));
+      await vi.waitFor(() => expect(view.lastFrame() ?? "").toMatch(CARD));
       const lines = (view.lastFrame() ?? "").split("\n");
-      const title = lines.findIndex((line) => /Directory trust/u.test(line));
+      const title = lines.findIndex((line) => TITLE.test(line));
       expect(title, lines.join("\n")).toBeGreaterThanOrEqual(0);
       const card = lines.slice(title).filter((line) => line.trim().length > 0);
       expect(card.length, card.join("\n")).toBeLessThanOrEqual(rows);
@@ -188,27 +179,26 @@ describe("the full trust card keeps to the screen (18 rows and up)", () => {
   ] as const) {
     it(`${columns}x${rows}, a deep folder in a git repository rooted above it: the title, folder, choices and keys are on screen`, async () => {
       const { lastFrame } = launchDeep({ columns, rows });
-      await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/run reduced/u));
+      // The keys row comes once the card could be read.
+      await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/Enter/u));
       await sleep(100);
       const lines = screenLines(lastFrame());
       expect(lines.length, lines.join("\n")).toBeLessThanOrEqual(rows);
       for (const line of lines) expect(stringWidth(line)).toBeLessThanOrEqual(columns);
       const text = lines.join("\n");
-      expect(text).toMatch(/Directory trust|trust check/u);
+      expect(text).toMatch(TITLE);
       expect(text).toContain("workspace-folder");
+      expect(text).toMatch(/^[ ❯]*Yes *$/mu);
       expect(text).toMatch(/Enter/u);
-      expect(text).toMatch(/run reduced/u);
     });
   }
 
-  it("80x40: the full bordered card shows the whole folder", async () => {
+  it("80x40: the card shows the whole folder", async () => {
     const { lastFrame } = launchDeep({ columns: 80, rows: 40 });
-    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/run reduced/u));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(CARD));
     const lines = screenLines(lastFrame());
     expect(lines.length, lines.join("\n")).toBeLessThanOrEqual(40);
-    const text = flat(lastFrame()).replace(/\s+/gu, "");
-    expect(text).toContain("Newdirectory");
-    expect(text).toContain(
+    expect(flat(lastFrame())).toContain(
       "projects-with-a-long-name/another-quite-long-segment/nested-service-folder/workspace-folder",
     );
   });
@@ -222,104 +212,19 @@ describe("a folder name with control characters cannot draw rows of its own", ()
   ] as const) {
     it(`${columns}x${rows}: the newline and escape sequence show as plain text on the folder row`, async () => {
       const { lastFrame } = launchDeep({ columns, rows, leaf });
-      await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/run reduced/u));
+      await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(CARD));
       await sleep(100);
       const frame = lastFrame() ?? "";
       expect(frame).not.toContain("\u001b[2J");
       expect(frame).not.toContain("\u001b[1A");
       const lines = screenLines(frame);
       expect(lines.length, lines.join("\n")).toBeLessThanOrEqual(rows);
-      // The fake row's words stay on the folder row, after the `x`: no row of the card starts with them.
+      // The fake row's words stay on the folder row, after the `x`: no row of the screen starts with them.
       expect(
         lines.some((line) => /^[\s│]*Selected: Run reduced/u.test(line)),
         lines.join("\n"),
       ).toBe(false);
-      expect(flat(frame)).toContain("x Selected: Run reduced");
-    });
-  }
-});
-
-describe("the launch trust card names the trust log in use", () => {
-  it("under a relocated OMEGA_HOME the card names that folder, not ~/.omega", async () => {
-    const { lastFrame } = launch({ columns: 200 });
-    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/trust check/iu));
-    const text = flat(lastFrame()).replace(/\s+/gu, "");
-    expect(text).toContain("alt-omega-home/directory-trust(out-of-repo)");
-    expect(text).not.toContain("~/.omega/directory-trust");
-  });
-});
-
-describe("the footer row under the card after typing", () => {
-  it("drops Enter and space remember while typing holds them, and keeps remember off after the hand-back", async () => {
-    const { lastFrame, stdin } = launch({ columns: 120 });
-    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/trust check/iu));
-    const footer = (): string =>
-      (lastFrame() ?? "")
-        .split("\n")
-        .filter((line) => line.trim().length > 0)
-        .at(-1) ?? "";
-    expect(footer()).toContain("space remember");
-    await sleep(50);
-    stdin.write("x");
-    await vi.waitFor(() => expect(footer()).toContain("hands the keys back"));
-    expect(footer()).not.toMatch(/Enter|space remember/u);
-    stdin.write("\u001b[A");
-    await vi.waitFor(() => expect(footer()).toContain("Enter confirm"));
-    expect(footer()).not.toContain("space remember");
-  });
-});
-
-describe("the full trust card keeps to the screen in scrollback (the default)", () => {
-  for (const [columns, rows] of [
-    [50, 18],
-    [80, 22],
-  ] as const) {
-    it(`${columns}x${rows}, a deep folder in a git repository rooted above it: from the title down, the card and footer fit`, async () => {
-      const root = mkdtempSync(path.join(tmpdir(), "omega-trust-layout-deep-sb-"));
-      scratch.push(root);
-      const ws = path.join(
-        root,
-        "projects-with-a-long-name",
-        "another-quite-long-segment",
-        "nested-service-folder",
-        "workspace-folder",
-      );
-      mkdirSync(ws, { recursive: true });
-      writeFileSync(path.join(ws, "AGENTS.md"), "# agents\n");
-      const controller = {
-        ...createMockTuiController({ schedule: () => {} }),
-        applyDirectoryTrust: () => [] as readonly string[],
-      };
-      const tree = (
-        <ChatApp
-          controller={controller}
-          initialStatus={STATUS}
-          columns={columns}
-          rows={rows}
-          trustCeremony={buildTrustCeremony({
-            workspaceRoot: ws,
-            gitRoot: root,
-            homeDir: "/home/dev",
-          })}
-          workspaceRoot={ws}
-          env={{ OMEGA_HOME: path.join(root, "home") } as NodeJS.ProcessEnv}
-        />
-      );
-      const view = tracked.render(tree);
-      Object.defineProperties(view.stdout, {
-        columns: { value: columns, configurable: true },
-        rows: { value: rows, configurable: true },
-      });
-      view.rerender(cloneElement(tree));
-      await vi.waitFor(() => expect(view.lastFrame() ?? "").toMatch(/run reduced/u));
-      await sleep(100);
-      const lines = (view.lastFrame() ?? "").split("\n");
-      const title = lines.findIndex((line) => /Directory trust|trust check/u.test(line));
-      expect(title, lines.join("\n")).toBeGreaterThanOrEqual(0);
-      const card = lines.slice(title).filter((line) => line.trim().length > 0);
-      expect(card.length, card.join("\n")).toBeLessThanOrEqual(rows);
-      expect(card.join("\n")).toContain("workspace-folder");
-      expect(card.join("\n")).toMatch(/Enter/u);
+      expect(flat(frame)).toContain("x\\u000aSelected: Run reduced");
     });
   }
 });

@@ -3,9 +3,10 @@
  * names them under their own heading and the "Loads from this folder" count leaves them out.
  */
 import { render } from "ink-testing-library";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildTrustCeremony } from "./directory-trust.js";
 import { TrustPrompt } from "./tui/components/TrustPrompt.js";
+import { promptTakesEnter } from "./tui/prompt-ready.test-helper.js";
 import { defaultTuiTheme } from "./tui/theme.js";
 import {
   TRUST_INVENTORY_MCP_NOTE,
@@ -88,8 +89,8 @@ describe("trust inventory: MCP servers a folder declares", () => {
 });
 
 describe("the trust card with only a project MCP server (80x24)", () => {
-  it("names the server as not loaded within the card's list budget", () => {
-    const { lastFrame } = render(
+  it("names the server as not loaded within the card's list budget", async () => {
+    const { lastFrame, stdin } = render(
       <TrustPrompt
         theme={defaultTuiTheme}
         ceremony={buildTrustCeremony({ workspaceRoot: "/work/ws", homeDir: "/home/dev" })}
@@ -100,6 +101,10 @@ describe("the trust card with only a project MCP server (80x24)", () => {
         onDecide={() => {}}
       />,
     );
+    // The list is one key away: the card itself names what the folder brings in a sentence.
+    await promptTakesEnter();
+    stdin.write("p");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Hide what the folder brings"));
     const text = (lastFrame() ?? "").replace(/[│╭╮╰╯─]/gu, " ").replace(/\s+/gu, " ");
     expect(text).toContain(
       "Loads from this folder: nothing Declared here, not loaded: MCP servers (1): demo",

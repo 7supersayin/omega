@@ -119,7 +119,7 @@ describe("live chat stream outcomes", () => {
     return c;
   };
 
-  it("a provider that its factory already wrapped in a retry is retried once, and the HUD names each retry", async () => {
+  it("a provider that its factory already wrapped in a retry is retried once, and its short waits need no line", async () => {
     const physical = new ScriptedProvider({ content: "recovered after retries" }, 2);
     // As the gateway factory and createProviderFromModel build it: a budget of 6 with no onRetry.
     const c = await start(
@@ -134,8 +134,9 @@ describe("live chat stream outcomes", () => {
     const labels = c.status
       .map((next) => next.statusLabel)
       .filter((label): label is string => typeof label === "string");
-    expect(labels.filter((label) => label.startsWith("↻ reconnecting")).length).toBe(2);
-    expect(labels.some((label) => label.startsWith("↻ reconnecting 1/3"))).toBe(true);
+    // Waits inside the provider's own retry get a line only for a limit, an overload or a wait of a second or more
+    // (transport-retry-hud.ts, pausesOf): these took 1 ms.
+    expect(labels.filter((label) => label.startsWith("↻")), labels.join("\n")).toEqual([]);
   }, 45_000);
 
   it("a gateway provider built by its factory is retried by the chat's own layer, and the HUD names each retry", async () => {
@@ -184,8 +185,8 @@ describe("live chat stream outcomes", () => {
     const labels = c.status
       .map((next) => next.statusLabel)
       .filter((label): label is string => typeof label === "string");
-    expect(labels.filter((label) => label.startsWith("↻ reconnecting")).length).toBe(2);
-    expect(labels.some((label) => label.startsWith("↻ reconnecting 1/3"))).toBe(true);
+    // A 429 is the provider's limit: each wait for it has its line (turn-retry.ts, formatTransportRetryStatus).
+    expect(labels.filter((label) => label.startsWith("↻ The provider asks for a pause")), labels.join("\n")).toHaveLength(2);
   }, 45_000);
 
   it("a reply the content filter cut short is shown with a notice", async () => {

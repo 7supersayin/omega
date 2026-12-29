@@ -180,7 +180,7 @@ describe("G3 r10 checklist ownership and retirement", () => {
 describe("an interrupted team turn's plan", () => {
   it("shows the stopped step as cancelled, not still running, and archives it that way", async () => {
     const f = fixture();
-    const ui = render(<ChatApp controller={f.controller} initialStatus={STATUS} columns={100} />);
+    const ui = render(<ChatApp stepsOpen controller={f.controller} initialStatus={STATUS} columns={100} />);
     await pause(); f.h().onStatus({ busy: true }); f.h().onSocietyTree?.(foldSocietyTree([
       { kind: "plan", nodeId: "root", title: "current society" },
       { kind: "plan", nodeId: "new", parentId: "root", title: "current society step" },

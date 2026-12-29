@@ -193,24 +193,24 @@ describe("interactive line source (real PTY)", () => {
       ["send", "slow-turn t2\r"], ["sleep", 3],
       ["send", "\u0003"], ["wait", "interrupted", 15], ["sleep", 1],
       // The reply after an interrupt carries a steering preamble before the typed text.
-      ["send", "after t3\r"], ["wait", "Stub: ", 30], ["wait", "Next:", 10],
+      ["send", "after t3\r"], ["wait", "Stub: ", 30], ["sleep", 1],
       ["send", "/exit\r"], ["wait", "ended", 20]
     ], { OMEGA_MODEL_BASE_URL: baseUrl, OMEGA_MODEL_API_KEY: "stub-key", OMEGA_MODEL: "stub-model" }, {
       args: ["--backend", "gateway", "--model", "stub-model"],
       config: { backend: "gateway", model: "stub-model", setup: { completedAt: "2026-06-20T00:00:00.000Z", smokePreference: "local-no-secret" } }
     }));
-    expect(run.failedWait).toBeNull();
+    expect(run.failedWait, run.transcript).toBeNull();
     expect(run.transcript).not.toContain("Stub: slow-turn");
     expect(run.transcript.slice(run.transcript.indexOf("interrupted — stopped mid-turn"))).toMatch(/Stub: [\s\S]*after t3/u);
   }, 150_000);
 
-  it("Ctrl-C at the idle prompt ends the chat with exit status 130", async () => {
+  it("Ctrl-C at the idle prompt ends the input, as Ctrl-D does", async () => {
     const run = await drive([
       ["wait", "Omega asks before it", 60], ["sleep", 1.5],
       ["send", "\u0003"], ["exit", 20]
     ]);
     expect(run.failedWait).toBeNull();
-    expect(run.exitStatus).toBe(130);
+    expect(run.exitStatus).toBe(0);
   }, 150_000);
 
   it("an undecided folder asks for trust before the first prompt and, left undecided, runs the line source reduced", async () => {
