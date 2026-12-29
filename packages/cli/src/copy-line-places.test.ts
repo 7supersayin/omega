@@ -275,6 +275,7 @@ const OTHER_VALUES: Readonly<Record<string, string>> = {
   "typed-command.ts": "7 typed",
   "unlisted-provider-line.ts": "1 own",
   "session-marker.ts": "1 own",
+  "society/society-worktrees.ts": "1 text",
   "update/bundle-rollback.ts": "4 own text",
   "update/checkout-in-the-way.ts": "1 text typed",
   "update/checkout-rollback.ts": "5 own",
