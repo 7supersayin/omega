@@ -386,13 +386,15 @@ export function createTelemetryClient(options: TelemetryClientOptions = {}): Tel
     const isOn = maySendTelemetry(cfg);
     // Before any wait: after an uncaught error the process ends right after this call.
     // `copy` is one of the queue's files and goes away below, so what it holds is written here all the same.
-    if (isOn) saveTelemetryQueue(mine, env, now());
-    try {
-      if (copy !== undefined) rmSync(copy, { force: true });
-    } catch {
-      // It stays, and a flusher finds each event twice under one id.
+    const saved = !isOn || saveTelemetryQueue(mine, env, now());
+    if (saved) {
+      try {
+        if (copy !== undefined) rmSync(copy, { force: true });
+      } catch {
+        // It stays, and a flusher finds each event twice under one id.
+      }
+      copy = undefined;
     }
-    copy = undefined;
     if (!isOn) return false;
     queueTelemetryEvents([], env, now()); // nothing new: it only keeps the queue within its limits
     // As a container's main process (pid 1, or the child of an init such as tini) or a service under systemd,

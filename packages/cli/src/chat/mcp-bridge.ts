@@ -1002,13 +1002,44 @@ export async function loadChatMcpTools(
     });
   }
   const admittedServers = await settlePluginConfinement(managedFiltered.allowed, env, options.askPluginUnconfined);
+  // Server identity is case-insensitive everywhere in the live bridge. Keep the first configured
+  // server and refuse later case-only aliases before either client starts, so disable/reconnect
+  // cannot target two servers through one lower-cased state key.
+  const admittedUniqueServers: ChatMcpServerConfig[] = [];
+  const admittedNames = new Map<string, string>();
+  for (const server of admittedServers) {
+    if (server.enabled === false) {
+      admittedUniqueServers.push(server);
+      continue;
+    }
+    const key = server.name.trim().toLowerCase();
+    const kept = admittedNames.get(key);
+    if (kept !== undefined) {
+      const note = `  ⚠ MCP server '${server.name}' not loaded — its name differs only by case from '${kept}'. Rename one before starting chat.`;
+      if (!inScript(server)) notes.push(note);
+      else options.onMapServerMissing?.(note);
+      diagnostics.push({
+        name: server.name,
+        transport: ownField(server, "url") ? "http" : "stdio",
+        trusted: server.trusted === true,
+        status: "unavailable",
+        toolCount: 0,
+        toolNames: [],
+        note,
+        error: `server name clashes with '${kept}'`
+      });
+      continue;
+    }
+    admittedNames.set(key, server.name);
+    admittedUniqueServers.push(server);
+  }
   // Config reloads, injected factories and disabled servers can bypass client creation. Admit all
   // inline values before any concurrent client or callback can persist them.
-  for (const server of admittedServers) registerMcpEnvironmentValues(server.env ?? {});
+  for (const server of admittedUniqueServers) registerMcpEnvironmentValues(server.env ?? {});
   const storedSecretNamesCache: { value?: ReadonlySet<string> } = {};
-  const openedClients = admittedServers.map((): McpClient[] => []);
-  const waits = admittedServers.map((): McpServerWait => ({ abandoned: false, late: false }));
-  const bridges = admittedServers.map((server, index) => answerInTime(inScript(server), server, () => {
+  const openedClients = admittedUniqueServers.map((): McpClient[] => []);
+  const waits = admittedUniqueServers.map((): McpServerWait => ({ abandoned: false, late: false }));
+  const bridges = admittedUniqueServers.map((server, index) => answerInTime(inScript(server), server, () => {
     waits[index]!.abandoned = true;
     void closeMcpClients(openedClients[index]!);
   }, bridgeChatMcpServer(
@@ -1104,9 +1135,9 @@ export async function loadChatMcpTools(
   // Results keep the configured server order while every import starts together.
   settled.forEach((result, index) => {
     if (result?.status === "fulfilled") {
-      collect(result.value, { tools, notes, diagnostics }, admittedServers[index]!);
+      collect(result.value, { tools, notes, diagnostics }, admittedUniqueServers[index]!);
     } else if (result === undefined) {
-      const server = admittedServers[index]!;
+      const server = admittedUniqueServers[index]!;
       waits[index]!.late = true;
       const pending = connectingMcpDiagnostic(server);
       notes.push(pending.note);

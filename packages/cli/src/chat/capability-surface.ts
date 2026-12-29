@@ -466,7 +466,7 @@ export function createCapabilitySlashCommands<Ctx>(
         acceptsArgs: true,
         source: "builtin",
         run: (line) => { // `list`, the word `omega plugins` takes, is accepted: the bare command already lists them
-          const parsed = parseJsonOnlyCapabilityArgs(line.replace(/^(\s*\S+\s+list(?=\s|$))/iu, "$1"), input.json, "/plugins");
+          const parsed = parseJsonOnlyCapabilityArgs(line.replace(/^\s*(\S+)\s+list(?=\s|$)/iu, "$1"), input.json, "/plugins");
           if (!parsed.ok) {
             writeOut(input.io, formatCapabilityArgumentError(parsed.token, parsed.args, parsed.json));
             return;
