@@ -3,7 +3,7 @@
  * plugins add`, `omega chat --no-tui` and the full-screen chat's trust card. A test's own output object can say it is a
  * terminal when the one a command really gets does not.
  */
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -76,12 +76,16 @@ async function drive(run: {
     rows,
     steps: run.steps,
   };
-  const result = spawnSync("python3", ["-I", DRIVER, JSON.stringify(spec)], {
-    encoding: "utf8",
-    timeout: 200_000,
-    maxBuffer: 64 * 1024 * 1024,
+  // Not spawnSync: a session can outlast vitest's 60-second limit on a worker's call to the runner, and a worker that
+  // blocks that long fails the whole run with `Timeout calling "onTaskUpdate"` even when every test passed.
+  const stdout = await new Promise<string>((resolve, reject) => {
+    const child = spawn("python3", ["-I", DRIVER, JSON.stringify(spec)], { stdio: ["ignore", "pipe", "ignore"], timeout: 200_000 });
+    const chunks: Buffer[] = [];
+    child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+    child.on("error", reject);
+    child.on("close", () => resolve(Buffer.concat(chunks).toString("utf8")));
   });
-  const parsed = JSON.parse(result.stdout) as {
+  const parsed = JSON.parse(stdout) as {
     failedWait: string | null;
     marks: number[];
     raw: string;

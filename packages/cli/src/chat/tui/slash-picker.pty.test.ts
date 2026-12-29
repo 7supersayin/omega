@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -75,12 +75,12 @@ interface Capture {
 }
 
 /** `messageBox: "end"`: the terminal itself keeps the chat, so all of it can be read afterwards. The other form leaves the terminal with its screen. */
-function drive(
+async function drive(
   cols: number,
   rows: number,
   steps: readonly Step[],
   messageBox: "bottom" | "end" = "bottom",
-): Capture {
+): Promise<Capture> {
   const { env, work } = freshMachine();
   mkdirSync(env.OMEGA_HOME!, { recursive: true });
   writeFileSync(path.join(env.OMEGA_HOME!, "tui-preferences.json"), JSON.stringify({ messageBox }));
@@ -103,12 +103,16 @@ function drive(
     rows,
     steps: [...READY, ...steps],
   };
-  const result = spawnSync("python3", ["-I", DRIVER, JSON.stringify(spec)], {
-    encoding: "utf8",
-    timeout: 280_000,
-    maxBuffer: 64 * 1024 * 1024,
+  // Not spawnSync: a session can outlast vitest's 60-second limit on a worker's call to the runner, and a worker that
+  // blocks that long fails the whole run with `Timeout calling "onTaskUpdate"` even when every test passed.
+  const stdout = await new Promise<string>((resolve, reject) => {
+    const child = spawn("python3", ["-I", DRIVER, JSON.stringify(spec)], { stdio: ["ignore", "pipe", "ignore"], timeout: 280_000 });
+    const chunks: Buffer[] = [];
+    child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+    child.on("error", reject);
+    child.on("close", () => resolve(Buffer.concat(chunks).toString("utf8")));
   });
-  const parsed = JSON.parse(result.stdout) as {
+  const parsed = JSON.parse(stdout) as {
     ok: boolean;
     failedWait: string | null;
     marks: number[];
@@ -145,7 +149,7 @@ const keys = (...pressed: readonly string[]): Step[] => pressed.map((key): Step 
 
 describe("slash picker in a real terminal (real PTY, scripted offline model)", () => {
   it("keys typed faster than the screen repaints still run the command they name", async () => {
-    const capture = drive(
+    const capture = await drive(
       80,
       24,
       [
@@ -177,7 +181,7 @@ describe("slash picker in a real terminal (real PTY, scripted offline model)", (
 
   it("the composer and the title of the list stay on their rows while the list narrows, turns into a value list, and hits a typo", async () => {
     const settle: Step = ["quiet", 0.8, 10];
-    const capture = drive(80, 24, [
+    const capture = await drive(80, 24, [
       ["send", "/"],
       settle,
       ["mark"],

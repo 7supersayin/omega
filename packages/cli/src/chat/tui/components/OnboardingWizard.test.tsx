@@ -4,6 +4,7 @@ import { render } from "ink-testing-library";
 import { OnboardingWizard, onboardingModelStepWindow, wizardAction, wizardBarrierLine, WIZARD_STEPS, WIZARD_STEP_COUNT, type WizardConnectorOption } from "./OnboardingWizard.js";
 import { defaultTuiTheme } from "../theme.js";
 import { CONSENT_SHORTCUT_ARM_MS } from "../consent-gesture.js";
+import { FRAME_DRAWN_MS } from "../use-shown-at.js";
 import type { TuiModelOption } from "../types.js";
 
 const options: readonly TuiModelOption[] = [
@@ -571,7 +572,12 @@ describe("OnboardingWizard (render + keystrokes)", () => {
 
   it("opened with the chat, it takes an Enter once it has been on screen for a moment", async () => {
     const onStepChange = vi.fn();
-    const { stdin } = render(<OnboardingWizard theme={defaultTuiTheme} options={options} {...noop} onStepChange={onStepChange} openedItself />);
+    const { stdin, lastFrame } = render(<OnboardingWizard theme={defaultTuiTheme} options={options} {...noop} onStepChange={onStepChange} openedItself />);
+    // The moment it counts from is stamped by a timer its first frame starts (use-shown-at.ts), which a busy host runs
+    // late. One of the same length started after that frame runs behind it, so the moment for an Enter is known.
+    await vi.waitFor(() => expect(stripAnsi(lastFrame() ?? "")).toContain("step 1/"));
+    await new Promise((resolve) => setImmediate(resolve)); // React runs the frame's effects, and so starts that timer
+    await new Promise((resolve) => setTimeout(resolve, FRAME_DRAWN_MS));
     await new Promise((resolve) => setTimeout(resolve, CONSENT_SHORTCUT_ARM_MS + 50));
     stdin.write("\r");
     await vi.waitFor(() => expect(onStepChange).toHaveBeenCalledTimes(1));
