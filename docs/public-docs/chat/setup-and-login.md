@@ -122,7 +122,7 @@ For a headless ChatGPT/Codex sign-in, use `omega login openai --oauth --device`.
 
 The device URL and the exchange are covered by fixture tests.
 
-`omega login` resolves the vendor and stores an API key at `packages/cli/src/auth-command.ts:760-810` and `:739-788`; the store writes mode 0600 in a 0700 directory at `packages/cli/src/connect/store.ts:140-143`. The offline notice that names a stored vendor is `packages/cli/src/chat/backend-resolution.ts:68-79`, used at `:377-399`.
+`omega login` resolves the vendor and stores an API key at `packages/cli/src/auth-command.ts:760-810` and `:739-788`; the store writes mode 0600 in a 0700 directory at `packages/cli/src/connect/store.ts:140-143`. The offline notice that names a stored vendor is `packages/cli/src/chat/backend-resolution.ts:68-79`, used at `:381-403`.
 
 </details>
 
@@ -317,7 +317,7 @@ Local backends resolve with no server running. With the server running and no mo
 
 <details><summary>Source</summary>
 
-The backend order is `resolveChatBackend`, `packages/cli/src/chat/backend-resolution.ts:281-611`: the canonical `--model` path `:333-360`, a vendor `:363-431`, the implicit Vertex AI route `:450-464`, `gateway` `:467-511` (and `OMEGA_CHAT_LIVE` with no backend, `:695-700`), `vertex` `:512-521`, `echo` `:535-586` (where a `--model` with no backend to run on is refused), a custom provider `:588-594`. The credential order is `packages/cli/src/connect/backend.ts:829-835`. A saved backend is injected as `--backend` by `packages/cli/src/chat/config.ts:1165-1169`; the user-level file is `packages/cli/src/chat/config.ts:568-571`.
+The backend order is `resolveChatBackend`, `packages/cli/src/chat/backend-resolution.ts:281-611`: the canonical `--model` path `:337-364`, a vendor `:367-435`, the implicit Vertex AI route `:454-468`, `gateway` `:471-515` (and `OMEGA_CHAT_LIVE` with no backend, `:701-706`), `vertex` `:516-525`, `echo` `:539-590` (where a `--model` with no backend to run on is refused), a custom provider `:592-598`. The credential order is `packages/cli/src/connect/backend.ts:829-835`. A saved backend is injected as `--backend` by `packages/cli/src/chat/config.ts:1165-1169`; the user-level file is `packages/cli/src/chat/config.ts:568-571`.
 
 </details>
 
@@ -579,7 +579,7 @@ omega: no --backend given, so chat is using Vertex AI (gemini-3.5-flash) because
 
 <details><summary>Source</summary>
 
-The notice is `vertexHouseDefaultNotice`, `packages/cli/src/chat/backend-resolution.ts:173-187`, written when the implicit route resolves at `:300-333`. An unreadable key falls through to the other backends rather than failing (`:326-332`). Verification and setup smoke credential checks use the shared resolver in `packages/cli/src/chat/provider-catalog.ts:62-73`.
+The notice is `vertexHouseDefaultNotice`, `packages/cli/src/chat/backend-resolution.ts:173-187`, written when the implicit route resolves at `:304-337`. An unreadable key falls through to the other backends rather than failing (`:330-336`). Verification and setup smoke credential checks use the shared resolver in `packages/cli/src/chat/provider-catalog.ts:62-73`.
 
 </details>
 

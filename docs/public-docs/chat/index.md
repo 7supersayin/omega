@@ -433,7 +433,7 @@ Sources, checked 2026-09-27: [pi.dev](https://pi.dev); [the coding agent README]
 
 <details><summary>Source</summary>
 
-Unknown and spend flags: `packages/cli/src/chat-command.ts:598-646`, the refusal text `packages/cli/src/chat/spend-cap-guard.ts:1-32`. The implicit Vertex AI route and its notice: `packages/cli/src/chat/backend-resolution.ts:402-446` and `:157-171`. Headless approvals: `packages/cli/src/chat/approval-gate.ts:83-143` and `:507-526`.
+Unknown and spend flags: `packages/cli/src/chat-command.ts:598-646`, the refusal text `packages/cli/src/chat/spend-cap-guard.ts:1-32`. The implicit Vertex AI route and its notice: `packages/cli/src/chat/backend-resolution.ts:402-446` and `:161-175`. Headless approvals: `packages/cli/src/chat/approval-gate.ts:83-143` and `:507-526`.
 
 </details>
 
