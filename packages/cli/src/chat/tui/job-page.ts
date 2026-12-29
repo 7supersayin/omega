@@ -62,7 +62,7 @@ import {
   type TeamView,
 } from "./team-draw.js";
 import type { TeamParty } from "./team-feed.js";
-import { askToStop, type TeamKey, type TeamPress } from "./team-keys.js";
+import { askedBy, askToStop, type TeamKey, type TeamPress } from "./team-keys.js";
 import { TEAM_SORTS, type TeamSort } from "./team-list.js";
 import {
   hasBegun,
@@ -171,6 +171,8 @@ interface Choice {
   /** What Enter does with it, for the last row. */
   readonly enter: string;
   readonly agent?: TeamHelper;
+  /** Whose question it opens, where the row is not one of an agent. */
+  readonly asks?: TeamHelper | undefined;
   /** The agents that a row of several stands for: whoever is marked when they come together stays marked with them. */
   readonly of?: readonly TeamHelper[];
   /** Where it always has one row: a long list is measured without drawing it. */
@@ -2243,6 +2245,7 @@ function everythingPage({ screen, room }: Paper): Content {
           ];
     return {
       key: `job ${job.id}`,
+      asks,
       opens:
         only !== undefined && asks !== undefined
           ? "question"
@@ -2818,7 +2821,12 @@ function take(screen: PageScreen, view: OnPage, choice: Choice): TeamPress {
         };
   switch (opens) {
     case "question":
-      return { view: kept, effect: { kind: "question" } };
+      return {
+        view: kept,
+        effect: askedBy(
+          choice.key === "omega" ? undefined : (choice.asks ?? choice.agent ?? agent),
+        ),
+      };
     case "messages":
       return { view: { ...kept, half: "messages", shows: "messages" } };
     case "files":

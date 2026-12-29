@@ -819,6 +819,38 @@ describe("a helper that asks", () => {
 });
 
 describe("a question while the board is open", () => {
+  it("the page of an agent leads to the question of that agent, also when others wait before it", async () => {
+    const { work, type, frame, stdin, ask, handlers } = await chat();
+    await work();
+    handlers.onSocietyBoardEvent?.({
+      protocol: "omega-society-tree-event/v0", runId: "run", sequence: 50, timestamp: new Date().toISOString(),
+      kind: "agent.task.delegated", nodeId: "root",
+      metadata: { memberId: "candidate-2-cart-reader", subtaskId: "candidate-2-cart-reader", objective: "Read src/cart.ts" },
+    });
+    const by = (memberId: string): object => ({ askedBy: { teamId: "root", memberId, partId: memberId, task: "" } });
+    await type("/team");
+    await vi.waitFor(() => expect(frame()).toMatch(/Cart reader/u));
+    ask("own", { command: "npm run own" });
+    ask("login", { command: "npm run login", ...by("candidate-0-login-reader") });
+    ask("cart", { command: "npm run cart", ...by("candidate-2-cart-reader") });
+    await vi.waitFor(() => expect(frame()).toMatch(/Cart reader +needs you/u));
+    for (let n = 0; n < 12 && !/❯ Cart reader/u.test(frame()); n += 1) {
+      stdin.write("\u001b[B");
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+    expect(frame()).toMatch(/❯ Cart reader/u);
+    stdin.write("\r");
+    await vi.waitFor(() => expect(frame()).toContain("Omega wants to run npm run cart"));
+    expect(frame()).toContain("Cart reader, one of your 3 agents, asks.");
+    // The others still wait, and come in their order.
+    handlers.onApprovalResolved?.("cart");
+    await vi.waitFor(() => expect(frame()).toContain("Omega wants to run npm run own"));
+    handlers.onApprovalResolved?.("own");
+    await vi.waitFor(() => expect(frame()).toContain("Omega wants to run npm run login"));
+    handlers.onApprovalResolved?.("login");
+    await vi.waitFor(() => expect(frame()).toContain("Esc back"));
+  });
+
   it("does not tear the board away, and a key of that moment answers nothing", async () => {
     const { work, type, frame, stdin, ask, decisions, handlers } = await chat();
     await work();

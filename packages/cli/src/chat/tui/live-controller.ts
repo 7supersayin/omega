@@ -3525,7 +3525,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
     })
   });
   const sayContinuationNotRun = (id: string, reason: ScheduledTaskNotRun): void => {
-    handlers?.onMessage({ id: `sched-refused-${id}-${createIdentifierSuffix()}`, role: "system", text: `⏰ scheduled task ${id} not run: ${scheduledTaskNotRunText(reason)}. To continue the latest task tree, schedule it again with /schedule.` });
+    handlers?.onMessage({ id: `sched-refused-${id}-${createIdentifierSuffix()}`, role: "system", text: `⏰ scheduled task ${id} not run: ${scheduledTaskNotRunText(reason)}. To go on with the latest plan, schedule it again with /schedule.` });
   };
   const getScheduler = (): SchedulerService => {
     const trustedNow = omegaStoresTrusted();
@@ -4415,7 +4415,8 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
    * metadata/capability projection is unchanged.
    */
   const guardLiveProvider = (fresh: ModelProvider, given: ModelProvider = fresh): ModelProvider => { // `given`: what `fresh` goes around
-    hearInnerWaits(fresh, pausesOf(transportRetryHud)); typedRetryCount.count(fresh, isRetryingModelProvider(given)); rulesInUse.guard(fresh, given); // the managed rules as they are now
+    // The retry inside the built-in Bedrock is the one of the chat (bedrock-backend.ts), so each of its waits has a line.
+    hearInnerWaits(fresh, given.id.startsWith("bedrock:") ? transportRetryHud : pausesOf(transportRetryHud)); typedRetryCount.count(fresh, isRetryingModelProvider(given)); rulesInUse.guard(fresh, given); // the managed rules as they are now
     // Gate each physical attempt, inside transport retries, and every provider-bound organ.
     const generate = fresh.generate; const isSent = (request: ModelRequest): void => { if (isForegroundRequest(request)) unfinishedTurn.asked(queueTranscriptSave); };
     fresh.generate = async (request) => {
@@ -14165,6 +14166,8 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       voice.speakUncounted();
       handlers?.onMessage({ id: `silent-voice-${createIdentifierSuffix()}`, role: "system", text: SPOKEN_FROM_NOW_ON });
     },
+
+    limitUsd: () => tuiHardBudget?.budgetUsd,
 
     raiseLimit(limitUsd: number): void {
       void runSlashCaptured(`/budget ${limitUsd}`).catch(() => undefined).then((said) => {

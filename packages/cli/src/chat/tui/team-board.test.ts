@@ -1893,7 +1893,7 @@ describe("the board as a person sees it: one list and four keys", () => {
       new RegExp(`^ ❯ ${asker.name} +asks you +Wants your yes for npm test`, "u"),
     );
     expect(linesOf(screen)[1]).toContain("1 asks you");
-    expect(press(screen, "Enter").effect).toEqual({ kind: "question" });
+    expect(press(screen, "Enter").effect).toEqual({ kind: "question", card: "a" });
     boards.asking([{ id: "b", what: "npm run probe" }]);
     const own = plain(board(), now, { columns: 80, rows: 24 });
     expect(text(own)).toMatch(/Omega +asks you +Omega asks something/u);
@@ -3203,7 +3203,7 @@ describe("the row in the chat", () => {
   });
 });
 
-describe("all that a team said, for a file and in short (OME-3285)", () => {
+describe("all that a team said, for a file and in short", () => {
   const board = (): TeamBoardModel => new TeamBoardModel("look at the shop", 0);
 
   it("each message stands whole, with who said it to whom, below what you asked for", () => {

@@ -108,6 +108,8 @@ export interface TeamBoardSeams {
   readonly limitUsd?: (() => number | undefined) | undefined;
   /** The open folder: there the messages of a team are saved. Without it the one in which Omega runs. */
   readonly folder?: string | undefined;
+  /** The question that is shown next; without one the first that waits. */
+  readonly openQuestion?: ((card: string | undefined) => void) | undefined;
   /** Shows what a command has printed. */
   readonly openTask?: ((id: string) => void) | undefined;
 }
@@ -569,6 +571,7 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
             hide();
             return;
           case "question":
+            latest.current.openQuestion?.(effect.card);
             comesBack.current = true;
             hide();
             return;

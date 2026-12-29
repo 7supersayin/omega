@@ -25,8 +25,8 @@ import { teamRow } from "./error-safety.js";
 
 export type TeamEffect =
   | { readonly kind: "close" }
-  /** The open question stands in the chat. */
-  | { readonly kind: "question" }
+  /** The open question stands in the chat: the one of the agent that was chosen (`card`), else the first that waits. */
+  | { readonly kind: "question"; readonly card?: string }
   | { readonly kind: "stop all" }
   | { readonly kind: "stop" | "pause" | "resume"; readonly helper: TeamHelper }
   /** No new task begins, or they begin again. */
@@ -50,6 +50,12 @@ export type TeamEffect =
   | { readonly kind: "task"; readonly id: string }
   /** Another page has the place of the chat now. */
   | { readonly kind: "page" };
+
+/** The question of `helper` goes up into the chat; without one, or when it asks nothing, the first that waits. */
+export const askedBy = (helper: TeamHelper | undefined): TeamEffect => ({
+  kind: "question",
+  ...(helper?.needs === undefined ? {} : { card: helper.needs.id }),
+});
 
 export interface TeamPress {
   readonly view: TeamView;
@@ -242,7 +248,7 @@ function enter(screen: TeamScreen): TeamPress {
   if (item.act !== undefined)
     return act({ ...screen, view: { ...view, chosen: item.key } }, item.act);
   if ((item.kind === "omega" && board.omegaAsks !== undefined) || item.helper?.needs !== undefined)
-    return { view, effect: { kind: "question" } };
+    return { view, effect: askedBy(item.helper) };
   if (item.helper !== undefined)
     return { view: { ...view, chosen: item.key, reader: { kind: "helper", id: item.helper.id } } };
   if (item.kind === "omega") return { view: { ...view, reader: { kind: "team" } } };

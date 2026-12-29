@@ -1821,7 +1821,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const questionSeam = { openQuestion: (card: string | undefined): void => { if (activeApproval === undefined || !approvalSubmission.inFlight(activeApproval.id)) setOpenedQuestion(card); } };
   const team = useTeamBoard({
     get jobs() { return rowsNow.current; }, openTask: (id) => { openJob({ task: id }); },
-    chat: () => draftSessionId,
+    chat: () => draftSessionId, limitUsd: () => controller.limitUsd?.(), folder: workspaceRoot,
     place: teamLogPlaceOf(controller),
     messages: () => teamMessagesRef.current,
     control: societyControl,

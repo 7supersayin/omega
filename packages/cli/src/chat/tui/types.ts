@@ -1027,6 +1027,8 @@ export interface ChatTuiController {
   agreeToOther?(vendor: string): void;
   /** A higher cost limit chosen at {@link TuiEventHandlers.onAccessQuestion}: the work goes on, or the kept message is sent. */
   raiseLimit?(limitUsd: number): void;
+  /** The cost limit of this chat, for the page of a team; undefined without one. */
+  limitUsd?(): number | undefined;
   /** The replies are read aloud from now on although the voice is not in the limit: for this chat, not saved. */
   speakUncounted?(): void;
   /**
