@@ -518,7 +518,7 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
   let server!: Server | HttpsServer;
   const turns = createWebTurns(); const conversations = createWebConversations({ work: turns.detached, failure: webFailureText, isSignedIn: (req) => gate.holds(req), loginOf: (req) => views.of(gate.ownerOf(req)), run: (request) => approvalQueue.within({ owner: request.login, signal: request.signal }, () => webPageTurn(app, agent, request.login.runs, workspaceRoot, request)) });
 
-  const gate = webSessionGate(() => (server.address() as AddressInfo).port, (endedOwner) => { if (endedOwner !== undefined) approvalQueue.closeOwner(endedOwner); conversations.recheck(); });
+  const gate = webSessionGate(() => (server.address() as AddressInfo).port, (endedOwner) => { const ended = views.known(endedOwner); if (ended !== undefined) approvalQueue.closeOwner(ended); conversations.recheck(); });
   const requestHandler = (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse): void => {
     const url = URL.parse(req.url ?? "/", "http://127.0.0.1"); if (url === null) return refuseAddress(req, res);
     const origin = req.headers.origin;

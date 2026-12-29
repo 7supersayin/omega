@@ -95,7 +95,7 @@ export interface WebApprovalQueue {
   ask(request: ToolApprovalRequest, why: string): Promise<ToolApprovalDecision> | undefined; /** Whether {@link ask} can put this call to somebody. */ canAsk(request: ToolApprovalRequest): boolean;
   /** Answers `GET /api/web-asks` and `POST /api/web-yes` for a login. False: the request is for another route. */
   answer(req: IncomingMessage, url: URL, res: ServerResponse, owner: () => object): boolean;
-  /** Ends questions owned by a login that was replaced. */
+  /** Ends the questions of a login that was replaced; `owner` is what {@link within} was given for it. */
   closeOwner(owner: object): void;
   /** The server stops: nothing waits any longer. */
   close(): void;

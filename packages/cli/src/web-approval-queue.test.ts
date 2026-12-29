@@ -117,6 +117,14 @@ describe("what needs a yes on the omega web page", () => {
     expect(await asksOf(second)).toEqual([]);
     const yes = await call("/api/web-yes", second, { id: ask.id, approved: true });
     expect(yes.status).toBe(404);
+    await vi.waitFor(() => expect(told).toContain("The login ended"), 10_000);
+    expect(told).not.toContain("asked-42");
+  });
+
+  it("leaves an open question alone when the first login is made", async () => {
+    const ask = await askOnPage();
+    await login(handle.launchUrl);
+    expect(await asksOf()).toEqual([ask]);
     expect(told).toBe("");
   });
 
