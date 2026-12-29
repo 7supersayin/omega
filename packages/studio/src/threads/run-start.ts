@@ -11,6 +11,7 @@
 // default (`omega serve`: enqueue), and the run's policy records the strategy that applied.
 
 import { coerceStudioEntryInput } from "../project/entry-about.js";
+import { messagesGraphRunInput } from "../project/messages-graph.js";
 import { withRequestConfigurable } from "./configurable-headers.js";
 import { studioTrustedChannelRun } from "../http/body.js";
 import type { IncomingMessage } from "node:http";
@@ -241,7 +242,8 @@ export async function startStudioV1Run(
     entry: _entry, project: _project, fromThreadState: _fromThreadState, checkpointId: _checkpointId, ifNotExists: _ifNotExists, onCompletion: _onCompletion, multitaskStrategy: asked, onDisconnect, afterSeconds, durability, streamMode, streamSubgraphs, streamResumable,
     webhook: _webhook, webhookContext: _webhookContext, ...rawRunRequest
   } = request;
-  const coercedInput = coerceStudioEntryInput(rawRunRequest.input, state.entries.get(entryId)?.inputSchema, state.executions.get(entryId)?.fixture.workflow);
+  const coercedInput = messagesGraphRunInput(state.entries.get(entryId),
+    coerceStudioEntryInput(rawRunRequest.input, state.entries.get(entryId)?.inputSchema, state.executions.get(entryId)?.fixture.workflow));
   const runRequest = coercedInput === rawRunRequest.input ? rawRunRequest : { ...rawRunRequest, input: coercedInput };
   // A preset stored earlier can carry a provider file id: the merged request is refused before an idempotency record, a thread change or a
   // multitask action. Any other preset error stays where it was, so a keyed replay still answers first.
