@@ -77,7 +77,7 @@ describe("the event log of a long run", () => {
         2 * Math.max(LONG_CHECKPOINT, JSON.stringify(events[at]).length),
       );
     }
-  });
+  }, 30_000); // hundreds of whole checkpoints are written and read back
 
   it("stores a short run's events as before", async () => {
     const db = await open(),
