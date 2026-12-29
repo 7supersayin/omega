@@ -12,7 +12,7 @@ import {
 } from "../chat/elastic-member-tool-events.js";
 import { renderToolResultCard, toolResultForStdout } from "../chat/stream-records.js";
 import { speaksToPerson } from "../chat/terminal-io.js";
-import { formatTaskTreePlanBeforeDispatch, type TaskTreePlanObserver } from "../chat/task-tree-plan-origin.js";
+import { formatTaskTreePlanBeforeDispatch, type TaskTreePlanObserver } from "../chat/task-tree-plan-labels.js";
 import type { ChatCommandIo } from "../chat/types.js";
 import { writeOut } from "../chat/utils.js";
 import { createDelegateSocietyWiring, type ChatDelegateSocietyWiring } from "../chat/delegate-society-wiring.js";

@@ -19,7 +19,6 @@ import {
   isRemoteRepoCodingTask,
   REMOTE_REPO_CODING_NEXT_ACTION,
 } from "./remote-repo-coding.js";
-import { organismEntryPlanWithOrigins as organismEntryFallbackPlan } from "./task-tree-plan-origin.js";
 import { hasTaskPlanDependencyCycle } from "./task-tree-graph.js";
 import { laneForPlannerNode, withExecutableDirectLanes } from "./task-tree-plan-lanes.js";
 import { TASK_TREE_NODE_EVIDENCE_MAX_LENGTH } from "./task-tree-node-evidence.js";
@@ -413,6 +412,7 @@ function untilPlanningCancelled<T>(operation: Promise<T>, signal: AbortSignal | 
 
 export async function planChatTaskTree(input: PlanChatTaskTreeInput): Promise<ChatTaskPlan> {
   throwIfPlanningCancelled(input.signal);
+  const { organismEntryPlanWithOrigins: organismEntryFallbackPlan } = await import("./task-tree-plan-origin.js");
   const withOrganismFallback = (plan: ChatTaskPlan): ChatTaskPlan => {
     const planned = organismEntryFallbackPlan({
       task: input.task,
