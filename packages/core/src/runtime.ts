@@ -11013,7 +11013,7 @@ export class OmegaRuntime {
         source: untrusted.source,
         classes: [...untrusted.classes],
         detectors: [...untrusted.detectors],
-        complete: untrusted.complete
+        complete: untrusted.complete, ...(untrusted.paths !== undefined ? { paths: [...untrusted.paths] } : {})
       }));
     }
     return this.screenModelBoundToolResult(await traceUntrustedScreen(this.trace, projection, call, true, traceId, runId), call, traceId, runId, true);
