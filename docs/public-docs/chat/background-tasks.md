@@ -452,7 +452,7 @@ In the full-screen chat such a team works beside the chat, as a team that only r
 
 - While it works, the main agent and other teams cannot change its files.
 - It keeps the permissions it started with: a looser level that you choose later does not reach it, a stricter one does.
-- Under `--max-budget-usd` one team works after the other. In line mode, in scripts and with `-p`, a team holds the answer until it is done.
+- Under `--max-budget-usd` several teams work at the same time and share the limit: see [how the limit holds](../production/cost-and-budgets.md#agents-under-a-cost-limit). In line mode, in scripts and with `-p`, a team holds the answer until it is done.
 - Tool rules apply to each file as it is read or written, by the name it has in your folder.
 - `PreToolUse` hooks run before each write in the copy, `PostToolUse` and `FileChanged` hooks once for each file that has arrived.
 - Commands in a worktree ask as in the chat. `/undo` takes all files back together, and `/undo <file>` takes back one.

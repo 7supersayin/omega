@@ -509,7 +509,7 @@ export function createToolCapableSocietyMemberRunner(
     const plannedAt = new WeakMap<ToolCall, number>();
     // ask_member: the society's ask, mounted on the runtime's registry for this member's run only. A member that
     // cannot ask is told why in one line, so no ask tool is ever offered that does nothing.
-    const registry = options.runtime.tools, copy = registry !== undefined ? memberCopyScope(options.memberCopies, input.context) : undefined;
+    const registry = options.runtime.tools, copy = registry !== undefined ? memberCopyScope(options.memberCopies, input.context, boardOf(options)) : undefined;
     const askTools = registry !== undefined ? createSocietyExecutorAskTools(input.context) : [];
     const askNote = omegaWrote(societyExecutorAskNote(input.context, askTools.length > 0, "this member's runtime has no tool registry to mount the ask_member tool on"));
     const agent: AgentSpec = {
@@ -525,7 +525,7 @@ export function createToolCapableSocietyMemberRunner(
       metadata: {
         society: "fixed",
         memberAgentId: memberAgent.id,
-        toolScope: copy !== undefined ? "member-copy" : "member-safe-evidence",
+        toolScope: copy !== undefined && copy.root !== "" ? "member-copy" : "member-safe-evidence",
         societyId: input.societyId,
         memberId: input.assignee,
         subtaskId: input.subtaskId,
@@ -605,7 +605,7 @@ export function createToolCapableSocietyMemberRunner(
             ...(identity !== undefined ? { identity } : {}), ...worktreeIn(options, input.subtaskId),
           });
           // A steer queued for this member reaches its next model call, after this turn's tool results.
-          const steers = input.context.takeSteers?.(turnsBefore + (context?.turn ?? 0) + 2).map(saidToMember), stop = options.toolCallBudget === undefined ? undefined : noProgressStop(noProgress, context?.call, result, undefined, context?.runId), question = [...(options.memberCopies?.board?.newsFor(input.subtaskId) ?? []), ...noProgressQuestion(noProgress)];
+          const steers = input.context.takeSteers?.(turnsBefore + (context?.turn ?? 0) + 2).map(saidToMember), stop = options.toolCallBudget === undefined ? undefined : noProgressStop(noProgress, context?.call, result, undefined, context?.runId), question = [...(boardOf(options)?.newsFor(input.subtaskId) ?? []), ...noProgressQuestion(noProgress)];
           return stop === undefined ? (question.length === 0 ? steers : [...(steers ?? []), ...question]) : { ...stop, messages: [...(steers ?? []), ...stop.messages] };
         },
       })), input.signal, () => options.onAsks?.(input.subtaskId)),
@@ -925,6 +925,13 @@ export interface SocietyMemberCopyTools {
   readonly board?: SocietyBoard;
 }
 
+/** Messages for members that have no files of their own, merged into the options declared above. */
+export interface CreateToolCapableSocietyMemberRunnerOptions {
+  /** The one of the whole swarm, for those that began with it and those that joined later. */
+  readonly board?: SocietyBoard;
+}
+const boardOf = (options: CreateToolCapableSocietyMemberRunnerOptions): SocietyBoard | undefined => options.memberCopies?.board ?? options.board;
+
 /** Where the member works, merged into the events declared above. */
 export interface SocietyMemberToolEvent {
   readonly worktree?: SocietyMemberWorktree;
@@ -948,8 +955,9 @@ function openLane({ worktreeOf }: SocietyMemberCopyTools, { subtask, workDirecto
 function memberCopyScope(
   memberCopies: SocietyMemberCopyTools | undefined,
   context: FixedSocietyMemberRunnerInput["context"],
+  board: SocietyBoard | undefined,
 ): MemberCopyScope | undefined {
-  const scope = memberFileScope(memberCopies, context), board = memberCopies?.board, { subtask } = context;
+  const scope = memberFileScope(memberCopies, context), { subtask } = context;
   if (board === undefined) return scope;
   const note = board.noteFor(subtask.id);
   return {

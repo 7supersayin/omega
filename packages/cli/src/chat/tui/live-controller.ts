@@ -4296,7 +4296,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   // same records; a call sent outside every turn and side task still reaches the session.
   const meterCallsOn = (getContext: ModelCallMeterOptions["getContext"]) => createModelCallMeter({
     getContext,
-    prepare: (pricing) => tuiHardBudget?.prepare(pricing), beforeCall: (pricing) => tuiHardBudget?.beforeCall(pricing),
+    prepare: (pricing) => tuiHardBudget?.prepare(pricing), hold: (pricing, leaf, request) => tuiHardBudget?.hold(pricing, leaf, request), beforeCall: (pricing) => tuiHardBudget?.beforeCall(pricing),
     onCall: (call, pricing) => {
       const ambientGen = activeSpendGeneration.getStore();
       if (ambientGen !== undefined && ambientGen !== sessionGeneration) return;
@@ -5296,7 +5296,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         {
           // Without a limit it only counts, so that `/budget` can say what was used and set one.
           tuiHardBudget = createChatHardBudgetController({
-            budgetUsd: tuiHardBudgetFlag.budgetUsd,
+            budgetUsd: tuiHardBudgetFlag.budgetUsd, isAgent: () => isInsideSociety() || currentHelper() !== undefined,
             getContext: () => ({ providerId: activeProviderId, model, route: liveProvider?.route, endpoint: overlayVendor() }), spentUsd: carriedSettings().spentUsd, uncountedCalls: carriedSettings().uncountedCalls, person: options.headless !== true, asks: canAskLimit(), goOn: (limitUsd) => options.headless !== true ? raiseWithBudget(limitUsd) : sessionRecordId === undefined || hasNoRecord(sessionRecordId) ? undefined : goOnWithNewLimit(limitUsd, undefined, activeBootArgs === options.args ? undefined : routeNow())
           });
         }
@@ -5333,7 +5333,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         // not just detach the UI. Gated on modelTurnActive: `abort` outlives its turn, so an idle or
         // background-lane delegate call must never inherit a stale (possibly already-aborted) signal.
         if (options.headless !== true) delegateSocietyWiring.attachBeside({
-          mayBegin: () => isPersonsTurn() || swarmByCommand.getStore() === true, isSwarmsEndedTurn: () => activeTurnInput === SWARMS_HAVE_ENDED, isLimited: () => tuiHardBudget?.budgetUsd !== undefined,
+          mayBegin: () => isPersonsTurn() || swarmByCommand.getStore() === true, isSwarmsEndedTurn: () => activeTurnInput === SWARMS_HAVE_ENDED,
           asWorkOf: (chat, work) => { const gen = activeSpendGeneration.getStore() ?? sessionGeneration; return activeSpendGeneration.run(gen, () => callsOfChat(chat, () => besideTheTurns(memory, () => wordsOfChats.atOnePlace(work)))); },
           place: wordsOfChats.goesTo,
           start: async (spec) => { if (backgroundRuntime === undefined) return { ok: false, reason: "starting" }; const launchGen = activeSpendGeneration.getStore() ?? sessionGeneration; const started = await backgroundRuntime.startExternalLane({ ...spec, run: (ctx) => activeSpendGeneration.run(launchGen, () => spec.run(ctx)) }); if (started.ok) besideLaunchedEpoch = turnEpoch; return started; }, results: swarmResults,

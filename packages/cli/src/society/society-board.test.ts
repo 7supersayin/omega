@@ -82,6 +82,36 @@ describe("messages between the agents of a swarm", () => {
     });
   });
 
+  it("tell those at work once of an agent that joins, and never the one that joins or begins later", () => {
+    const board = createSocietyBoard({ parts: ["a", "b"] });
+    board.noteFor("a");
+    board.addParts(["late", "later"], true);
+    expect(board.noteFor("late")).toContain("The others: a, b, later.");
+    const [line, ...none] = board.newsFor("a");
+    expect(none).toEqual([]);
+    expect(line).toMatchObject({ role: "user", metadata: { omegaSyntheticTurn: "steering" } });
+    expect(line!.content).toContain("2 more agents work with you now: late, later.");
+    expect(board.newsFor("a")).toEqual([]);
+    expect(board.newsFor("late")).toEqual([]);
+    // Who begins after them has read their names.
+    board.noteFor("b");
+    expect(board.newsFor("b")).toEqual([]);
+    board.send("late", "a", "hi");
+    board.addParts(["last"], true);
+    expect(board.newsFor("a").map(({ content }) => content)).toEqual([
+      expect.stringContaining("One more agent works with you now: last."),
+      expect.stringContaining("A new message"),
+    ]);
+  });
+
+  it("say so when the one they are for has ended", () => {
+    const over = new Set(["b"]);
+    const board = createSocietyBoard({ parts: ["a", "b", "c"], isOver: (id) => over.has(id) });
+    expect(() => board.send("a", "b", "hi")).toThrow('Part "b" has ended and reads no more');
+    board.send("a", TO_ALL, "hi");
+    expect(texts(board.read("c").messages)).toEqual(["a: hi"]);
+  });
+
   it("do not stop an agent when the screen fails", () => {
     const board = createSocietyBoard({
       parts: ["a", "b"],

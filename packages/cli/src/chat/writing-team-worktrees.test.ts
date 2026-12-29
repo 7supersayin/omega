@@ -180,6 +180,47 @@ describe("agents that write in a git repository", () => {
     expect(await chat.join(children)).toEqual({ ok: false, reason: "no swarm is running" });
   });
 
+  it("write to one that joined with files of its own, and it writes back", async () => {
+    let added: Promise<unknown> | undefined;
+    const heard: Record<string, string[]> = {};
+    const until = async (part: string, words: string): Promise<void> =>
+      vi.waitFor(() => expect(heard[part]?.join("\n")).toContain(words), { timeout: 20_000 });
+    const say = (to: string, message: string): Step => ({
+      name: "send_message",
+      arguments: { to, message },
+    });
+    const listen: Step = { name: "read_messages", arguments: {} };
+    const chat = chatIn(folder, {
+      canGrow: true,
+      steps: async (part, request) => {
+        heard[part] = request.messages.map((one) => JSON.stringify(one));
+        const used = request.messages.filter(({ role }) => role === "tool").length;
+        if (part === "a") {
+          added ??= chat.live
+            .live("s")[0]!
+            .add([{ goal: "Write c", files: ["src/c.js"] }], { from: "person" });
+          const joined = (await added) as { readonly agents: readonly string[] };
+          const [c] = joined.agents;
+          // It waits for the first words of the one that joined, which come with a step of its own.
+          if (used === 2) await until(c!, "c has read this");
+          return [write("src/a.js", "a\n"), say(c!, "a exports a()"), listen];
+        }
+        if (part === "b") return [write("src/b.js", "b\n")];
+        if (used === 1)
+          await vi.waitFor(() => expect(heard["a"]!.length).toBeGreaterThan(3), {
+            timeout: 20_000,
+          });
+        return [say("a", "c has read this"), listen, write("src/c.js", "c\n")];
+      },
+    });
+    const answer = await chat.call([writer("a"), writer("b")]);
+    expect(await added).toMatchObject({ ok: true, agents: [expect.any(String)] });
+    expect(answer).toMatchObject({ ok: true, joinedLater: { agents: 1, done: 1 } });
+    expect([read("src/a.js"), read("src/b.js"), read("src/c.js")]).toEqual(["a\n", "b\n", "c\n"]);
+    expect(chat.results.filter((one) => one.includes("c has read this"))).not.toEqual([]);
+    expect(chat.results.filter((one) => one.includes("a exports a()"))).not.toEqual([]);
+  });
+
   it("are asked about as the chat is for commands, and never for a message between them", async () => {
     const chat = chatIn(folder, {
       steps: (part) => [

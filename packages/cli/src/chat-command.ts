@@ -1038,7 +1038,7 @@ async function runChatCommand(
   }
   // Without a limit it only counts, so that `/budget` can say what was used and set one.
   const hardBudget = createChatHardBudgetController({
-    budgetUsd: hardBudgetFlag.budgetUsd,
+    budgetUsd: hardBudgetFlag.budgetUsd, isAgent: () => isInsideSociety() || currentHelper() !== undefined,
     getContext: () => ({ providerId: activeProviderId, model, route: activeProvider.route, endpoint: endpointInUse() }), spentUsd: carriedSettings().spentUsd, uncountedCalls: carriedSettings().uncountedCalls, person, goOn: (limitUsd) => person ? raiseWithBudget(limitUsd) : hasNoRecord(sessionRecord.id) ? undefined : goOnWithNewLimit(limitUsd, liveChatSessionRef(sessionStore)?.sessionId ?? sessionId)
   });
   const launchSandboxPolicyOptions: ChatSandboxPolicyOptions = {
@@ -1073,7 +1073,7 @@ async function runChatCommand(
   let countUnownedCall: ((call: ModelCallRecord) => void) | undefined; const refusedTeamChanges = createRefusedTeamChanges(true, (mode) => levelInFolder(mode, { workspaceRoot, env: io.env ?? process.env })); let accessQuestion: LineAccessQuestion | undefined; // after a sign-in, key or plan ended (chat/line-access-ended.ts)
   const modelCalls = createModelCallMeter({
     getContext: () => ({ providerId: activeProviderId, model, route: activeProvider.route, endpoint: endpointInUse() }), prepare: (pricing) => hardBudget.prepare(pricing),
-    beforeCall: (pricing) => hardBudget.beforeCall(pricing),
+    hold: (pricing, leaf, request) => hardBudget.hold(pricing, leaf, request), beforeCall: (pricing) => hardBudget.beforeCall(pricing),
     onCall: (call, pricing) => hardBudget.recordCall(call, pricing),
     onUnowned: (call) => countUnownedCall?.(call), onLeaf: (leaf) => { fitOutputLimit(leaf, args, io.env ?? process.env, io.oneShot === true ? undefined : (line) => { const goOn = pauseChatActivity(io); process.stderr.write(`omega chat: ${line}\n`); goOn(); }); sendOnceAfterText(leaf); withChatProviderPace(leaf, isInsideSociety, resolveExplicitMaxRetries(cfgArgs, io.env ?? process.env) !== 0, io.env ?? process.env, { onRetry: sayLongPause() }); },
   });
@@ -4326,7 +4326,7 @@ import { requestLedgerFromCalls, type ChatLedgerCall } from "./chat/request-ledg
 import { ModelCallAccount, type ModelCallRecord } from "./chat/model-call-account.js";
 import { priceModelCalls } from "./chat/model-call-cost.js";
 import { createModelCallMeter } from "./chat/model-call-meter.js";
-import { SwarmOfChat } from "./chat/swarm-of-chat.js";
+import { SwarmOfChat } from "./chat/swarm-of-chat.js"; import { currentHelper } from "./society/member-watch.js";
 import { LaneReports, tellPlan } from "./chat/tui/team-lanes.js";
 import { ownField } from "./own-fields.js";
 import { normalizeChatEffortMode } from "./chat/operator-effort.js";

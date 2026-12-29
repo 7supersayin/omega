@@ -23,6 +23,7 @@ import {
   createCooperativeDelegateSocietyTool,
   createDelegateSocietyWiring,
 } from "./delegate-society-wiring.js";
+import type { BesideTheChat } from "./swarm-beside.js";
 import { copyPathMiddleware, levelInTheCopy } from "./in-the-copy.js";
 import { createChatLifecycleHooksMiddleware } from "./lifecycle-hooks.js";
 import type { ChatPermissionMode } from "./operator-state.js";
@@ -71,6 +72,8 @@ export interface Chat {
   /** What the screen hears of the agents. */
   readonly watch?: TeamWatch;
   readonly onEvent?: (event: SocietyTreeStreamEvent) => void;
+  /** As in the full-screen chat, where agents can join a team that works. */
+  readonly canGrow?: true;
 }
 
 /** One call of the tool as the chat makes it. */
@@ -98,6 +101,7 @@ export function chatIn(
     worktrees,
     watch,
     onEvent,
+    canGrow,
   }: Chat = {},
 ) {
   const files = (): string[] => readdirSync(path.join(folder, "src")).sort();
@@ -203,6 +207,8 @@ export function chatIn(
     tools: [],
   };
   const wiring = createDelegateSocietyWiring();
+  // The tool of this test is not the one that goes beside a chat, so nothing here is ever called.
+  if (canGrow === true) wiring.attachBeside({} as BesideTheChat);
   wiring.attachMemberToolResultSink(({ result }) => {
     told.push(result.name);
     changed.push(result.content);
@@ -243,6 +249,8 @@ export function chatIn(
     call,
     /** Lets more agents join the team that works now. */
     join: wiring.controls.join,
+    /** The swarms that work now, as `/swarm add` and `add_swarm_agents` find them. */
+    live: wiring.live!,
     callWith,
     tool,
     cards,

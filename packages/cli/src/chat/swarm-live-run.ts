@@ -28,6 +28,7 @@ import { omegaWrote } from "./request-lines.js";
 import { TIMED_OUT } from "./tui/team-words.js";
 import type { SocietyLaneTreeHooks } from "./society-lane-tree.js";
 import type { JoinSwarm } from "./swarm-controls.js";
+import type { SocietyBoard } from "../society/society-board.js";
 import type { LiveSwarm, SwarmAgent, SwarmLiveBus, SwarmNote } from "./swarm-live-bus.js";
 
 /** Agents that write and join a team that only reads are a team of their own: their files come into the folder in one go. */
@@ -60,6 +61,8 @@ export interface SwarmInHandOptions {
   readonly signal: () => AbortSignal | undefined;
   /** Marks, from inside the swarm, that a secret of the person was read. */
   readonly secretRead: ((source: string) => void) | undefined;
+  /** The messages of its agents to each other: whoever joins writes and reads there too. */
+  readonly board?: SocietyBoard | undefined;
   /** How long one agent may work, waiting for the person or the model not counted. */
   readonly agentLimitMs: number | undefined;
 }
@@ -197,6 +200,12 @@ export class SwarmInHand {
     await this.of.bus.places.take(this.swarm, task.subtaskId, signal);
   }
 
+  /** It reads nothing any more. One that has not begun, or is tried again, still does. */
+  hasEnded(part: string): boolean {
+    const state = this.swarm.agents.get(part)?.state;
+    return state === "done" || state === "failed" || state === "stopped";
+  }
+
   leaves(part: string): void {
     this.of.bus.places.leave(this.swarm, part);
   }
@@ -276,6 +285,10 @@ export class SwarmInHand {
         await writers?.settle(true);
         return "The swarm has ended meanwhile.";
       }
+      this.of.board?.addParts(
+        agents.map(({ part }) => part),
+        true,
+      );
       this.tellTasks();
       for (const agent of reads) this.keeps(this.goes(agent, this.hears(reader)));
       if (writers !== undefined) {

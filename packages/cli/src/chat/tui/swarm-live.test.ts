@@ -317,6 +317,66 @@ describe("a swarm that works", () => {
     expect(chat!.jobs()[0]!.numbers).toMatchObject({ all: 4, done: 4 });
   }, 60_000);
 
+  it("one that joined and the first ones write to each other, and all of them hear the person", async () => {
+    /** The next step of an agent, by how many tools it has used. */
+    const step = (id: string, name: string, args: object, after?: string): MemberReply => ({
+      content: "",
+      toolCalls: [call(id, name, args)],
+      ...(after === undefined ? {} : { after }),
+    });
+    const look = { path: "src/a.js" };
+    const partOf = (request: Parameters<typeof textOf>[0]): string =>
+      /"from":"(part-\d+)"/u.exec(textOf(request).replaceAll("\\", ""))?.[1] ?? "nobody";
+    await openWith([{ text: "The prices are the new ones." }], {
+      member: (request, goal) => {
+        const used = request.messages.filter(({ role }) => role === "tool").length;
+        if (goal === "read cart.js")
+          return [
+            step("cart-0", "file_read", look, "cart looks"),
+            step("cart-1", "read_messages", {}),
+            step("cart-2", "send_message", { to: partOf(request), message: "the cart takes them" }),
+            { content: "cart is done", after: "cart ends" },
+          ][used];
+        if (goal === "read mail.js")
+          return [
+            step("mail-0", "send_message", { to: "all", message: "mail uses the new prices" }),
+            step("mail-1", "file_read", look, "mail looks"),
+            step("mail-2", "read_messages", {}),
+            { content: "mail is done", after: "mail ends" },
+          ][used];
+        return undefined;
+      },
+    });
+    await chat!.until(() => work("cart looks", "read tax.js"));
+    type("/swarm add read mail.js");
+    await chat!.until(() => work("mail looks"));
+    type(`/swarm steer ${WORDS}`);
+
+    // The first agent began before the new one was there, and hears of it, of its message and of the person.
+    chat!.release("cart looks");
+    await chat!.until(() => work("cart ends"));
+    const last = (goal: string) =>
+      textOf(
+        chat!.model.agents
+          .filter((one) => textOf(one).includes(`Assigned society subtask:\n${goal}`))
+          .at(-1)!,
+      );
+    expect(last("read cart.js")).toContain("One more agent works with you now: part-3.");
+    expect(last("read cart.js")).toContain("mail uses the new prices");
+    expect(last("read cart.js")).toContain(WORDS);
+    // Its answer reaches the one that joined.
+    chat!.release("mail looks");
+    await chat!.until(() => work("mail ends"));
+    expect(last("read mail.js")).toContain("the cart takes them");
+    expect(last("read mail.js")).toContain(WORDS);
+    // Nobody is asked about a message, and the one that has not looked yet reads what the person said before it ends.
+    expect(chat!.asked.filter(({ command }) => /message/u.test(command))).toEqual([]);
+    chat!.release("cart ends", "mail ends", "read tax.js");
+    await chat!.until(() => chat!.jobs()[0]!.endedAt !== undefined);
+    expect(chat!.jobs()[0]!.numbers).toMatchObject({ all: 3, done: 3 });
+    expect(last("read tax.js")).toContain(WORDS);
+  }, 60_000);
+
   it("stops one that joined alone, and every one of them with the swarm", async () => {
     await openWith([{ text: "The others are done." }], { member: () => undefined });
     await chat!.until(() => work(...CHECKOUT));
@@ -346,7 +406,7 @@ describe("a swarm that works", () => {
     let requests = 0;
     await openWith([{ text: "The limit is reached." }, { text: "The limit is reached." }], {
       hasMoneyLimit: true,
-      args: ["--max-budget-usd", "0.03"],
+      args: ["--max-budget-usd", "0.07"],
       onCard: () => "once",
       member: (_, goal) => {
         if (!goal.startsWith("test level")) return undefined;
@@ -359,15 +419,14 @@ describe("a swarm that works", () => {
     await chat!.until(() =>
       said().includes("60 agents join swarm-1. It has 62 agents now, and 4 can work"),
     );
-    await chat!.until(
-      () => chat!.jobs()[0]!.numbers.waiting === 0 && chat!.jobs()[0]!.numbers.working <= 2,
-    );
-    // Those that were out when it was reached are the most that can go beyond it.
-    expect(requests).toBeLessThanOrEqual(7 + 4);
+    chat!.release(...CHECKOUT);
+    await chat!.until(() => chat!.jobs()[0]!.endedAt !== undefined);
+    // Not one of them goes beyond it.
+    expect(requests).toBeGreaterThan(0);
+    expect(requests * 0.0045).toBeLessThanOrEqual(0.07);
     expect(
       chat!.jobs()[0]!.numbers.failed + chat!.jobs()[0]!.numbers.stopped,
     ).toBeGreaterThanOrEqual(45);
-    chat!.release(...CHECKOUT);
   }, 60_000);
 
   it("asks before the model adds many, and nobody joins after a no", async () => {

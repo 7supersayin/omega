@@ -527,6 +527,8 @@ export async function startWritingTeam(
     readonly atOnce?: number;
     readonly onWorktree?: (news: SocietyWorktreeNews) => void;
     readonly onMessage?: (message: SocietyBoardMessage) => void;
+    /** The messages of a swarm that has other agents besides these. */
+    readonly board?: SocietyBoard;
   } = {},
 ): Promise<WritingTeam | NotStarted | undefined> {
   if (!asksForWriters(asked, writing?.copyTools.workspaceRoot ?? process.cwd())) return undefined;
@@ -650,12 +652,14 @@ export async function startWritingTeam(
   }
   const everyChild = [...childrenOf(given)];
   // Also for one agent that writes: with the next one that joins each of them has a worktree, and they have to agree.
-  const board = canBeApart
-    ? createSocietyBoard({
-        parts: parts.map(({ id }) => id),
-        ...(screen.onMessage === undefined ? {} : { onMessage: screen.onMessage }),
-      })
-    : undefined;
+  const board =
+    screen.board ??
+    (canBeApart
+      ? createSocietyBoard({
+          parts: parts.map(({ id }) => id),
+          ...(screen.onMessage === undefined ? {} : { onMessage: screen.onMessage }),
+        })
+      : undefined);
   /** The copy that a part works in: its own worktree while it has one. */
   const copyOf = (part: Part): CopyOfFolder => ({
     ...copy,
@@ -816,7 +820,10 @@ export async function startWritingTeam(
         whole.map((child, at) => laneOfPart(child, more[at]!)),
         options?.atOnce,
       );
-      board?.addParts(more.map(({ id }) => id));
+      board?.addParts(
+        more.map(({ id }) => id),
+        true,
+      );
       return added;
   };
 

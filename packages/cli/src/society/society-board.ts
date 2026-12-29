@@ -32,7 +32,8 @@ export interface SocietyBoardMessage {
 }
 
 export interface SocietyBoard {
-  addParts(ids: readonly string[]): void;
+  /** `joinLater`: the swarm works already, so those who work in it are told of them. */
+  addParts(ids: readonly string[], joinLater?: boolean): void;
   /** Throws, in words for the agent, where the message cannot go. */
   send(from: string, to: string, text: string): SocietyBoardMessage;
   /** The oldest messages that a part has not read, and how many are left after them. */
@@ -52,6 +53,8 @@ interface Reader {
   read: number;
   told: number;
   sent: number;
+  /** How many of those that joined later it knows of. */
+  met: number;
 }
 
 export function createSocietyBoard(input: {
@@ -59,12 +62,17 @@ export function createSocietyBoard(input: {
   /** Told of every message, for the screen. */
   readonly onMessage?: (message: SocietyBoardMessage) => void;
   readonly clock?: () => number;
+  /** Whether a part has ended: nobody reads there any more, and whoever writes to it has to know. */
+  readonly isOver?: (id: string) => boolean;
 }): SocietyBoard {
-  const { onMessage, clock = Date.now } = input;
+  const { onMessage, clock = Date.now, isOver = () => false } = input;
   const all: SocietyBoardMessage[] = [];
+  const joined: string[] = [];
   const parts = new Map<string, Reader>();
-  const addParts = (ids: readonly string[]): void => {
-    for (const id of ids) if (!parts.has(id)) parts.set(id, { read: 0, told: 0, sent: 0 });
+  const addParts = (ids: readonly string[], joinLater = false): void => {
+    const fresh = [...new Set(ids)].filter((id) => !parts.has(id));
+    for (const id of fresh) parts.set(id, { read: 0, told: 0, sent: 0, met: joined.length });
+    if (joinLater) joined.push(...fresh);
   };
   addParts(input.parts);
   const readerOf = (id: string): Reader => {
@@ -73,11 +81,16 @@ export function createSocietyBoard(input: {
   };
   const isFor = (id: string, message: SocietyBoardMessage): boolean =>
     message.from !== id && (message.to === id || message.to === TO_ALL);
-  const others = (id: string): string => {
-    const names = [...parts.keys()].filter((one) => one !== id);
+  const listed = (names: readonly string[]): string => {
     const more = names.length - NAMES_SHOWN;
     return `${names.slice(0, NAMES_SHOWN).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
   };
+  const others = (id: string): string => listed([...parts.keys()].filter((one) => one !== id));
+  const tells = (content: string): Message => ({
+    role: "user",
+    content: omegaWrote(content),
+    metadata: { omegaSyntheticTurn: "steering" },
+  });
 
   const board: SocietyBoard = {
     addParts,
@@ -89,6 +102,8 @@ export function createSocietyBoard(input: {
         throw new Error(
           `There is no part ${JSON.stringify(to.slice(0, 80))}. The others: ${others(from)}.`,
         );
+      if (to !== TO_ALL && isOver(to))
+        throw new Error(`Part ${JSON.stringify(to)} has ended and reads no more messages.`);
       if (said === "") throw new Error("The message is empty.");
       if (said.length > MOST_CHARS)
         throw new Error(
@@ -124,11 +139,24 @@ export function createSocietyBoard(input: {
         .slice(Math.max(reader.told, reader.read))
         .filter((one) => isFor(partId, one)).length;
       reader.told = all.length;
-      if (count === 0) return [];
-      const line = omegaWrote(
-        `[team] ${count === 1 ? "A new message" : `${count} new messages`} from other agents of your team. Read ${count === 1 ? "it" : "them"} with ${READ_MESSAGES_TOOL} before you go on.`,
-      );
-      return [{ role: "user", content: line, metadata: { omegaSyntheticTurn: "steering" } }];
+      const news = joined.slice(reader.met).filter((id) => id !== partId);
+      reader.met = joined.length;
+      return [
+        ...(news.length === 0
+          ? []
+          : [
+              tells(
+                `[team] ${news.length === 1 ? "One more agent works" : `${news.length} more agents work`} with you now: ${listed(news)}. ${SEND_MESSAGE_TOOL} reaches ${news.length === 1 ? "it" : "them"} too.`,
+              ),
+            ]),
+        ...(count === 0
+          ? []
+          : [
+              tells(
+                `[team] ${count === 1 ? "A new message" : `${count} new messages`} from other agents of your team. Read ${count === 1 ? "it" : "them"} with ${READ_MESSAGES_TOOL} before you go on.`,
+              ),
+            ]),
+      ];
     },
     toolsFor(partId) {
       return [
@@ -173,6 +201,8 @@ export function createSocietyBoard(input: {
       ];
     },
     noteFor(partId) {
+      // It names all of them.
+      readerOf(partId).met = joined.length;
       return omegaWrote(
         `You are part ${JSON.stringify(partId)}. Agree with the others on what lies between your parts before you build on it: ${SEND_MESSAGE_TOOL} to one of them or to "${TO_ALL}", and ${READ_MESSAGES_TOOL}. The others: ${others(partId)}.`,
       );
