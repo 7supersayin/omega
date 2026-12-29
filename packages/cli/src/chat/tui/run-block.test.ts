@@ -2,7 +2,7 @@
 import stringWidth from "string-width";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { startToolWait } from "../tool-wait.js";
-import { createRunTally, type RunTally } from "./run-status.js";
+import { createRunTally, type RunTally, type RunTallyOptions } from "./run-status.js";
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => {
@@ -11,8 +11,8 @@ afterEach(() => {
 });
 
 const open: RunTally[] = [];
-function chat(columns = 120, rows = 40): RunTally {
-  const tally = createRunTally();
+function chat(columns = 120, rows = 40, options: RunTallyOptions = {}): RunTally {
+  const tally = createRunTally(options);
   open.push(tally);
   tally.fitTo({ columns, rows, calm: false, key: true });
   tally.asked("build the shop");
@@ -73,6 +73,14 @@ it("Omega's own work before a command is named, and is no silence of the command
   expect(texts(tally).join("\n")).not.toMatch(/no output|Not started/u);
   vi.advanceTimersByTime(12_000);
   expect(texts(tally).join("\n")).toMatch(/no output for 2\ds/u);
+});
+
+it("does not call a command silent that runs on another machine: its output is not heard here", () => {
+  const tally = chat(120, 40, { remote: true });
+  runs(tally, "t", "npm test");
+  vi.advanceTimersByTime(45_000);
+  expect(texts(tally).join("\n")).toContain("Running npm test");
+  expect(texts(tally).join("\n")).not.toContain("no output");
 });
 
 it("the time in which the person was asked is no silence of a command", () => {
