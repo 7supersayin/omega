@@ -7,9 +7,11 @@ import {
   makeChatApproveTool,
   PLAN_MODE_REFUSAL_REASON,
   planModeApprovalRequirement,
+  quickShellEscalation,
   renderConfirmGate,
   requestChatConfirmation,
-  resolveConfirmChoice
+  resolveConfirmChoice,
+  terminalCommandEscalation
 } from "./approval-gate.js";
 import { createChatInputCoordinator, withControlPrompt } from "./terminal-io.js";
 import type { ChatCommandIo, ChatConfirmRequest } from "./types.js";
@@ -120,6 +122,25 @@ describe("chat approval gate", () => {
     }
     expect(prompts).toHaveLength(2);
     expect(prompts[0]?.risk).toBe("moderate");
+  });
+
+  it("counts a line given to cmd or PowerShell on Windows as it counts `sh -c`, for `!` and for scheduled checks too", () => {
+    const here = process.platform;
+    const on = (platform: NodeJS.Platform, line: string): readonly (string | undefined)[] => {
+      Object.defineProperty(process, "platform", { value: platform });
+      try {
+        return [terminalCommandEscalation(line), quickShellEscalation(line, true)];
+      } finally {
+        Object.defineProperty(process, "platform", { value: here });
+      }
+    };
+    const asks = ["opaque_or_egress_shape", "opaque_or_egress_shape"];
+    expect(on("win32", "sh -c dir")).toEqual(asks);
+    for (const line of ["cmd /c dir", "cmd.exe /C dir", "powershell -Command Get-Date", "powershell -enc AAAA"]) {
+      expect(on("win32", line), line).toEqual(asks);
+      expect(on("linux", line), line).toEqual([undefined, undefined]);
+    }
+    expect(on("win32", "powershell -File build.ps1")).toEqual([undefined, undefined]);
   });
 
   it("PROMPTS for every local Git operation that can discard work or refs", async () => {

@@ -2253,7 +2253,9 @@ export function looksOpaqueOrEgressCapable(command: string): boolean {
     return true;
   }
   const hardened = classifyHardenedCommandRisk({ command });
-  if (hardened.factors.some((factor) => HARDENED_APPROVAL_GATE_FACTORS.has(factor))) {
+  if (hardened.factors.some((factor) => HARDENED_APPROVAL_GATE_FACTORS.has(factor)
+    // A line given to `cmd` or PowerShell is a payload of its own, like `sh -c`; only on Windows does the classifier name it so.
+    || (process.platform === "win32" && factor === "opaque_or_egress_shape"))) {
     return true;
   }
   return PACKAGE_RUNNER_CANDIDATES.some((pattern) => pattern.test(command))
