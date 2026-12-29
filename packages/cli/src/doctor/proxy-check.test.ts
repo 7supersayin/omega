@@ -50,3 +50,35 @@ it("discovers both tool configs, probes a local stub, and never prints credentia
   expect(text).not.toContain(secret);
   expect(text).not.toContain("set-but-never-shown");
 });
+
+it("says where a key file is not read, and names only one in a line to copy that it would read itself", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "omega-doctor-proxy-"));
+  const outside = mkdtempSync(path.join(tmpdir(), "omega-doctor-outside-"));
+  roots.push(root, outside);
+  mkdirSync(path.join(root, ".codex"));
+  mkdirSync(path.join(root, ".cli-proxy-api"));
+  const usual = path.join(root, ".cli-proxy-api/api-key.txt");
+  const other = path.join(outside, "secret");
+  for (const file of [usual, other]) writeFileSync(file, "made-up-key\n");
+  const fetcher = (async () => new Response("{}", { status: 401 })) as typeof fetch;
+  const rowFor = async (file: string) => {
+    writeFileSync(
+      path.join(root, ".codex/config.toml"),
+      `model_provider = "local"\n[model_providers.local]\nbase_url = "http://127.0.0.1:9/v1"\nauth = { command = "cat", args = ["${file}"] }\n`,
+    );
+    const [row] = await proxyDoctorChecks({ HOME: root } as NodeJS.ProcessEnv, fetcher);
+    return row!;
+  };
+  expect(await rowFor(usual)).toMatchObject({
+    measured: expect.stringContaining("api-key.txt (present)"),
+    fixCommand: expect.stringContaining("cat "),
+  });
+  const row = await rowFor(other);
+  expect(row.measured).toContain("(not read: outside your home folder)");
+  expect(row.fixCommand).toBe("omega login http://127.0.0.1:9/v1 --key-stdin");
+  const elsewhere = { HOME: root, CODEX_HOME: outside } as NodeJS.ProcessEnv;
+  writeFileSync(path.join(outside, "config.toml"), "");
+  expect(await proxyDoctorChecks(elsewhere, fetcher)).toMatchObject([
+    { status: "warn", measured: expect.stringContaining("not read: CODEX_HOME names") },
+  ]);
+});

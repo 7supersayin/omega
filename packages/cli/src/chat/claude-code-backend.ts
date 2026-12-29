@@ -318,8 +318,8 @@ export async function probeClaudeCodeAuthStatus(
     };
   }
   const detail =
-    result.stderr.trim() ||
-    result.stdout.trim() ||
+    withoutSecrets(result.stderr, env) ||
+    withoutSecrets(result.stdout, env) ||
     (result.signal ? `signal ${result.signal}` : `exit ${result.exitCode ?? "unknown"}`);
   return {
     installed: true,
@@ -1354,6 +1354,8 @@ import { keysForbidden } from "../connect/own-address.js";
 import { providerIdFromBaseUrl } from "../connect/provider-id-of-address.js";
 import { companyKeyRefusal } from "../model-policy.js";
 import { declinedEnvKeys } from "./chat-model-memory.js";
+import { redactSecretValuesInText } from "@omega/core";
+import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js";
 
 /** `env` for the person's own Claude sign-in: without a key and without the mark of a Claude Code around this one. */
 function claudeCodeSignInEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -1402,6 +1404,16 @@ function withoutProxyKey(text: string, proxy: ClaudeCodeProxy | undefined): stri
     const secret = proxy?.credentials[name]?.reveal();
     return secret === undefined ? shown : shown.replaceAll(secret, "[key]");
   }, text);
+}
+
+/**
+ * What a program said, in one line for the screen: without the key of the proxy and every other key in it or in `env`, and without signs that
+ * steer a terminal. The whole text is looked at before anything is cut off it, for half a key is known by nobody.
+ */
+function withoutSecrets(said: string, env: NodeJS.ProcessEnv): string {
+  const held = CLAUDE_CREDENTIALS.flatMap((name) => env[name]?.trim() || []);
+  const shown = held.reduce((text, key) => text.replaceAll(key, "[key]"), withoutProxyKey(said, claudeCodeProxyIn(env)));
+  return redactSecretValuesInText(sanitizeExternalTerminalText(shown)).replace(/\s+/gu, " ").trim();
 }
 
 function proxyRefusal({ host, place, credentials }: ClaudeCodeProxy, detail: string): string {

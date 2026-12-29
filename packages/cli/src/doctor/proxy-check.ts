@@ -1,4 +1,3 @@
-import { statSync } from "node:fs";
 import {
   discoverLocalToolProxies,
   readKeyFile,
@@ -10,19 +9,20 @@ import type { DoctorCheckResult } from "./checks.js";
 
 const PROXY_PROBE_TIMEOUT_MS = 3_000;
 
+const FILE_WORDS = {
+  absent: "missing",
+  outside: "not read: outside your home folder",
+  others: "not read: others on this computer can change it",
+  unfit: "holds no key",
+} as const;
+
 function credentialSource(proxy: ToolProxy, env: NodeJS.ProcessEnv): string {
   if (proxy.keyVariable !== undefined) {
     return `${proxy.keyVariable} (${env[proxy.keyVariable]?.trim() ? "present" : "not set"})`;
   }
   if (proxy.keyFile !== undefined) {
-    let present = false;
-    try {
-      const stat = statSync(proxy.keyFile, { throwIfNoEntry: false });
-      present = stat?.isFile() === true && readKeyFile(proxy.keyFile) !== undefined;
-    } catch {
-      present = false;
-    }
-    return `${proxy.keyFile} (${present ? "present" : "missing"})`;
+    const found = readKeyFile(proxy.keyFile, env);
+    return `${proxy.keyFile} (${"key" in found ? "present" : FILE_WORDS[found.why]})`;
   }
   if (proxy.keyProgram !== undefined) return `${proxy.keyProgram} (not executed)`;
   if (proxy.key !== undefined || Object.keys(proxy.credentials ?? {}).length > 0)
@@ -30,15 +30,15 @@ function credentialSource(proxy: ToolProxy, env: NodeJS.ProcessEnv): string {
   return "no credential source detected";
 }
 
-function loginCommand(proxy: ToolProxy): string {
+function loginCommand(proxy: ToolProxy, env: NodeJS.ProcessEnv): string {
   const address = wordToCopy(shownAddress(proxy.baseUrl), "ADDRESS");
   if (proxy.keyVariable !== undefined)
     return `omega login ${address} --auth-env ${wordToCopy(proxy.keyVariable, "NAME")}`;
-  if (proxy.keyFile !== undefined) {
+  // Only a file that Omega itself would read is named in a line to copy.
+  if (proxy.keyFile !== undefined && "key" in readKeyFile(proxy.keyFile, env)) {
     const file = quotedToCopy(proxy.keyFile) ?? "KEY_FILE";
     return `cat ${file} | omega login ${address} --key-stdin`;
   }
-  if (proxy.keyProgram !== undefined) return `omega login ${address} --key-stdin`;
   return `omega login ${address} --key-stdin`;
 }
 
@@ -60,7 +60,7 @@ async function probe(
   fetcher: typeof fetch,
 ): Promise<DoctorCheckResult> {
   const source = credentialSource(proxy, env);
-  const command = loginCommand(proxy);
+  const command = loginCommand(proxy, env);
   try {
     const response = await fetcher(probeAddress(proxy.baseUrl), {
       method: "GET",
@@ -112,9 +112,12 @@ export async function proxyDoctorChecks(
       group: "model",
       label: `${entry.tool === "codex" ? "Codex" : "Claude Code"} proxy`,
       status: "warn",
-      measured: `${entry.file} · unusable: ${entry.why}`,
+      measured: `${entry.file} · ${entry.isNotRead === true ? "not read" : "unusable"}: ${entry.why}`,
       expected: "a valid proxy address in the tool configuration",
-      fixHint: "fix the proxy address in the tool configuration, then run omega doctor --proxy",
+      fixHint:
+        entry.isNotRead === true
+          ? "keep the settings of the tool in a folder of your own in your home folder, then run omega doctor --proxy"
+          : "fix the proxy address in the tool configuration, then run omega doctor --proxy",
     }),
   );
   return [...rows, ...unusableRows];

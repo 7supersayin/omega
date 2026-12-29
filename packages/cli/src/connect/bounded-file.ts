@@ -77,10 +77,10 @@ function read(fd: number, from: number, most: number): Buffer {
 }
 
 /**
- * Why a file of the person's home is not read. `outside`: it is not in the home folder, or a link leads out of it. `unfit`: it is no plain file,
- * too long, or somebody else can have written it.
+ * Why a file of the person's home is not read. `outside`: it is not in the home folder, or a link leads out of it. `others`: somebody else can
+ * have written it. `unfit`: it is no plain file, or too long.
  */
-export type NotRead = "absent" | "outside" | "unfit";
+export type NotRead = "absent" | "outside" | "others" | "unfit";
 
 /** Whether `place` lies in `folder`, and is not that folder itself. Both as they really are. */
 export const liesIn = (folder: string, place: string): boolean => {
@@ -112,7 +112,8 @@ export function homeFileText(
     const found = fstatSync(fd);
     // A folder on the way that became a link meanwhile leads elsewhere now.
     if (realpathSync(file) !== place || !isSame(lstatSync(place), found)) return { why: "unfit" };
-    if (!found.isFile() || found.size > most || isOfOthers(found, own)) return { why: "unfit" };
+    if (!found.isFile() || found.size > most) return { why: "unfit" };
+    if (isOfOthers(found, own)) return { why: "others" };
     const bytes = read(fd, 0, found.size + 1);
     return bytes.length > most ? { why: "unfit" } : { text: bytes.toString("utf8") };
   } catch (error) {

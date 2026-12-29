@@ -3,12 +3,13 @@
  * token or a key beside it), Codex in `~/.codex/config.toml` (`model_provider` and its `[model_providers.<id>]`).
  *
  * Both files are only read. No program that they name is ever started: a key that comes from a program is reported by the program's name.
- * A key is held as a {@link RedactedSecret}, so that nothing prints it by accident. Only the files in the person's home count, never those of
- * a project folder, which somebody else may have written.
+ * A key is held as a {@link RedactedSecret}, so that nothing prints it by accident. Only files that really lie in the person's home count, also
+ * where a variable names the folder or a file names the one with the key: never those of the open project, which somebody else may have written.
  */
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { ownField, regExpTest } from "../own-fields.js";
+import { homeFileText, liesIn, type NotRead } from "./bounded-file.js";
 import { baseUrlCharacterProblem, baseUrlProblem } from "./model-registry-overlay.js";
 import { RedactedSecret } from "./redacted-secret.js";
 
@@ -50,6 +51,8 @@ export interface FoundToolProxies {
     readonly tool: ProxyTool;
     readonly file: string;
     readonly why: string;
+    /** The file was not read at all: nobody knows whether it names a proxy. */
+    readonly isNotRead?: true;
   }[];
 }
 
@@ -79,26 +82,71 @@ export function discoverLocalToolProxies(env: Values, homeDir?: string): FoundTo
 
 type Unusable = FoundToolProxies["unusable"][number];
 
-function folderOf(
-  env: Values,
-  homeDir: string | undefined,
-  variable: string,
-  name: string,
-): string | undefined {
-  const named = homeDir === undefined ? env[variable]?.trim() : undefined;
-  if (named) return named;
+/** The home folder in `env`, or the one that is given. A path that begins somewhere else is none. */
+function homeIn(env: Values, homeDir?: string): string | undefined {
   const home = homeDir ?? (env["HOME"]?.trim() || env["USERPROFILE"]?.trim());
-  return home ? path.join(home, name) : undefined;
+  return home && path.isAbsolute(home) ? home : undefined;
 }
 
-/** The text of a plain file that is not too long; undefined for anything else, such as a pipe, which would hold up the caller. */
-function textOf(file: string, most: number): string | undefined {
+interface ToolFiles {
+  readonly tool: ProxyTool;
+  /** The variable that names another folder. */
+  readonly variable: string;
+  /** Its folder in the home, and its settings there. */
+  readonly folder: string;
+  readonly name: string;
+}
+const CLAUDE_FILES: ToolFiles = {
+  tool: "claude-code",
+  variable: "CLAUDE_CONFIG_DIR",
+  folder: ".claude",
+  name: "settings.json",
+};
+const CODEX_FILES: ToolFiles = {
+  tool: "codex",
+  variable: "CODEX_HOME",
+  folder: ".codex",
+  name: "config.toml",
+};
+
+/** The settings of a tool, or why they are not read. Undefined where there are none. */
+function settingsOf(
+  env: Values,
+  homeDir: string | undefined,
+  { tool, variable, folder, name }: ToolFiles,
+): { readonly file: string; readonly text: string } | Unusable | undefined {
+  const home = homeIn(env, homeDir);
+  if (home === undefined) return undefined;
+  const named = homeDir === undefined ? env[variable]?.trim() : undefined;
+  const file = path.join(named || path.join(home, folder), name);
+  const notRead = (why: string): Unusable | undefined =>
+    existsSync(file) ? { tool, file, why, isNotRead: true } : undefined;
+  if (named && !path.isAbsolute(named))
+    return notRead(`${variable} has to give the whole path of its folder`);
+  if (named && isOfOpenProject(named, home))
+    return notRead(`${variable} names a folder of the project that is open here`);
+  const found = homeFileText(file, home, MAX_FILE_BYTES);
+  if ("text" in found) return { file, text: found.text.replace(/^\uFEFF/u, "") };
+  if (found.why === "outside")
+    return notRead(
+      named
+        ? `${variable} names a folder outside your home folder`
+        : "it is a link that leads out of your home folder",
+    );
+  return found.why === "others" ? notRead("others on this computer can change it") : undefined;
+}
+
+/** Whether `folder` lies in the project where Omega was started: what is in it can come from anybody. The home folder itself is no project. */
+function isOfOpenProject(folder: string, home: string): boolean {
   try {
-    const found = statSync(file, { throwIfNoEntry: false });
-    if (found === undefined || !found.isFile() || found.size > most) return undefined;
-    return readFileSync(file, "utf8").replace(/^\uFEFF/u, "");
+    const [own, place] = [realpathSync(home), realpathSync(folder)];
+    let top = realpathSync(process.cwd());
+    if (top === own || liesIn(top, own)) return false;
+    for (let at = top; at !== own && path.dirname(at) !== at; at = path.dirname(at))
+      if (existsSync(path.join(at, ".git"))) top = at;
+    return place === top || liesIn(top, place);
   } catch {
-    return undefined;
+    return false; // one that is not there has no settings
   }
 }
 
@@ -134,10 +182,10 @@ function claudeCodeSettings(
   env: Values,
   homeDir: string | undefined,
 ): ToolProxy | Unusable | undefined {
-  const folder = folderOf(env, homeDir, "CLAUDE_CONFIG_DIR", ".claude");
-  if (folder === undefined) return undefined;
-  const file = path.join(folder, "settings.json");
-  const settings = jsonObject(textOf(file, MAX_FILE_BYTES));
+  const found = settingsOf(env, homeDir, CLAUDE_FILES);
+  if (found === undefined || "why" in found) return found;
+  const { file } = found;
+  const settings = jsonObject(found.text);
   const values = ownObject(settings, "env");
   const raw = values === undefined ? undefined : textIn(ownField(values, "ANTHROPIC_BASE_URL"));
   if (settings === undefined || raw === undefined) return undefined;
@@ -204,11 +252,10 @@ export function claudeCodeProxyIn(env: Values): ClaudeCodeProxy | undefined {
 }
 
 function codexSettings(env: Values, homeDir: string | undefined): ToolProxy | Unusable | undefined {
-  const folder = folderOf(env, homeDir, "CODEX_HOME", ".codex");
-  if (folder === undefined) return undefined;
-  const file = path.join(folder, "config.toml");
-  const text = textOf(file, MAX_FILE_BYTES);
-  const config = text === undefined ? undefined : readToml(text);
+  const found = settingsOf(env, homeDir, CODEX_FILES);
+  if (found === undefined || "why" in found) return found;
+  const { file } = found;
+  const config = readToml(found.text);
   if (config === undefined) return undefined;
   const profile = tableIn(tableIn(config, "profiles"), textIn(config.get("profile")));
   const id = textIn(profile?.get("model_provider")) ?? textIn(config.get("model_provider"));
@@ -257,12 +304,22 @@ function codexKey(
   return { keyProgram: regExpTest(/^[\w.+-]{1,64}$/u, name) ? name : "a program" };
 }
 
-/** The key in a {@link ToolProxy.keyFile}: a short file with one word in it. Any other file is not taken for a key. */
-export function readKeyFile(file: string): RedactedSecret | undefined {
-  const text = textOf(file, MAX_KEY_FILE_BYTES)?.trim();
-  return text !== undefined && regExpTest(SENDABLE, text)
-    ? new RedactedSecret(text, "tool-proxy-key")
-    : undefined;
+/**
+ * The key in a {@link ToolProxy.keyFile}: a short file in the person's home with one word in it, such as `~/.cli-proxy-api/api-key.txt`. A file
+ * elsewhere is not opened, whoever names it, nor is one to which a link leads out of the home folder.
+ */
+export function readKeyFile(
+  file: string,
+  env: Values,
+): { readonly key: RedactedSecret } | { readonly why: NotRead } {
+  const home = homeIn(env);
+  if (home === undefined) return { why: "outside" };
+  const found = homeFileText(file, home, MAX_KEY_FILE_BYTES);
+  if ("why" in found) return found;
+  const text = found.text.trim();
+  return regExpTest(SENDABLE, text)
+    ? { key: new RedactedSecret(text, "tool-proxy-key") }
+    : { why: "unfit" };
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>

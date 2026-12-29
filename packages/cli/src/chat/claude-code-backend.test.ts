@@ -164,6 +164,32 @@ describe("parseClaudeCodeAuthStatusOutput & probeClaudeCodeAuthStatus", () => {
     });
   });
 
+  it("prints no key that a program beside Claude Code said, and no signs that steer the terminal", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "omega-claude-probe-"));
+    const token = ["made", "up", "proxy", "token", "0007"].join("-");
+    const key = `sk-ant-api03-${"aB3".repeat(20)}`;
+    try {
+      mkdirSync(path.join(home, ".claude"));
+      writeFileSync(
+        path.join(home, ".claude/settings.json"),
+        JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:8317", ANTHROPIC_AUTH_TOKEN: token } }),
+      );
+      // The second key begins where the text is cut: half of it would be shown.
+      const said = `helper: \u001b[2J${token} and ${key} \n${"x".repeat(180)} ${key}`;
+      for (const at of ["stderr", "stdout"] as const) {
+        const { reason } = await probeClaudeCodeAuthStatus({
+          env: { HOME: home } as NodeJS.ProcessEnv,
+          locateClaudeCode: () => ({ ok: true, path: "/usr/local/bin/claude" }),
+          execCommand: async () => ({ exitCode: 1, stdout: "", stderr: "", [at]: said }),
+        });
+        expect(reason).toContain("Could not verify Claude Code sign-in status (helper: [key] and");
+        expect(reason).not.toMatch(/made-up|aB3|\u001b|\n/u);
+      }
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("probeClaudeCodeAuthStatus reports installed:false when claude binary is absent", async () => {
     const status = await probeClaudeCodeAuthStatus({
       locateClaudeCode: () => ({ ok: false, reason: "Claude Code (`claude`) was not found." }),

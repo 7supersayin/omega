@@ -1,4 +1,13 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { inspect } from "node:util";
@@ -28,6 +37,11 @@ function write(name: string, text: string): string {
 const claude = (settings: unknown): string =>
   write(".claude/settings.json", JSON.stringify(settings));
 const codex = (text: string): string => write(".codex/config.toml", text);
+/** The key that stands in a file, or why it is not read. */
+const keyIn = (file: string, env: Readonly<Record<string, string>> = { HOME: home }): string => {
+  const read = readKeyFile(file, env);
+  return "key" in read ? read.key.reveal() : `not read: ${read.why}`;
+};
 const PROXY = "http://127.0.0.1:8317";
 const found = () => discoverLocalToolProxies({ HOME: home });
 
@@ -189,7 +203,7 @@ ${more}
     const keys = write("proxy/api-key.txt", `${TOKEN}\n`);
     codex(provider(`auth = { command = "/bin/cat", args = ["${keys}"] }`));
     expect(one()).toMatchObject({ keyFile: keys });
-    expect(readKeyFile(keys)?.reveal()).toBe(TOKEN);
+    expect(keyIn(keys)).toBe(TOKEN);
     for (const args of [`["-n", "${keys}"]`, '["key.txt"]', "[]"]) {
       codex(provider(`auth = { command = "/bin/cat", args = ${args} }`));
       expect(one()?.keyFile, args).toBeUndefined();
@@ -198,11 +212,15 @@ ${more}
   });
 
   it("takes a short file with one word for a key, and nothing else", () => {
-    expect(readKeyFile(write("two", "one two\n"))).toBeUndefined();
-    expect(readKeyFile(write("lines", "one\ntwo\n"))).toBeUndefined();
-    expect(readKeyFile(write("long", "x".repeat(5000)))).toBeUndefined();
-    expect(readKeyFile(home)).toBeUndefined();
-    expect(readKeyFile(path.join(home, "none"))).toBeUndefined();
+    for (const [file, why] of [
+      [write("two", "one two\n"), "unfit"],
+      [write("lines", "one\ntwo\n"), "unfit"],
+      [write("long", "x".repeat(5000)), "unfit"],
+      [path.join(home, "none"), "absent"],
+      [path.join(home, ".."), "outside"],
+      [home, "outside"],
+    ] as const)
+      expect(readKeyFile(file, { HOME: home }), file).toEqual({ why });
   });
 
   it("follows the profile in use, and holds a key that stands in the file itself as a secret", () => {
@@ -259,5 +277,135 @@ describe("proxyWayOutOf", () => {
     expect(proxyWayOutOf("Model provider made-up-model failed: 401")).toBeUndefined();
     noteSignInRoute("made-up-model");
     expect(proxyWayOutOf("Model provider made-up-model failed: 401")).toBeUndefined();
+  });
+});
+
+describe("what lies outside the home folder", () => {
+  let outside = "";
+  beforeEach(() => {
+    outside = mkdtempSync(path.join(tmpdir(), "omega-proxy-outside-"));
+  });
+  afterEach(() => rmSync(outside, { recursive: true, force: true }));
+  const put = (name: string, text: string): string => {
+    const file = path.join(outside, name);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, text);
+    return file;
+  };
+  const SETTINGS = JSON.stringify({
+    env: { ANTHROPIC_BASE_URL: PROXY, ANTHROPIC_AUTH_TOKEN: TOKEN },
+  });
+
+  it("the key of the usual proxy is read from its place in the home folder", () => {
+    const usual = write(".cli-proxy-api/api-key.txt", `${TOKEN}\n`);
+    expect(keyIn(usual)).toBe(TOKEN);
+    // The home folder itself may be a link, as `/home` is on some computers.
+    const way = path.join(outside, "home");
+    symlinkSync(home, way);
+    expect(keyIn(path.join(way, ".cli-proxy-api/api-key.txt"), { HOME: way })).toBe(TOKEN);
+    expect(keyIn(usual, { HOME: way })).toBe(TOKEN);
+    // Tools that keep all settings in one folder put links to them.
+    symlinkSync(usual, path.join(home, "same"));
+    expect(keyIn(path.join(home, "same"))).toBe(TOKEN);
+  });
+
+  it("is never taken for a key: no file of the system, none beside the home folder, and no link to one", () => {
+    const secret = put("secret", `${OTHER}\n`);
+    const file = path.join(home, ".codex/key");
+    write(".codex/other", "x");
+    symlinkSync(secret, file);
+    symlinkSync(outside, path.join(home, "folder"));
+    for (const each of [
+      "/etc/passwd",
+      "/etc/hostname",
+      secret,
+      file,
+      path.join(home, "folder/secret"),
+      `${home}/../${path.basename(outside)}/secret`,
+      `${home}-beside/secret`,
+      "key.txt",
+    ])
+      expect(keyIn(each), each).toMatch(/^not read: (?:outside|absent)$/u);
+    expect(keyIn(secret, {})).toBe("not read: outside");
+    if (process.platform === "win32") return;
+    execFileSync("mkfifo", [path.join(home, "pipe")]);
+    expect(keyIn(path.join(home, "pipe"))).toBe("not read: unfit");
+    const open_ = write("open", TOKEN);
+    chmodSync(open_, 0o666);
+    expect(keyIn(open_)).toBe("not read: others");
+  });
+
+  it("is no folder for the settings of a tool, whatever a variable says, and it is said why", () => {
+    put("settings.json", SETTINGS);
+    put("config.toml", `model_provider = "own"\n[model_providers.own]\nbase_url = "${PROXY}/v1"\n`);
+    const env = { HOME: home, CLAUDE_CONFIG_DIR: outside, CODEX_HOME: outside };
+    expect(discoverLocalToolProxies(env)).toEqual({
+      proxies: [],
+      unusable: [
+        {
+          tool: "claude-code",
+          file: path.join(outside, "settings.json"),
+          why: "CLAUDE_CONFIG_DIR names a folder outside your home folder",
+          isNotRead: true,
+        },
+        {
+          tool: "codex",
+          file: path.join(outside, "config.toml"),
+          why: "CODEX_HOME names a folder outside your home folder",
+          isNotRead: true,
+        },
+      ],
+    });
+    expect(claudeCodeProxyIn(env)).toBeUndefined();
+    // One without settings says nothing.
+    expect(
+      discoverLocalToolProxies({ HOME: home, CLAUDE_CONFIG_DIR: path.join(outside, "x") }),
+    ).toEqual({ proxies: [], unusable: [] });
+  });
+
+  it("another folder in the home is read, and one of the open project or from here on is not", () => {
+    write("work/claude/settings.json", SETTINGS);
+    const named = { HOME: home, CLAUDE_CONFIG_DIR: path.join(home, "work/claude") };
+    expect(claudeCodeProxyIn(named)).toMatchObject({ baseUrl: PROXY });
+    write("project/.claude/settings.json", SETTINGS);
+    write("project/.git/HEAD", "ref: refs/heads/main\n");
+    write("project/src/a.js", "a\n");
+    const before = process.cwd();
+    try {
+      for (const cwd of ["project", "project/src"]) {
+        process.chdir(path.join(home, cwd));
+        const inProject = {
+          HOME: home,
+          CLAUDE_CONFIG_DIR: path.join(process.cwd().replace(/\/src$/u, ""), ".claude"),
+        };
+        expect(claudeCodeProxyIn(inProject), cwd).toBeUndefined();
+        expect(discoverLocalToolProxies(inProject).unusable[0]?.why).toMatch(/project/u);
+        const fromHere = {
+          HOME: home,
+          CLAUDE_CONFIG_DIR: path.relative(process.cwd(), path.join(home, "project/.claude")),
+        };
+        expect(claudeCodeProxyIn(fromHere), cwd).toBeUndefined();
+        expect(discoverLocalToolProxies(fromHere).unusable[0]?.why).toMatch(/whole path/u);
+        expect(claudeCodeProxyIn(named), cwd).toMatchObject({ baseUrl: PROXY });
+      }
+      // In the home folder itself, which is no project, the usual places count.
+      process.chdir(home);
+      write(".claude/settings.json", SETTINGS);
+      expect(claudeCodeProxyIn({ HOME: home })).toMatchObject({ baseUrl: PROXY });
+      expect(claudeCodeProxyIn(named)).toMatchObject({ baseUrl: PROXY });
+    } finally {
+      process.chdir(before);
+    }
+  });
+
+  it("settings that are a link are read where it stays in the home folder", () => {
+    write("dotfiles/claude.json", SETTINGS);
+    mkdirSync(path.join(home, ".claude"));
+    symlinkSync(path.join(home, "dotfiles/claude.json"), path.join(home, ".claude/settings.json"));
+    expect(claudeCodeProxyIn({ HOME: home })).toMatchObject({ baseUrl: PROXY });
+    rmSync(path.join(home, ".claude/settings.json"));
+    symlinkSync(put("settings.json", SETTINGS), path.join(home, ".claude/settings.json"));
+    expect(claudeCodeProxyIn({ HOME: home })).toBeUndefined();
+    expect(found().unusable[0]?.why).toBe("it is a link that leads out of your home folder");
   });
 });
