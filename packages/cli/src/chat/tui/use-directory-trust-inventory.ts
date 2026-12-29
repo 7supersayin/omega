@@ -28,8 +28,15 @@ function notNamed(files: readonly string[], { groups }: DirectoryTrustInventory,
     ".omega/chat.config.json": isLevelSaid || listed.some(({ kind, label }) => kind === "mcpServers" || label === SETUP_LABEL),
     ".omega/models.json": listed.some(({ kind }) => kind === "models"),
   };
-  return files.filter((file) => !said.includes(file) && ownField(isSaid, file) !== true);
+  const more = files.filter((file) => !said.includes(file) && ownField(isSaid, file) !== true);
+  return more.includes(CHAT_MEMORY) ? more.filter((file) => !BESIDE_CHAT_MEMORY.has(file)) : more;
 }
+const CHAT_MEMORY = ".omega/chat-memory.json";
+/**
+ * Omega's own two files beside it, which took the places of files that a person should see by name. Only these, by their whole names: the
+ * folder decides what else lies there, and no name of its choice may leave the list.
+ */
+const BESIDE_CHAT_MEMORY: ReadonlySet<string> = new Set([`${CHAT_MEMORY}.key`, `${CHAT_MEMORY}.tombstones.json`]);
 
 /** What the folder of an open trust card brings. */
 export interface FolderBrings {
