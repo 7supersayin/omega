@@ -634,6 +634,43 @@ describe("multi-vendor Connect backend (Hermes-style all-model support)", () => 
     expect(sentKey).toContain(proxyToken);
   });
 
+  it.each([
+    ["anthropic", { ANTHROPIC_BASE_URL: "http://127.0.0.1:8317" }, "ANTHROPIC_AUTH_TOKEN", "http://127.0.0.1:8317/v1/messages"],
+    ["anthropic", { ANTHROPIC_BASE_URL: "http://127.0.0.1:8317" }, "ANTHROPIC_API_KEY", "http://127.0.0.1:8317/v1/messages"],
+    ["openai", { OPENAI_BASE_URL: "http://127.0.0.1:8317/v1" }, "OPENAI_API_KEY", "http://127.0.0.1:8317/v1/responses"]
+  ] as const)("an ended %s sign-in hides neither the proxy in %j with %s nor its usual model", async (vendor, address, name, url) => {
+    const proxyToken = ["proxy", "own", "token", "00100"].join("-");
+    const sent: string[] = [];
+    const ask = async (store: OmegaConnectStore): Promise<string> => {
+      const resolved = await resolveConnectBackend({
+        vendor,
+        store,
+        env: { ...address, [name]: proxyToken } as NodeJS.ProcessEnv,
+        fetch: (async (at: string | URL | Request, init?: RequestInit) => {
+          const headers = new Headers(init?.headers);
+          sent.push(`${String(at)} ${headers.get("x-api-key") ?? headers.get("authorization")}`);
+          return new Response("{}", { status: 400 });
+        }) as unknown as typeof fetch
+      });
+      if (!resolved.ok) throw new Error(resolved.reason);
+      expect(resolved).toMatchObject({ authMode: "apiKey", source: "env" });
+      await resolved.provider.generate({ agent: { ...agent, model: resolved.model }, messages: [{ role: "user", content: "hi" }], tools: [], modalities: ["text"] }).catch(() => undefined);
+      return resolved.model;
+    };
+    const store = new OmegaConnectStore({ dir: home, env: {} as NodeJS.ProcessEnv });
+    const without = await ask(store);
+    await store.setCredential({
+      vendor,
+      authMode: "oauth",
+      secret: new RedactedSecret("ended-sign-in", "test-oauth"),
+      source: "reuse",
+      expiresAt: 1,
+      meta: { chatgptAccountId: "acct_xyz" }
+    });
+    expect(await ask(store)).toBe(without);
+    expect(new Set(sent)).toEqual(new Set([`${url} ${vendor === "openai" ? "Bearer " : ""}${proxyToken}`]));
+  });
+
   it("routes an OpenAI subscription (oauth) credential to the ChatGPT backend with the account-id header", async () => {
     // EXPERIMENTAL ChatGPT/Codex parity: an oauth credential drives chatgpt.com/backend-api, not the
     // standard API, and carries the account id (captured at login) as the chatgpt-account-id header.

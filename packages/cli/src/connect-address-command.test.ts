@@ -1,10 +1,11 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loginCommand } from "./auth-command.js";
+import { connectToolProxy } from "./connect-address-command.js";
 import { setManagedSettingsSystemPathForTests } from "./chat/managed-settings.js";
 import { loadModelRegistry } from "./connect/model-registry-overlay.js";
 import { runDoctorCommand } from "./doctor/doctor-command.js";
@@ -312,5 +313,92 @@ describe("omega doctor with an added server", () => {
       measured: expect.stringContaining("Nothing answers"),
     });
     server = http.createServer().listen(0, "127.0.0.1");
+  });
+});
+
+describe("connectToolProxy: the proxy that Claude Code or Codex has", () => {
+  const write = (name: string, text: string): string => {
+    const file = path.join(home, name);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, text);
+    return file;
+  };
+  const claude = (values: object): string => write(".claude/settings.json", JSON.stringify({ env: values }));
+  const codex = (more: string): string =>
+    write(".codex/config.toml", `model_provider = "own"\n[model_providers.own]\nbase_url = "${url}/v1"\nwire_api = "responses"\n${more}\n`);
+  const connect = (tool: "claude-code" | "codex", args: readonly string[] = [], more: object = {}) =>
+    connectToolProxy(tool, args, { stdout: sink, stderr: sink, env: env(), isTty: false, ancestry: () => [], ...more });
+
+  it("connects the one of Claude Code with its token, after the server took it", async () => {
+    const file = claude({ ANTHROPIC_BASE_URL: url, ANTHROPIC_AUTH_TOKEN: KEY });
+    const before = readFileSync(file, "utf8");
+    expect(await connect("claude-code"), out).toBe(0);
+    expect(added()).toMatchObject([{ baseUrl: `${url}/v1`, defaultModel: "claude-opus-5-6" }]);
+    expect(out).toContain("Claude Code goes through a proxy at 127.0.0.1:");
+    expect(out).toContain("2 models");
+    expect(out).not.toContain(KEY);
+    expect(readFileSync(file, "utf8")).toBe(before);
+    expect(readFileSync(path.join(home, ".omega", "models.json"), "utf8")).not.toContain(KEY);
+  });
+
+  it("saves nothing when the server refuses that token", async () => {
+    claude({ ANTHROPIC_BASE_URL: url, ANTHROPIC_AUTH_TOKEN: OTHER });
+    expect(await connect("claude-code")).toBe(1);
+    expect(out).toContain("did not accept this key. Nothing was saved.");
+    expect(out).not.toContain(OTHER);
+    expect(existsSync(path.join(home, ".omega", "models.json"))).toBe(false);
+  });
+
+  it("connects the one of Codex with the key in a variable or in the file that `cat` prints", async () => {
+    codex('env_key = "PROXY_KEY"');
+    expect(await connect("codex", [], { env: { ...env(), PROXY_KEY: KEY } }), out).toBe(0);
+    expect(added()).toMatchObject([{ auth: { env: "PROXY_KEY" } }]);
+    const file = write("api-key.txt", `${KEY}\n`);
+    codex(`auth = { command = "/bin/cat", args = ["${file}"] }`);
+    expect(await connect("codex"), out).toBe(0);
+    expect(out).not.toContain(KEY);
+  });
+
+  it("starts no program for the key: it asks at a terminal, and says how to pipe it in elsewhere", async () => {
+    const mark = path.join(home, "started");
+    const program = write("get-key", `#!/bin/sh\ntouch ${mark}\necho ${KEY}\n`);
+    chmodSync(program, 0o755);
+    codex(`auth = { command = "${program}", args = ["${OTHER}"] }`);
+    expect(await connect("codex")).toBe(1);
+    expect(out).toContain("get-key");
+    expect(out).toContain("--key-stdin");
+    expect(asked).toBe(0);
+    expect(await connect("codex", [], { isTty: true, prompt: typed(KEY) }), out).toBe(0);
+    expect(await connect("codex", ["--key-stdin", "--replace"], { readStdin: async () => KEY }), out).toBe(0);
+    expect(existsSync(mark)).toBe(false);
+    expect(out).not.toMatch(new RegExp(`${KEY}|${OTHER}`, "u"));
+  });
+
+  it("leaves it to the caller without a proxy, and says why an address cannot be used", async () => {
+    expect(await connect("claude-code")).toBeUndefined();
+    expect(await connect("codex")).toBeUndefined();
+    claude({ ANTHROPIC_BASE_URL: "http://192.168.1.20:8317", ANTHROPIC_AUTH_TOKEN: KEY });
+    expect(await connect("claude-code")).toBe(1);
+    expect(out).toContain("https://");
+    expect(out).not.toContain(KEY);
+    expect(asked).toBe(0);
+  });
+
+  it("sends no key when a model wrote the command", async () => {
+    claude({ ANTHROPIC_BASE_URL: url, ANTHROPIC_AUTH_TOKEN: KEY });
+    const ancestry = () => [{ pid: 1, command: "node /usr/local/bin/omega" }];
+    expect(await connect("claude-code", [], { ancestry })).toBe(1);
+    expect(out).toContain("Only you can");
+    expect(asked).toBe(0);
+  });
+
+  it("--default makes it the one of new chats also when there is one", async () => {
+    claude({ ANTHROPIC_BASE_URL: url, ANTHROPIC_AUTH_TOKEN: KEY });
+    const config = write(".omega/config.json", JSON.stringify({ backend: "openai" }));
+    const backend = (): unknown => JSON.parse(readFileSync(config, "utf8")).backend;
+    expect(await connect("claude-code"), out).toBe(0);
+    expect(backend()).toBe("openai");
+    expect(await connect("claude-code", ["--default"]), out).toBe(0);
+    expect(backend()).toBe(added()[0]!.id);
   });
 });

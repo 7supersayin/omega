@@ -889,7 +889,7 @@ export async function resolveConnectBackend(
   }
   const model = options.exactModel === true && explicitModel !== undefined ? explicitModel : canonicalizeModelAlias(
     vendor,
-    explicitModel ?? configuredOAuthForModel?.defaultModel ?? await (await import("./local-server-probe.js")).installedLocalDefaultModel(vendor, options) ?? defaultModelForVendor(vendor, storedUsable?.authMode)
+    explicitModel ?? configuredOAuthForModel?.defaultModel ?? await (await import("./local-server-probe.js")).installedLocalDefaultModel(vendor, options) ?? defaultModelForVendor(vendor, hasOwnOpenAiServer(vendor, env) ? undefined : storedUsable?.authMode)
   );
 
   if (vendor === "vertex") {
@@ -1070,7 +1070,7 @@ export async function resolveConnectBackend(
     const refusal = source === "store" || source === "key-file" ? savedKeyRefusal(vendor, { signIn: credential.authMode === "oauth", meta: credential.meta }, env) : undefined;
     if (refusal !== undefined) return { ok: false, reason: refusal };
     const routed = routeAwareProvider(credential);
-    if (!routed.ok) return routed;
+    if (!routed.ok) return routed; noteSignInRoute(routed.provider.id, credential.authMode === "oauth" && otherServerFor(vendor, env, credential.meta) === undefined ? () => proxyInsteadOf(vendor, env) : undefined);
     const principal = options.includeCredentialPrincipal === true
       ? credentialPrincipal(vendor, credential)
       : undefined;
@@ -1087,10 +1087,7 @@ export async function resolveConnectBackend(
   // Tier 1: stored OAUTH (see the precedence note on the docstring above).
   // When an explicit OPENAI_BASE_URL + OPENAI_API_KEY override is active, honor it instead of
   // routing traffic to chatgpt.com/backend-api/codex via stored OAuth.
-  const explicitOpenAiBaseUrlOverride =
-    (vendor === "openai" || vendor === "openai-chatgpt") &&
-    Boolean(env.OPENAI_BASE_URL?.trim()) &&
-    Boolean(API_KEY_ENV[vendor] !== undefined && env[API_KEY_ENV[vendor]]?.trim()); const keyBesideAccount = agreedKeyBeside(store.dir, vendor, storedUsable, env);
+  const explicitOpenAiBaseUrlOverride = hasOwnOpenAiServer(vendor, env); const keyBesideAccount = agreedKeyBeside(store.dir, vendor, storedUsable, env);
   if (storedUsable !== undefined && storedUsable.authMode === "oauth" && !explicitOpenAiBaseUrlOverride && !keyBesideAccount) {
     return credentialResolution(storedUsable, "store");
   }
@@ -2075,3 +2072,11 @@ function endedRecord(store: OmegaConnectStore, vendor: ConnectVendor, credential
 }
 // Imported last (imports are hoisted) so the lines above keep the numbers the docs cite.
 import { withShippedModelLimits } from "@omega/core";
+import { noteSignInRoute } from "./proxy-discover.js";
+import { proxyInsteadOf } from "./reuse-sync.js";
+
+/** Whether the environment names a server in OpenAI's place and has the key for it. Then a saved ChatGPT sign-in decides nothing, not even the model. */
+function hasOwnOpenAiServer(vendor: ConnectVendor, env: NodeJS.ProcessEnv): boolean {
+  const name = vendor === "openai" || vendor === "openai-chatgpt" ? API_KEY_ENV[vendor] : undefined;
+  return name !== undefined && Boolean(env.OPENAI_BASE_URL?.trim()) && Boolean(env[name]?.trim());
+}

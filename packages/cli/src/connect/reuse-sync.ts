@@ -190,3 +190,52 @@ function foreignRecordIsOlder(stored: ConnectCredential, foreign: ConnectCredent
   // different token advances it. Keep the last-known-good copy instead of permitting a rollback.
   return !Number.isFinite(foreignTime) || foreignTime < storedTime;
 }
+
+import { loadModelRegistry } from "./model-registry-overlay.js";
+import {
+  discoverLocalToolProxies,
+  type FoundToolProxies,
+  type ProxyTool,
+  type ProxyWayOut,
+  type ToolProxy
+} from "./proxy-discover.js";
+
+/** The tool whose sign-in `--reuse` takes for a vendor. */
+export const reusedTool = (vendor: string): ProxyTool | undefined =>
+  vendor === "anthropic" ? "claude-code" : vendor === "openai" || vendor === "openai-chatgpt" ? "codex" : undefined;
+
+/** What `tool` is set up with in place of a sign-in: a proxy, or an address that cannot be used. Its sign-in, if there is one, is then not in use. */
+export function reusableProxy(
+  tool: ProxyTool,
+  env: NodeJS.ProcessEnv
+): { readonly proxy?: ToolProxy; readonly unusable?: FoundToolProxies["unusable"][number] } {
+  const { proxies, unusable } = discoverLocalToolProxies(env);
+  const proxy = proxies.find((one) => one.tool === tool);
+  const problem = unusable.find((one) => one.tool === tool);
+  return { ...(proxy !== undefined ? { proxy } : {}), ...(problem !== undefined ? { unusable: problem } : {}) };
+}
+
+/**
+ * The proxy to name when the saved sign-in of `vendor` is refused or used up: one that is connected already, on this computer or in the
+ * settings of the tool, else the one in those settings. Another tool's proxy counts when it offers models of this vendor.
+ */
+export function proxyInsteadOf(vendor: ConnectVendor, env: NodeJS.ProcessEnv): ProxyWayOut | undefined {
+  const tool = reusedTool(vendor);
+  if (tool === undefined) return undefined;
+  const isOfVendor = (model: string): boolean => (tool === "codex" ? /^(?:gpt|o\d)/iu : /^claude/iu).test(model);
+  const { proxies } = discoverLocalToolProxies(env);
+  const proxy = proxies.find((one) => one.tool === tool) ?? proxies.find((one) => one.models.some(isOfVendor));
+  const registry = loadModelRegistry({ env });
+  for (const { id, baseUrl, layer, defaultModel } of registry.providers) {
+    // A file in the project folder may be anybody's: it never says where to go.
+    if (layer !== "global" || !URL.canParse(baseUrl)) continue;
+    const { host, hostname } = new URL(baseUrl);
+    const models = registry.models.filter((model) => model.provider === id && model.hidden !== true).map((model) => model.id);
+    const model = models.find((name) => name === defaultModel && isOfVendor(name)) ?? models.find(isOfVendor);
+    if (model !== undefined && (host === proxy?.host || /^(?:localhost|127\.|\[::1\])/u.test(hostname)))
+      return { host, connected: `${id}/${model}` };
+  }
+  if (proxy === undefined) return undefined;
+  const { pathname } = new URL(proxy.baseUrl);
+  return { host: proxy.host, tool: proxy.tool, ...(/^\/(?:v1)?$/u.test(pathname) ? { address: proxy.baseUrl } : {}) };
+}
