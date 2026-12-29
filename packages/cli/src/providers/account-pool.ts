@@ -37,9 +37,10 @@ export async function listPooledAccountStatuses(
 ): Promise<readonly PooledAccountStatus[]> {
   const now = options.now ?? Date.now();
   const view = await store.list();
-  const accounts = options.providerId === undefined
-    ? view.accounts
-    : view.accounts.filter((account) => account.providerId === options.providerId);
+  const accounts =
+    options.providerId === undefined
+      ? view.accounts
+      : view.accounts.filter((account) => account.providerId === options.providerId);
   return accounts.map((account, index) => {
     const strategy = view.strategies[account.providerId] ?? view.strategies.default ?? "fill_first";
     const status = healthOf(account, now);
@@ -52,7 +53,9 @@ export async function listPooledAccountStatuses(
       active: view.defaults[account.providerId] === account.id,
       status,
       ...(account.cooldownUntil !== undefined ? { cooldownUntil: account.cooldownUntil } : {}),
-      ...(account.quotaExhaustedUntil !== undefined ? { quotaExhaustedUntil: account.quotaExhaustedUntil } : {}),
+      ...(account.quotaExhaustedUntil !== undefined
+        ? { quotaExhaustedUntil: account.quotaExhaustedUntil }
+        : {}),
       ...(account.binding !== undefined ? { binding: account.binding } : {}),
       ...(account.meta !== undefined ? { meta: account.meta } : {}),
       requestCount: account.requestCount ?? 0,
@@ -64,7 +67,8 @@ export async function listPooledAccountStatuses(
 
 export function healthOf(account: ProviderAccount, now = Date.now()): PooledAccountHealth {
   // Expired credentials are terminal from the pool's perspective, just like revoked/dead ones.
-  if (account.status === "revoked" || account.status === "dead" || account.status === "expired") return "revoked";
+  if (account.status === "revoked" || account.status === "dead" || account.status === "expired")
+    return "revoked";
   if ((account.quotaExhaustedUntil ?? 0) > now) return "exhausted";
   if ((account.cooldownUntil ?? 0) > now) return "cooldown";
   return "ok";
@@ -80,7 +84,10 @@ export function selectPooledAccounts(
   const healthy = accounts.filter((account) => healthOf(account, now) === "ok");
   if (healthy.length < 2 || strategy === "fill_first") return healthy;
   if (strategy === "least_used") {
-    return [...healthy].sort((a, b) => (a.requestCount ?? 0) - (b.requestCount ?? 0) || a.createdAt.localeCompare(b.createdAt));
+    return [...healthy].sort(
+      (a, b) =>
+        (a.requestCount ?? 0) - (b.requestCount ?? 0) || a.createdAt.localeCompare(b.createdAt),
+    );
   }
   if (strategy === "round_robin") {
     const offset = ((cursor % healthy.length) + healthy.length) % healthy.length;

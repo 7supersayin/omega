@@ -28,7 +28,7 @@ import {
   type ProviderAccount,
   type ProviderAccountStatus,
   type ProviderSecretMaterial,
-  type AccountPoolStrategy
+  type AccountPoolStrategy,
 } from "./account.js";
 import { materialFromDisk, materialToDisk, type OnDiskSecret } from "./secret-serde.js";
 import { liftLegacyConnectAccounts, type LiftedLegacyAccounts } from "./legacy-accounts.js";
@@ -97,7 +97,13 @@ export class OmegaProviderStore {
   private readonly env: NodeJS.ProcessEnv;
   private readonly connectStore: Pick<OmegaConnectStore, "load" | "markQuotaExhausted">;
 
-  constructor(options: { env?: NodeJS.ProcessEnv; dir?: string; connectStore?: Pick<OmegaConnectStore, "load" | "markQuotaExhausted"> } = {}) {
+  constructor(
+    options: {
+      env?: NodeJS.ProcessEnv;
+      dir?: string;
+      connectStore?: Pick<OmegaConnectStore, "load" | "markQuotaExhausted">;
+    } = {},
+  ) {
     this.env = options.env ?? process.env;
     if (options.dir !== undefined) {
       this.dir = options.dir;
@@ -109,7 +115,9 @@ export class OmegaProviderStore {
     this.lockFile = `${this.file}.lock`;
     this.connectStore =
       options.connectStore ??
-      new OmegaConnectStore({ ...(options.dir !== undefined ? { dir: options.dir } : { env: this.env }) });
+      new OmegaConnectStore({
+        ...(options.dir !== undefined ? { dir: options.dir } : { env: this.env }),
+      });
   }
 
   /**
@@ -125,7 +133,12 @@ export class OmegaProviderStore {
     for (const account of accounts) {
       defaults[account.providerId] ??= account.id;
     }
-    return { version: PROVIDER_STORE_VERSION, accounts, defaults: Object.freeze(defaults), strategies: Object.freeze(strategies) };
+    return {
+      version: PROVIDER_STORE_VERSION,
+      accounts,
+      defaults: Object.freeze(defaults),
+      strategies: Object.freeze(strategies),
+    };
   }
 
   /** Accounts for one provider, default first. */
@@ -134,15 +147,20 @@ export class OmegaProviderStore {
     const defaultId = view.defaults[providerId];
     const matching = view.accounts.filter((account) => account.providerId === providerId);
     return [...matching].sort((a, b) =>
-      a.id === defaultId ? -1 : b.id === defaultId ? 1 : a.createdAt.localeCompare(b.createdAt)
+      a.id === defaultId ? -1 : b.id === defaultId ? 1 : a.createdAt.localeCompare(b.createdAt),
     );
   }
 
   /** Accounts that are usable now, preserving default-first order. */
-  async availableAccountsFor(providerId: string, now = Date.now()): Promise<readonly ProviderAccount[]> {
-    return (await this.accountsFor(providerId)).filter((account) =>
-      (account.status === "active" || account.status === "unverified") &&
-      (account.quotaExhaustedUntil === undefined || account.quotaExhaustedUntil <= now)
+  async availableAccountsFor(
+    providerId: string,
+    now = Date.now(),
+  ): Promise<readonly ProviderAccount[]> {
+    return (await this.accountsFor(providerId)).filter(
+      (account) =>
+        (account.status === "active" || account.status === "unverified") &&
+        (account.quotaExhaustedUntil === undefined || account.quotaExhaustedUntil <= now) &&
+        (account.cooldownUntil === undefined || account.cooldownUntil <= now),
     );
   }
 
@@ -162,18 +180,28 @@ export class OmegaProviderStore {
         const current = await this.readNative();
         const account = current.accounts.find((candidate) => candidate.id === accountId);
         if (account !== undefined) {
-          const nextUntil = Math.max(account.quotaExhaustedUntil ?? 0, until);
+          const nextUntil = Math.max(
+            account.quotaExhaustedUntil ?? 0,
+            account.cooldownUntil ?? 0,
+            until,
+          );
           if (nextUntil === account.quotaExhaustedUntil) return true;
           await this.writeNative({
             ...current,
             accounts: current.accounts.map((candidate) =>
-              candidate.id === accountId ? { ...candidate, quotaExhaustedUntil: nextUntil, cooldownUntil: nextUntil } : candidate
-            )
+              candidate.id === accountId
+                ? { ...candidate, quotaExhaustedUntil: nextUntil, cooldownUntil: nextUntil }
+                : candidate,
+            ),
           });
           return true;
         }
-        const legacy = (await this.readLegacyAccounts()).accounts.find((candidate) => candidate.id === accountId);
-        return legacy === undefined ? false : await this.connectStore.markQuotaExhausted(legacy.providerId as ConnectVendor, until);
+        const legacy = (await this.readLegacyAccounts()).accounts.find(
+          (candidate) => candidate.id === accountId,
+        );
+        return legacy === undefined
+          ? false
+          : await this.connectStore.markQuotaExhausted(legacy.providerId as ConnectVendor, until);
       });
     } catch {
       return false;
@@ -199,11 +227,15 @@ export class OmegaProviderStore {
       const current = await this.readNative();
       const legacy = await this.readLegacyAccounts();
       const fingerprint = secretFingerprint(input.material);
-      const existing = current.accounts.find((candidate) =>
-        candidate.providerId === input.providerId && (
-          (input.binding !== undefined && candidate.binding?.kind === input.binding.kind && candidate.binding.id === input.binding.id) ||
-          (input.binding === undefined && fingerprint !== undefined && secretFingerprintForStored(current.secrets[candidate.id]) === fingerprint)
-        )
+      const existing = current.accounts.find(
+        (candidate) =>
+          candidate.providerId === input.providerId &&
+          ((input.binding !== undefined &&
+            candidate.binding?.kind === input.binding.kind &&
+            candidate.binding.id === input.binding.id) ||
+            (input.binding === undefined &&
+              fingerprint !== undefined &&
+              secretFingerprintForStored(current.secrets[candidate.id]) === fingerprint)),
       );
       if (existing !== undefined) {
         const refreshed = {
@@ -213,27 +245,51 @@ export class OmegaProviderStore {
           ...(input.binding !== undefined ? { binding: input.binding } : {}),
           ...(input.meta !== undefined ? { meta: input.meta } : {}),
           ...(input.status === undefined || input.status === "active"
-            ? { deadReason: undefined, lastErrorCode: undefined, lastErrorReason: undefined, cooldownUntil: undefined, quotaExhaustedUntil: undefined }
-            : {})
+            ? {
+                deadReason: undefined,
+                lastErrorCode: undefined,
+                lastErrorReason: undefined,
+                cooldownUntil: undefined,
+                quotaExhaustedUntil: undefined,
+              }
+            : {}),
         };
         const cleaned = withoutUndefined(refreshed) as unknown as ProviderAccount;
-        await this.writeNative({ ...current, accounts: current.accounts.map((a) => a.id === existing.id ? cleaned : a), secrets: { ...current.secrets, [existing.id]: materialToDisk(input.material) } });
+        await this.writeNative({
+          ...current,
+          accounts: current.accounts.map((a) => (a.id === existing.id ? cleaned : a)),
+          secrets: { ...current.secrets, [existing.id]: materialToDisk(input.material) },
+        });
         return cleaned;
       }
       const id = unusedProviderAccountId(input, current, legacy);
       const hint = accountHint(input.material);
       const account: ProviderAccount = {
-        id, providerId: input.providerId,
+        id,
+        providerId: input.providerId,
         ...(input.endpointId !== undefined ? { endpointId: input.endpointId } : {}),
-        label: input.label, authMethod: input.authMethod, scope: input.scope ?? "local",
-        createdAt: new Date().toISOString(), status: input.status ?? "active",
+        label: input.label,
+        authMethod: input.authMethod,
+        scope: input.scope ?? "local",
+        createdAt: new Date().toISOString(),
+        status: input.status ?? "active",
         requestCount: 0,
-        ...(hint !== undefined ? { hint } : {}), ...(input.binding !== undefined ? { binding: input.binding } : {}),
-        provenance: "providers-v2" as AccountProvenance, ...(input.meta !== undefined ? { meta: input.meta } : {})
+        ...(hint !== undefined ? { hint } : {}),
+        ...(input.binding !== undefined ? { binding: input.binding } : {}),
+        provenance: "providers-v2" as AccountProvenance,
+        ...(input.meta !== undefined ? { meta: input.meta } : {}),
       };
       const defaults = { ...current.defaults };
-      if (input.makeDefault === true || defaults[input.providerId] === undefined) defaults[input.providerId] = id;
-      await this.writeNative({ version: PROVIDER_STORE_VERSION, accounts: [...current.accounts, account], defaults, strategies: current.strategies, secrets: { ...current.secrets, [id]: materialToDisk(input.material) }, extraFields: current.extraFields });
+      if (input.makeDefault === true || defaults[input.providerId] === undefined)
+        defaults[input.providerId] = id;
+      await this.writeNative({
+        version: PROVIDER_STORE_VERSION,
+        accounts: [...current.accounts, account],
+        defaults,
+        strategies: current.strategies,
+        secrets: { ...current.secrets, [id]: materialToDisk(input.material) },
+        extraFields: current.extraFields,
+      });
       return account;
     });
   }
@@ -248,11 +304,14 @@ export class OmegaProviderStore {
       const account = current.accounts.find((candidate) => candidate.id === accountId);
       if (account === undefined) return undefined;
       const label = input.label?.trim();
-      if (input.label !== undefined && (label === undefined || label.length === 0)) return undefined;
+      if (input.label !== undefined && (label === undefined || label.length === 0))
+        return undefined;
       let next: ProviderAccount = {
         ...account,
         ...(label !== undefined ? { label } : {}),
-        ...(input.endpointId !== undefined && input.endpointId !== null ? { endpointId: input.endpointId } : {}),
+        ...(input.endpointId !== undefined && input.endpointId !== null
+          ? { endpointId: input.endpointId }
+          : {}),
       };
       if (input.endpointId === null) {
         const withoutEndpoint: Record<string, unknown> = { ...next };
@@ -261,7 +320,9 @@ export class OmegaProviderStore {
       }
       await this.writeNative({
         ...current,
-        accounts: current.accounts.map((candidate) => candidate.id === accountId ? next : candidate),
+        accounts: current.accounts.map((candidate) =>
+          candidate.id === accountId ? next : candidate,
+        ),
       });
       return next;
     });
@@ -271,21 +332,39 @@ export class OmegaProviderStore {
    * Replace a stored credential atomically. The caller must validate the replacement first. A different API key
    * ends the old key's quota cooldown; refreshed sign-in tokens belong to the same plan, so theirs stays.
    */
-  async replaceSecret(accountId: string, material: ProviderSecretMaterial): Promise<ProviderAccount | undefined> {
+  async replaceSecret(
+    accountId: string,
+    material: ProviderSecretMaterial,
+  ): Promise<ProviderAccount | undefined> {
     return await this.withLock(async () => {
       const current = await this.readNative();
       const account = current.accounts.find((candidate) => candidate.id === accountId);
       if (account === undefined) return undefined;
       const hint = accountHint(material);
-      const next: Record<string, unknown> = { ...account, authMethod: material.kind === "api-key" ? "api-key" : account.authMethod, status: "active", deadReason: undefined, lastErrorCode: undefined, lastErrorReason: undefined };
+      const next: Record<string, unknown> = {
+        ...account,
+        authMethod: material.kind === "api-key" ? "api-key" : account.authMethod,
+        status: "active",
+      };
+      delete next.deadReason;
+      delete next.lastErrorCode;
+      delete next.lastErrorReason;
       if (hint === undefined) delete next.hint;
       else next.hint = hint;
-      delete next.cooldownUntil;
-      if (material.kind === "api-key" && current.secrets[accountId]?.secret !== material.secret.reveal()) delete next.quotaExhaustedUntil;
-      if (material.kind === "oauth") delete next.quotaExhaustedUntil;
+      const wasTerminal =
+        account.status === "revoked" || account.status === "dead" || account.status === "expired";
+      const apiKeyChanged =
+        material.kind === "api-key" &&
+        current.secrets[accountId]?.secret !== material.secret.reveal();
+      if (apiKeyChanged || wasTerminal) {
+        delete next.quotaExhaustedUntil;
+        delete next.cooldownUntil;
+      }
       await this.writeNative({
         ...current,
-        accounts: current.accounts.map((candidate) => candidate.id === accountId ? next as unknown as ProviderAccount : candidate),
+        accounts: current.accounts.map((candidate) =>
+          candidate.id === accountId ? (next as unknown as ProviderAccount) : candidate,
+        ),
         secrets: { ...current.secrets, [accountId]: materialToDisk(material) },
       });
       return next as unknown as ProviderAccount;
@@ -310,9 +389,9 @@ export class OmegaProviderStore {
           defaults,
           strategies: current.strategies,
           secrets,
-          extraFields: current.extraFields
+          extraFields: current.extraFields,
         },
-        { skipBackup: true }
+        { skipBackup: true },
       );
       await this.scrubBackupEntries({ accountIds: [accountId] });
       return true;
@@ -336,7 +415,10 @@ export class OmegaProviderStore {
     if (known === undefined || known.providerId !== providerId) return false;
     return await this.withLock(async () => {
       const current = await this.readNative();
-      await this.writeNative({ ...current, defaults: { ...current.defaults, [providerId]: accountId } });
+      await this.writeNative({
+        ...current,
+        defaults: { ...current.defaults, [providerId]: accountId },
+      });
       return true;
     });
   }
@@ -350,8 +432,10 @@ export class OmegaProviderStore {
         await this.writeNative({
           ...current,
           accounts: current.accounts.map((account) =>
-            account.id === accountId ? { ...account, lastUsedAt: at, requestCount: (account.requestCount ?? 0) + 1 } : account
-          )
+            account.id === accountId
+              ? { ...account, lastUsedAt: at, requestCount: (account.requestCount ?? 0) + 1 }
+              : account,
+          ),
         });
       });
     } catch {
@@ -360,19 +444,46 @@ export class OmegaProviderStore {
   }
 
   /** Atomically update non-secret health fields. */
-  async updateAccountHealth(accountId: string, patch: Partial<Pick<ProviderAccount, "status" | "cooldownUntil" | "quotaExhaustedUntil" | "requestCount" | "lastErrorCode" | "lastErrorReason" | "deadReason">>): Promise<ProviderAccount | undefined> {
+  async updateAccountHealth(
+    accountId: string,
+    patch: Partial<
+      Pick<
+        ProviderAccount,
+        | "status"
+        | "cooldownUntil"
+        | "quotaExhaustedUntil"
+        | "requestCount"
+        | "lastErrorCode"
+        | "lastErrorReason"
+        | "deadReason"
+      >
+    >,
+  ): Promise<ProviderAccount | undefined> {
     return await this.withLock(async () => {
       const current = await this.readNative();
       const account = current.accounts.find((candidate) => candidate.id === accountId);
       if (account === undefined) return undefined;
       const next = withoutUndefined({ ...account, ...patch });
-      await this.writeNative({ ...current, accounts: current.accounts.map((candidate) => candidate.id === accountId ? next : candidate) });
+      await this.writeNative({
+        ...current,
+        accounts: current.accounts.map((candidate) =>
+          candidate.id === accountId ? next : candidate,
+        ),
+      });
       return next;
     });
   }
 
-  async markRateLimited(accountId: string, until: number, reason?: string): Promise<ProviderAccount | undefined> {
-    return this.updateAccountHealth(accountId, { cooldownUntil: until, lastErrorCode: "rate_limit", ...(reason !== undefined ? { lastErrorReason: reason } : {}) });
+  async markRateLimited(
+    accountId: string,
+    until: number,
+    reason?: string,
+  ): Promise<ProviderAccount | undefined> {
+    return this.updateAccountHealth(accountId, {
+      cooldownUntil: until,
+      lastErrorCode: "rate_limit",
+      ...(reason !== undefined ? { lastErrorReason: reason } : {}),
+    });
   }
 
   /** Clear persisted cooldown and quota state for one account, or every native account. */
@@ -382,9 +493,16 @@ export class OmegaProviderStore {
       let changed = 0;
       const accounts = current.accounts.map((account) => {
         if (accountId !== undefined && account.id !== accountId) return account;
-        if (account.cooldownUntil === undefined && account.quotaExhaustedUntil === undefined) return account;
+        if (account.cooldownUntil === undefined && account.quotaExhaustedUntil === undefined)
+          return account;
         changed += 1;
-        return withoutUndefined({ ...account, cooldownUntil: undefined, quotaExhaustedUntil: undefined, lastErrorCode: undefined, lastErrorReason: undefined }) as unknown as ProviderAccount;
+        return withoutUndefined({
+          ...account,
+          cooldownUntil: undefined,
+          quotaExhaustedUntil: undefined,
+          lastErrorCode: undefined,
+          lastErrorReason: undefined,
+        }) as unknown as ProviderAccount;
       });
       if (changed > 0) await this.writeNative({ ...current, accounts });
       return changed;
@@ -392,14 +510,25 @@ export class OmegaProviderStore {
   }
 
   async markRevoked(accountId: string, reason: string): Promise<ProviderAccount | undefined> {
-    return this.updateAccountHealth(accountId, { status: "revoked", deadReason: reason, lastErrorCode: "revoked", lastErrorReason: reason });
+    return this.updateAccountHealth(accountId, {
+      status: "revoked",
+      deadReason: reason,
+      lastErrorCode: "revoked",
+      lastErrorReason: reason,
+    });
   }
 
-  async setStrategy(providerId: string | undefined, strategy: AccountPoolStrategy): Promise<boolean> {
+  async setStrategy(
+    providerId: string | undefined,
+    strategy: AccountPoolStrategy,
+  ): Promise<boolean> {
     return await this.withLock(async () => {
       const current = await this.readNative();
       const key = providerId?.trim() || "default";
-      await this.writeNative({ ...current, strategies: { ...current.strategies, [key]: strategy } });
+      await this.writeNative({
+        ...current,
+        strategies: { ...current.strategies, [key]: strategy },
+      });
       return true;
     });
   }
@@ -418,7 +547,14 @@ export class OmegaProviderStore {
       raw = await readFile(this.file, "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        return { version: PROVIDER_STORE_VERSION, accounts: [], defaults: {}, secrets: {}, extraFields: {}, strategies: {} };
+        return {
+          version: PROVIDER_STORE_VERSION,
+          accounts: [],
+          defaults: {},
+          secrets: {},
+          extraFields: {},
+          strategies: {},
+        };
       }
       throw error;
     }
@@ -429,14 +565,14 @@ export class OmegaProviderStore {
     } catch (error) {
       if (error instanceof SyntaxError) {
         throw new Error(
-          `Could not read ${this.file}: not valid JSON. This file holds saved provider credentials; repair the JSON syntax instead of deleting it.`
+          `Could not read ${this.file}: not valid JSON. This file holds saved provider credentials; repair the JSON syntax instead of deleting it.`,
         );
       }
       throw error;
     }
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
       throw new Error(
-        `Could not read ${this.file}: not valid JSON. This file holds saved provider credentials; repair the JSON syntax instead of deleting it.`
+        `Could not read ${this.file}: not valid JSON. This file holds saved provider credentials; repair the JSON syntax instead of deleting it.`,
       );
     }
     const extraFields: Record<string, unknown> = {};
@@ -448,17 +584,19 @@ export class OmegaProviderStore {
     const typed = parsed as Partial<OnDiskConfig>;
     return {
       version: typeof typed.version === "number" ? typed.version : PROVIDER_STORE_VERSION,
-      accounts: Array.isArray(typed.accounts) ? withCurrentHints(typed.accounts, typed.secrets ?? {}) : [], // RL 1765(c): hints re-derived
+      accounts: Array.isArray(typed.accounts)
+        ? withCurrentHints(typed.accounts, typed.secrets ?? {})
+        : [], // RL 1765(c): hints re-derived
       defaults: typed.defaults ?? {},
       secrets: typed.secrets ?? {},
       extraFields,
-      strategies: isStrategies(typed.strategies) ? typed.strategies : {}
+      strategies: isStrategies(typed.strategies) ? typed.strategies : {},
     };
   }
 
   private async writeNative(
     config: OnDiskConfig,
-    options: { readonly skipBackup?: boolean } = {}
+    options: { readonly skipBackup?: boolean } = {},
   ): Promise<void> {
     const made = await mkdir(this.dir, { recursive: true, mode: DIR_MODE });
     if (mayClose(this.dir, made)) await chmod(this.dir, DIR_MODE).catch(() => undefined);
@@ -483,9 +621,16 @@ export class OmegaProviderStore {
           const bakTmp = `${this.file}.bak.tmp-${process.pid.toString(36)}`;
           const bakHandle = await open(bakTmp, "wx", FILE_MODE);
           try {
-            try { await bakHandle.writeFile(`${JSON.stringify(backupExtra, null, 2)}\n`, "utf8"); } finally { await bakHandle.close(); }
+            try {
+              await bakHandle.writeFile(`${JSON.stringify(backupExtra, null, 2)}\n`, "utf8");
+            } finally {
+              await bakHandle.close();
+            }
             await rename(bakTmp, `${this.file}.bak`);
-          } catch (error) { await unlink(bakTmp).catch(() => undefined); throw error; }
+          } catch (error) {
+            await unlink(bakTmp).catch(() => undefined);
+            throw error;
+          }
           await chmod(`${this.file}.bak`, FILE_MODE).catch(() => undefined);
         } else {
           await unlink(`${this.file}.bak`).catch(() => undefined);
@@ -500,20 +645,29 @@ export class OmegaProviderStore {
       accounts: config.accounts,
       defaults: config.defaults,
       strategies: config.strategies,
-      secrets: config.secrets
+      secrets: config.secrets,
     };
     const tmp = `${this.file}.tmp-${process.pid.toString(36)}`;
     const handle = await open(tmp, "wx", FILE_MODE);
     try {
-      try { await handle.writeFile(`${JSON.stringify(serialized, null, 2)}\n`, "utf8"); } finally { await handle.close(); }
+      try {
+        await handle.writeFile(`${JSON.stringify(serialized, null, 2)}\n`, "utf8");
+      } finally {
+        await handle.close();
+      }
       await rename(tmp, this.file);
-    } catch (error) { await unlink(tmp).catch(() => undefined); throw error; } // it has keys in it, and no later write could create it again
+    } catch (error) {
+      await unlink(tmp).catch(() => undefined);
+      throw error;
+    } // it has keys in it, and no later write could create it again
     await chmod(this.file, FILE_MODE).catch(() => undefined);
   }
 
-  private async scrubBackupEntries(
-    filter: { readonly all?: boolean; readonly accountIds?: readonly string[]; readonly providerId?: string }
-  ): Promise<void> {
+  private async scrubBackupEntries(filter: {
+    readonly all?: boolean;
+    readonly accountIds?: readonly string[];
+    readonly providerId?: string;
+  }): Promise<void> {
     const bakPath = `${this.file}.bak`;
     let raw: string;
     try {
@@ -540,13 +694,19 @@ export class OmegaProviderStore {
         extraFields[key] = value;
       }
     }
-    const accounts = Array.isArray(record["accounts"]) ? (record["accounts"] as ProviderAccount[]) : [];
+    const accounts = Array.isArray(record["accounts"])
+      ? (record["accounts"] as ProviderAccount[])
+      : [];
     const secretsObj =
-      record["secrets"] !== null && typeof record["secrets"] === "object" && !Array.isArray(record["secrets"])
+      record["secrets"] !== null &&
+      typeof record["secrets"] === "object" &&
+      !Array.isArray(record["secrets"])
         ? { ...(record["secrets"] as Record<string, unknown>) }
         : {};
     const defaultsObj =
-      record["defaults"] !== null && typeof record["defaults"] === "object" && !Array.isArray(record["defaults"])
+      record["defaults"] !== null &&
+      typeof record["defaults"] === "object" &&
+      !Array.isArray(record["defaults"])
         ? { ...(record["defaults"] as Record<string, string>) }
         : {};
 
@@ -588,15 +748,27 @@ export class OmegaProviderStore {
       version: typeof record["version"] === "number" ? record["version"] : PROVIDER_STORE_VERSION,
       accounts: keptAccounts,
       defaults: defaultsObj,
-      strategies: (record["strategies"] !== null && typeof record["strategies"] === "object" && !Array.isArray(record["strategies"]) ? record["strategies"] : {}),
-      secrets: secretsObj
+      strategies:
+        record["strategies"] !== null &&
+        typeof record["strategies"] === "object" &&
+        !Array.isArray(record["strategies"])
+          ? record["strategies"]
+          : {},
+      secrets: secretsObj,
     };
     const bakTmp = `${bakPath}.tmp-${process.pid.toString(36)}-${crypto.randomUUID()}`;
     const bakHandle = await open(bakTmp, "wx", FILE_MODE);
     try {
-      try { await bakHandle.writeFile(`${JSON.stringify(serialized, null, 2)}\n`, "utf8"); } finally { await bakHandle.close(); }
+      try {
+        await bakHandle.writeFile(`${JSON.stringify(serialized, null, 2)}\n`, "utf8");
+      } finally {
+        await bakHandle.close();
+      }
       await rename(bakTmp, bakPath);
-    } catch (error) { await unlink(bakTmp).catch(() => undefined); throw error; }
+    } catch (error) {
+      await unlink(bakTmp).catch(() => undefined);
+      throw error;
+    }
     await chmod(bakPath, FILE_MODE).catch(() => undefined);
   }
 
@@ -617,7 +789,7 @@ export class OmegaProviderStore {
     if (mayClose(this.dir, made)) await chmod(this.dir, DIR_MODE).catch(() => undefined);
     return (await import("../connect/core-file-lock.js")).withFileLock(this.lockFile, operation, {
       timeoutMs: LOCK_TIMEOUT_MS,
-      staleMs: STALE_LOCK_MS
+      staleMs: STALE_LOCK_MS,
     });
   }
 
@@ -638,7 +810,7 @@ export class OmegaProviderStore {
     if ((mode & 0o077) !== 0) {
       throw new Error(
         `Refusing to load ${this.file}: it is group/other-accessible (mode ${mode.toString(8)}). ` +
-          `Secrets must be private. Fix with: chmod 600 ${this.file}`
+          `Secrets must be private. Fix with: chmod 600 ${this.file}`,
       );
     }
   }
@@ -649,7 +821,10 @@ export class OmegaProviderStore {
  * a hint saved under an older rule (a key of 8-19 characters) is not shown, and
  * no hint is kept where the secret cannot be read. The secret itself never leaves this function.
  */
-function withCurrentHints(accounts: readonly ProviderAccount[], secrets: Readonly<Record<string, OnDiskSecret>>): ProviderAccount[] {
+function withCurrentHints(
+  accounts: readonly ProviderAccount[],
+  secrets: Readonly<Record<string, OnDiskSecret>>,
+): ProviderAccount[] {
   return accounts.map((account) => {
     if (account.hint === undefined) return account;
     let hint: string | undefined;
@@ -668,12 +843,19 @@ function withCurrentHints(accounts: readonly ProviderAccount[], secrets: Readonl
   });
 }
 
-
 // Allocation is distinct from an explicitly authorized replacement. Check every occupied key under providers.lock.
-function unusedProviderAccountId(input: AddAccountInput, current: OnDiskConfig, legacy: LiftedLegacyAccounts): string {
+function unusedProviderAccountId(
+  input: AddAccountInput,
+  current: OnDiskConfig,
+  legacy: LiftedLegacyAccounts,
+): string {
   const occupied = new Set([
-    ...current.accounts.map((account) => account.id), ...Object.keys(current.secrets), ...Object.values(current.defaults),
-    ...legacy.accounts.map((account) => account.id), ...Object.keys(legacy.secrets), ...Object.values(legacy.defaults)
+    ...current.accounts.map((account) => account.id),
+    ...Object.keys(current.secrets),
+    ...Object.values(current.defaults),
+    ...legacy.accounts.map((account) => account.id),
+    ...Object.keys(legacy.secrets),
+    ...Object.values(legacy.defaults),
   ]);
   for (let attempt = 0; attempt < 128; attempt += 1) {
     const id = mintAccountId(input.providerId, attempt === 0 ? input.idSeed : undefined);
@@ -692,7 +874,8 @@ function withoutUndefined<T extends object>(value: T): T {
 }
 
 function secretFingerprint(material: ProviderSecretMaterial): string | undefined {
-  if (material.kind === "api-key") return createHash("sha256").update(material.secret.reveal()).digest("hex");
+  if (material.kind === "api-key")
+    return createHash("sha256").update(material.secret.reveal()).digest("hex");
   if (material.kind === "oauth") {
     const refresh = material.refresh?.reveal();
     return refresh === undefined ? undefined : createHash("sha256").update(refresh).digest("hex");
@@ -712,7 +895,11 @@ function secretFingerprintForStored(stored: OnDiskSecret | undefined): string | 
 
 function isStrategies(value: unknown): value is Record<string, AccountPoolStrategy> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
-  return Object.values(value as Record<string, unknown>).every((entry) =>
-    entry === "fill_first" || entry === "round_robin" || entry === "least_used" || entry === "random"
+  return Object.values(value as Record<string, unknown>).every(
+    (entry) =>
+      entry === "fill_first" ||
+      entry === "round_robin" ||
+      entry === "least_used" ||
+      entry === "random",
   );
 }

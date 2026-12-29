@@ -61,7 +61,10 @@ describe("account pool refresh isolation and persisted 429 state", () => {
       expect(refreshed.status).toBe("active");
       expect(refreshed).not.toHaveProperty("cooldownUntil");
       expect(refreshed).not.toHaveProperty("quotaExhaustedUntil");
-      expect((await store.accountsFor("openai")).map((account) => account.id)).toEqual([first.id, second.id]);
+      expect((await store.accountsFor("openai")).map((account) => account.id)).toEqual([
+        first.id,
+        second.id,
+      ]);
 
       const personal = await store.account(second.id);
       expect(personal).toMatchObject({
@@ -79,12 +82,24 @@ describe("account pool refresh isolation and persisted 429 state", () => {
       const refreshedSecret = await store.resolveSecret(first.id);
       const personalSecret = await store.resolveSecret(second.id);
       const otherSecret = await store.resolveSecret(otherProvider.id);
-      expect(refreshedSecret?.kind === "oauth" && refreshedSecret.access.reveal()).toBe("work-access-after");
-      expect(refreshedSecret?.kind === "oauth" && refreshedSecret.refresh?.reveal()).toBe("work-refresh-after");
-      expect(personalSecret?.kind === "oauth" && personalSecret.access.reveal()).toBe("personal-access-before");
-      expect(personalSecret?.kind === "oauth" && personalSecret.refresh?.reveal()).toBe("personal-refresh-before");
-      expect(otherSecret?.kind === "oauth" && otherSecret.access.reveal()).toBe("anthropic-access-before");
-      expect(otherSecret?.kind === "oauth" && otherSecret.refresh?.reveal()).toBe("anthropic-refresh-before");
+      expect(refreshedSecret?.kind === "oauth" && refreshedSecret.access.reveal()).toBe(
+        "work-access-after",
+      );
+      expect(refreshedSecret?.kind === "oauth" && refreshedSecret.refresh?.reveal()).toBe(
+        "work-refresh-after",
+      );
+      expect(personalSecret?.kind === "oauth" && personalSecret.access.reveal()).toBe(
+        "personal-access-before",
+      );
+      expect(personalSecret?.kind === "oauth" && personalSecret.refresh?.reveal()).toBe(
+        "personal-refresh-before",
+      );
+      expect(otherSecret?.kind === "oauth" && otherSecret.access.reveal()).toBe(
+        "anthropic-access-before",
+      );
+      expect(otherSecret?.kind === "oauth" && otherSecret.refresh?.reveal()).toBe(
+        "anthropic-refresh-before",
+      );
 
       const view = await store.list();
       assertNoSecretFields(view);
@@ -114,7 +129,9 @@ describe("account pool refresh isolation and persisted 429 state", () => {
       const now = Date.now();
       const retryAt = now + 90_000;
       const quotaAt = now + 300_000;
-      expect(await store.markRateLimited(primary.id, retryAt, "429 too many requests")).toMatchObject({
+      expect(
+        await store.markRateLimited(primary.id, retryAt, "429 too many requests"),
+      ).toMatchObject({
         cooldownUntil: retryAt,
         lastErrorCode: "rate_limit",
       });
@@ -131,7 +148,9 @@ describe("account pool refresh isolation and persisted 429 state", () => {
         lastErrorCode: "rate_limit",
         lastErrorReason: "429 too many requests",
       });
-      expect((await reloaded.availableAccountsFor("openrouter", now)).map((account) => account.id)).toEqual([spare.id]);
+      expect(
+        (await reloaded.availableAccountsFor("openrouter", now)).map((account) => account.id),
+      ).toEqual([spare.id]);
       const statuses = await listPooledAccountStatuses(reloaded, { providerId: "openrouter", now });
       expect(statuses.find((status) => status.id === primary.id)).toMatchObject({
         status: "exhausted",
@@ -143,9 +162,11 @@ describe("account pool refresh isolation and persisted 429 state", () => {
       // Reset is persisted too: a subsequent process sees the account available again.
       expect(await reloaded.resetCooldown(primary.id)).toBe(1);
       const afterReset = new OmegaProviderStore({ dir, env: {} });
-      expect((await afterReset.availableAccountsFor("openrouter", now)).map((account) => account.id)).toEqual([primary.id, spare.id]);
-      expect((await afterReset.account(primary.id))).not.toHaveProperty("quotaExhaustedUntil");
-      expect((await afterReset.account(primary.id))).not.toHaveProperty("cooldownUntil");
+      expect(
+        (await afterReset.availableAccountsFor("openrouter", now)).map((account) => account.id),
+      ).toEqual([primary.id, spare.id]);
+      expect(await afterReset.account(primary.id)).not.toHaveProperty("quotaExhaustedUntil");
+      expect(await afterReset.account(primary.id)).not.toHaveProperty("cooldownUntil");
 
       const publicView = await afterReset.list();
       assertNoSecretFields(publicView);

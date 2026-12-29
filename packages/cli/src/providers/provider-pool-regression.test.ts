@@ -6,7 +6,12 @@ import { RedactedSecret } from "../connect/redacted-secret.js";
 import { assertNoSecretFields } from "./account.js";
 import { OmegaProviderStore } from "./provider-store.js";
 import { listPooledAccountStatuses, selectPooledAccounts } from "./account-pool.js";
-import { availableQuotaAccounts, isCredentialQuotaExhaustion, isCredentialRateLimit, withQuotaAccountFallback } from "./quota-failover.js";
+import {
+  availableQuotaAccounts,
+  isCredentialQuotaExhaustion,
+  isCredentialRateLimit,
+  withQuotaAccountFallback,
+} from "./quota-failover.js";
 import type { ModelProvider } from "@omega/core";
 
 const request = { agent: {}, messages: [], tools: [], modalities: ["text"] } as never;
@@ -50,7 +55,9 @@ describe("multi-account pool regressions", () => {
       });
       expect(refreshed.id).toBe(first.id);
       expect(refreshed.status).toBe("active");
-      expect((await store.list()).accounts.filter((account) => account.providerId === "openai")).toHaveLength(1);
+      expect(
+        (await store.list()).accounts.filter((account) => account.providerId === "openai"),
+      ).toHaveLength(1);
       const secret = await store.resolveSecret(first.id);
       expect(secret?.kind === "oauth" && secret.access.reveal()).toBe("access-two");
     } finally {
@@ -74,7 +81,9 @@ describe("multi-account pool regressions", () => {
         material: { kind: "api-key", secret: new RedactedSecret("sk-pool-same-key", "test") },
       });
       expect(second.id).toBe(first.id);
-      expect((await store.accountsFor("openrouter")).map((account) => account.label)).toEqual(["new label"]);
+      expect((await store.accountsFor("openrouter")).map((account) => account.label)).toEqual([
+        "new label",
+      ]);
       const view = await store.list();
       assertNoSecretFields(view);
       expect(JSON.stringify(view)).not.toContain("sk-pool-same-key");
@@ -100,7 +109,11 @@ describe("multi-account pool regressions", () => {
       await store.markRevoked(account.id, "invalid_grant");
       expect(await store.getStrategy("anthropic")).toBe("least_used");
       const record = await store.account(account.id);
-      expect(record).toMatchObject({ status: "revoked", deadReason: "invalid_grant", lastErrorCode: "revoked" });
+      expect(record).toMatchObject({
+        status: "revoked",
+        deadReason: "invalid_grant",
+        lastErrorCode: "revoked",
+      });
       expect(JSON.stringify(record)).not.toContain("access-secret");
       expect(JSON.stringify(record)).not.toContain("refresh-secret");
       expect(await store.availableAccountsFor("anthropic")).toEqual([]);
@@ -109,13 +122,14 @@ describe("multi-account pool regressions", () => {
     }
   });
 
-
   it("selects healthy accounts with each Hermes strategy and reports read-only status", async () => {
     const { store, dir } = await fixture();
     try {
       const make = async (label: string, requestCount: number) => {
         const account = await store.addAccount({
-          providerId: "openai", label, authMethod: "api-key",
+          providerId: "openai",
+          label,
+          authMethod: "api-key",
           material: { kind: "api-key", secret: new RedactedSecret(`key-${label}`, "test") },
         });
         for (let index = 0; index < requestCount; index += 1) await store.touch(account.id);
@@ -124,10 +138,23 @@ describe("multi-account pool regressions", () => {
       const low = await make("low", 1);
       const high = await make("high", 3);
       if (low === undefined || high === undefined) throw new Error("fixture account missing");
-      expect(selectPooledAccounts([high, low], "fill_first").map((account) => account.id)).toEqual([high.id, low.id]);
-      expect(selectPooledAccounts([high, low], "least_used").map((account) => account.id)).toEqual([low.id, high.id]);
-      expect(selectPooledAccounts([high, low], "round_robin", Date.now(), 1).map((account) => account.id)).toEqual([low.id, high.id]);
-      const statuses = await listPooledAccountStatuses(store, { providerId: "openai", now: Date.now() });
+      expect(selectPooledAccounts([high, low], "fill_first").map((account) => account.id)).toEqual([
+        high.id,
+        low.id,
+      ]);
+      expect(selectPooledAccounts([high, low], "least_used").map((account) => account.id)).toEqual([
+        low.id,
+        high.id,
+      ]);
+      expect(
+        selectPooledAccounts([high, low], "round_robin", Date.now(), 1).map(
+          (account) => account.id,
+        ),
+      ).toEqual([low.id, high.id]);
+      const statuses = await listPooledAccountStatuses(store, {
+        providerId: "openai",
+        now: Date.now(),
+      });
       expect(statuses).toHaveLength(2);
       expect(statuses.map((status) => status.requestCount).sort()).toEqual([1, 3]);
       expect(statuses.every((status) => status.status === "ok")).toBe(true);
@@ -158,19 +185,28 @@ describe("multi-account pool regressions", () => {
         providerId: "contract",
         label: "cooldown",
         authMethod: "api-key",
-        material: { kind: "api-key", secret: new RedactedSecret("contract-cooldown-secret", "test") },
+        material: {
+          kind: "api-key",
+          secret: new RedactedSecret("contract-cooldown-secret", "test"),
+        },
       });
       const exhausted = await store.addAccount({
         providerId: "contract",
         label: "exhausted",
         authMethod: "api-key",
-        material: { kind: "api-key", secret: new RedactedSecret("contract-exhausted-secret", "test") },
+        material: {
+          kind: "api-key",
+          secret: new RedactedSecret("contract-exhausted-secret", "test"),
+        },
       });
       const revoked = await store.addAccount({
         providerId: "contract",
         label: "revoked",
         authMethod: "api-key",
-        material: { kind: "api-key", secret: new RedactedSecret("contract-revoked-secret", "test") },
+        material: {
+          kind: "api-key",
+          secret: new RedactedSecret("contract-revoked-secret", "test"),
+        },
       });
       await store.markRateLimited(cooldown.id, now + 10_000, "rate limited");
       await store.markQuotaExhausted(exhausted.id, now + 20_000);
@@ -227,7 +263,15 @@ describe("multi-account pool regressions", () => {
     const mark = vi.fn();
     const fallback = withQuotaAccountFallback({
       candidates: [
-        { account: first, provider: provider("openai-model", async () => { throw Object.assign(new Error("insufficient_quota"), { status: 429, retryAfterMs: 10_000 }); }) },
+        {
+          account: first,
+          provider: provider("openai-model", async () => {
+            throw Object.assign(new Error("insufficient_quota"), {
+              status: 429,
+              retryAfterMs: 10_000,
+            });
+          }),
+        },
         { account: second, provider: provider("openai-model", async () => ({ content: "ok" })) },
       ],
       markExhausted: mark,
@@ -236,33 +280,53 @@ describe("multi-account pool regressions", () => {
     expect(mark).toHaveBeenCalledWith("oauth-1", expect.any(Number));
     expect(isCredentialQuotaExhaustion({ status: 429, message: "insufficient_quota" })).toBe(true);
     expect(isCredentialRateLimit({ status: 429, message: "too many requests" })).toBe(true);
-    expect(availableQuotaAccounts([{ ...first, quotaExhaustedUntil: Date.now() + 60_000 }, second])).toEqual([second]);
+    expect(
+      availableQuotaAccounts([{ ...first, quotaExhaustedUntil: Date.now() + 60_000 }, second]),
+    ).toEqual([second]);
   });
   it("orders only healthy candidates for every strategy without mutating the pool", () => {
-    const account = (id: string, requestCount: number, createdAt: string, patch: Record<string, unknown> = {}) => ({
-      id,
-      providerId: "openai",
-      label: id,
-      authMethod: "api-key",
-      scope: "local",
-      createdAt,
-      status: "active",
-      requestCount,
-      provenance: "providers-v2",
-      ...patch,
-    }) as unknown as import("./account.js").ProviderAccount;
+    const account = (
+      id: string,
+      requestCount: number,
+      createdAt: string,
+      patch: Record<string, unknown> = {},
+    ) =>
+      ({
+        id,
+        providerId: "openai",
+        label: id,
+        authMethod: "api-key",
+        scope: "local",
+        createdAt,
+        status: "active",
+        requestCount,
+        provenance: "providers-v2",
+        ...patch,
+      }) as unknown as import("./account.js").ProviderAccount;
     const primary = account("primary", 4, "2026-01-01T00:00:00.000Z");
     const leastUsed = account("least-used", 1, "2026-01-02T00:00:00.000Z");
     const cooldown = account("cooldown", 0, "2026-01-03T00:00:00.000Z", { cooldownUntil: 2_000 });
     const revoked = account("revoked", 0, "2026-01-04T00:00:00.000Z", { status: "revoked" });
     const pool = [primary, leastUsed, cooldown, revoked];
     const now = 1_000;
-    expect(selectPooledAccounts(pool, "fill_first", now).map((entry) => entry.id)).toEqual(["primary", "least-used"]);
-    expect(selectPooledAccounts(pool, "least_used", now).map((entry) => entry.id)).toEqual(["least-used", "primary"]);
-    expect(selectPooledAccounts(pool, "round_robin", now, 1).map((entry) => entry.id)).toEqual(["least-used", "primary"]);
+    expect(selectPooledAccounts(pool, "fill_first", now).map((entry) => entry.id)).toEqual([
+      "primary",
+      "least-used",
+    ]);
+    expect(selectPooledAccounts(pool, "least_used", now).map((entry) => entry.id)).toEqual([
+      "least-used",
+      "primary",
+    ]);
+    expect(selectPooledAccounts(pool, "round_robin", now, 1).map((entry) => entry.id)).toEqual([
+      "least-used",
+      "primary",
+    ]);
     const random = vi.spyOn(Math, "random").mockReturnValue(0);
     try {
-      expect(selectPooledAccounts(pool, "random", now).map((entry) => entry.id)).toEqual(["least-used", "primary"]);
+      expect(selectPooledAccounts(pool, "random", now).map((entry) => entry.id)).toEqual([
+        "least-used",
+        "primary",
+      ]);
     } finally {
       random.mockRestore();
     }
@@ -279,7 +343,10 @@ describe("multi-account pool regressions", () => {
       const reopened = new OmegaProviderStore({ dir, env: {} });
       expect(await reopened.getStrategy("anthropic")).toBe("least_used");
       expect(await reopened.getStrategy("openai")).toBe("round_robin");
-      expect((await reopened.list()).strategies).toEqual({ default: "round_robin", anthropic: "least_used" });
+      expect((await reopened.list()).strategies).toEqual({
+        default: "round_robin",
+        anthropic: "least_used",
+      });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -289,22 +356,30 @@ describe("multi-account pool regressions", () => {
     const { store, dir } = await fixture();
     try {
       const openrouter = await store.addAccount({
-        providerId: "openrouter", label: "shared", authMethod: "api-key",
+        providerId: "openrouter",
+        label: "shared",
+        authMethod: "api-key",
         material: { kind: "api-key", secret: new RedactedSecret("sk-cross-provider", "test") },
         idSeed: "shared",
       });
       const sameOpenrouter = await store.addAccount({
-        providerId: "openrouter", label: "renamed", authMethod: "api-key",
+        providerId: "openrouter",
+        label: "renamed",
+        authMethod: "api-key",
         material: { kind: "api-key", secret: new RedactedSecret("sk-cross-provider", "test") },
         idSeed: "different-seed",
       });
       const openai = await store.addAccount({
-        providerId: "openai", label: "same material", authMethod: "api-key",
+        providerId: "openai",
+        label: "same material",
+        authMethod: "api-key",
         material: { kind: "api-key", secret: new RedactedSecret("sk-cross-provider", "test") },
         idSeed: "shared",
       });
       const different = await store.addAccount({
-        providerId: "openrouter", label: "different", authMethod: "api-key",
+        providerId: "openrouter",
+        label: "different",
+        authMethod: "api-key",
         material: { kind: "api-key", secret: new RedactedSecret("sk-different", "test") },
         idSeed: "shared",
       });
@@ -323,7 +398,9 @@ describe("multi-account pool regressions", () => {
     const { store, dir } = await fixture();
     try {
       const first = await store.addAccount({
-        providerId: "anthropic", label: "old", authMethod: "oauth",
+        providerId: "anthropic",
+        label: "old",
+        authMethod: "oauth",
         binding: { kind: "chatgpt-account", id: "principal-refresh" },
         material: {
           kind: "oauth",
@@ -334,7 +411,9 @@ describe("multi-account pool regressions", () => {
       await store.markRateLimited(first.id, Date.now() + 60_000, "temporary");
       await store.markRevoked(first.id, "invalid_grant");
       const refreshed = await store.addAccount({
-        providerId: "anthropic", label: "new", authMethod: "oauth",
+        providerId: "anthropic",
+        label: "new",
+        authMethod: "oauth",
         binding: { kind: "chatgpt-account", id: "principal-refresh" },
         material: {
           kind: "oauth",
@@ -347,10 +426,16 @@ describe("multi-account pool regressions", () => {
       expect(refreshed).not.toHaveProperty("cooldownUntil");
       expect(refreshed).not.toHaveProperty("deadReason");
       expect(refreshed).not.toHaveProperty("lastErrorCode");
-      expect((await store.accountsFor("anthropic"))).toHaveLength(1);
-      expect((await store.resolveSecret(first.id) as { kind: "oauth"; access: RedactedSecret }).access.reveal()).toBe("access-new");
+      expect(await store.accountsFor("anthropic")).toHaveLength(1);
+      expect(
+        (
+          (await store.resolveSecret(first.id)) as { kind: "oauth"; access: RedactedSecret }
+        ).access.reveal(),
+      ).toBe("access-new");
       const otherProvider = await store.addAccount({
-        providerId: "openai", label: "same principal", authMethod: "oauth",
+        providerId: "openai",
+        label: "same principal",
+        authMethod: "oauth",
         binding: { kind: "chatgpt-account", id: "principal-refresh" },
         material: {
           kind: "oauth",
@@ -363,5 +448,4 @@ describe("multi-account pool regressions", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
-
 });

@@ -11,7 +11,12 @@ import {
 import { withQuotaAccountFallback } from "./quota-failover.js";
 import type { ProviderAccount } from "./account.js";
 
-const request = { agent: {}, messages: [], tools: [], modalities: ["text"] } as unknown as ModelRequest;
+const request = {
+  agent: {},
+  messages: [],
+  tools: [],
+  modalities: ["text"],
+} as unknown as ModelRequest;
 
 function account(id: string, configDir: string): ProviderAccount {
   return {
@@ -39,11 +44,15 @@ describe("Claude Code pooled profile security", () => {
       const nested = path.join(home, "profiles", "work");
       const canonical = await validateClaudeCodeConfigDir(nested, { HOME: home });
       expect(canonical).toBe(nested);
-      expect((statSync(canonical).mode & 0o777)).toBe(0o700);
-      await expect(validateClaudeCodeConfigDir(home, { HOME: home })).rejects.toThrow(/strictly contained/);
+      expect(statSync(canonical).mode & 0o777).toBe(0o700);
+      await expect(validateClaudeCodeConfigDir(home, { HOME: home })).rejects.toThrow(
+        /strictly contained/,
+      );
       const linkParent = path.join(home, "linked");
       symlinkSync(outside, linkParent, "dir");
-      await expect(validateClaudeCodeConfigDir(path.join(linkParent, "work"), { HOME: home })).rejects.toThrow(/symlink/);
+      await expect(
+        validateClaudeCodeConfigDir(path.join(linkParent, "work"), { HOME: home }),
+      ).rejects.toThrow(/symlink/);
     } finally {
       rmSync(home, { recursive: true, force: true });
       rmSync(outside, { recursive: true, force: true });
@@ -83,8 +92,25 @@ describe("Claude Code pooled profile security", () => {
     try {
       const fallback = withQuotaAccountFallback({
         candidates: [
-          { account: account("claude-first", firstDir), provider: provider("first", vi.fn(async () => { throw Object.assign(new Error("too many requests"), { status: 429, retryAfterMs: 1000 }); })) },
-          { account: account("claude-second", secondDir), provider: provider("second", vi.fn(async () => ({ content: "fresh profile used" }))) },
+          {
+            account: account("claude-first", firstDir),
+            provider: provider(
+              "first",
+              vi.fn(async () => {
+                throw Object.assign(new Error("too many requests"), {
+                  status: 429,
+                  retryAfterMs: 1000,
+                });
+              }),
+            ),
+          },
+          {
+            account: account("claude-second", secondDir),
+            provider: provider(
+              "second",
+              vi.fn(async () => ({ content: "fresh profile used" })),
+            ),
+          },
         ],
         markExhausted: marked,
         verifyCredential: verify,

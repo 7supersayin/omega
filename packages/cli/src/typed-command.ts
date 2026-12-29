@@ -261,7 +261,9 @@ const STARTS_WITH: ReadonlySet<string> = new Set([
 /** `omega chat send` and `omega chat ask` are commands of their own. */
 const CHAT_WORDS: ReadonlySet<string> = new Set(["send", "ask", "help"]);
 /** The long flags that begin a command line of their own, for the one that was typed with a slip. */
-export const CHAT_FLAG_NAMES: readonly string[] = [...CHAT_FLAGS.keys()].filter((flag) => flag.startsWith("--"));
+export const CHAT_FLAG_NAMES: readonly string[] = [...CHAT_FLAGS.keys()].filter((flag) =>
+  flag.startsWith("--"),
+);
 
 /** Where the program runs: only a person at a terminal is taken into the chat. */
 export interface TypedAt {
@@ -285,13 +287,16 @@ export function asChat(args: readonly string[], at: TypedAt = typedHere()): stri
   const [first = "", ...rest] = args;
   const flag = first.split("=")[0]!;
   const meant = CHAT_FLAGS.get(flag);
-  if (meant === "-p" && first !== flag) return ["chat", "-p", first.slice(flag.length + 1), ...rest];
+  if (meant === "-p" && first !== flag)
+    return ["chat", "-p", first.slice(flag.length + 1), ...rest];
   if (meant !== undefined) return ["chat", `${meant}${first.slice(flag.length)}`, ...rest];
   const ci = at.env["CI"]?.toLowerCase() ?? ""; // as ciEnvironment (cli-headless-exit.ts), which the first line of the program does not load
   if (!at.atTerminal || !["", "0", "false"].includes(ci)) return undefined;
   if (args.length === 0) return ["chat"];
   if (first === "chat") return withQuestion(rest, at.env);
-  return args.length === 1 && isQuestion(first, at.env) ? ["chat", "--tui", first.trim()] : undefined;
+  return args.length === 1 && isQuestion(first, at.env)
+    ? ["chat", "--tui", first.trim()]
+    : undefined;
 }
 
 function withQuestion(args: readonly string[], env: NodeJS.ProcessEnv): string[] | undefined {
@@ -322,11 +327,27 @@ function withQuestion(args: readonly string[], env: NodeJS.ProcessEnv): string[]
 /** Several words in one argument that are the name of no folder and no file here and hold no key: such a name never goes to a model. */
 function isQuestion(text: string, env: NodeJS.ProcessEnv): boolean {
   // A chat runs what begins with ! or /, so that is typed there and not sent along.
-  return /\S\s+\S/u.test(text) && !/^\s*[-!/]/u.test(text) && typedWordHint(text, [], () => undefined, env) === ASK;
+  return (
+    /\S\s+\S/u.test(text) &&
+    !/^\s*[-!/]/u.test(text) &&
+    typedWordHint(text, [], () => undefined, env) === ASK
+  );
 }
 
 /** A key pasted where a command belongs (the printed line masks it). */
-const KEY_STARTS: readonly string[] = ["sk-", "sk_", "gsk_", "xai-", "hf_", "AIza", "AQ.", "nvapi-", "pplx-", "csk-", "tgp_v1_"];
+const KEY_STARTS: readonly string[] = [
+  "sk-",
+  "sk_",
+  "gsk_",
+  "xai-",
+  "hf_",
+  "AIza",
+  "AQ.",
+  "nvapi-",
+  "pplx-",
+  "csk-",
+  "tgp_v1_",
+];
 /**
  * A key anywhere in a longer text: the way keys begin, a variable with its value, or a long run that mixes small letters, capital letters
  * and digits as no name does. `hf_hub_download`, `sk-learn` and the id of a commit are no keys. The rule for a question that shows its

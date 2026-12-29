@@ -82,12 +82,16 @@ export function isCredentialRateLimit(error: unknown): boolean {
   return errorEntries(error).some((entry) => {
     const status = (entry as { status?: unknown }).status;
     const text = messageOf(entry);
-    return status === 429 || /too many requests|rate limit|rate_limit|temporarily overloaded/iu.test(text);
+    return (
+      status === 429 ||
+      /too many requests|rate limit|rate_limit|temporarily overloaded/iu.test(text)
+    );
   });
 }
 
 /** OAuth responses that permanently invalidate one account's sign-in. */
-const OAUTH_TERMINAL_CODE = /(?:^|[^a-z])(?:token_invalidated|token_revoked|invalid_grant|refresh_token_reused)(?:$|[^a-z])/iu;
+const OAUTH_TERMINAL_CODE =
+  /(?:^|[^a-z])(?:token_invalidated|token_revoked|invalid_grant|refresh_token_reused)(?:$|[^a-z])/iu;
 
 function codeOf(entry: object): string {
   const code = (entry as { code?: unknown }).code;
@@ -107,7 +111,9 @@ function codeOf(entry: object): string {
 
 /** True when an OAuth provider says this account's token or grant is permanently unusable. */
 export function isOAuthTerminalError(error: unknown): boolean {
-  return errorEntries(error).some((entry) => OAUTH_TERMINAL_CODE.test(`${codeOf(entry)} ${messageOf(entry)}`));
+  return errorEntries(error).some((entry) =>
+    OAUTH_TERMINAL_CODE.test(`${codeOf(entry)} ${messageOf(entry)}`),
+  );
 }
 
 /**
@@ -139,10 +145,20 @@ function retryAfterMs(error: unknown): number | undefined {
   for (const entry of entries) {
     const headers = (entry as { headers?: unknown }).headers;
     if (headers !== null && typeof headers === "object") {
-      for (const key of ["retry-after", "x-ratelimit-reset", "x-ratelimit-reset-requests", "x-ratelimit-reset-tokens"]) {
+      for (const key of [
+        "retry-after",
+        "x-ratelimit-reset",
+        "x-ratelimit-reset-requests",
+        "x-ratelimit-reset-tokens",
+      ]) {
         const raw = (headers as Record<string, unknown>)[key];
         const value = typeof raw === "number" ? raw : typeof raw === "string" ? Number(raw) : NaN;
-        if (Number.isFinite(value) && value >= 0) return value > 1_000_000_000 ? Math.max(0, value * 1000 - Date.now()) : value <= 86_400 ? value * 1000 : value;
+        if (Number.isFinite(value) && value >= 0)
+          return value > 1_000_000_000
+            ? Math.max(0, value * 1000 - Date.now())
+            : value <= 86_400
+              ? value * 1000
+              : value;
       }
     }
     const stated = (entry as { retryAfterMs?: unknown }).retryAfterMs;
@@ -183,7 +199,11 @@ export function quotaAccountsToTry(
   const usable = accounts.filter(
     (account) => account.status === "active" || account.status === "unverified",
   );
-  return readyFirst(usable, (account) => account.quotaExhaustedUntil ?? 0, now);
+  return readyFirst(
+    usable,
+    (account) => Math.max(account.quotaExhaustedUntil ?? 0, account.cooldownUntil ?? 0),
+    now,
+  );
 }
 
 /** Accounts that can be tried now, preserving the provider store's default-first order. */
@@ -194,7 +214,8 @@ export function availableQuotaAccounts(
   return accounts.filter(
     (account) =>
       (account.status === "active" || account.status === "unverified") &&
-      (account.quotaExhaustedUntil === undefined || account.quotaExhaustedUntil <= now),
+      (account.quotaExhaustedUntil === undefined || account.quotaExhaustedUntil <= now) &&
+      (account.cooldownUntil === undefined || account.cooldownUntil <= now),
   );
 }
 
@@ -233,14 +254,23 @@ interface ChainAccount {
 export function withQuotaAccountFallback(options: QuotaAccountFallbackOptions): ModelProvider {
   if (options.candidates.length === 0)
     throw new Error("Cannot build a quota fallback with no accounts.");
-  const primaryAuthMode = /oauth/iu.test(options.candidates[0]!.account.authMethod) ? "oauth" : "apiKey";
-  const candidates = options.candidates.filter(({ account }) => (/oauth/iu.test(account.authMethod) ? "oauth" : "apiKey") === primaryAuthMode);
-  if (candidates.length === 1 && options.markRevoked === undefined) return candidates[0]!.provider;
+  const primaryAuthMode = /oauth/iu.test(options.candidates[0]!.account.authMethod)
+    ? "oauth"
+    : "apiKey";
+  const candidates = options.candidates.filter(
+    ({ account }) => (/oauth/iu.test(account.authMethod) ? "oauth" : "apiKey") === primaryAuthMode,
+  );
+  if (
+    candidates.length === 1 &&
+    (options.markRevoked === undefined || primaryAuthMode !== "oauth")
+  ) {
+    return candidates[0]!.provider;
+  }
   return accountChain(
     candidates.map(({ account, provider }) => ({
       accountId: account.id,
       authMode: /oauth/iu.test(account.authMethod) ? "oauth" : "apiKey",
-      cooldown: { until: account.quotaExhaustedUntil ?? 0 },
+      cooldown: { until: Math.max(account.quotaExhaustedUntil ?? 0, account.cooldownUntil ?? 0) },
       revoked: { value: account.status === "revoked" || account.status === "dead" },
       provider,
     })),
@@ -257,7 +287,8 @@ function accountChain(
   verifyCredential?: QuotaAccountFallbackOptions["verifyCredential"],
 ): ModelProvider {
   const primary = accounts[0]!.provider;
-  const chain = (): ModelProvider => requestChain(accounts, markExhausted, markRevoked, verifyCredential);
+  const chain = (): ModelProvider =>
+    requestChain(accounts, markExhausted, markRevoked, verifyCredential);
   const composite: ModelProvider = {
     id: primary.id,
     get supports() {
@@ -315,23 +346,32 @@ function requestChain(
   verifyCredential?: QuotaAccountFallbackOptions["verifyCredential"],
 ): ModelProvider {
   const eligibleAccounts = accounts.filter((account) => !account.revoked.value);
-  const members = readyFirst(eligibleAccounts.length > 0 ? eligibleAccounts : accounts, (account) => account.cooldown.until, Date.now()).map(
-    (account) => ({ account, provider: chainMember(account, verifyCredential) }),
-  );
+  const members = readyFirst(
+    eligibleAccounts.length > 0 ? eligibleAccounts : accounts,
+    (account) => account.cooldown.until,
+    Date.now(),
+  ).map((account) => ({ account, provider: chainMember(account, verifyCredential) }));
   return withModelFallbacks(
     members[0]!.provider,
     members.slice(1).map((member) => member.provider),
     {
-      shouldFallback: (error) => isCredentialQuotaExhaustion(error) || isCredentialRateLimit(error) ||
-        (members.some((member) => member.account.authMode === "oauth") && isOAuthTerminalError(error)),
+      shouldFallback: (error) =>
+        isCredentialQuotaExhaustion(error) ||
+        isCredentialRateLimit(error) ||
+        (members.some((member) => member.account.authMode === "oauth") &&
+          isOAuthTerminalError(error)),
       onFailure: ({ providerId, error }) => {
         const account = members.find((member) => member.provider.id === providerId)?.account;
         if (account === undefined) return;
         if (account.authMode === "oauth" && isOAuthTerminalError(error)) {
           account.revoked.value = true;
-          void Promise.resolve(markRevoked?.(account.accountId, terminalOAuthReason(error))).catch(() => undefined);
+          void Promise.resolve(markRevoked?.(account.accountId, terminalOAuthReason(error))).catch(
+            () => undefined,
+          );
           return;
         }
+        // With nothing to rotate to, never record a cooldown on a sole account.
+        if (accounts.length === 1) return;
         // An account already cooling down, tried because no other could answer, keeps its reset and persisted record.
         if (account.cooldown.until > Date.now()) return;
         account.cooldown.until = quotaExhaustedUntil(error);
@@ -348,7 +388,8 @@ function chainMember(
   verifyCredential?: QuotaAccountFallbackOptions["verifyCredential"],
 ): ModelProvider {
   const ensureCredentialCurrent = async (): Promise<void> => {
-    if (revoked.value) throw new Error("Credentials for this account were revoked. Run /login or retry.");
+    if (revoked.value)
+      throw new Error("Credentials for this account were revoked. Run /login or retry.");
     if (verifyCredential !== undefined && !(await verifyCredential(accountId))) {
       throw new Error(
         "Credentials for this account were removed or changed during the turn. Run /login or retry.",
@@ -381,7 +422,9 @@ function chainMember(
 }
 
 function terminalOAuthReason(error: unknown): string {
-  const text = errorEntries(error).map((entry) => `${codeOf(entry)} ${messageOf(entry)}`).join(" ");
+  const text = errorEntries(error)
+    .map((entry) => `${codeOf(entry)} ${messageOf(entry)}`)
+    .join(" ");
   const match = text.match(/token_invalidated|token_revoked|invalid_grant|refresh_token_reused/iu);
   return match?.[0]?.toLowerCase() ?? "oauth_terminal";
 }

@@ -99,7 +99,7 @@ export const FORBIDDEN_ACCOUNT_FIELDS: readonly string[] = [
   "refresh",
   "refreshToken",
   "password",
-  "credential"
+  "credential",
 ];
 
 /**

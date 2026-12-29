@@ -48,11 +48,19 @@ describe("multi-account pool revocation", () => {
         deadReason: "invalid_api_key",
         lastErrorCode: "revoked",
       });
-      expect((await restarted.availableAccountsFor("openai")).map((account) => account.id)).toEqual([ready.id]);
-      expect(selectPooledAccounts((await restarted.accountsFor("openai")), "fill_first").map((account) => account.id)).toEqual([ready.id]);
+      expect((await restarted.availableAccountsFor("openai")).map((account) => account.id)).toEqual(
+        [ready.id],
+      );
+      expect(
+        selectPooledAccounts(await restarted.accountsFor("openai"), "fill_first").map(
+          (account) => account.id,
+        ),
+      ).toEqual([ready.id]);
 
       const statuses = await listPooledAccountStatuses(restarted, { providerId: "openai" });
-      expect(statuses.find((status) => status.id === revoked.id)).toMatchObject({ status: "revoked" });
+      expect(statuses.find((status) => status.id === revoked.id)).toMatchObject({
+        status: "revoked",
+      });
       expect(statuses.find((status) => status.id === ready.id)).toMatchObject({ status: "ok" });
 
       const view = await restarted.list();

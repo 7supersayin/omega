@@ -33,18 +33,67 @@ function model(overrides: Partial<TuiModelOption> = {}): TuiModelOption {
 
 describe("pooled account billing boundary", () => {
   it("recognizes a plan-to-API-key or environment failover as a spend boundary", () => {
-    expect(crossesPlanToMeteredFailover({ sourceBilling: "plan", target: model({ via: "env" }) })).toBe(true);
-    expect(crossesPlanToMeteredFailover({ sourceBilling: "plan", target: model({ via: "connect", authMode: "apiKey" }) })).toBe(true);
-    expect(crossesPlanToMeteredFailover({ sourceBilling: "plan", target: model({ via: "connect", authMode: "oauth" }) })).toBe(false);
-    expect(crossesPlanToMeteredFailover({ sourceBilling: undefined, target: model({ via: "env" }) })).toBe(false);
+    expect(
+      crossesPlanToMeteredFailover({ sourceBilling: "plan", target: model({ via: "env" }) }),
+    ).toBe(true);
+    expect(
+      crossesPlanToMeteredFailover({
+        sourceBilling: "plan",
+        target: model({ via: "connect", authMode: "apiKey" }),
+      }),
+    ).toBe(true);
+    expect(
+      crossesPlanToMeteredFailover({
+        sourceBilling: "plan",
+        target: model({ via: "connect", authMode: "oauth" }),
+      }),
+    ).toBe(false);
+    expect(
+      crossesPlanToMeteredFailover({ sourceBilling: undefined, target: model({ via: "env" }) }),
+    ).toBe(false);
   });
 
   it("asks before an interactive crossing, denies an unattended crossing, and allows explicit consent", () => {
-    expect(meteredFailoverPermission({ crossesBillingBoundary: true, explicitOptIn: false, headless: false, canAsk: true })).toBe("ask");
-    expect(meteredFailoverPermission({ crossesBillingBoundary: true, explicitOptIn: false, headless: true, canAsk: true })).toBe("deny");
-    expect(meteredFailoverPermission({ crossesBillingBoundary: true, explicitOptIn: false, headless: false, canAsk: false })).toBe("deny");
-    expect(meteredFailoverPermission({ crossesBillingBoundary: true, explicitOptIn: true, headless: true, canAsk: false })).toBe("allow");
-    expect(meteredFailoverPermission({ crossesBillingBoundary: false, explicitOptIn: false, headless: true, canAsk: false })).toBe("allow");
+    expect(
+      meteredFailoverPermission({
+        crossesBillingBoundary: true,
+        explicitOptIn: false,
+        headless: false,
+        canAsk: true,
+      }),
+    ).toBe("ask");
+    expect(
+      meteredFailoverPermission({
+        crossesBillingBoundary: true,
+        explicitOptIn: false,
+        headless: true,
+        canAsk: true,
+      }),
+    ).toBe("deny");
+    expect(
+      meteredFailoverPermission({
+        crossesBillingBoundary: true,
+        explicitOptIn: false,
+        headless: false,
+        canAsk: false,
+      }),
+    ).toBe("deny");
+    expect(
+      meteredFailoverPermission({
+        crossesBillingBoundary: true,
+        explicitOptIn: true,
+        headless: true,
+        canAsk: false,
+      }),
+    ).toBe("allow");
+    expect(
+      meteredFailoverPermission({
+        crossesBillingBoundary: false,
+        explicitOptIn: false,
+        headless: true,
+        canAsk: false,
+      }),
+    ).toBe("allow");
   });
 });
 
@@ -73,7 +122,8 @@ describe("pooled account secret-free exports", () => {
       const oauthSecret = await store.resolveSecret(oauth.id);
       expect(apiSecret?.kind).toBe("api-key");
       expect(oauthSecret?.kind).toBe("oauth");
-      if (apiSecret?.kind !== "api-key" || oauthSecret?.kind !== "oauth") throw new Error("fixture secrets missing");
+      if (apiSecret?.kind !== "api-key" || oauthSecret?.kind !== "oauth")
+        throw new Error("fixture secrets missing");
       expect(apiSecret.secret.reveal()).toBe(API_SENTINEL);
       expect(oauthSecret.access.reveal()).toBe(OAUTH_SENTINEL);
       expect(oauthSecret.refresh?.reveal()).toBe(REFRESH_SENTINEL);
@@ -84,15 +134,21 @@ describe("pooled account secret-free exports", () => {
       expect(publicJson).not.toContain(API_SENTINEL);
       expect(publicJson).not.toContain(OAUTH_SENTINEL);
       expect(publicJson).not.toContain(REFRESH_SENTINEL);
-      expect(publicJson).not.toContain("\"secrets\"");
-      expect(describeAccount(view.accounts.find((account) => account.id === api.id)!)).not.toContain(API_SENTINEL);
+      expect(publicJson).not.toContain('"secrets"');
+      expect(
+        describeAccount(view.accounts.find((account) => account.id === api.id)!),
+      ).not.toContain(API_SENTINEL);
 
       let stdout = "";
       const code = await providersCommand(["list", "--json"], {
         store,
         env: {},
         registry: builtinModelRegistry(),
-        stdout: { write: (chunk: string) => { stdout += chunk; } },
+        stdout: {
+          write: (chunk: string) => {
+            stdout += chunk;
+          },
+        },
       });
       expect(code).toBe(0);
       const exported = JSON.parse(stdout) as Record<string, unknown>;

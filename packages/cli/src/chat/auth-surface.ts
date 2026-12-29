@@ -194,14 +194,20 @@ export function createAuthSlashCommands<Ctx>(input: AuthSlashCommandInput): {
               provider === undefined ? {} : { providerId: provider },
             );
             const now = Date.now();
-            const text = statuses.length === 0
-              ? "No pooled accounts configured. Run omega accounts add <vendor>."
-              : statuses.map((row) => {
-                  const reset = Math.max(row.quotaExhaustedUntil ?? 0, row.cooldownUntil ?? 0);
-                  const resetInMs = reset > 0 ? Math.max(0, reset - now) : undefined;
-                  return `${row.active ? "*" : " "} ${row.label} (${row.id}) ${row.providerId} ${row.status} requests=${row.requestCount}${resetInMs === undefined ? "" : ` reset=${Math.ceil(resetInMs / 1000)}s`}`;
-                }).join("\n");
-            writeOut(input.io, `${input.json || args.includes("--json") ? JSON.stringify(statuses) : text}\n`);
+            const text =
+              statuses.length === 0
+                ? "No pooled accounts configured. Run omega accounts add <vendor>."
+                : statuses
+                    .map((row) => {
+                      const reset = Math.max(row.quotaExhaustedUntil ?? 0, row.cooldownUntil ?? 0);
+                      const resetInMs = reset > 0 ? Math.max(0, reset - now) : undefined;
+                      return `${row.active ? "*" : " "} ${row.label} (${row.id}) ${row.providerId} ${row.status} requests=${row.requestCount}${resetInMs === undefined ? "" : ` reset=${Math.ceil(resetInMs / 1000)}s`}`;
+                    })
+                    .join("\n");
+            writeOut(
+              input.io,
+              `${input.json || args.includes("--json") ? JSON.stringify(statuses) : text}\n`,
+            );
             return;
           }
           const view = await store.list();

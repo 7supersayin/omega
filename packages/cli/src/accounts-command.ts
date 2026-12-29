@@ -28,7 +28,12 @@ function accountSelector(args: readonly string[]): string | undefined {
   return args.find((arg, index) => index > 0 && !arg.startsWith("-"));
 }
 function safeStrategy(value: string | undefined): AccountPoolStrategy | undefined {
-  return value === "fill_first" || value === "round_robin" || value === "least_used" || value === "random" ? value : undefined;
+  return value === "fill_first" ||
+    value === "round_robin" ||
+    value === "least_used" ||
+    value === "random"
+    ? value
+    : undefined;
 }
 
 const USAGE = [
@@ -39,10 +44,13 @@ const USAGE = [
   "  use <account-id-or-label>",
   "  remove|rm <account-id-or-label>",
   "  strategy [<vendor>] <fill_first|round_robin|least_used|random>",
-  "  reset-cooldown [<account-id-or-label>]"
+  "  reset-cooldown [<account-id-or-label>]",
 ].join("\n");
 
-export async function accountsCommand(args: readonly string[], io: AccountsCommandIo = {}): Promise<number> {
+export async function accountsCommand(
+  args: readonly string[],
+  io: AccountsCommandIo = {},
+): Promise<number> {
   const sub = args[0] ?? "list";
   const env = io.env ?? process.env;
   const store = io.store ?? new OmegaProviderStore({ env });
@@ -53,7 +61,10 @@ export async function accountsCommand(args: readonly string[], io: AccountsComma
   try {
     if (sub === "list") {
       const provider = valueAfter(args, "--provider");
-      const statuses = await listPooledAccountStatuses(store, provider === undefined ? {} : { providerId: provider });
+      const statuses = await listPooledAccountStatuses(
+        store,
+        provider === undefined ? {} : { providerId: provider },
+      );
       const now = Date.now();
       if (args.includes("--json")) {
         write(io, `${JSON.stringify(statuses)}\n`);
@@ -63,8 +74,12 @@ export async function accountsCommand(args: readonly string[], io: AccountsComma
         for (const [index, row] of statuses.entries()) {
           const reset = Math.max(row.quotaExhaustedUntil ?? 0, row.cooldownUntil ?? 0);
           const resetInMs = reset > 0 ? Math.max(0, reset - now) : undefined;
-          const resetText = resetInMs === undefined ? "" : ` reset in ${Math.ceil(resetInMs / 1000)}s`;
-          write(io, `${index + 1}. ${row.id}  ${row.label}  ${row.providerId}  ${row.authMethod}  ${row.status}${row.active ? " default" : ""}${resetText}  requests=${row.requestCount ?? 0}\n`);
+          const resetText =
+            resetInMs === undefined ? "" : ` reset in ${Math.ceil(resetInMs / 1000)}s`;
+          write(
+            io,
+            `${index + 1}. ${row.id}  ${row.label}  ${row.providerId}  ${row.authMethod}  ${row.status}${row.active ? " default" : ""}${resetText}  requests=${row.requestCount ?? 0}\n`,
+          );
         }
       }
       return 0;
@@ -78,13 +93,37 @@ export async function accountsCommand(args: readonly string[], io: AccountsComma
       const { loginCommand } = await import("./auth-command.js");
       const label = valueAfter(args, "--label");
       const configDir = valueAfter(args, "--config-dir");
-      return await loginCommand([vendor, "--add", ...(label === undefined ? [] : ["--label", label]), ...(configDir === undefined ? [] : ["--config-dir", configDir])], {
-        stdout: io.stdout === undefined ? process.stdout : { write: (chunk: string) => { io.stdout?.write(chunk); return true; } },
-        stderr: io.stderr === undefined ? process.stderr : { write: (chunk: string) => { io.stderr?.write(chunk); return true; } },
-        env,
-        ...(io.isTty !== undefined ? { isTty: io.isTty } : {}),
-        ...(io.prompt !== undefined ? { prompt: io.prompt } : {})
-      });
+      return await loginCommand(
+        [
+          vendor,
+          "--add",
+          ...(label === undefined ? [] : ["--label", label]),
+          ...(configDir === undefined ? [] : ["--config-dir", configDir]),
+        ],
+        {
+          stdout:
+            io.stdout === undefined
+              ? process.stdout
+              : {
+                  write: (chunk: string) => {
+                    io.stdout?.write(chunk);
+                    return true;
+                  },
+                },
+          stderr:
+            io.stderr === undefined
+              ? process.stderr
+              : {
+                  write: (chunk: string) => {
+                    io.stderr?.write(chunk);
+                    return true;
+                  },
+                },
+          env,
+          ...(io.isTty !== undefined ? { isTty: io.isTty } : {}),
+          ...(io.prompt !== undefined ? { prompt: io.prompt } : {}),
+        },
+      );
     }
     if (sub === "use") {
       const selector = accountSelector(args);
@@ -93,7 +132,9 @@ export async function accountsCommand(args: readonly string[], io: AccountsComma
         return 2;
       }
       const view = await store.list();
-      const account = view.accounts.find((candidate) => candidate.id === selector || candidate.label === selector);
+      const account = view.accounts.find(
+        (candidate) => candidate.id === selector || candidate.label === selector,
+      );
       if (account === undefined) {
         writeErr(io, `No provider account matches "${selector}".\n`);
         return 1;
@@ -112,7 +153,9 @@ export async function accountsCommand(args: readonly string[], io: AccountsComma
         return 2;
       }
       const view = await store.list();
-      const account = view.accounts.find((candidate) => candidate.id === selector || candidate.label === selector);
+      const account = view.accounts.find(
+        (candidate) => candidate.id === selector || candidate.label === selector,
+      );
       if (account === undefined || !(await store.removeAccount(account.id))) {
         writeErr(io, `No provider account matches "${selector}".\n`);
         return 1;
@@ -124,21 +167,34 @@ export async function accountsCommand(args: readonly string[], io: AccountsComma
       const values = args.slice(1).filter((arg) => !arg.startsWith("-"));
       const mode = safeStrategy(values.at(-1));
       if (mode === undefined) {
-        writeErr(io, "Usage: omega accounts strategy [<vendor>] <fill_first|round_robin|least_used|random>\n");
+        writeErr(
+          io,
+          "Usage: omega accounts strategy [<vendor>] <fill_first|round_robin|least_used|random>\n",
+        );
         return 2;
       }
       const provider = values.length > 1 ? values[0] : undefined;
-      const target = store as unknown as { setStrategy?: (providerId: string | undefined, strategy: AccountPoolStrategy) => Promise<boolean> };
+      const target = store as unknown as {
+        setStrategy?: (
+          providerId: string | undefined,
+          strategy: AccountPoolStrategy,
+        ) => Promise<boolean>;
+      };
       if (target.setStrategy === undefined || !(await target.setStrategy(provider, mode))) {
         writeErr(io, "Could not persist the account pool strategy.\n");
         return 1;
       }
-      write(io, `Account pool strategy${provider === undefined ? "" : ` for ${provider}`}: ${mode}\n`);
+      write(
+        io,
+        `Account pool strategy${provider === undefined ? "" : ` for ${provider}`}: ${mode}\n`,
+      );
       return 0;
     }
     if (sub === "reset-cooldown") {
       const selector = accountSelector(args);
-      const target = store as unknown as { resetCooldown?: (accountId?: string) => Promise<number> };
+      const target = store as unknown as {
+        resetCooldown?: (accountId?: string) => Promise<number>;
+      };
       if (target.resetCooldown === undefined) {
         writeErr(io, "Account cooldown reset is unavailable in this store.\n");
         return 1;
@@ -146,7 +202,9 @@ export async function accountsCommand(args: readonly string[], io: AccountsComma
       let accountId = selector;
       if (selector !== undefined) {
         const view = await store.list();
-        accountId = view.accounts.find((candidate) => candidate.id === selector || candidate.label === selector)?.id;
+        accountId = view.accounts.find(
+          (candidate) => candidate.id === selector || candidate.label === selector,
+        )?.id;
         if (accountId === undefined) {
           writeErr(io, `No provider account matches "${selector}".\n`);
           return 1;
@@ -159,7 +217,10 @@ export async function accountsCommand(args: readonly string[], io: AccountsComma
     writeErr(io, `Unknown accounts subcommand "${sub}".\n${USAGE}\n`);
     return 2;
   } catch (error) {
-    writeErr(io, `${error instanceof Error ? error.message : "Could not manage provider accounts."}\n`);
+    writeErr(
+      io,
+      `${error instanceof Error ? error.message : "Could not manage provider accounts."}\n`,
+    );
     return 1;
   }
 }

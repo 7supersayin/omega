@@ -12,7 +12,11 @@ import {
   withQuotaAccountFallback,
 } from "./quota-failover.js";
 
-function account(id: string, quotaExhaustedUntil?: number, authMethod: ProviderAccount["authMethod"] = "api-key"): ProviderAccount {
+function account(
+  id: string,
+  quotaExhaustedUntil?: number,
+  authMethod: ProviderAccount["authMethod"] = "api-key",
+): ProviderAccount {
   return {
     id,
     providerId: "openrouter",
@@ -60,7 +64,10 @@ describe("quota-aware provider accounts", () => {
               throw Object.assign(new Error(JSON.stringify({ error: { code } })), { status: 401 });
             }),
           },
-          { account: account("oauth-second", undefined, "oauth"), provider: provider("model", async () => ({ content: "ok" })) },
+          {
+            account: account("oauth-second", undefined, "oauth"),
+            provider: provider("model", async () => ({ content: "ok" })),
+          },
         ],
         markExhausted: vi.fn(),
         markRevoked,
@@ -303,8 +310,12 @@ describe("quota-aware provider accounts", () => {
   });
 
   it("reads reset_at timestamps as the account cooldown", () => {
-    expect(quotaExhaustedUntil({ status: 429, message: "insufficient_quota", reset_at: 20 }, 0)).toBe(20_000);
-    expect(quotaExhaustedUntil({ status: 429, message: "insufficient_quota", resetAt: 20 }, 0)).toBe(20_000);
+    expect(
+      quotaExhaustedUntil({ status: 429, message: "insufficient_quota", reset_at: 20 }, 0),
+    ).toBe(20_000);
+    expect(
+      quotaExhaustedUntil({ status: 429, message: "insufficient_quota", resetAt: 20 }, 0),
+    ).toBe(20_000);
   });
 
   it("uses the default cooldown when a provider gives no reset hint", () => {

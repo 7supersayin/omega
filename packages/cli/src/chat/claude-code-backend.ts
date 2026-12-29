@@ -1,4 +1,10 @@
-import { execFile, personsEnvironment, spawnForPerson as spawn, type ChildProcess, type SpawnOptions } from "../own-programs.js";
+import {
+  execFile,
+  personsEnvironment,
+  spawnForPerson as spawn,
+  type ChildProcess,
+  type SpawnOptions,
+} from "../own-programs.js";
 import { createHash } from "node:crypto";
 import { chmod, mkdir, lstat, realpath } from "node:fs/promises";
 import path from "node:path";
@@ -156,12 +162,20 @@ export function claudeCodeProfileRoot(env: NodeJS.ProcessEnv = process.env): str
 }
 
 function safeProfileSlug(label: string): string {
-  const slug = label.trim().toLowerCase().replace(/[^a-z0-9._-]+/gu, "-").replace(/^-+|-+$/gu, "").slice(0, 64);
+  const slug = label
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/gu, "-")
+    .replace(/^-+|-+$/gu, "")
+    .slice(0, 64);
   return slug || "profile";
 }
 
 /** Create a private profile directory without following an existing symlink. */
-export async function createClaudeCodeProfileDir(label: string, env: NodeJS.ProcessEnv = process.env): Promise<string> {
+export async function createClaudeCodeProfileDir(
+  label: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string> {
   const root = claudeCodeProfileRoot(env);
   await mkdir(root, { recursive: true, mode: 0o700 });
   let candidate = path.join(root, safeProfileSlug(label));
@@ -184,17 +198,24 @@ export async function createClaudeCodeProfileDir(label: string, env: NodeJS.Proc
 }
 
 /** Validate a user supplied profile directory is canonical, private, and under HOME or OMEGA_HOME. */
-export async function validateClaudeCodeConfigDir(input: string, env: NodeJS.ProcessEnv = process.env): Promise<string> {
+export async function validateClaudeCodeConfigDir(
+  input: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string> {
   const raw = input.trim();
   if (raw.length === 0) throw new Error("Claude Code config directory cannot be empty.");
   const requested = path.resolve(raw);
-  const roots = [env["OMEGA_HOME"], env["HOME"]].filter((v): v is string => typeof v === "string" && v.trim().length > 0).map((v) => path.resolve(v));
+  const roots = [env["OMEGA_HOME"], env["HOME"]]
+    .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+    .map((v) => path.resolve(v));
   const containingRoot = roots.find((root) => {
     const relative = path.relative(root, requested);
     return relative.length > 0 && !relative.startsWith("..") && !path.isAbsolute(relative);
   });
   if (containingRoot === undefined) {
-    throw new Error("Claude Code config directory must be strictly contained inside $HOME or $OMEGA_HOME.");
+    throw new Error(
+      "Claude Code config directory must be strictly contained inside $HOME or $OMEGA_HOME.",
+    );
   }
   // Walk every existing component so a symlinked parent cannot smuggle a profile elsewhere.
   for (const root of [containingRoot]) {
@@ -207,7 +228,8 @@ export async function validateClaudeCodeConfigDir(input: string, env: NodeJS.Pro
           if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
           throw error;
         });
-        if (component?.isSymbolicLink()) throw new Error("Claude Code config directory may not contain symlink components.");
+        if (component?.isSymbolicLink())
+          throw new Error("Claude Code config directory may not contain symlink components.");
       }
       break;
     }
@@ -216,12 +238,17 @@ export async function validateClaudeCodeConfigDir(input: string, env: NodeJS.Pro
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
   });
-  if (st !== undefined && !st.isDirectory()) throw new Error("Claude Code config directory must be a directory.");
+  if (st !== undefined && !st.isDirectory())
+    throw new Error("Claude Code config directory must be a directory.");
   if (st === undefined) await mkdir(requested, { recursive: true, mode: 0o700 });
   await chmod(requested, 0o700);
   const canonical = await realpath(requested);
   const canonicalRelative = path.relative(containingRoot, canonical);
-  if (canonicalRelative.length === 0 || canonicalRelative.startsWith("..") || path.isAbsolute(canonicalRelative)) {
+  if (
+    canonicalRelative.length === 0 ||
+    canonicalRelative.startsWith("..") ||
+    path.isAbsolute(canonicalRelative)
+  ) {
     throw new Error("Claude Code config directory resolves outside $HOME or $OMEGA_HOME.");
   }
   return canonical;
@@ -363,7 +390,8 @@ export async function probeClaudeCodeAuthStatus(
   options: ProbeClaudeCodeAuthOptions = {},
 ): Promise<ClaudeCodeAuthStatus> {
   const env = options.env ?? process.env;
-  const commandEnv = options.configDir !== undefined ? claudeCodeProfileEnv(env, options.configDir) : env;
+  const commandEnv =
+    options.configDir !== undefined ? claudeCodeProfileEnv(env, options.configDir) : env;
   const found = locateBinary({ ...options, env: commandEnv });
   if (!found.ok) {
     return { installed: false, loggedIn: false, reason: found.reason };
@@ -459,7 +487,8 @@ export async function runClaudeCodeAuthLogin(
   options: RunClaudeCodeLoginOptions = {},
 ): Promise<RunClaudeCodeLoginResult> {
   const env = options.env ?? process.env;
-  const commandEnv = options.configDir !== undefined ? claudeCodeProfileEnv(env, options.configDir) : env;
+  const commandEnv =
+    options.configDir !== undefined ? claudeCodeProfileEnv(env, options.configDir) : env;
   const found = locateBinary({ ...options, env: commandEnv });
   if (!found.ok) {
     return {
@@ -962,7 +991,11 @@ export function createClaudeCodeChatProvider(
 
     const proxy = permittedClaudeCodeProxy(options.env); const child = spawnFn(options.claudePath, args, {
       cwd: options.cwd,
-      env: claudeCodeChatEnv(options.configDir !== undefined ? claudeCodeProfileEnv(options.env, options.configDir) : options.env),
+      env: claudeCodeChatEnv(
+        options.configDir !== undefined
+          ? claudeCodeProfileEnv(options.env, options.configDir)
+          : options.env,
+      ),
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -1052,9 +1085,7 @@ export function createClaudeCodeChatProvider(
       }
       if (parsed.kind === "text_delta") {
         sawStreamDelta = true;
-        const chunkText = toolMarkup.push(
-          needsBlockSeparator ? `\n\n${parsed.text}` : parsed.text,
-        );
+        const chunkText = toolMarkup.push(needsBlockSeparator ? `\n\n${parsed.text}` : parsed.text);
         needsBlockSeparator = false;
         if (chunkText.length === 0) return;
         if (streamedText.length < MAX_ACCUMULATED_TEXT_CHARS) {
@@ -1188,7 +1219,9 @@ export function createClaudeCodeChatProvider(
             ...(resultEvent?.errors !== undefined ? { errors: resultEvent.errors } : {}),
             stderrTail, proxy,
           });
-          const failure = new Error(checkedClaudeCodeModelError(model, startModel, reason)) as Error & {
+          const failure = new Error(
+            checkedClaudeCodeModelError(model, startModel, reason),
+          ) as Error & {
             status?: number;
             retryAfterMs?: number;
             code?: string;
@@ -1196,9 +1229,18 @@ export function createClaudeCodeChatProvider(
           const lowerReason = reason.toLowerCase();
           if (/\b(?:429|rate[ -]?limit|too many requests|usage limit|quota)\b/u.test(lowerReason)) {
             failure.status = 429;
-            failure.code = lowerReason.includes("quota") || lowerReason.includes("usage limit") ? "quota_exhausted" : "rate_limit";
-            const retrySeconds = /retry(?:-after| in)\s*:?[ ]*(\d+(?:\.\d+)?)\s*s?/u.exec(lowerReason)?.[1];
-            if (retrySeconds !== undefined) failure.retryAfterMs = Math.min(86_400_000, Math.max(0, Math.ceil(Number(retrySeconds) * 1000)));
+            failure.code =
+              lowerReason.includes("quota") || lowerReason.includes("usage limit")
+                ? "quota_exhausted"
+                : "rate_limit";
+            const retrySeconds = /retry(?:-after| in)\s*:?[ ]*(\d+(?:\.\d+)?)\s*s?/u.exec(
+              lowerReason,
+            )?.[1];
+            if (retrySeconds !== undefined)
+              failure.retryAfterMs = Math.min(
+                86_400_000,
+                Math.max(0, Math.ceil(Number(retrySeconds) * 1000)),
+              );
           }
           enqueue({ __done: true, error: failure });
           return;
@@ -1208,7 +1250,7 @@ export function createClaudeCodeChatProvider(
           const tail = toolMarkup.flush();
           if (tail.length > 0) {
             if (streamedText.length < MAX_ACCUMULATED_TEXT_CHARS) {
-                streamedText += tail.slice(0, MAX_ACCUMULATED_TEXT_CHARS - streamedText.length);
+              streamedText += tail.slice(0, MAX_ACCUMULATED_TEXT_CHARS - streamedText.length);
             }
             enqueue({
               kind: "model.stream.delta",
@@ -1220,7 +1262,9 @@ export function createClaudeCodeChatProvider(
         const finalText = sawStreamDelta
           ? streamedText
           : stripToolMarkup(
-              assistantFallbackText.length > 0 ? assistantFallbackText : (resultEvent?.resultText ?? ""),
+              assistantFallbackText.length > 0
+                ? assistantFallbackText
+                : (resultEvent?.resultText ?? ""),
             );
 
         if (resultEvent === undefined && !sawStreamDelta && finalText.length === 0) {
@@ -1355,7 +1399,10 @@ export interface ResolveClaudeCodeChatBackendOptions extends ClaudeCodePermissio
 export async function resolveClaudeCodeChatBackend(
   options: ResolveClaudeCodeChatBackendOptions,
 ): Promise<ClaudeCodeChatBackendResolution> {
-  const env = options.configDir !== undefined ? claudeCodeProfileEnv(options.env, options.configDir) : options.env;
+  const env =
+    options.configDir !== undefined
+      ? claudeCodeProfileEnv(options.env, options.configDir)
+      : options.env;
   const found = locateBinary({
     env,
     ...(options.explicitPath !== undefined ? { explicitPath: options.explicitPath } : {}),
@@ -1443,7 +1490,13 @@ export async function resolveClaudeCodeChatBackend(
     ...(options.spawnImpl !== undefined ? { spawnImpl: options.spawnImpl } : {}),
   });
 
-  return { ok: true, provider, model, binaryPath: found.path, ...(why !== undefined ? { notice: startedModelNotice(checked.model, why) } : {}) };
+  return {
+    ok: true,
+    provider,
+    model,
+    binaryPath: found.path,
+    ...(why !== undefined ? { notice: startedModelNotice(checked.model, why) } : {}),
+  };
 }
 
 /** Synchronous binary-only check (no subprocess) for cheap startup hints. */
