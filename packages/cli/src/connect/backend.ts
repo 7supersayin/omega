@@ -44,6 +44,7 @@ import { retryDelayMs } from "../chat/retry-policy.js";
 import { catalogBackedRegistry } from "../providers/catalog-registry.js";
 import { withRouteIdentity } from "../providers/resolve-selection.js";
 import { quotaAccountsToTry, withQuotaAccountFallback } from "../providers/quota-failover.js";
+import { selectPooledAccounts } from "../providers/account-pool.js";
 import { OmegaProviderStore } from "../providers/provider-store.js";
 import { loadAuthKeyring, saveProviderCredential } from "../auth/keyring.js";
 import {
@@ -1087,11 +1088,17 @@ export async function resolveConnectBackend(
   // Tier 1: stored OAUTH (see the precedence note on the docstring above).
   // When an explicit OPENAI_BASE_URL + OPENAI_API_KEY override is active, honor it instead of
   // routing traffic to chatgpt.com/backend-api/codex via stored OAuth.
+  // A providers-v2 pool is authoritative when present. This keeps `omega login --add`
+  // from being shadowed by the legacy singleton connect.json credential.
+  const pooledStoreForResolution = new OmegaProviderStore({ env, dir: store.dir });
+  const pooledAccountsForResolution = await pooledStoreForResolution.accountsFor(vendor).catch(() => []);
+  const hasPooledAccounts = pooledAccountsForResolution.length > 0;
+
   const explicitOpenAiBaseUrlOverride =
     // The same question decides the usual model above: a sign-in that is not
     // sent says nothing about the models of the server that gets the request.
     hasOwnOpenAiServer(vendor, env); const keyBesideAccount = agreedKeyBeside(store.dir, vendor, storedUsable, env);
-  if (storedUsable !== undefined && storedUsable.authMode === "oauth" && !explicitOpenAiBaseUrlOverride && !keyBesideAccount) {
+  if (storedUsable !== undefined && !hasPooledAccounts && storedUsable.authMode === "oauth" && !explicitOpenAiBaseUrlOverride && !keyBesideAccount) {
     return credentialResolution(storedUsable, "store");
   }
 
@@ -1124,7 +1131,7 @@ export async function resolveConnectBackend(
 
   // Tier 4: a stored API KEY (`omega login`). Below env/key-file on purpose: a dead persisted key must not
   // shadow the working runtime-set sources. The key the person signed in with is the one sent.
-  if (storedUsable !== undefined) {
+  if (storedUsable !== undefined && !hasPooledAccounts) {
     return credentialResolution(storedUsable, "store");
   }
 
@@ -1139,7 +1146,9 @@ export async function resolveConnectBackend(
     // Rotate only between accounts billed the same way as the default (its sign-in, or its key), even while the
     // default is cooling down: a plan sign-in that runs out never moves the turn onto a metered key, or back.
     const defaultMethod = configuredAccounts.find((account) => account.status === "active" || account.status === "unverified")?.authMethod;
-    const accounts = quotaAccountsToTry(configuredAccounts.filter((account) => account.authMethod === defaultMethod));
+    const strategy = await providerStore.getStrategy(vendor);
+    const orderedAccounts = selectPooledAccounts(configuredAccounts.filter((account) => account.authMethod === defaultMethod), strategy);
+    const accounts = quotaAccountsToTry(orderedAccounts);
     let notSent: ConnectBackendResolution | undefined;
     const candidates: Array<{ readonly account: (typeof accounts)[number]; readonly provider: ModelProvider; readonly authMode: ConnectCredential["authMode"] }> = [];
     const expectedSecrets = new Map<string, { readonly kind: "api-key" | "oauth"; readonly secret: string }>();
