@@ -207,8 +207,9 @@ export function createSwarmLiveTools(of: SwarmLiveToolsOptions): readonly ToolDe
     description:
       "Adds agents to a swarm that works now: one, ten or hundreds. They begin at once as places get free, stand on the same board, and " +
       "their results come with those of the swarm. Use it whenever the person wants more agents in a running swarm; that is always possible. " +
-      "An agent that names `files` writes them in a copy of the folder of its own, like a worktree, and they come into the folder when it is " +
-      "done; without `files` it reads only. For another, separate piece of work start a second swarm with delegate_to_society: several work side by side.",
+      "An agent that names `files` writes them, and they come into the folder when the swarm is done; without `files` it only reads. Where several " +
+      "write in a git repository, each works in a git worktree of its own, runs commands and tests there and sends messages to the others. " +
+      "For another, separate piece of work start a second swarm with delegate_to_society: several work side by side.",
     inputSchema: {
       type: "object",
       properties: {

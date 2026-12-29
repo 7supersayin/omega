@@ -2,13 +2,13 @@
  * Agents of a team that write.
  *
  * A part of `delegate_to_society` that names `files` writes them (in the long form: the role `implement`, `fix` or `package`
- * and the paths in `scope`), and one such part makes the team a writing one. All its agents work at the same time in ONE copy of the open folder (`society/member-copies.ts` makes it), and what they made comes into
- * the person's folder in one go at the end. One copy, and not one for each: a copy of a project with 3,000 files takes most
- * of a second, so two hundred of them would be minutes before the last agent begins.
+ * and the paths in `scope`), and one such part makes the team a writing one. In a git repository each agent that writes works in a worktree of its own (`society/society-worktrees.ts`), and what they made is joined in a copy of the open folder.
+ * Elsewhere all of them work in that ONE copy (`society/member-copies.ts` makes it): a copy of a project with 3,000 files takes
+ * most of a second, so one for each of two hundred would be minutes. What they made comes into the person's folder in one go.
  *
  * - Each writing agent may change only the files or folders assigned to its part, so nothing is lost and nothing has to be merged. Parts that name the same file are sent back before anything starts. The file tools refuse any file belonging to another part or not assigned to this part.
- * - The agents have no tool that runs a command: a command could write anywhere, and would run what nobody has seen yet. The
- *   chat runs the tests when all parts are together.
+ * - In one copy the agents have no tool that runs a command: it could write anywhere in it. In a worktree of its own an agent runs
+ *   commands, asked about as those of the chat are. The chat runs the tests when all parts are together.
  * - The person is asked as before, once instead of file by file. Where edits ask when the agents are done, one card with every
  *   file stands before the person's folder; where they do not ask, there is none. What a rule forbids or asks about is decided
  *   for each file while it is written, as in the chat, by the name it has in the person's folder (in-the-copy.ts).
@@ -40,18 +40,12 @@ import {
   societyMemberCopiesNotApplied,
   startSocietyMemberCopies,
 } from "../society/member-copies.js";
-import {
-  createSocietyBoard,
-  type SocietyBoard,
-  type SocietyBoardMessage,
-} from "../society/society-board.js";
-import {
-  type SocietyWorktreeNews,
-  type SocietyWorktreePart,
-  type SocietyWorktreePolicy,
-  type SocietyWorktrees,
-  startSocietyWorktrees,
-  whyNoSocietyWorktrees,
+import type { SocietyBoard, SocietyBoardMessage } from "../society/society-board.js";
+import type {
+  SocietyWorktreeNews,
+  SocietyWorktreePart,
+  SocietyWorktreePolicy,
+  SocietyWorktrees,
 } from "../society/society-worktrees.js";
 import type {
   FixedSocietyMemberRunner,
@@ -564,6 +558,12 @@ export async function startWritingTeam(
   const copyTools = { ...writing.copyTools, workspaceRoot: folder };
   const given = place === undefined ? asked : namedFromItsTop(asked, place);
   const parts = [...partsOf(given, folder)];
+  // They load with the first team that writes: a chat starts without them.
+  const [{ startSocietyWorktrees, whyNoSocietyWorktrees }, { createSocietyBoard }] =
+    await Promise.all([
+      import("../society/society-worktrees.js"),
+      import("../society/society-board.js"),
+    ]);
   const canBeApart =
     writing.worktrees !== "shared" &&
     writing.worktrees !== "none" &&
@@ -571,21 +571,23 @@ export async function startWritingTeam(
   const collision = whyPartsCollide(parts, folder, canBeApart);
   if (collision !== undefined) return notStarted(collision);
   let releaseClaim = (): void => {};
-  if (frozen !== undefined && writing.claims !== undefined) {
+  /** Keeps the files of these parts from the chat and from other teams, in place of what was claimed before; or says who has one. */
+  const claim = (all: readonly Part[]): string | undefined => {
+    if (frozen === undefined || writing.claims === undefined) return undefined;
     const claimed = writing.claims.acquire({
       id: frozen.id,
       ...(frozen.chatId !== undefined ? { chatId: frozen.chatId } : {}),
       folder,
-      files: parts.filter(isWriter).flatMap((part) => part.files),
-      job: text(ownField(asked, "task")) || parts.map((p) => p.goal).join("; "),
+      files: all.filter(isWriter).flatMap((part) => part.files),
+      job: text(ownField(asked, "task")) || all.map((p) => p.goal).join("; "),
     });
-    if (!claimed.ok) {
-      return notStarted(
-        `Another running agent team (${claimed.ownerId}) is already writing ${firstOf(claimed.conflicts)}. Wait for it to finish, or assign different files.`,
-      );
-    }
+    if (!claimed.ok)
+      return `Another running agent team (${claimed.ownerId}) is already writing ${firstOf(claimed.conflicts)}. Wait for it to finish, or assign different files.`;
     releaseClaim = claimed.release;
-  }
+    return undefined;
+  };
+  const claimedByOther = claim(parts);
+  if (claimedByOther !== undefined) return notStarted(claimedByOther);
   let copies: SocietyMemberCopiesRun;
   const made = {
     isNewFolder: !existsSync(folder),
@@ -757,9 +759,10 @@ export async function startWritingTeam(
     return answer;
   };
 
-  return {
-    isApart,
-    join: async (children, control, options) => {
+  const isDone = (id: string): boolean => ended.has(id) && ended.get(id) === undefined;
+  /** One group joins after the other: each is checked against all that came before it. */
+  let lastJoin: Promise<unknown> = Promise.resolve();
+  const join: WritingTeam["join"] = async (children, control, options) => {
       const known = everyChild.length;
       const asked = withPlainParts(
         withNamedFiles({ children: [...everyChild, ...children] as JsonValue[] }),
@@ -770,8 +773,12 @@ export async function startWritingTeam(
       const more = partsOf({ children: whole }, folder);
       const why =
         whyPartsCollide(more, folder, true) ??
-        (canBeApart ? undefined : whyPartsCollide([...parts, ...more], folder)) ??
-        (await closedFiles(more, copies, copyTools));
+        // In one copy a file has one agent at a time: whoever comes after one that is done goes on in it.
+        (canBeApart
+          ? undefined
+          : whyPartsCollide([...parts.filter(({ id }) => !isDone(id)), ...more], folder)) ??
+        (await closedFiles(more, copies, copyTools)) ??
+        claim([...parts, ...more]);
       if (why !== undefined) return { ok: false, reason: why };
       const added = control.addMembers(
         whole.map((child, at) => {
@@ -781,7 +788,7 @@ export async function startWritingTeam(
           );
           return {
             id: part.id,
-            goal: workOf(part),
+            goal: part.goal,
             role: part.role as SocietyAddedMember["role"],
             scope: part.files.length > 0 ? part.files : [part.id],
             successCriterion: proof,
@@ -790,7 +797,10 @@ export async function startWritingTeam(
         }),
         options,
       );
-      if (!added.ok) return added;
+      if (!added.ok) {
+        claim(parts);
+        return added;
+      }
       // In the same moment: none of them has begun yet.
       everyChild.push(...whole);
       parts.push(...more);
@@ -799,9 +809,20 @@ export async function startWritingTeam(
         if (isWriter(part)) writers.push(part);
         for (const file of isWriter(part) ? part.files : []) owners.take(file, part);
       }
-      swarm.addParts(whole.map((child, at) => laneOfPart(child, more[at]!)));
+      swarm.addParts(
+        whole.map((child, at) => laneOfPart(child, more[at]!)),
+        options?.atOnce,
+      );
       board?.addParts(more.map(({ id }) => id));
       return added;
+  };
+
+  return {
+    isApart,
+    join: async (children, control, options) => {
+      const joined = lastJoin.then(async () => join(children, control, options));
+      lastJoin = joined.catch(() => undefined);
+      return joined;
     },
     input: {
       ...given,

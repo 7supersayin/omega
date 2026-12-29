@@ -6326,7 +6326,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         runtimePreactionDeny = omega.preactionDeny;
         liveRsiEnabled = !omega.preactionDeny && options.args.includes("--rsi");
         runtimeCapabilityManifest = omega.capabilityManifest;
-        liveToolSurface = omega.toolSurface; updateMcpToolDeferral(omega.toolSurface, toolRuntime.mcpToolNames, toolRuntime.mcpSmartRouting);
+        liveToolSurface = omega.toolSurface; [...swarmLiveBus.all()].slice(0, 1).forEach(swarmLiveBus.onBegin); /* made anew, as by /model, while a swarm works: its tools stay in sight */ updateMcpToolDeferral(omega.toolSurface, toolRuntime.mcpToolNames, toolRuntime.mcpSmartRouting);
         // `runtimeTools` includes a dormant read-only viewer on normal TUI sessions. The manifest
         // therefore remains an honest, stable inventory of registered executors across rebinds;
         // `liveTools` and tool_search are the narrower provider-visible inventory.

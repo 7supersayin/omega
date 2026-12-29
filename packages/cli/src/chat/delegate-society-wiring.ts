@@ -468,7 +468,7 @@ export function createCooperativeDelegateSocietyTool(
       const writing = await startWritingTeam(input, (delegationLevel.getStore() ?? 0) > 0 ? undefined : wiring?.memberBinding()?.writing, given, { atOnce: width, ...(bridge !== undefined ? { onWorktree: bridge.onWorktree, onMessage: bridge.onMessage } : {}) }); if (writing !== undefined && "refused" in writing) return writing.refused; if (writing !== undefined) input = writing.input; const termination = timeForParts(options.termination, Math.max(Math.ceil(parts / width), longestWait(input)));
       const helperLimitMs = termination?.perSubtaskMs, teamLimitMs = termination?.maxWallClockMs;
       const tellParts = partsTeller(watch, input); const teamOver = announceTeam(watch, { kind: "forming", at: Date.now(), talk: true, atOnce: width, ...(helperLimitMs !== undefined ? { helperLimitMs } : {}), ...(teamLimitMs !== undefined ? { teamLimitMs } : {}) });
-      const starts = createTeamStarts(); const hands = wiring?.controls.begin(); hands?.opens((children, options) => writing !== undefined ? writing.join(children, hands.control, options) : joinReaders(input, children, hands.control, options));
+      const starts = createTeamStarts(); const hands = wiring?.controls.begin(); const joins: JoinSwarm | undefined = hands === undefined ? undefined : (children, options) => writing !== undefined ? writing.join(children, hands.control, options) : joinReaders(input, children, hands.control, options); if (joins !== undefined) hands?.opens(joins);
       const binding = wiring?.memberBinding(); const level = delegationLevel.getStore() ?? 0;
       const helpers: CreateToolCapableSocietyMemberRunnerOptions | undefined = binding === undefined
         ? undefined
@@ -488,7 +488,7 @@ export function createCooperativeDelegateSocietyTool(
               if (writing?.tells(event) !== false) toolResultSink?.(event);
             },
           };
-      const plainRunner = helpers === undefined ? undefined : createToolCapableSocietyMemberRunner(helpers), ownRunner = plainRunner === undefined || writing === undefined ? plainRunner : writing.inTheCopy(plainRunner), hand = binding === undefined || helpers === undefined || level > 0 ? undefined : swarmInHand({ wiring, binding, helpers, reader: plainRunner, given, input, watch, limitMs: helperLimitMs, widthOf: (agents, asked) => widthForParts(agents, wiring?.hasMoneyLimit() === true || spendBudgetLedgerForProvider(options.provider) !== undefined, process.env, asked, wiring?.isOnThisComputer?.() === true), tell: (event) => { bridge?.onTreeStreamEvent(event); streamSink?.(event); } }), runner = ownRunner === undefined || hand === undefined ? ownRunner : hand.hears(ownRunner);
+      const plainRunner = helpers === undefined ? undefined : createToolCapableSocietyMemberRunner(helpers), ownRunner = plainRunner === undefined || writing === undefined ? plainRunner : writing.inTheCopy(plainRunner), hand = binding === undefined || helpers === undefined || level > 0 ? undefined : await swarmInHand({ wiring, binding, helpers, reader: writing === undefined ? plainRunner : readerBeside(helpers), ...(writing === undefined || joins === undefined ? {} : { joins }), ...(bridge === undefined ? {} : { screen: { onWorktree: bridge.onWorktree, onMessage: bridge.onMessage } }), given, input, watch, limitMs: helperLimitMs, widthOf: (agents, asked) => widthForParts(agents, wiring?.hasMoneyLimit() === true || spendBudgetLedgerForProvider(options.provider) !== undefined, process.env, asked, wiring?.isOnThisComputer?.() === true), tell: (event) => { bridge?.onTreeStreamEvent(event); streamSink?.(event); } }), runner = ownRunner === undefined || hand === undefined ? ownRunner : hand.hears(ownRunner);
       // The runner routes member model calls through the SAME provider the chat runtime uses, so
       // when that provider is bound to a hard spend ledger the executor provably participates in it.
       const ledgerId = runner !== undefined ? spendBudgetLedgerForProvider(options.provider)?.id : undefined;
@@ -639,11 +639,11 @@ export interface DelegateSocietyMemberBinding {
   readonly writing?: TeamWriting;
 }
 import { partsTold } from "./parts-told.js";
-import { SwarmControls } from "./swarm-controls.js";
+import { type JoinSwarm, SwarmControls } from "./swarm-controls.js";
 import { type BesideTheChat, SwarmsBeside, wiringBeside } from "./swarm-beside.js";
 import { besideNow, roomBeside, runBeside } from "./beside-scope.js";
 import { type LiveSwarm, SwarmLiveBus, type SwarmPart } from "./swarm-live-bus.js";
-import { SwarmInHand, type WritersInHand } from "./swarm-live-run.js";
+import type { SwarmInHand, WritersInHand } from "./swarm-live-run.js";
 import { isHomeFolder } from "./team-folder.js";
 import type { SocietyBoardMessage } from "../society/society-board.js";
 import type { SocietyWorktreeNews } from "../society/society-worktrees.js";
@@ -699,6 +699,10 @@ interface SwarmOfCall {
   readonly binding: DelegateSocietyMemberBinding;
   readonly helpers: CreateToolCapableSocietyMemberRunnerOptions;
   readonly reader: ReturnType<typeof createToolCapableSocietyMemberRunner> | undefined;
+  /** The door of a team that writes. */
+  readonly joins?: JoinSwarm;
+  /** Where the worktrees and the messages of those that join are shown. */
+  readonly screen?: Pick<SocietyEventBridge, "onWorktree" | "onMessage">;
   /** The call as the model wrote it, and as the team gets it. */
   readonly given: JsonObject;
   readonly input: JsonObject;
@@ -708,11 +712,17 @@ interface SwarmOfCall {
   readonly tell: (event: SocietyTreeStreamEvent) => void;
 }
 
+/** An agent that joins beside a team that writes only reads, in the person's folder: the copies and the messages are the team's. */
+function readerBeside({ memberCopies: _team, ...helpers }: CreateToolCapableSocietyMemberRunnerOptions): ReturnType<typeof createToolCapableSocietyMemberRunner> {
+  return createToolCapableSocietyMemberRunner(helpers);
+}
+
 /** Makes the swarm of one call one that can be spoken to and can grow; undefined where nobody could do that. */
-function swarmInHand(of: SwarmOfCall): SwarmInHand | undefined {
+async function swarmInHand(of: SwarmOfCall): Promise<SwarmInHand | undefined> {
   const { wiring, binding, given, input } = of;
   const live = wiring?.live;
   if (wiring === undefined || live === undefined) return undefined;
+  const { SwarmInHand: Hand } = await import("./swarm-live-run.js"); // with the first swarm: a chat starts without it
   const asWritten = childrenOf(given);
   const parts = childrenOf(input).flatMap((part, index): (SwarmPart & { readonly id: string })[] => {
     const id = wordsAt(part, "id");
@@ -732,11 +742,12 @@ function swarmInHand(of: SwarmOfCall): SwarmInHand | undefined {
     widthOf: of.widthOf,
     asked: askedAtOnce(given),
   });
-  return new SwarmInHand({
+  return new Hand({
     bus: live,
     swarm,
+    ...(of.joins === undefined ? {} : { joins: of.joins }),
     reader: of.reader,
-    writers: writersThatJoin(swarm, wiring, binding, of.helpers),
+    writers: writersThatJoin(swarm, wiring, binding, of),
     tell: of.tell,
     watch: of.watch,
     told: partsTold(input),
@@ -747,12 +758,12 @@ function swarmInHand(of: SwarmOfCall): SwarmInHand | undefined {
   });
 }
 
-/** Agents that join and write are a writing team of their own: one copy of the folder, one arrival, the same rules. */
+/** Agents that write and join a team that only reads are a writing team of their own: one arrival, the same rules, and worktrees too. */
 function writersThatJoin(
   swarm: LiveSwarm,
   wiring: ChatDelegateSocietyWiring,
   binding: DelegateSocietyMemberBinding,
-  helpers: CreateToolCapableSocietyMemberRunnerOptions,
+  { helpers, screen }: Pick<SwarmOfCall, "helpers" | "screen">,
 ): (call: JsonObject) => Promise<WritersInHand | { readonly why: string }> {
   let times = 0;
   return async (call) => {
@@ -779,7 +790,7 @@ function writersThatJoin(
             work,
           );
     const team = await ofTheirOwn(async () =>
-      startWritingTeam(withWholeParts(withTask(withNamedFiles(call))), writing, call),
+      startWritingTeam(withWholeParts(withTask(withNamedFiles(call))), writing, call, { atOnce: swarm.most, ...screen }),
     );
     if (team === undefined) return { why: "These agents name no file in the open folder." };
     if ("refused" in team)

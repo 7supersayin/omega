@@ -47,6 +47,8 @@ export interface SwarmAgent {
   readonly files: readonly string[];
   /** It joined while the swarm worked. */
   readonly isAdded: boolean;
+  /** It joined the team itself, so the controls of the team know it as they know the first ones. */
+  isOfTeam?: boolean;
   memberId?: string;
   /** What the board stops and writes to. */
   taskId?: string;

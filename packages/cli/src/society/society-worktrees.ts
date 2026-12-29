@@ -215,8 +215,11 @@ export interface SocietyWorktrees {
   readonly runId: string;
   /** Whether the agents that write get worktrees of their own now, and why. */
   decision(): ReturnType<typeof decideSocietyWorktrees>;
-  /** Parts that joined the swarm while it runs. Throws for an id that is taken. */
-  addParts(parts: readonly SocietyWorktreePart[]): void;
+  /**
+   * Parts that joined the swarm while it runs. Throws for an id that is taken. `atOnce`: so many can work at the same time from now
+   * on, when that is more than before.
+   */
+  addParts(parts: readonly SocietyWorktreePart[], atOnce?: number): void;
   /** Runs the work of a part in its worktree, and saves what it left there. Without one for this part `lane` is undefined. */
   inWorktree<Result>(
     partId: string,
@@ -272,7 +275,16 @@ const messageOf = (error: unknown): string =>
 class Places {
   private taken = 0;
   private readonly waiting: (() => void)[] = [];
-  constructor(private readonly size: number) {}
+  constructor(private size: number) {}
+
+  /** Never makes it narrower. Whoever waits for a place that is new gets it at once. */
+  widen(size: number): void {
+    this.size = Math.max(this.size, size);
+    while (this.taken < this.size && this.waiting.length > 0) {
+      this.taken += 1;
+      this.waiting.shift()!();
+    }
+  }
 
   async take(signal?: AbortSignal): Promise<void> {
     if (signal?.aborted === true) throw stoppedBy(signal);
@@ -485,13 +497,14 @@ class Run implements SocietyWorktrees {
     });
   }
 
-  addParts(parts: readonly SocietyWorktreePart[]): void {
+  addParts(parts: readonly SocietyWorktreePart[], atOnce = 1): void {
     if (this.isSettled) throw new Error("This swarm is over: no part can join it.");
     const ids = parts.map(({ id }) => id);
     const taken = ids.find((id, at) => this.lanes.has(id) || ids.indexOf(id) !== at);
     if (taken !== undefined)
       throw new Error(`This swarm has a part ${JSON.stringify(taken)} already.`);
     for (const part of parts) this.laneFor(part);
+    this.places.widen(Math.min(MOST_WORKTREES_AT_ONCE, Math.floor(atOnce)));
   }
 
   private laneFor(part: SocietyWorktreePart): Lane {

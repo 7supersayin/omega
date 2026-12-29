@@ -2,10 +2,12 @@
  * What makes a swarm of `delegate_to_society` one that can be spoken to and can grow while it works (swarm-live-bus.ts).
  *
  * Its own agents run in the engine as before. Around each of them stands {@link SwarmInHand.hears}: it hands over what was said
- * since the last step, and an agent that ends before it has read something goes on once more with it. Agents that join later run
- * here, beside the engine, in the same place in the program: with the rights, the signal and the limits that the swarm began
- * with, never with those of the message or the command that added them. The board gets the same events for them, in the same
- * run, so they stand in the same swarm. The swarm is over when its last agent is, and its answer holds what all of them found.
+ * since the last step, and an agent that ends before it has read something goes on once more with it. Whoever joins a team that
+ * writes becomes one of that team ({@link SwarmInHandOptions.joins}): in a git repository with a worktree of its own, and its files
+ * come in with those of the others. All others that join run here, beside the engine, in the same place in the program: with the
+ * rights, the signal and the limits that the swarm began with, never with those of the message or the command that added them. The
+ * board gets the same events for them, in the same run, so they stand in the same swarm. The swarm is over when its last agent is,
+ * and its answer holds what all of them found.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import path from "node:path";
@@ -25,9 +27,10 @@ import type {
 import { omegaWrote } from "./request-lines.js";
 import { TIMED_OUT } from "./tui/team-words.js";
 import type { SocietyLaneTreeHooks } from "./society-lane-tree.js";
+import type { JoinSwarm } from "./swarm-controls.js";
 import type { LiveSwarm, SwarmAgent, SwarmLiveBus, SwarmNote } from "./swarm-live-bus.js";
 
-/** Several agents that write have one copy of the folder together, and their files come into the folder in one go. */
+/** Agents that write and join a team that only reads are a team of their own: their files come into the folder in one go. */
 export interface WritersInHand {
   readonly runner: FixedSocietyMemberRunner;
   /** Brings their files in; what it gives back goes into the answer of the swarm. */
@@ -37,6 +40,11 @@ export interface WritersInHand {
 export interface SwarmInHandOptions {
   readonly bus: SwarmLiveBus;
   readonly swarm: LiveSwarm;
+  /**
+   * Lets agents join the team itself, while it writes. Absent for a team that only reads. `isOver`: the team puts its parts together
+   * already, so whoever comes now has to work beside it.
+   */
+  readonly joins?: JoinSwarm | undefined;
   /** The runner for agents that only read. Without one the engine asks the model itself, and nothing can be said to an agent. */
   readonly reader: FixedSocietyMemberRunner | undefined;
   /** Makes the copy for agents that write, or says why there is none. */
@@ -119,6 +127,9 @@ export class SwarmInHand {
   /** Called once the run is known: until then nobody can begin. */
   private ready = (): void => undefined;
   private readonly isReady = new Promise<void>((resolve) => (this.ready = resolve));
+  /** Called when the first agent of the team is about to begin: until then the team takes nobody. */
+  private works = (): void => undefined;
+  private readonly isAtWork = new Promise<void>((resolve) => (this.works = resolve));
   private readonly joined = new Map<string, Joined>();
   private readonly running = new Set<Promise<void>>();
   private readonly results: Result[] = [];
@@ -180,6 +191,7 @@ export class SwarmInHand {
     },
     signal: AbortSignal | undefined,
   ): Promise<void> {
+    this.works();
     const agent = this.swarm.agents.get(task.subtaskId);
     if (agent !== undefined) agent.taskId = task.taskId;
     await this.of.bus.places.take(this.swarm, task.subtaskId, signal);
@@ -243,6 +255,8 @@ export class SwarmInHand {
     let done = (): void => undefined;
     this.keeps(new Promise<void>((resolve) => (done = resolve)));
     try {
+      const joined = await this.joinsTeam(agents);
+      if (joined !== undefined) return joined.why;
       let writers: WritersInHand | undefined;
       if (writes.length > 0) {
         const made = await this.of.writers({
@@ -281,19 +295,61 @@ export class SwarmInHand {
     }
   }
 
-  /** Two agents of one swarm never write the same file. A file of another swarm is guarded where the copy is made. */
+  /** Makes them agents of the team itself, or says why not. Undefined where the team takes nobody: then they work beside it. */
+  private async joinsTeam(
+    agents: readonly SwarmAgent[],
+  ): Promise<{ readonly why?: string } | undefined> {
+    const { joins, signal } = this.of;
+    if (joins === undefined) return undefined;
+    const stop = signal();
+    await (stop === undefined ? this.isAtWork : Promise.race([this.isAtWork, aborted(stop)]));
+    if (this.stopped) return { why: "The swarm is being stopped." };
+    for (const agent of agents) agent.isOfTeam = true;
+    const added = await joins(
+      agents.map((agent): JsonObject => {
+        const { part, goal, role, files } = agent;
+        const goesOnFrom = this.whoWrote(agent);
+        // Without a file it only reads, whatever its role is called; the team knows two roles that do.
+        const reads = role === "review" ? role : "explore";
+        return {
+          id: part,
+          goal,
+          ...(files.length === 0 ? { role: reads } : { files: [...files], ...(role && { role }) }),
+          ...(goesOnFrom.length === 0 ? {} : { dependsOn: goesOnFrom }),
+        };
+      }),
+      { atOnce: this.swarm.most },
+    );
+    if (added.ok) {
+      this.tellTasks();
+      return {};
+    }
+    for (const agent of agents) agent.isOfTeam = false;
+    return added.isOver === true ? undefined : { why: added.reason };
+  }
+
+  /** The agents that are done with a file that this one shall write: it begins with what they made of it. */
+  private whoWrote({ part, files }: SwarmAgent): string[] {
+    const own = new Set(files.map(plainFile));
+    return [...this.swarm.agents.values()]
+      .filter((one) => one.part !== part && one.state === "done")
+      .filter((one) => !one.isAdded || one.isOfTeam === true)
+      .filter((one) => one.files.some((file) => own.has(plainFile(file))))
+      .map((one) => one.part);
+  }
+
+  /** Two agents of one swarm never write the same file at the same time. A file of another swarm is guarded where the copy is made. */
   private takenFile(writes: readonly SwarmAgent[]): string | undefined {
-    const plain = (file: string): string =>
-      path.posix.normalize(file.replaceAll("\\", "/")).toLowerCase();
     const owners = new Map<string, SwarmAgent>();
     for (const agent of this.swarm.open())
-      if (!writes.includes(agent)) for (const file of agent.files) owners.set(plain(file), agent);
+      if (!writes.includes(agent))
+        for (const file of agent.files) owners.set(plainFile(file), agent);
     for (const agent of writes)
       for (const file of agent.files) {
-        const owner = owners.get(plain(file));
+        const owner = owners.get(plainFile(file));
         if (owner !== undefined && owner !== agent)
           return `${file} is written by another agent of ${this.swarm.id} ("${firstLine(owner.goal)}"). Tell that agent what to change with steer_swarm, or name another file.`;
-        owners.set(plain(file), agent);
+        owners.set(plainFile(file), agent);
       }
     return undefined;
   }
@@ -490,11 +546,15 @@ export class SwarmInHand {
   /** The engine is done. Whoever joined ends its part first; from then on nobody joins. */
   async ends(): Promise<void> {
     this.ready();
+    this.works();
     while (this.running.size > 0) await Promise.all(this.running);
     this.swarm.close();
   }
 
   over(): void {
+    // A team that failed before its first step keeps nobody waiting who wanted to join it.
+    this.ready();
+    this.works();
     this.of.bus.over(this.swarm);
   }
 
@@ -541,6 +601,9 @@ class StoppedByHand extends Error {
   }
 }
 const isByHand = (reason: unknown): boolean => reason instanceof StoppedByHand;
+
+const plainFile = (file: string): string =>
+  path.posix.normalize(file.replaceAll("\\", "/")).toLowerCase();
 
 const firstLine = (text: string): string => {
   const line = text.trim().split("\n", 1)[0]!;
