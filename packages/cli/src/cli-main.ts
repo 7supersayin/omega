@@ -14674,7 +14674,7 @@ function withEvalKeyMasked(text: string, keyToMask: string | readonly string[] =
   const keys = [keyToMask].flat();
   return keys.length === 0
     ? text
-    : maskKnownSecretSpellings(secretValueSpellings(keys.flatMap((key) => [key, key.trim()])));
+    : maskKnownSecretSpellings(text, secretValueSpellings(keys.flatMap((key) => [key, key.trim()])));
 }
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.

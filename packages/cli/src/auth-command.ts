@@ -3006,7 +3006,7 @@ async function ensureTosAcknowledged(
   store: OmegaConnectStore,
   prompt: (
     q: string,
-    opts?: { readonly masked?: boolean; readonly notice?: string },
+    opts?: { readonly masked?: boolean; readonly notice?: string; readonly typedOnly?: boolean },
   ) => Promise<string>,
   opts: TosGateOptions,
 ): Promise<boolean> {
