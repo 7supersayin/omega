@@ -697,6 +697,10 @@ describe("TrajectDB bridge chat-turn delivery under load", () => {
     const first = createTrajectDbBridge({ workspaceRoot: ws, env, storePath, url: "http://restart.test", autoDetect: false, transport });
     const record = await first.recordTurn(turn(ws, "persist this pending turn"));
     expect(calls).toEqual([record.id]);
+    // An erase takes the words of a turn out of the store alone, so they stand in no other file.
+    const queue = readFileSync(`${storePath}.pending.jsonl`, "utf8");
+    expect(queue).toContain(record.id);
+    expect(queue).not.toContain("persist this pending turn");
     healthy = true;
     const second = createTrajectDbBridge({ workspaceRoot: ws, env, storePath, url: "http://restart.test", autoDetect: false, transport });
     expect(await second.warmupAutoDetect()).toBe(true);
